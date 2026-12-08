@@ -1,0 +1,9 @@
+comptime {
+    _ = @import("tests/layout_test.zig");
+    _ = @import("tests/font_test.zig");
+    _ = @import("tests/raster_test.zig");
+    _ = @import("tests/ui_test.zig");
+    _ = @import("tests/translator_test.zig");
+    _ = @import("tests/model3d_test.zig");
+    _ = @import("ui/color.zig");
+}
