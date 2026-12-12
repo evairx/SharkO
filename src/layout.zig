@@ -150,6 +150,10 @@ pub const Node = struct {
     laid_out: bool = false,
     perform_in: input = .{},
     perform_out: vec = .{ 0, 0 },
+    /// Containing block of this node's absolute descendants and the viewport, recorded by
+    /// the last out-of-flow pass so an in-place subtree relayout can repeat it from here.
+    oof_cb: ?*Node = null,
+    oof_viewport: vec = .{ 0, 0 },
     stats: NodeStats = .{},
 
     pub fn init(child_alloc: std.mem.Allocator) Node {
@@ -266,8 +270,9 @@ pub fn computeIncremental(root: *Node, width: f32, height: f32) void {
     computeInViewport(root, width, height);
 }
 
-/// Lays out only the subtree rooted at n using its cached constraints. Returns
-/// false if n has no layout yet or if its border-box size changed.
+/// Lays out only the subtree rooted at n using its cached constraints, absolute
+/// descendants included. Returns false if n has no layout yet, if its border-box
+/// size changed, or if no out-of-flow pass has reached n.
 pub fn computeSubtree(n: *Node) bool {
     if (!n.laid_out) return false;
     resetScratch();
@@ -277,7 +282,7 @@ pub fn computeSubtree(n: *Node) bool {
     const out = computeNode(n, in);
     if (out[0] != old_size[0] or out[1] != old_size[1]) return false;
     roundNode(n, n.abs_parent[0], n.abs_parent[1]);
-    return true;
+    return layoutSubtreeOutOfFlow(n);
 }
 
 pub fn computeFlexTailItem(parent: *Node, child: *Node) bool {
@@ -341,7 +346,16 @@ fn applyRelativeAndSticky(n: *Node, container_size: vec) void {
     }
 }
 
-fn layoutOutOfFlowChildren(n: *Node, abs: vec, cb_origin: vec, cb_size: vec, viewport: vec) void {
+fn absOrigin(n: *const Node) vec {
+    return .{ n.abs_parent[0] + n.pos[0], n.abs_parent[1] + n.pos[1] };
+}
+
+/// Lays out the absolute and fixed descendants of `n`; `cb` is the containing block of its
+/// absolute children.
+fn layoutOutOfFlowChildren(n: *Node, cb: *Node, viewport: vec) void {
+    n.oof_cb = cb;
+    n.oof_viewport = viewport;
+    const cb_origin = absOrigin(cb);
     for (n.children.items) |c| {
         if (c.style.display == .none) {
             clearHiddenNode(c);
@@ -349,7 +363,7 @@ fn layoutOutOfFlowChildren(n: *Node, abs: vec, cb_origin: vec, cb_size: vec, vie
         }
         if (isOutOfFlow(c.style.position)) {
             const box_origin = if (c.style.position == .fixed) vec{ 0, 0 } else cb_origin;
-            const box_size = if (c.style.position == .fixed) viewport else cb_size;
+            const box_size = if (c.style.position == .fixed) viewport else cb.size;
             const cs = &c.style;
 
             var known = optv{ .{}, .{} };
@@ -384,15 +398,19 @@ fn layoutOutOfFlowChildren(n: *Node, abs: vec, cb_origin: vec, cb_size: vec, vie
 
             c.pos = vec{ x, y };
             roundNode(c, box_origin[0], box_origin[1]);
-            const c_abs = vec{ box_origin[0] + x, box_origin[1] + y };
-            layoutOutOfFlowChildren(c, c_abs, c_abs, c.size, viewport);
+            layoutOutOfFlowChildren(c, c, viewport);
         } else {
-            const c_abs = vec{ abs[0] + c.pos[0], abs[1] + c.pos[1] };
-            const child_cb_origin = if (c.style.position != .static) c_abs else cb_origin;
-            const child_cb_size = if (c.style.position != .static) c.size else cb_size;
-            layoutOutOfFlowChildren(c, c_abs, child_cb_origin, child_cb_size, viewport);
+            layoutOutOfFlowChildren(c, if (c.style.position != .static) c else cb, viewport);
         }
     }
+}
+
+/// Repeats the out-of-flow pass for a subtree just laid out in place. False when the subtree
+/// has not been through one yet, so the caller falls back to a root layout.
+fn layoutSubtreeOutOfFlow(n: *Node) bool {
+    const cb = n.oof_cb orelse return false;
+    layoutOutOfFlowChildren(n, cb, n.oof_viewport);
+    return true;
 }
 
 fn computeInViewport(root: *Node, width: f32, height: f32) void {
@@ -417,7 +435,7 @@ fn computeRoot(root: *Node, known: optv, avail_in: spacev) void {
         if (avail_in[0].kind == .definite) avail_in[0].v else root.size[0],
         if (avail_in[1].kind == .definite) avail_in[1].v else root.size[1],
     };
-    layoutOutOfFlowChildren(root, root.pos, root.pos, root.size, vp);
+    layoutOutOfFlowChildren(root, root, vp);
 }
 
 fn computeNode(n: *Node, in: input) vec {
@@ -552,6 +570,7 @@ fn clearHiddenNode(n: *Node) void {
     n.dirty = false;
     n.has_perform = false;
     n.laid_out = false;
+    n.oof_cb = null;
     for (n.children.items) |c| clearHiddenNode(c);
 }
 
@@ -1292,5 +1311,5 @@ fn flexTailItem(parent: *Node, child: *Node) bool {
     psp[cross] = Space.definite(new_cross);
     _ = computeNode(child, .{ .known = pk, .parent = pct, .avail = psp, .indefinite = indef, .perform = true });
     roundNode(child, child.abs_parent[0], child.abs_parent[1]);
-    return true;
+    return layoutSubtreeOutOfFlow(child);
 }

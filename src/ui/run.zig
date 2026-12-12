@@ -122,6 +122,8 @@ pub const App = struct {
 
         self.hud = try hud_mod.Hud.init(self.a, &self.ts);
         defer self.hud.deinit();
+        // Dev builds open with the F1 HUD shown; release builds have no HUD.
+        self.hud.toggle();
 
         self.prof = if (self.enable_profiler)
             try profiler.Profiler.init(self.a, &self.ts, self.root)

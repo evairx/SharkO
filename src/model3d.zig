@@ -237,6 +237,9 @@ pub const SpineBones = struct {
     spine_4: ?u32 = null,
     tail_1: ?u32 = null,
     tail_2: ?u32 = null,
+    /// Head and jaw let the app pose the basking shark's mouth; flex never reads them.
+    head: ?u32 = null,
+    jaw: ?u32 = null,
 };
 
 const PoseAccum = struct {
@@ -416,7 +419,7 @@ pub const Model3D = struct {
             if (getField(obj, "name")) |nv| {
                 if (nv == .string) {
                     const ni: u32 = @intCast(idx);
-                    if (std.mem.eql(u8, nv.string, "neck")) self.spine_bones.neck = ni else if (std.mem.eql(u8, nv.string, "spine_1")) self.spine_bones.spine_1 = ni else if (std.mem.eql(u8, nv.string, "spine_2")) self.spine_bones.spine_2 = ni else if (std.mem.eql(u8, nv.string, "spine_3")) self.spine_bones.spine_3 = ni else if (std.mem.eql(u8, nv.string, "spine_4")) self.spine_bones.spine_4 = ni else if (std.mem.eql(u8, nv.string, "tail_1")) self.spine_bones.tail_1 = ni else if (std.mem.eql(u8, nv.string, "tail_2")) self.spine_bones.tail_2 = ni;
+                    if (std.mem.eql(u8, nv.string, "neck")) self.spine_bones.neck = ni else if (std.mem.eql(u8, nv.string, "spine_1")) self.spine_bones.spine_1 = ni else if (std.mem.eql(u8, nv.string, "spine_2")) self.spine_bones.spine_2 = ni else if (std.mem.eql(u8, nv.string, "spine_3")) self.spine_bones.spine_3 = ni else if (std.mem.eql(u8, nv.string, "spine_4")) self.spine_bones.spine_4 = ni else if (std.mem.eql(u8, nv.string, "tail_1")) self.spine_bones.tail_1 = ni else if (std.mem.eql(u8, nv.string, "tail_2")) self.spine_bones.tail_2 = ni else if (std.mem.eql(u8, nv.string, "head")) self.spine_bones.head = ni else if (std.mem.eql(u8, nv.string, "jaw")) self.spine_bones.jaw = ni;
                 }
             }
             if (getField(obj, "mesh")) |mv| {

@@ -609,6 +609,23 @@ pub const Element = struct {
         if (size_changed) self.markLayoutDirty();
         self.invalidatePaint();
     }
+
+    /// Shows `source` as a square thumbnail `side` device pixels wide. A raster image is
+    /// decoded straight to that size (centre crop), so no full-size copy stays in memory.
+    pub fn setImageThumbnail(self: *Element, source: []const u8, side: u32) !void {
+        const state = self.media_state orelse return error.NotMediaElement;
+        const size_changed = try state.setThumbnail(source, side);
+        if (size_changed) self.markLayoutDirty();
+        self.invalidatePaint();
+    }
+
+    /// Shows media decoded off the UI thread by `ui.prepareImageThumbnail`, taking over its
+    /// memory. Call it on the UI thread, like every other element change.
+    pub fn setImagePrepared(self: *Element, prepared: *media_elem.Prepared) !void {
+        const state = self.media_state orelse return error.NotMediaElement;
+        if (state.adopt(prepared)) self.markLayoutDirty();
+        self.invalidatePaint();
+    }
     pub fn on_change_fn(self: *Element, f: text_input.TextCallback, ctx: ?*anyopaque) *Element {
         if (self.input_state) |is| {
             is.on_change = f;

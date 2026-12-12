@@ -203,3 +203,60 @@ test "aspect ratio derives the missing height from resolved width" {
     try std.testing.expectApproxEqAbs(@as(f32, 320), canvas.getRect().w, 0.01);
     try std.testing.expectApproxEqAbs(@as(f32, 180), canvas.getRect().h, 0.01);
 }
+
+test "subtree relayout lays out absolute descendants revealed from display none" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    layout.initScratch(std.testing.allocator);
+    defer layout.deinitScratch();
+
+    // root > panel (fixed size, the in-place relayout boundary) > box (relative) > overlay
+    // (absolute, left/right 0) > wrapping text. The overlay starts hidden.
+    const root = node(a);
+    root.style = .{ .display = .flex, .padding = .{ .left = 30, .top = 20 } };
+    const panel = node(a);
+    panel.style = .{
+        .display = .flex,
+        .direction = .column,
+        .width = .{ .unit = .px, .v = 400 },
+        .height = .{ .unit = .px, .v = 200 },
+        .padding = .{ .left = 10, .top = 10, .right = 10, .bottom = 10 },
+    };
+    root.addChild(a, panel);
+    const box = node(a);
+    box.style = .{ .position = .relative, .height = .{ .unit = .px, .v = 60 } };
+    panel.addChild(a, box);
+    const overlay = node(a);
+    overlay.style = .{ .display = .none, .position = .absolute };
+    overlay.style.insets.left = layout.Opt.some(0);
+    overlay.style.insets.right = layout.Opt.some(0);
+    overlay.style.insets.top = layout.Opt.some(0);
+    const words = textNode(a, 5, 40, 20);
+    overlay.addChild(a, words);
+    box.addChild(a, overlay);
+
+    layout.compute(root, 800, 600);
+    try std.testing.expectEqual(@as(f32, 0), overlay.getRect().w);
+
+    // Reveal the overlay and relayout only the panel, as a display store does.
+    overlay.style.display = .block;
+    overlay.markDirty();
+    box.markDirty();
+    try std.testing.expect(layout.computeSubtree(panel));
+
+    const br = box.getRect();
+    const orr = overlay.getRect();
+    try std.testing.expectEqual(br.x, orr.x);
+    try std.testing.expectEqual(br.y, orr.y);
+    try std.testing.expectEqual(br.w, orr.w);
+    // Five 40 px words fit on one 380 px line.
+    try std.testing.expectEqual(@as(f32, 20), words.getRect().h);
+
+    // Same rects as a full layout of the revealed tree.
+    const want_box = br;
+    layout.compute(root, 800, 600);
+    try std.testing.expectEqual(want_box, box.getRect());
+    try std.testing.expectEqual(orr, overlay.getRect());
+}

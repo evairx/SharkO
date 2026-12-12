@@ -114,6 +114,23 @@ pub const FILETIME = extern struct {
     dwHighDateTime: u32,
 };
 
+/// Memory counters of a process (Windows 10 1809 and later).
+pub const PROCESS_MEMORY_COUNTERS_EX2 = extern struct {
+    cb: u32,
+    PageFaultCount: u32 = 0,
+    PeakWorkingSetSize: usize = 0,
+    WorkingSetSize: usize = 0,
+    QuotaPeakPagedPoolUsage: usize = 0,
+    QuotaPagedPoolUsage: usize = 0,
+    QuotaPeakNonPagedPoolUsage: usize = 0,
+    QuotaNonPagedPoolUsage: usize = 0,
+    PagefileUsage: usize = 0,
+    PeakPagefileUsage: usize = 0,
+    PrivateUsage: usize = 0,
+    PrivateWorkingSetSize: usize = 0,
+    SharedCommitUsage: u64 = 0,
+};
+
 pub const LARGE_INTEGER = extern struct {
     QuadPart: i64,
 };
@@ -233,6 +250,10 @@ pub extern "user32" fn LoadCursorW(?HINSTANCE, usize) callconv(.winapi) ?HCURSOR
 pub extern "user32" fn SetCursor(?HCURSOR) callconv(.winapi) ?HCURSOR;
 pub extern "user32" fn GetClientRect(HWND, *RECT) callconv(.winapi) i32;
 pub extern "user32" fn GetActiveWindow() callconv(.winapi) ?HWND;
+pub extern "user32" fn GetForegroundWindow() callconv(.winapi) ?HWND;
+pub extern "user32" fn GetWindowThreadProcessId(HWND, ?*u32) callconv(.winapi) u32;
+pub extern "user32" fn IsWindowVisible(HWND) callconv(.winapi) i32;
+pub extern "user32" fn EnumThreadWindows(u32, *const fn (HWND, LPARAM) callconv(.winapi) i32, LPARAM) callconv(.winapi) i32;
 pub extern "user32" fn GetDC(HWND) callconv(.winapi) ?HDC;
 pub extern "user32" fn ReleaseDC(HWND, HDC) callconv(.winapi) i32;
 pub extern "user32" fn BeginPaint(HWND, *PAINTSTRUCT) callconv(.winapi) ?HDC;
@@ -280,7 +301,11 @@ pub extern "kernel32" fn GetModuleHandleW(?[*:0]const u16) callconv(.winapi) ?HI
 pub extern "kernel32" fn OutputDebugStringW([*:0]const u16) callconv(.winapi) void;
 pub extern "kernel32" fn GetModuleFileNameW(?HINSTANCE, [*]u16, u32) callconv(.winapi) u32;
 pub extern "kernel32" fn GetCurrentProcess() callconv(.winapi) HANDLE;
+pub extern "kernel32" fn GetCurrentProcessId() callconv(.winapi) u32;
+pub extern "kernel32" fn GetCurrentThreadId() callconv(.winapi) u32;
 pub extern "kernel32" fn GetProcessTimes(HANDLE, *FILETIME, *FILETIME, *FILETIME, *FILETIME) callconv(.winapi) i32;
+pub extern "kernel32" fn GetSystemTimePreciseAsFileTime(*FILETIME) callconv(.winapi) void;
+pub extern "kernel32" fn K32GetProcessMemoryInfo(HANDLE, *PROCESS_MEMORY_COUNTERS_EX2, u32) callconv(.winapi) i32;
 pub extern "kernel32" fn QueryPerformanceCounter(*i64) callconv(.winapi) i32;
 pub extern "kernel32" fn QueryPerformanceFrequency(*i64) callconv(.winapi) i32;
 pub extern "kernel32" fn CloseHandle(HANDLE) callconv(.winapi) i32;
@@ -434,6 +459,30 @@ pub fn processCpuTimeNs() i64 {
     const kt: u64 = (@as(u64, kernel.dwHighDateTime) << 32) | @as(u64, kernel.dwLowDateTime);
     const ut: u64 = (@as(u64, user.dwHighDateTime) << 32) | @as(u64, user.dwLowDateTime);
     return @intCast((kt + ut) * 100);
+}
+
+fn fileTimeTicks(ft: FILETIME) i64 {
+    return @intCast((@as(u64, ft.dwHighDateTime) << 32) | @as(u64, ft.dwLowDateTime));
+}
+
+/// When the current process was created, on the `clockNow` clock, in nanoseconds.
+pub fn processStartClockNs() i64 {
+    var create: FILETIME = undefined;
+    var exit: FILETIME = undefined;
+    var kernel: FILETIME = undefined;
+    var user: FILETIME = undefined;
+    const now_clock = clockNow();
+    if (GetProcessTimes(GetCurrentProcess(), &create, &exit, &kernel, &user) == 0) return now_clock;
+    var now: FILETIME = undefined;
+    GetSystemTimePreciseAsFileTime(&now);
+    return now_clock - @max(fileTimeTicks(now) - fileTimeTicks(create), 0) * 100;
+}
+
+/// Private working set of the current process in bytes: the memory Task Manager shows for it.
+pub fn privateWorkingSetBytes() ?u64 {
+    var counters = PROCESS_MEMORY_COUNTERS_EX2{ .cb = @sizeOf(PROCESS_MEMORY_COUNTERS_EX2) };
+    if (K32GetProcessMemoryInfo(GetCurrentProcess(), &counters, counters.cb) == 0) return null;
+    return counters.PrivateWorkingSetSize;
 }
 
 pub fn utf16z(comptime s: []const u8) [*:0]const u16 {

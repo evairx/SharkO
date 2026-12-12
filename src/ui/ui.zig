@@ -86,6 +86,7 @@ pub const displayStore = primitives.displayStore;
 pub const nativeGlowStore = primitives.nativeGlowStore;
 pub const menuProgressStore = primitives.menuProgressStore;
 pub const scaleStore = primitives.scaleStore;
+pub const positionStore = primitives.positionStore;
 
 /// A clickable button container (Flex, centered, hand cursor).
 /// Pass an empty `label` when attaching custom children such as `ui.svg(...)`.
@@ -114,6 +115,16 @@ pub fn image(a: std.mem.Allocator, source: []const u8) !*Element {
     e.has_image_subtree = true;
     e.media_state = try media_elem.MediaState.create(a, e, source, false);
     return e;
+}
+
+/// Media read and decoded off the UI thread, waiting for `Element.setImagePrepared`.
+pub const PreparedImage = media_elem.Prepared;
+
+/// Reads and decodes a local `source` as `setImageThumbnail` shows it on a `ui.image`, without
+/// touching any element, so a worker thread can do the slow part. `a` must be the allocator the
+/// element was created with. Check `decoded()` to know whether it was a readable image.
+pub fn prepareImageThumbnail(a: std.mem.Allocator, source: []const u8, side: u32) !PreparedImage {
+    return media_elem.Prepared.load(a, source, false, @max(side, 1));
 }
 
 /// An editable UTF-8 text input / textarea styled with the same chained API.

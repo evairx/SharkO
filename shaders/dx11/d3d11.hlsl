@@ -118,6 +118,88 @@ float3 oceanDepthColor(float y) {
         : lerp(midCol, botCol, smoothstep(0.44, 1.0, y));
 }
 
+// The water backdrop is seen through the same camera as the 3D sharks: a 0.60 rad vertical field
+// of view looking straight ahead (+z), y up. Distances are scene units. The app places its kelp
+// on the same seafloor (`ocean_floor_depth` in app-html/ocean.zig).
+static const float oceanTanHalfFov = 0.30934;
+static const float oceanSurfaceHeight = 2.4;
+static const float oceanFloorDepth = 4.0;
+
+float hash11(float n) {
+    return frac(sin(n * 12.9898) * 43758.5453);
+}
+
+// The polynomial sine of the CPU stand-in (`fastSin8` in src/raster.zig), so `oceanStill` matches it.
+float fastSin(float x) {
+    float a = x - round(x * (1.0 / 6.2831853)) * 6.2831853;
+    float y = a * (4.0 / 3.14159265) - a * abs(a) * (4.0 / (3.14159265 * 3.14159265));
+    return (y * abs(y) - y) * 0.225 + y;
+}
+
+// Light shafts of the still ocean: distance ahead, place across, half width, strength.
+static const float4 oceanStillShafts[7] = {
+    float4(6.5, -2.6, 0.30, 0.9),
+    float4(8.0, -0.6, 0.22, 0.7),
+    float4(7.0, 1.9, 0.34, 1.0),
+    float4(11.0, -4.4, 0.20, 0.6),
+    float4(12.5, 0.9, 0.25, 0.75),
+    float4(10.0, 4.2, 0.28, 0.8),
+    float4(15.0, -1.8, 0.22, 0.55),
+};
+
+// The still water the CPU draws before the GPU takes over (`Raster.oceanFallback`). The first
+// GPU frames start from it and fade into the live water, so the switch does not jump.
+float3 oceanStill(float2 uv, float aspect) {
+    float vy = uv.y;
+    float ndc = uv.x * 2.0 - 1.0;
+    float halfSpan = aspect * oceanTanHalfFov;
+    float rayY = (1.0 - vy * 2.0) * oceanTanHalfFov;
+
+    float3 col = oceanDepthColor(vy);
+    col += float3(0.040, 0.20, 0.30) * exp(-vy * 3.4) + float3(0.18, 0.62, 0.84) * (0.035 * exp(-vy * 2.15));
+
+    if (rayY > 0.0) {
+        float sz = oceanSurfaceHeight / rayY;
+        float vis = exp(-sz / 8.5) * smoothstep(0.0, 0.05, rayY);
+        col += float3(0.16, 0.50, 0.70) * ((0.30 + 0.30 * smoothstep(0.02, 0.30, rayY)) * vis);
+        if (vis > 0.003) {
+            float sx = ndc * halfSpan * sz;
+            float q = sx + fastSin(sx * 0.8 + (0.6 * sz + 1.3)) * 0.45;
+            float wave = fastSin(q * 3.1 + 0.9 * sz) + fastSin(q * -1.7 + (2.6 * sz + 2.1)) + fastSin(q * -1.4 + (-2.9 * sz + 4.0));
+            float ridge = max(1.0 - abs(wave) * 0.42, 0.0);
+            ridge *= ridge;
+            ridge *= ridge;
+            float swell = fastSin(sx * 0.62 + 0.35 * sz);
+            col += (float3(0.016, 0.050, 0.070) * swell + float3(0.186, 0.484, 0.595) * ridge) * vis;
+        }
+    }
+
+    float light = 0.0;
+    [unroll]
+    for (int k = 0; k < 7; k++) {
+        float4 sh = oceanStillShafts[k];
+        float hy = rayY * sh.x;
+        float below = oceanSurfaceHeight - hy;
+        float amp = (below >= 0.0 && hy >= -oceanFloorDepth) ? sh.w * 0.25 * exp(-below * 0.30) * exp(-sh.x / 15.0) : 0.0;
+        if (amp > 0.002) {
+            float dx = (ndc * sh.x * halfSpan - (sh.y - below * 0.24)) / sh.z;
+            float bump = max(1.0 - dx * dx * 0.25, 0.0);
+            bump *= bump;
+            light += bump * bump * amp;
+        }
+    }
+    col += float3(0.20, 0.66, 0.84) * light;
+
+    if (rayY < 0.0) {
+        float floorMix = exp(-(oceanFloorDepth / -rayY) / 8.0);
+        col = col * (1.0 - floorMix) + float3(0.034, 0.131, 0.205) * floorMix;
+    }
+
+    float hx = ndc * 0.5 * 1.15;
+    float dv = vy - 0.42;
+    return col * (1.0 - (hx * hx + dv * dv) * 0.22);
+}
+
 float waterCaustic(float2 p, float t) {
     float2 a = p * 2.1 + float2(t * 0.24, -t * 0.16);
     float2 b = p * 2.8 + float2(-t * 0.19, t * 0.21);
@@ -191,13 +273,21 @@ float4 psMain(VertexOutput i) : SV_TARGET {
     }
 
     if (i.mode == 11) {
-        // Stylized-real DX11 underwater ocean shader: pelagic depth gradient,
-        // animated Snell's-window surface underside, volumetric god-rays,
-        // caustics, and true 2D wave-equation optical refraction.
+        // Underwater volume seen from a camera: water colour by view elevation, the underside of
+        // the surface overhead, light shafts standing in the water, the seafloor below, and the
+        // 2D wave-equation refraction of the pointer ripples.
         float2 uv = saturate(i.local / max(i.size.xy * 2.0, 1.0) + 0.5);
         float aspect = i.size.x / max(i.size.y, 1.0);
         float t = i.extra.x;
         float hasWave = i.extra.y;
+        // How far the camera still is behind its resting point. Every pattern below is anchored
+        // to the water, so it streams toward the viewer while the camera flies in.
+        float pull = max(i.extra.z, 0.0);
+        // Share of the still CPU water in the picture, 1 on the first GPU frame.
+        float still = saturate(i.extra.w);
+        if (still >= 1.0) return float4(saturate(oceanStill(uv, aspect)), 1.0);
+        // How far the camera has panned to the right, in scene units; the water stays in place.
+        float pan = i.size.z;
 
         float2 slope = float2(0.0, 0.0);
         float waveH = 0.0;
@@ -211,39 +301,78 @@ float4 psMain(VertexOutput i) : SV_TARGET {
         // Gentle, silky refraction that softly bends rays & caustics behind the sharks.
         float2 wuv = saturate(uv + slope * float2(0.016, 0.022));
         float sx = wuv.x * aspect;
+        float3 ray = normalize(float3(
+            (wuv.x * 2.0 - 1.0) * aspect * oceanTanHalfFov,
+            (1.0 - wuv.y * 2.0) * oceanTanHalfFov,
+            1.0));
 
-        // 1. Base pelagic depth gradient + sunlit overhead Snell's-window dome.
+        // 1. Water colour by view elevation: lit from above, dark toward the abyss.
         float3 col = oceanDepthColor(wuv.y);
-        float sunDome = exp(-pow((wuv.x - 0.5) * 1.30, 2.0) - wuv.y * 2.75);
-        col += float3(0.095, 0.34, 0.48) * sunDome;
+        col += float3(0.040, 0.20, 0.30) * exp(-wuv.y * 3.4);
 
-        // 2. Animated refracted ocean surface underside along the top edge.
-        float surfY = 0.028
-            + 0.011 * sin(sx * 3.4 + t * 1.15)
-            + 0.006 * sin(sx * 7.2 - t * 1.65)
-            + 0.003 * cos(sx * 13.5 + t * 2.25);
-        float distSurf = wuv.y - surfY;
-        float aboveSurf = smoothstep(0.028, -0.018, distSurf);
-        float crestLine = exp(-abs(distSurf) * 38.0);
-        float surfCaustic = waterCaustic(float2(sx * 1.9, wuv.y * 8.5 + t * 0.12), t * 1.05);
-        float surfFade = exp(-max(distSurf, 0.0) * 11.5);
-        col += float3(0.24, 0.66, 0.84) * aboveSurf * 0.52;
-        col += float3(0.52, 0.90, 1.00) * crestLine * (0.28 + 0.24 * surfCaustic);
-        col += float3(0.28, 0.78, 0.95) * surfCaustic * surfFade * 0.22;
+        // 2. The underside of the surface, a rippled sheet of light overhead. Caustic ridges ride
+        // on slow swells; it is brightest straight above and fades into the water with distance.
+        float surfCaustic = 0.0;
+        if (ray.y > 0.0) {
+            float s = oceanSurfaceHeight / ray.y;
+            float2 p = float2(ray.x * s + pan, ray.z * s - pull);
+            float swell = sin(p.x * 0.62 + p.y * 0.35 + t * 0.9) + 0.6 * sin(p.x * -0.41 + p.y * 0.83 - t * 0.7);
+            surfCaustic = waterCaustic(p * 0.46 + swell * 0.10, t * 1.05);
+            float fine = waterCaustic(p * 1.25 + float2(t * 0.06, -t * 0.04), t * 1.5);
+            float vis = exp(-s / 8.5) * smoothstep(0.0, 0.05, ray.y);
+            float overhead = smoothstep(0.02, 0.30, ray.y);
+            float3 sheet = float3(0.16, 0.50, 0.70) * (0.30 + 0.20 * swell * 0.5 + 0.30 * overhead);
+            sheet += float3(0.30, 0.78, 0.96) * (0.55 * surfCaustic + 0.25 * fine * surfCaustic);
+            col += sheet * vis;
+        }
 
-        // 3. Volumetric diagonal god-rays drifting in sync with surface waves.
-        float rx = (wuv.x - 0.5) * aspect - wuv.y * 0.26;
-        float r1 = sin(rx * 4.6 + t * 0.32) * 0.5 + 0.5;
-        float r2 = sin(rx * 8.5 - t * 0.23 + 1.6) * 0.5 + 0.5;
-        float r3 = sin(rx * 14.8 + t * 0.46 + 3.2) * 0.5 + 0.5;
-        float rays = pow(r1 * 0.52 + r2 * 0.32 + r3 * 0.16, 2.35);
-        float rayDepth = smoothstep(0.0, 0.06, wuv.y) * exp(-wuv.y * 1.80);
-        float centerCalm = 0.74 + 0.26 * smoothstep(0.05, 0.46, abs(wuv.x - 0.5));
-        col += float3(0.26, 0.76, 0.96) * rays * rayDepth * centerCalm * 0.26;
+        // 3. Light shafts: near-vertical columns of sunlight standing at fixed places in the water,
+        // in rows every `gap` units ahead. Near columns are wide and pass by the camera as it moves;
+        // far ones are thin and lost in the haze. Columns lean a little as they descend.
+        float shafts = 0.0;
+        const float gap = 4.5;
+        float firstRow = ceil((0.6 - 2.2 - pull) / gap);
+        [unroll]
+        for (int row = 0; row < 5; row++) {
+            float n = firstRow + (float)row;
+            float d = n * gap + 2.2 + pull;
+            float s = d / ray.z;
+            float hx = ray.x * s + pan;
+            float hy = ray.y * s;
+            float below = oceanSurfaceHeight - hy;
+            float inWater = step(0.0, below) * step(-oceanFloorDepth, hy);
+            float u = hx + below * 0.24 + t * 0.04;
+            const float cell = 1.9;
+            float c = floor(u / cell);
+            float r1 = hash11(c * 7.13 + n * 13.71);
+            float r2 = hash11(c * 3.71 + n * 5.37 + 1.3);
+            float r3 = hash11(c * 9.17 + n * 2.93 + 4.1);
+            float center = (c + 0.22 + 0.56 * r1) * cell;
+            float halfW = cell * (0.06 + 0.12 * r2);
+            float dx = (u - center) / halfW;
+            float column = exp(-dx * dx) * saturate((r3 - 0.38) / 0.62);
+            float flicker = 0.72 + 0.28 * sin(t * (0.55 + 0.4 * r2) + r1 * 6.2832);
+            float dappleS = 0.55 + 0.45 * waterCaustic(float2(u * 0.9, hy * 0.30 + t * 0.08), t * 0.6);
+            float fade = exp(-below * 0.30) * smoothstep(0.6, 3.0, d) * exp(-d / 15.0);
+            shafts += column * flicker * dappleS * fade * inWater;
+        }
+        col += float3(0.20, 0.66, 0.84) * shafts * 0.42;
 
         // 4. Ambient underwater caustic shimmer + whisper-soft stylized mouse ripples.
-        float midCaustic = waterCaustic(float2(sx * 1.05 - wuv.y * 0.22, wuv.y * 1.85), t * 0.78);
+        // Shimmer in the water about eight units away: it slides a little as the camera pans.
+        float midCaustic = waterCaustic(float2((sx + pan * 0.2) * 1.05 - wuv.y * 0.22, wuv.y * 1.85), t * 0.78);
         col += float3(0.18, 0.62, 0.84) * midCaustic * exp(-uv.y * 2.15) * 0.10;
+
+        // 5. The seafloor: dark rippled sand with caustics, seen through a lot of water.
+        if (ray.y < 0.0) {
+            float s = oceanFloorDepth / -ray.y;
+            float2 p = float2(ray.x * s + pan, ray.z * s - pull);
+            float sand = 0.5 + 0.5 * sin(p.x * 2.1 + sin(p.y * 0.8 + p.x * 0.3) * 1.6);
+            float floorCaustic = waterCaustic(p * 0.55, t * 0.9);
+            float3 ground = float3(0.022, 0.090, 0.150) * (0.80 + 0.40 * sand);
+            ground += float3(0.10, 0.34, 0.46) * floorCaustic * 0.40;
+            col = lerp(col, ground, exp(-s / 8.0));
+        }
 
         if (hasWave > 0.5) {
             float slopeMag = length(slope);
@@ -261,56 +390,23 @@ float4 psMain(VertexOutput i) : SV_TARGET {
             }
         }
 
-        // 5. Deep abyss vignette & soft seafloor mist so kelp blends organically.
+        // 6. Deep abyss vignette.
         float edgeVignette = 1.0 - 0.22 * pow(length((uv - float2(0.5, 0.42)) * float2(1.15, 1.0)), 2.0);
         col *= saturate(edgeVignette);
+        if (still > 0.0) col = lerp(col, oceanStill(uv, aspect), still);
         return float4(saturate(col), 1.0);
     }
 
     if (i.mode == 12) {
-        // Refined, understated DX11 underwater transition shader:
-        // stays completely out of the way so the giant 3D whale shark's own body
-        // drives the wipe, adding only soft oceanic depth & silky edge blending.
+        // Faint mist and a soft edge vignette that swell while a giant passes close in front of
+        // the camera.
         float2 uv = saturate(i.local / max(i.size.xy * 2.0, 1.0) + 0.5);
         float aspect = i.size.x / max(i.size.y, 1.0);
         float u = saturate(i.size.z);
         float t = i.extra.x;
-        float2 sharkUv = i.extra.yz;
-        float kind = i.extra.w;
 
         float sx = uv.x * aspect;
         float caust = waterCaustic(float2(sx * 1.15 - t * 0.25, uv.y * 1.75), t * 0.85);
-        float dyShark = uv.y - sharkUv.y;
-        float softCurve = 0.08 * exp(-dyShark * dyShark * 4.0) + 0.024 * sin(uv.y * 4.2 - t * 1.6);
-
-        if (kind < 0.5) {
-            // Kind 0 (behind 3D whale shark): velvety deep-ocean wipe tucked tightly
-            // behind the whale's giant torso (no bright neon rings or harsh lines).
-            float curtain = 0.0;
-            if (u >= 0.46 && u < 0.58) {
-                float p = smoothstep(0.46, 0.57, u);
-                float frontX = lerp(-0.20, 1.25, p) + softCurve;
-                curtain = smoothstep(-0.18, 0.18, frontX - uv.x);
-            } else if (u >= 0.58 && u <= 0.65) {
-                curtain = 1.0;
-            } else if (u > 0.65 && u < 0.86) {
-                float p = smoothstep(0.65, 0.85, u);
-                float trailX = lerp(-0.20, 1.25, p) - softCurve * 0.65;
-                curtain = smoothstep(-0.18, 0.18, uv.x - trailX);
-            }
-
-            if (curtain < 0.002) return float4(0.0, 0.0, 0.0, 0.0);
-
-            float3 deepTop = float3(0.020, 0.095, 0.172);
-            float3 deepBot = float3(0.012, 0.062, 0.122);
-            float3 col = lerp(deepTop, deepBot, smoothstep(0.0, 1.0, uv.y));
-            // Whisper-soft ambient underwater caustics inside the veil (never loud).
-            col += float3(0.04, 0.18, 0.28) * caust * exp(-uv.y * 1.35) * 0.22;
-            return float4(col * curtain, curtain);
-        }
-
-        // Kind 1 (in front of 3D whale shark): ultra-subtle cinematic deep-water
-        // edge vignette & faint depth mist as the giant passes right across the lens.
         float env = smoothstep(0.28, 0.54, u) * (1.0 - smoothstep(0.66, 0.88, u));
         if (env < 0.002) return float4(0.0, 0.0, 0.0, 0.0);
 
@@ -323,6 +419,124 @@ float4 psMain(VertexOutput i) : SV_TARGET {
         float3 premulRgb = mistCol * mistA + vigCol * (vigA * (1.0 - mistA));
         float finalA = saturate(mistA + vigA * (1.0 - mistA));
         return float4(premulRgb, finalA);
+    }
+
+    if (i.mode == 16) {
+        // Camera-pan swipe. Everything scales with the pan's speed `k`; `dir` is the way the
+        // scene moves on screen. extra: seconds since the pan set off, k, progress, pass.
+        float k = saturate(i.extra.y);
+        if (k < 0.004) return float4(0.0, 0.0, 0.0, 0.0);
+        float2 uv = saturate(i.local / max(i.size.xy * 2.0, 1.0) + 0.5);
+        float aspect = i.size.x / max(i.size.y, 1.0);
+        float blurPx = i.size.z;
+        float dir = blurPx < 0.0 ? -1.0 : 1.0;
+        float t = i.extra.x;
+        // Across the screen in view heights, mirrored so the scene always moves toward +x.
+        float xs = (dir > 0.0 ? uv.x : 1.0 - uv.x) * aspect;
+        // More happens toward the top and the bottom; the middle stays readable.
+        float bandY = abs(uv.y - 0.5) * 2.0;
+        float edgeBand = 0.30 + 0.70 * smoothstep(0.15, 0.85, bandY);
+        // Signed distance, in view widths, to the blade of light that slashes across the screen
+        // the way the scene moves; it crosses from one side to the other over the pan.
+        float d = xs / max(aspect, 0.001) + (0.5 - uv.y) * 0.32 - lerp(-0.3, 1.3, saturate(i.extra.z));
+        d += sin(uv.y * 31.0 + t * 8.0) * 0.004;
+
+        if (i.extra.w > 0.5) {
+            // Light pass, added over everything (alpha 0 adds under premultiplied blending).
+            float3 light = 0.0;
+
+            // Marine snow at three depths streaks past: near flakes fly faster, longer and brighter.
+            [unroll]
+            for (int layer = 0; layer < 3; layer++) {
+                float fl = (float)layer;
+                float rows = 34.0 + fl * 30.0;
+                float y = uv.y * rows;
+                float row = floor(y);
+                float h = hash11(row * 1.37 + fl * 17.13);
+                float on = step(0.62 + fl * 0.08, h);
+                float across = frac(y) - 0.5;
+                float core = exp(-across * across * (28.0 + fl * 26.0));
+                float spacing = 0.9 + 1.3 * hash11(row * 3.31 + fl * 7.7);
+                float flight = (2.6 - fl * 0.7) * (0.35 + 0.65 * k);
+                float a = frac((xs - t * flight) / spacing + hash11(row * 5.17 + fl));
+                // Head at the leading end, tail drawn out behind it by the speed.
+                float len = (0.05 + 0.42 * k) * (1.35 - fl * 0.3) / spacing;
+                float tail = saturate(1.0 - (len - a) / max(len, 0.001)) * step(a, len);
+                float head = exp(-pow((a - len) * spacing * 90.0, 2.0));
+                float twinkle = 0.65 + 0.35 * sin(t * (9.0 + 5.0 * h) + row);
+                float bright = (0.26 - fl * 0.06) * twinkle;
+                light += float3(0.55, 0.88, 1.0) * on * core * (tail * tail * 0.55 + head) * bright;
+            }
+            light *= edgeBand;
+
+            // A few bubbles swept along, drawn out by the speed. Each stays inside its own cell.
+            {
+                float cell = 0.12;
+                float2 bp = float2(xs - t * 3.4 * (0.4 + 0.6 * k), uv.y) / cell;
+                float2 id = floor(bp);
+                float2 f = frac(bp) - 0.5;
+                float hb = hash11(id.x * 7.31 + id.y * 113.7);
+                float rad = 0.045 + 0.045 * hash11(hb * 13.1);
+                float2 c = float2(0.0, (hash11(hb * 37.9) - 0.5) * 0.5);
+                float2 dv = (f - c) / float2(1.0 + 1.6 * k, 1.0);
+                float bd = length(dv);
+                float bubbleRim = smoothstep(rad + 0.015, rad, bd) * smoothstep(rad * 0.5, rad, bd);
+                float2 g = dv + float2(0.35, 0.35) * rad;
+                float bubbleGlint = exp(-dot(g, g) / (rad * rad * 0.08));
+                light += (float3(0.45, 0.82, 1.0) * bubbleRim * 0.22 + float3(0.85, 0.97, 1.0) * bubbleGlint * 0.40) * step(0.92, hb) * edgeBand;
+            }
+
+            // Ribbons of caustic light stretched along the pan.
+            float ribbon = waterCaustic(float2((xs - t * 1.8) * 0.35, uv.y * 3.2), t * 2.2);
+            light += float3(0.20, 0.55, 0.80) * ribbon * 0.10 * edgeBand;
+
+            // A blade of sunlight leaning like a slash crosses the screen the way the scene moves,
+            // rippled by the water, with a thinner blade after it and a soft glow.
+            float shimmer = 0.65 + 0.35 * waterCaustic(float2(uv.x * aspect * 2.0, uv.y * 3.0), t * 2.0);
+            float core = exp(-d * d * 1400.0);
+            float glow = exp(-d * d * 60.0);
+            float d2 = d + 0.045;
+            float second = exp(-d2 * d2 * 5000.0);
+            light += (float3(0.48, 0.90, 1.0) * (core * 0.42 + glow * 0.09 + second * 0.22)) * shimmer;
+            return float4(light * k, 0.0);
+        }
+
+        // Picture pass over what is drawn so far (bound as imageTexture): a shutter-length motion
+        // blur along the pan, rushing water bending it in big slow swells and colour fringes
+        // toward the sides.
+        float2 invVp = 1.0 / max(viewport, float2(1.0, 1.0));
+        float2 lo = invVp * 0.5;
+        float2 hi = 1.0 - lo;
+        float2 baseUv = i.position.xy * invVp;
+        float swell = sin(uv.y * 9.0 + xs * 2.6 - t * 7.0) + 0.5 * sin(uv.y * 23.0 - xs * 4.1 - t * 11.0 + 1.3);
+        float lift = sin(xs * 5.0 + uv.y * 3.0 - t * 9.0) + 0.4 * sin(xs * 13.0 - t * 15.0);
+        // The blade is a wall of moving water: it bends the picture like a lens as it passes.
+        float lensW = 0.07;
+        float lens = d / lensW * exp(-(d * d) / (lensW * lensW));
+        float2 bend = (float2(swell * 6.0 * dir, lift * 3.5) * edgeBand + float2(-dir * 18.0 * lens, 0.0)) * k * invVp;
+        float side = saturate(abs(uv.x - 0.5) * 2.0);
+        float2 fringe = float2(blurPx * 0.10 * (0.3 + 0.7 * side) * invVp.x, 0.0);
+
+        // Ten taps along the pan, offset per pixel so the blur shows no steps.
+        float jitter = hash11(i.position.x * 0.37 + i.position.y * 57.31) - 0.5;
+        float2 span = float2(blurPx * invVp.x, 0.0);
+        float3 acc = 0.0;
+        [unroll]
+        for (int s = 0; s < 10; s++) {
+            float2 p = baseUv + bend + span * (((float)s + 0.5 + jitter) / 10.0 - 0.5);
+            acc.r += imageTexture.Sample(imageSampler, clamp(p + fringe, lo, hi)).r;
+            acc.g += imageTexture.Sample(imageSampler, clamp(p, lo, hi)).g;
+            acc.b += imageTexture.Sample(imageSampler, clamp(p - fringe, lo, hi)).b;
+        }
+        float3 col = acc * 0.1;
+        // Light gathers inside the lens.
+        col += col * float3(0.10, 0.22, 0.30) * exp(-(d * d) / (lensW * lensW * 0.6)) * k;
+        // Rushing water cools and deepens the picture toward the top and the bottom.
+        float tunnel = smoothstep(0.35, 1.0, bandY);
+        col = lerp(col, col * float3(0.72, 0.90, 1.06) + float3(0.0, 0.012, 0.03), 0.45 * k * tunnel);
+        float edgeVig = pow(saturate(length((uv - 0.5) * float2(1.1, 1.0)) * 1.25), 2.2);
+        col *= 1.0 - 0.22 * k * edgeVig;
+        return float4(saturate(col), 1.0);
     }
 
     if (i.mode == 13) {
@@ -414,63 +628,62 @@ float4 psMain(VertexOutput i) : SV_TARGET {
     }
 
     if (i.mode == 15) {
-        // Underwater typed-letter shader: concentric aqueous ripples,
-        // shimmering underwater caustics, and rising micro-bubbles.
+        // Typed-letter ripple: a drop of light lands on the new letter and one flat ring spreads
+        // along the line, a fainter ring behind it, and a bubble or two rise off it.
+        // local: px from the letter; size.x: reach; radii: the edges of the quad, which is cut to
+        // the text box; extra: age 0..1, seed.
         float2 p = i.local;
-        float rMax = max(i.size.x, 1.0);
+        float reach = max(i.size.x, 1.0);
         float t = saturate(i.extra.x);
         float seed = i.extra.y;
-        float dist = length(p);
-        float ang = atan2(p.y, p.x);
+        // Fade out near any edge the quad was cut at, so the text box never shows a straight cut.
+        float edge = min(min(p.x - i.radii.x, i.radii.z - p.x), min(p.y - i.radii.y, i.radii.w - p.y));
+        float mask = smoothstep(0.0, 6.0, edge) * smoothstep(reach, reach * 0.78, length(p));
 
-        // Smooth fade envelope (fast entry, silky underwater decay).
-        float env = smoothstep(0.0, 0.08, t) * pow(saturate(1.0 - t), 1.35);
-        float edgeMask = smoothstep(rMax, rMax * 0.72, dist);
+        // Seen at a grazing angle, the ripple is a flat ellipse that runs along the line.
+        float2 q = p * float2(1.0, 1.8);
+        float d = length(q);
+        float ease = 1.0 - pow(1.0 - t, 2.4);
+        float fade = pow(1.0 - t, 1.7);
+        float wob = sin(atan2(q.y, q.x) * 3.0 + seed * 6.2832 + t * 5.0) * 0.5 * ease;
+        float r1 = lerp(0.10, 0.90, ease) * reach;
+        float w1 = 0.85 + 1.2 * t;
+        float ring1 = exp(-((d + wob - r1) * (d + wob - r1)) / (w1 * w1));
+        float t2 = saturate((t - 0.12) / 0.88);
+        float r2 = (1.0 - pow(1.0 - t2, 2.4)) * 0.55 * reach;
+        float w2 = 0.75 + 0.9 * t2;
+        float ring2 = exp(-((d - r2) * (d - r2)) / (w2 * w2)) * smoothstep(0.0, 0.2, t2);
+        // The drop: a short glow on the letter as it lands.
+        float dropR = 0.32 * reach;
+        float drop = exp(-dot(q, q) / (dropR * dropR)) * pow(saturate(1.0 - t / 0.4), 2.0);
+        // Light caught on the ring's crest.
+        float caust = waterCaustic(p * 0.08 + float2(seed * 3.7, -t * 1.3), t * 3.2 + seed * 5.0);
+        float crest = ring1 * (0.55 + 0.45 * caust);
 
-        // Crisp, thin liquid water rings (never foggy/blurry behind text).
-        float ease = 1.0 - pow(1.0 - t, 2.2);
-        float r1 = lerp(3.0, rMax * 0.88, ease);
-        float r2 = lerp(1.5, rMax * 0.56, ease);
-        float wobbleScale = smoothstep(6.0, 26.0, r1);
-        float wobble = (sin(ang * 3.0 + seed * 6.28318 + t * 4.5) * 0.70
-                      + cos(ang * 5.0 - seed * 4.1 - t * 3.2) * 0.28) * wobbleScale;
-        float ring1 = exp(-pow((dist + wobble - r1) / 1.25, 2.0)) * 0.28;
-        float ring2 = exp(-pow((dist - wobble * 0.5 - r2) / 1.05, 2.0)) * 0.16 * smoothstep(0.06, 0.28, t);
-
-        // Very subtle underwater caustic glint without muddying the text.
-        float caust = waterCaustic(p * 0.075 + float2(seed * 3.7, -t * 1.6), t * 4.2 + seed * 7.0);
-        float bloomR = lerp(5.0, rMax * 0.36, ease);
-        float radialBell = exp(-(dist * dist) / max(bloomR * bloomR, 1.0));
-        float caustGlow = (0.04 + 0.11 * caust) * radialBell * pow(saturate(1.0 - t), 1.6);
-
-        // 3 delicate buoyant micro-bubbles drifting upward from the letter.
-        float bubbleSum = 0.0;
-        float bubbleSpec = 0.0;
+        // Now and then a bubble or two rise off the letter and pop before they leave the line.
+        float rim = 0.0;
+        float glint = 0.0;
         [unroll]
-        for (int b = 0; b < 3; b++) {
-            float bf = (float)b;
-            float h1 = frac(sin(seed * 91.7 + bf * 37.3 + 1.9) * 43758.5453);
-            float h2 = frac(sin(seed * 53.1 + bf * 71.9 + 4.3) * 28461.2317);
-            float bt = saturate((t - bf * 0.06) / (0.86 - bf * 0.08));
-            float bEnv = smoothstep(0.0, 0.14, bt) * (1.0 - smoothstep(0.68, 1.0, bt));
-            float2 bPos = float2(
-                (h1 - 0.5) * 14.0 + sin(bt * 8.0 + h2 * 6.28318) * 2.8,
-                3.0 - bt * (16.0 + h2 * 14.0)
-            );
-            float bRad = 1.35 + h1 * 1.15;
-            float bd = length(p - bPos);
-            float bRim = smoothstep(bRad + 0.7, bRad - 0.15, bd) * smoothstep(bRad * 0.35, bRad * 0.85, bd);
-            float bGlint = exp(-pow(length(p - (bPos + float2(-bRad * 0.32, -bRad * 0.32))) / max(bRad * 0.36, 0.3), 2.0));
-            bubbleSum += bRim * 0.45 * bEnv;
-            bubbleSpec += bGlint * 0.55 * bEnv;
+        for (int b = 0; b < 2; b++) {
+            float fb = (float)b;
+            float h1 = hash11(seed * 7.13 + fb * 3.17);
+            float h2 = hash11(seed * 3.71 + fb * 5.73);
+            float shown = step(fb < 0.5 ? 0.45 : 0.80, hash11(seed * 11.9 + fb * 2.3));
+            float bt = saturate((t - 0.04 - fb * 0.14) / 0.72);
+            float life = smoothstep(0.0, 0.12, bt) * (1.0 - smoothstep(0.62, 1.0, bt)) * shown;
+            float2 c = float2((h1 - 0.5) * 0.8 * reach + sin(bt * 7.0 + h2 * 6.2832) * 1.4,
+                              -bt * (0.30 + 0.45 * h2) * reach);
+            float br = 1.25 + 0.75 * h1;
+            float bd = length(p - c);
+            rim += smoothstep(br + 0.7, br, bd) * smoothstep(br * 0.4, br, bd) * life;
+            float2 g = p - c + float2(br * 0.38, br * 0.38);
+            glint += exp(-dot(g, g) / max(br * br * 0.12, 0.05)) * life;
         }
 
-        float3 aqua = float3(0.32, 0.82, 1.00);
-        float3 glintCol = float3(0.84, 0.97, 1.00);
-        float alpha = saturate((ring1 + ring2 + caustGlow) * env * edgeMask + bubbleSum * edgeMask + bubbleSpec * edgeMask);
-        float3 col = aqua * ((ring1 + ring2 + caustGlow) * env * edgeMask + bubbleSum * edgeMask)
-                   + glintCol * (bubbleSpec * edgeMask + ring1 * 0.25 * env * edgeMask);
-        return float4(col, alpha);
+        float wave = (crest * 0.40 + ring2 * 0.15) * fade + drop * 0.28;
+        float alpha = saturate((wave + rim * 0.42 + glint * 0.55) * mask);
+        float3 col = float3(0.34, 0.83, 1.0) * (wave + rim * 0.42) + float3(0.86, 0.97, 1.0) * (glint * 0.55 + crest * 0.10 * fade);
+        return float4(col * mask, alpha);
     }
 
     float distance = roundedDistance(i.local, i.size.xy, i.radii);
@@ -641,8 +854,11 @@ float4 psMesh(MeshVSOut i, bool isFrontFace : SV_IsFrontFace) : SV_TARGET {
     float3 waterRimColor = saturate(localOcean * 1.85 + float3(0.06, 0.24, 0.36));
     srgbLit = lerp(srgbLit, waterRimColor, saturate(rimWrap * 0.85));
 
+    // Fog takes the colour of the water behind the shark, surface glow included, so a far
+    // shark fades into the backdrop instead of standing out as a dark shape.
     float fogBlend = saturate(meshFog.w * 1.15 + (meshWater.w > 0.5 ? 0.08 : 0.0));
-    float3 finalFogCol = meshWater.w > 0.5 ? localOcean : meshFog.rgb;
+    float3 waterBehind = localOcean + float3(0.040, 0.20, 0.30) * exp(-screenY * 3.4);
+    float3 finalFogCol = meshWater.w > 0.5 ? waterBehind : meshFog.rgb;
     float3 finalRgb = lerp(srgbLit, finalFogCol, fogBlend);
     float alpha = saturate(meshLightAlpha.w * matBaseColor.a);
     return float4(saturate(finalRgb) * alpha, alpha);

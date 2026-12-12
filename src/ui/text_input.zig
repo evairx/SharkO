@@ -24,7 +24,7 @@ pub const LineSpan = struct {
 };
 
 const max_water_ripples = 16;
-const water_ripple_duration_ns: i64 = 950 * std.time.ns_per_ms;
+const water_ripple_duration_ns: i64 = 750 * std.time.ns_per_ms;
 
 const LetterRipple = struct {
     byte_idx: usize = 0,
@@ -787,7 +787,7 @@ pub const InputState = struct {
             }
         }
 
-        // Draw underwater letter ripples & caustic pulses behind typed letters.
+        // A water ripple behind each newly typed letter.
         if (self.underwater_effect and !is_empty) {
             const now_ns = w.clockNow();
             const pad_clip = 16.0 * k;
@@ -795,7 +795,8 @@ pub const InputState = struct {
             const ry_min = clip_y0 - pad_clip;
             const rx_max = clip_text_x1 + pad_clip;
             const ry_max = clip_y1 + pad_clip;
-            const pulse_radius = @max(26.0, font_sz * 2.15) * k;
+            // The ring runs along the line and stays inside it and the padding around the text.
+            const pulse_radius = @max(14.0, font_sz * 1.3) * k;
             for (&self.ripples) |*rp| {
                 if (!rp.active) continue;
                 const elapsed = now_ns - rp.spawn_ns;

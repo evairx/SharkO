@@ -61,8 +61,21 @@ const WM_RENDER_DONE = WM_APP + 1;
 const WM_SHOW_WINDOW = WM_APP + 3;
 
 const max_fps = 120;
+/// Frame cap while another program has the foreground: the app keeps animating with a quarter of
+/// the frames.
+const background_fps = 30;
 const frame_period_ns: i64 = @divTrunc(std.time.ns_per_s, max_fps);
+const background_frame_period_ns: i64 = @divTrunc(std.time.ns_per_s, background_fps);
 const resize_present_timeout_ns: i64 = 50 * std.time.ns_per_ms;
+
+/// Time between frames: the full rate while the user works in this program (its windows, file
+/// dialogs and message boxes included), the background rate otherwise.
+fn framePeriod() i64 {
+    const fg = w.GetForegroundWindow() orelse return background_frame_period_ns;
+    var pid: u32 = 0;
+    _ = w.GetWindowThreadProcessId(fg, &pid);
+    return if (pid == w.GetCurrentProcessId()) frame_period_ns else background_frame_period_ns;
+}
 
 const FramePacer = struct {
     timer: ?w.HANDLE = null,
@@ -81,10 +94,10 @@ const FramePacer = struct {
         }
     }
 
-    fn wait(self: *FramePacer) void {
+    fn wait(self: *FramePacer, period_ns: i64) void {
         var now = w.clockNow();
         if (self.next == 0) {
-            self.next = now + frame_period_ns;
+            self.next = now + period_ns;
             return;
         }
         const d = self.next - now;
@@ -92,11 +105,11 @@ const FramePacer = struct {
             self.sleepNs(d);
             now = w.clockNow();
         }
-        if (now >= self.next + frame_period_ns) {
-            self.next = now + frame_period_ns;
+        if (now >= self.next + period_ns) {
+            self.next = now + period_ns;
             return;
         }
-        self.next += frame_period_ns;
+        self.next += period_ns;
     }
 
     fn sleepNs(self: *const FramePacer, d: i64) void {
@@ -774,13 +787,14 @@ fn renderLoop(win: *Window) void {
     var visible_cpu_frame = false;
     var gpu_init_handled = false;
     while (!win.quit.load(.monotonic)) {
-        // Cap the frame rate with high-resolution waitable timer (120 FPS), then
-        // drain key/text input right before painting for minimum input latency.
-        // A live resize that has not been presented yet skips the cap: WM_SIZE
-        // is blocked until this size reaches the screen.
+        // Cap the frame rate with high-resolution waitable timer (120 FPS, 30 FPS
+        // while another program has the foreground), then drain key/text input
+        // right before painting for minimum input latency. A live resize that has
+        // not been presented yet skips the cap: WM_SIZE is blocked until this size
+        // reaches the screen.
         const size_now = clientSize(win);
         const size_pending = win.size_move.load(.monotonic) and size_now.w > 0 and size_now.h > 0 and !win.presentedMatches(size_now.w, size_now.h);
-        if (!size_pending) pacer.wait();
+        if (!size_pending) pacer.wait(framePeriod());
 
         if (win.quit.load(.monotonic)) break;
 
@@ -805,10 +819,12 @@ fn renderLoop(win: *Window) void {
                 gpu_init_thread = null;
             }
             gpu_init_handled = true;
+            renderer.backend_settled = true;
             if (gpu_init.backend) |backend| {
                 win.gpu_backend = backend;
                 gpu_init.backend = null;
                 win.gpu_active = true;
+                renderer.gpu_since_ns = w.clockNow();
                 win.gpu_backend.?.setVSync(be.vsync());
                 const gpu_info = win.gpu_backend.?.info();
                 renderer.be_info = .{ .api = gpu_info.api, .device = gpu_info.device, .driver = gpu_info.driver };
@@ -857,6 +873,7 @@ fn renderLoop(win: *Window) void {
             return;
         };
         if (drawn) {
+            if (renderer.first_present_ns == 0) renderer.first_present_ns = w.clockNow();
             if (!win.shown.swap(true, .acq_rel) and w.PostMessageW(win.hwnd, WM_SHOW_WINDOW, 0, 0) == 0) {
                 win.err = error.PostShowWindow;
                 return;

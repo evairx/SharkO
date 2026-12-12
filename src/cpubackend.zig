@@ -83,7 +83,7 @@ pub const Backend = struct {
 
     pub fn info(self: *const Backend) struct { api: []const u8, device: []const u8 } {
         _ = self;
-        return .{ .api = "CPU (GDI)", .device = "CPU (sin GPU)" };
+        return .{ .api = "CPU (GDI)", .device = "CPU (no GPU)" };
     }
 
     pub fn invalidate(self: *Backend) void {

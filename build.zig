@@ -110,6 +110,18 @@ pub fn build(b: *std.Build) void {
     const run_tests = b.addRunArtifact(tests);
     b.step("test", "Run unit tests").dependOn(&run_tests.step);
 
+    // App scene tests (`app-html/ocean.zig`): run with `zig build test-ocean`.
+    const ocean_tests = b.addTest(.{
+        .root_source_file = b.path("app-html/ocean.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    ocean_tests.root_module.addImport("motor", motor_mod);
+    ocean_tests.root_module.addImport("build_options", build_opts_mod);
+    linkWin(ocean_tests);
+    const run_ocean_tests = b.addRunArtifact(ocean_tests);
+    b.step("test-ocean", "Run app-html scene tests").dependOn(&run_ocean_tests.step);
+
     // Optional hardware smoke test; kept separate so unit tests do not require a GPU.
     const dx11_tests = b.addTest(.{
         .root_source_file = b.path("src/d3d11_smoke_test.zig"),

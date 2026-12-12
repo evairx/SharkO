@@ -1,0 +1,1382 @@
+//! Native prompt UI for choosing a presentation or document.
+const std = @import("std");
+const builtin = @import("builtin");
+const build_options = @import("build_options");
+const motor = @import("motor");
+const w = motor.win32;
+const ui = motor.ui;
+const gpu = motor.renderer;
+const ocean_mod = @import("ocean.zig");
+
+const lato_regular_woff2 = @embedFile("fonts/Lato-Regular.woff2");
+
+const ppt_icon_svg =
+    \\<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3v4a1 1 0 0 0 1 1h4"/><path d="M5 18h1.5a1.5 1.5 0 0 0 0 -3h-1.5v6"/><path d="M11 18h1.5a1.5 1.5 0 0 0 0 -3h-1.5v6"/><path d="M16.5 15h3"/><path d="M18 15v6"/><path d="M5 12v-7a2 2 0 0 1 2 -2h7l5 5v4"/></svg>
+;
+
+const docx_icon_svg =
+    \\<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3v4a1 1 0 0 0 1 1h4"/><path d="M5 12v-7a2 2 0 0 1 2 -2h7l5 5v4"/><path d="M2 15v6h1a2 2 0 0 0 2 -2v-2a2 2 0 0 0 -2 -2h-1"/><path d="M17 16.5a1.5 1.5 0 0 0 -3 0v3a1.5 1.5 0 0 0 3 0"/><path d="M9.5 15a1.5 1.5 0 0 1 1.5 1.5v3a1.5 1.5 0 0 1 -3 0v-3a1.5 1.5 0 0 1 1.5 -1.5"/><path d="M19.5 15l3 6"/><path d="M19.5 21l3 -6"/></svg>
+;
+
+const attach_icon =
+    \\<svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+;
+
+const attachment_count = 4;
+
+/// Solid fill and border of the controls inside the input (type selector, attach button).
+const control_bg: u32 = 0xF2154670;
+const control_border: u32 = 0xFF4683BA;
+const control_hover_bg: u32 = 0xFF1D5A8C;
+const control_hover_border: u32 = 0xFF6AA6DA;
+const control_shadow: ui.Shadow = .{ .offset_x = 0, .offset_y = 2, .blur = 8, .spread = 0, .color = .{ .r = 0.004, .g = 0.02, .b = 0.05, .a = 0.45 } };
+
+const AppState = struct {
+    a: std.mem.Allocator,
+    is_docx: ui.Store(bool),
+    menu_open: ui.Store(bool),
+    menu_visible: ui.Store(bool),
+    menu_progress: ui.Store(f32),
+    has_text: ui.Store(bool),
+    type_label: ui.Store([]const u8),
+    composer_glow: ui.Store(ui.NativeGlow),
+    /// Drawn scale of the input: its expand animation times its approach during the opening flight.
+    /// Only the ocean paint sets it, so both parts change in the same frame.
+    composer_scale: ui.Store(f32),
+    /// Expand animation of the input (1.0 or 1.05 at rest), as f32 bits.
+    expand_scale_bits: std.atomic.Value(u32) = std.atomic.Value(u32).init(@bitCast(@as(f32, 1.0))),
+    composer_visible: ui.Store(bool),
+    /// True until the opening flight ends; shows the layer painted over the input.
+    intro_active: ui.Store(bool),
+    shell_elem: ?*ui.Element = null,
+    composer_elem: ?*ui.Element = null,
+    composer_hovered: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
+    composer_expanded: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
+    pointer_mutex: std.Thread.Mutex = .{},
+    pointer_x: f32 = 0,
+    pointer_y: f32 = 0,
+    attachment_names: [attachment_count]ui.Store([]const u8) = undefined,
+    attachment_visible: [attachment_count]ui.Store(bool) = undefined,
+    /// True when the slot shows an image thumbnail, false for a document tile.
+    attachment_is_image: [attachment_count]ui.Store(bool) = undefined,
+    /// Initial of the document type, drawn on its tile.
+    attachment_letters: [attachment_count]ui.Store([]const u8) = undefined,
+    attachment_images: [attachment_count]*ui.Element = undefined,
+    /// The faint light running slowly around each attachment card, as around the input at rest.
+    attachment_glows: [attachment_count]ui.Store(ui.NativeGlow) = undefined,
+    attachment_doc_icons: [attachment_count]*ui.Element = undefined,
+    attachment_owned_names: [attachment_count]?[]u8 = .{null} ** attachment_count,
+    remove_context: [attachment_count]AttachmentContext = undefined,
+    chat_input: ?*ui.Element = null,
+    last_typing_ns: std.atomic.Value(i64) = std.atomic.Value(i64).init(0),
+    ppt_placeholder: ui.Store([]const u8),
+    docx_placeholder: ui.Store([]const u8),
+    /// True from Enter until the way back: the camera is at the workspace or on its way there.
+    view_workspace: ui.Store(bool),
+    /// True while the top overlay is up: the whale-shark pass after Enter or a camera pan.
+    transition_active: ui.Store(bool),
+    /// Where the input and the workspace are drawn, in logical px. Both float in the water at the
+    /// same distance, one view width apart, and slide by as the camera pans between them.
+    composer_offset: ui.Store([2]f32),
+    workspace_offset: ui.Store([2]f32),
+    composer_layer_shown: ui.Store(bool),
+    workspace_shown: ui.Store(bool),
+    submitted_prompt: ui.Store([]const u8),
+    submitted_prompt_owned: ?[]u8 = null,
+    pending_transition_end: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
+    animation_stopped: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
+    /// The file dialog and the reading of the chosen files run on their own thread: the dialog's
+    /// message loop would stop the frames, and a big photo takes a while to decode.
+    picker_thread: ?std.Thread = null,
+    picker_busy: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
+    picker_thread_id: std.atomic.Value(u32) = std.atomic.Value(u32).init(0),
+    /// Files the picker thread has read and checked, waiting for the UI thread to show them.
+    picked_mutex: std.Thread.Mutex = .{},
+    picked: [attachment_count]PickedAttachment = undefined,
+    picked_count: usize = 0,
+    ocean: ocean_mod.Ocean = .{},
+    ocean_mutex: std.Thread.Mutex = .{},
+    pointer_down_valid: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
+    pointer_down_x: f32 = 0,
+    pointer_down_y: f32 = 0,
+
+    fn deinit(self: *AppState) void {
+        for (&self.attachment_names) |*name| name.deinit();
+        for (&self.attachment_visible) |*visible| visible.deinit();
+        for (&self.attachment_is_image) |*is_image| is_image.deinit();
+        for (&self.attachment_letters) |*letter| letter.deinit();
+        for (&self.attachment_glows) |*glow| glow.deinit();
+        for (&self.attachment_owned_names) |*name| {
+            if (name.*) |owned| self.a.free(owned);
+        }
+        if (self.submitted_prompt_owned) |owned| self.a.free(owned);
+        self.submitted_prompt.deinit();
+        self.workspace_shown.deinit();
+        self.composer_layer_shown.deinit();
+        self.workspace_offset.deinit();
+        self.composer_offset.deinit();
+        self.transition_active.deinit();
+        self.view_workspace.deinit();
+        self.type_label.deinit();
+        self.ppt_placeholder.deinit();
+        self.docx_placeholder.deinit();
+        self.intro_active.deinit();
+        self.composer_visible.deinit();
+        self.composer_scale.deinit();
+        self.composer_glow.deinit();
+        self.menu_progress.deinit();
+        self.menu_visible.deinit();
+        self.has_text.deinit();
+        self.menu_open.deinit();
+        self.is_docx.deinit();
+        self.ocean_mutex.lock();
+        defer self.ocean_mutex.unlock();
+        self.ocean.deinit();
+    }
+
+    fn onOpenMenu(ctx: ?*anyopaque) void {
+        const self: *AppState = @ptrCast(@alignCast(ctx.?));
+        self.composer_expanded.store(true, .release);
+        self.menu_open.set(!self.menu_open.get());
+    }
+
+    fn onSelectPpt(ctx: ?*anyopaque) void {
+        const self: *AppState = @ptrCast(@alignCast(ctx.?));
+        self.is_docx.set(false);
+        self.type_label.set("Presentación");
+        self.menu_open.set(false);
+    }
+
+    fn onSelectDocx(ctx: ?*anyopaque) void {
+        const self: *AppState = @ptrCast(@alignCast(ctx.?));
+        self.is_docx.set(true);
+        self.type_label.set("Documento");
+        self.menu_open.set(false);
+    }
+
+    fn onCloseMenu(ctx: ?*anyopaque) void {
+        const self: *AppState = @ptrCast(@alignCast(ctx.?));
+        self.menu_open.set(false);
+    }
+
+    fn onInputChange(value: []const u8, ctx: ?*anyopaque) void {
+        const self: *AppState = @ptrCast(@alignCast(ctx.?));
+        self.composer_expanded.store(true, .release);
+        self.has_text.set(value.len > 0);
+        if (value.len > 0) self.last_typing_ns.store(w.clockNow(), .release);
+    }
+
+    fn onSubmit(value: []const u8, ctx: ?*anyopaque) void {
+        const self: *AppState = @ptrCast(@alignCast(ctx.?));
+        if (self.transition_active.get() or self.view_workspace.get()) return;
+
+        const trimmed = std.mem.trim(u8, value, " \t\r\n");
+        if (trimmed.len > 0) {
+            if (self.a.dupe(u8, trimmed)) |copy| {
+                if (self.submitted_prompt_owned) |old| self.a.free(old);
+                self.submitted_prompt_owned = copy;
+                self.submitted_prompt.set(copy);
+            } else |_| {}
+        } else {
+            const fallback: []const u8 = if (self.is_docx.get()) "Nuevo documento" else "Nueva presentación";
+            self.submitted_prompt.set(fallback);
+        }
+
+        self.menu_open.set(false);
+        self.menu_visible.set(false);
+        self.composer_expanded.store(false, .release);
+        if (self.chat_input) |input| _ = input.value("");
+        self.has_text.set(false);
+        self.last_typing_ns.store(0, .release);
+        for (0..attachment_count) |index| removeAttachment(self, index);
+
+        // The whale shark passes, then the camera follows it to the workspace. The chaser
+        // leaves the pointer: the workspace is for work.
+        self.pending_transition_end.store(false, .release);
+        self.ocean_mutex.lock();
+        self.ocean.startTransition(w.clockNow());
+        self.ocean.panTo(1, ocean_mod.pan_after_whale_seconds);
+        self.ocean.pointerLeft();
+        self.ocean_mutex.unlock();
+        self.view_workspace.set(true);
+        self.transition_active.set(true);
+    }
+
+    /// Pans the camera back to the input; the top overlay draws the swipe.
+    fn onBackToOcean(ctx: ?*anyopaque) void {
+        const self: *AppState = @ptrCast(@alignCast(ctx.?));
+        if (self.transition_active.get()) return;
+        self.ocean_mutex.lock();
+        defer self.ocean_mutex.unlock();
+        if (self.ocean.panTarget() != 1 or self.ocean.panShare() != 1) return;
+        self.pending_transition_end.store(false, .release);
+        self.ocean.panTo(0, 0);
+        self.view_workspace.set(false);
+        self.transition_active.set(true);
+    }
+
+    /// Opens the file dialog on the picker thread, so the ocean keeps moving behind it.
+    fn onAttachClick(ctx: ?*anyopaque) void {
+        const self: *AppState = @ptrCast(@alignCast(ctx.?));
+        if (self.picker_busy.load(.acquire)) return;
+        // A finished picker thread is joined here, before the next one starts.
+        if (self.picker_thread) |thread| thread.join();
+        self.picker_thread = null;
+        self.picker_busy.store(true, .release);
+        self.picker_thread = std.Thread.spawn(.{}, pickAttachments, .{ self, appWindow() }) catch {
+            self.picker_busy.store(false, .release);
+            return;
+        };
+    }
+
+    fn onRemoveAttachment(ctx: ?*anyopaque) void {
+        const attachment: *AttachmentContext = @ptrCast(@alignCast(ctx.?));
+        const self = attachment.state;
+        removeAttachment(self, attachment.index);
+    }
+
+    fn onComposerHover(hovered: bool, ctx: ?*anyopaque) void {
+        const self: *AppState = @ptrCast(@alignCast(ctx.?));
+        self.composer_hovered.store(hovered, .release);
+    }
+
+    fn onComposerClick(ctx: ?*anyopaque) void {
+        const self: *AppState = @ptrCast(@alignCast(ctx.?));
+        self.composer_expanded.store(true, .release);
+    }
+
+    fn onComposerPointerMove(x: f32, y: f32, ctx: ?*anyopaque) bool {
+        const self: *AppState = @ptrCast(@alignCast(ctx.?));
+        self.pointer_mutex.lock();
+        self.pointer_x = x;
+        self.pointer_y = y;
+        self.pointer_mutex.unlock();
+        return true;
+    }
+
+    fn onStagePointerMove(x: f32, y: f32, ctx: ?*anyopaque) bool {
+        const self: *AppState = @ptrCast(@alignCast(ctx.?));
+        if (self.view_workspace.get()) return true;
+        self.ocean_mutex.lock();
+        self.ocean.pointerMoved(x, y, w.clockNow());
+        self.ocean_mutex.unlock();
+        return true;
+    }
+
+    /// The stage root stops being hovered only when the pointer leaves the window.
+    fn onStageHover(hovered: bool, ctx: ?*anyopaque) void {
+        if (hovered) return;
+        const self: *AppState = @ptrCast(@alignCast(ctx.?));
+        self.ocean_mutex.lock();
+        self.ocean.pointerLeft();
+        self.ocean_mutex.unlock();
+    }
+
+    fn onStagePress(ctx: ?*anyopaque) void {
+        const self: *AppState = @ptrCast(@alignCast(ctx.?));
+        if (self.view_workspace.get()) return;
+        if (self.composer_hovered.load(.acquire)) {
+            self.composer_expanded.store(true, .release);
+        } else if (!self.menu_open.get()) {
+            self.composer_expanded.store(false, .release);
+        }
+        self.ocean_mutex.lock();
+        if (self.ocean.mouse_active) self.ocean.pointerDown(self.ocean.mouse_x, self.ocean.mouse_y);
+        self.ocean_mutex.unlock();
+    }
+};
+
+const AttachmentContext = struct {
+    state: *AppState,
+    index: usize,
+};
+
+pub const panic = if (builtin.mode == .ReleaseSmall)
+    std.debug.no_panic
+else
+    std.debug.FullPanic(std.debug.defaultPanic);
+
+pub fn main() void {
+    runMain() catch |err| {
+        if (build_options.gui) {
+            _ = w.MessageBoxW(null, w.utf16z("Error fatal al iniciar la aplicacion."), w.utf16z("app-html"), w.MB_OK | w.MB_ICONERROR);
+            w.ExitProcess(1);
+        } else {
+            std.debug.panic("error: {s}", .{@errorName(err)});
+        }
+    };
+}
+
+fn paintOcean(rr: *gpu.Renderer, x: f32, y: f32, width: f32, height: f32, scale: f32, raw: ?*anyopaque) void {
+    const self: *AppState = @ptrCast(@alignCast(raw.?));
+    // The ocean paints on the UI thread every frame: files the picker thread has read join the
+    // input from here.
+    showPickedAttachments(self);
+    self.ocean_mutex.lock();
+    defer self.ocean_mutex.unlock();
+    self.ocean.mouse_in_composer = self.composer_hovered.load(.acquire);
+    self.ocean.input_rows = composerRows(self, y, scale);
+    ocean_mod.paint(&self.ocean, rr, x, y, width, height, scale, w.clockNow());
+    const expand: f32 = @bitCast(self.expand_scale_bits.load(.acquire));
+    self.composer_scale.set(expand * ocean_mod.composerScale(&self.ocean));
+    // The input and the workspace slide by with the water at their distance; each is shown
+    // while the camera is at it or on the way.
+    const pan = self.ocean.panShare();
+    const target = self.ocean.panTarget();
+    const view_w = width / @max(scale, 0.01);
+    const pan_px = pan * view_w;
+    self.composer_offset.set(.{ -pan_px, 0 });
+    self.workspace_offset.set(.{ view_w - pan_px, 0 });
+    self.composer_layer_shown.set(pan < 1 or target < 1);
+    self.workspace_shown.set(pan > 0 or target > 0);
+    if (self.ocean.takeReveal()) self.composer_visible.set(true);
+    if (self.ocean.intro.phase == .settled) self.intro_active.set(false);
+}
+
+/// Rows the input covers at rest, in the ocean canvas's pixels (its layout box ignores the
+/// approach scale of the opening flight), or null while it is hidden.
+fn composerRows(self: *AppState, canvas_y: f32, scale: f32) ?ocean_mod.Rows {
+    if (!self.composer_visible.get() or self.ocean.panShare() > 0) return null;
+    const composer = self.composer_elem orelse return null;
+    const cb = composer.node.getRect();
+    if (cb.h <= 0) return null;
+    return .{ .top = cb.y * scale - canvas_y, .bottom = (cb.y + cb.h) * scale - canvas_y };
+}
+
+/// Paints over the input during the opening flight: the water between the camera and the input,
+/// then the kelp and marine snow nearer than it.
+fn paintOceanFront(rr: *gpu.Renderer, x: f32, y: f32, width: f32, height: f32, scale: f32, raw: ?*anyopaque) void {
+    const self: *AppState = @ptrCast(@alignCast(raw.?));
+    self.ocean_mutex.lock();
+    defer self.ocean_mutex.unlock();
+    if (self.composer_visible.get()) {
+        if (self.shell_elem) |shell| {
+            if (self.composer_elem) |composer| {
+                // The shell scales about its centre; this is where the input was drawn this frame.
+                const sb = shell.node.getRect();
+                const cb = composer.node.getRect();
+                const k = shell.scale;
+                const ox = sb.x + sb.w * 0.5;
+                const oy = sb.y + sb.h * 0.5;
+                const expand: f32 = @bitCast(self.expand_scale_bits.load(.acquire));
+                ocean_mod.paintComposerHaze(
+                    rr,
+                    (ox + (cb.x - ox) * k) * scale,
+                    (oy + (cb.y - oy) * k) * scale,
+                    cb.w * k * scale,
+                    cb.h * k * scale,
+                    k / @max(expand, 0.01),
+                    y,
+                    height,
+                );
+            }
+        }
+    }
+    ocean_mod.paintFront(&self.ocean, rr, x, y, width, height, scale);
+}
+
+fn paintTransition(rr: *gpu.Renderer, x: f32, y: f32, width: f32, height: f32, scale: f32, raw: ?*anyopaque) void {
+    const self: *AppState = @ptrCast(@alignCast(raw.?));
+    self.ocean_mutex.lock();
+    const ev = ocean_mod.paintTransitionOverlay(&self.ocean, rr, x, y, width, height, scale, w.clockNow());
+    self.ocean_mutex.unlock();
+    if (ev.finished) self.pending_transition_end.store(true, .release);
+}
+
+pub fn buildUi(a: std.mem.Allocator, state: *AppState) !*ui.Element {
+    const chat_input = try ui.inputText(a);
+    _ = chat_input.rows(2).placeholder("").wFull().minH(ui.px(48)).maxH(ui.px(172))
+        .bgColor(.{ .r = 0, .g = 0, .b = 0, .a = 0 }).colorHex(0xF0F9FF)
+        .placeholderColorHex(0x799BB8).fontSize(16.5).lineHeightMul(1.5)
+        .scrollbarColorHex(0x1E5685)
+        .on_change_fn(AppState.onInputChange, state)
+        .on_submit_fn(AppState.onSubmit, state);
+    if (chat_input.input_state) |is| is.underwater_effect = true;
+    state.chat_input = chat_input;
+
+    // A single reactive text run per prompt keeps the line from wrapping: the
+    // animated "typing" just swaps the slice, which never changes line count.
+    const ppt_placeholder = try ui.textStore([]const u8, a, &state.ppt_placeholder, "", "");
+    _ = ppt_placeholder.fontSize(16.5).lineHeightMul(1.5).colorHex(0x799BB8);
+    try ui.displayStore(a, ppt_placeholder, &state.is_docx, .none, .block);
+
+    const docx_placeholder = try ui.textStore([]const u8, a, &state.docx_placeholder, "", "");
+    _ = docx_placeholder.fontSize(16.5).lineHeightMul(1.5).colorHex(0x799BB8);
+    try ui.displayStore(a, docx_placeholder, &state.is_docx, .block, .none);
+
+    const placeholder_overlay = try ui.div(a);
+    _ = placeholder_overlay.absolute().top(0).left(0).right(0).fontSize(16.5).lineHeightMul(1.5)
+        .colorHex(0x799BB8)
+        .children(&.{ ppt_placeholder, docx_placeholder });
+    try ui.displayStore(a, placeholder_overlay, &state.has_text, .none, .block);
+
+    // Place placeholder_overlay BEFORE chat_input so hit-testing always lands on
+    // chat_input first (even while the placeholder is typing or full).
+    const input_area = try ui.div(a);
+    _ = input_area.relative().wFull().minH(ui.px(48)).children(&.{ placeholder_overlay, chat_input });
+
+    const ppt_icon = try ui.svg(a, ppt_icon_svg);
+    _ = ppt_icon.w(ui.px(16)).h(ui.px(16)).colorHex(0xDDF0FF);
+    const ppt_icon_holder = try ui.div(a);
+    _ = ppt_icon_holder.flex().itemsCenter().children(&.{ppt_icon});
+    try ui.displayStore(a, ppt_icon_holder, &state.is_docx, .none, .flex);
+
+    const docx_icon = try ui.svg(a, docx_icon_svg);
+    _ = docx_icon.w(ui.px(16)).h(ui.px(16)).colorHex(0xDDF0FF);
+    const docx_icon_holder = try ui.div(a);
+    _ = docx_icon_holder.flex().itemsCenter().children(&.{docx_icon});
+    try ui.displayStore(a, docx_icon_holder, &state.is_docx, .flex, .none);
+
+    const selected_label = try ui.textStore([]const u8, a, &state.type_label, "", "");
+    _ = selected_label.colorHex(0xF4FAFF).fontSize(13);
+
+    const dropdown_arrow = try ui.svg(a,
+        \\<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+    );
+    _ = dropdown_arrow.w(ui.px(14)).h(ui.px(14)).colorHex(0xBFE2FA);
+
+    const dropdown_trigger = try ui.button(a, "");
+    _ = dropdown_trigger.h(ui.px(34)).px(13).rounded(999)
+        .bgColor(ui.rgba(control_bg)).border(1, control_border)
+        .with(.{ .shadow = control_shadow })
+        .colorHex(0xF4FAFF).fontSize(13).gap(7)
+        .hover_of(&.{ .{ .bg = ui.rgba(control_hover_bg) }, .{ .border = ui.border(1, control_hover_border) } })
+        .children(&.{ ppt_icon_holder, docx_icon_holder, selected_label, dropdown_arrow })
+        .on_click_fn(AppState.onOpenMenu, state);
+
+    const ppt_option_icon = try ui.svg(a, ppt_icon_svg);
+    _ = ppt_option_icon.w(ui.px(16)).h(ui.px(16)).colorHex(0xDDF0FF);
+    const ppt_option_label = try ui.textNode(a, "Presentación");
+    _ = ppt_option_label.fontSize(13).colorHex(0xFFFFFF);
+    const ppt_option = try ui.button(a, "");
+    _ = ppt_option.wFull().h(ui.px(36)).px(10).rounded(8).gap(9).hover_of(&.{.{ .bg = ui.rgb(0x1F5A8F) }})
+        .children(&.{ ppt_option_icon, ppt_option_label })
+        .on_click_fn(AppState.onSelectPpt, state);
+
+    const docx_option_icon = try ui.svg(a, docx_icon_svg);
+    _ = docx_option_icon.w(ui.px(16)).h(ui.px(16)).colorHex(0xDDF0FF);
+    const docx_option_label = try ui.textNode(a, "Documento");
+    _ = docx_option_label.fontSize(13).colorHex(0xFFFFFF);
+    const docx_option = try ui.button(a, "");
+    _ = docx_option.wFull().h(ui.px(36)).px(10).rounded(8).gap(9).hover_of(&.{.{ .bg = ui.rgb(0x1F5A8F) }})
+        .children(&.{ docx_option_icon, docx_option_label })
+        .on_click_fn(AppState.onSelectDocx, state);
+
+    const dropdown_menu = try ui.div(a);
+    _ = dropdown_menu.absolute().top(42).left(0).z(20).w(ui.px(180)).p(5).rounded(13)
+        .bgColor(ui.rgba(0xFA0D2C4B)).border(1, 0xFF3C76AC)
+        .scaleBy(0.92)
+        .with(.{ .shadow = .{ .offset_x = 0, .offset_y = 12, .blur = 30, .spread = -2, .color = ui.rgba(0xA0010810) } })
+        .flexCol().gap(2).children(&.{ ppt_option, docx_option });
+    try ui.displayStore(a, dropdown_menu, &state.menu_visible, .flex, .none);
+    try ui.menuProgressStore(a, dropdown_menu, &state.menu_progress);
+
+    const dropdown = try ui.div(a);
+    _ = dropdown.relative().z(20).flex().itemsCenter().children(&.{ dropdown_trigger, dropdown_menu });
+
+    const attach_icon_node = try ui.svg(a, attach_icon);
+    _ = attach_icon_node.w(ui.px(16)).h(ui.px(16));
+    const attach_button = try ui.button(a, "");
+    _ = attach_button.w(ui.px(34)).h(ui.px(34)).rounded(999)
+        .bgColor(ui.rgba(control_bg)).border(1, control_border)
+        .with(.{ .shadow = control_shadow })
+        .colorHex(0xEAF6FF)
+        .hover_of(&.{ .{ .bg = ui.rgba(control_hover_bg) }, .{ .border = ui.border(1, control_hover_border) } })
+        .children(&.{attach_icon_node}).on_click_fn(AppState.onAttachClick, state);
+
+    const controls_row = try ui.div(a);
+    _ = controls_row.wFull().flex().itemsCenter().gap(9).children(&.{ dropdown, attach_button });
+
+    const composer = try ui.div(a);
+    _ = composer.relative().minH(ui.px(126)).flexCol().with(.{ .justify = .space_between }).gap(14).px(20).py(15)
+        .rounded(18).bgColor(ui.rgba(0x9E071E38)).border(1, 0x6E3B72A6)
+        .with(.{ .glass = .{ .blur = 18, .specular = 0.42 } })
+        .with(.{ .shadow = .{ .offset_x = 0, .offset_y = 14, .blur = 64, .spread = -4, .color = ui.rgba(0x58010914) } })
+        .focus_within_of(&.{.{ .border = ui.border(1.1, 0x9E5094CC) }})
+        .on_hover_fn(AppState.onComposerHover, state)
+        .on_click_fn(AppState.onComposerClick, state)
+        .on_pointer_move_fn(AppState.onComposerPointerMove, state)
+        .children(&.{ input_area, controls_row });
+    try ui.nativeGlowStore(a, composer, &state.composer_glow);
+    state.composer_elem = composer;
+
+    const file_preview = try buildAttachmentPreview(a, state);
+
+    const shell = try ui.div(a);
+    _ = shell.wFull().maxW(ui.px(630)).flexCol().gap(10)
+        .children(&.{ file_preview, composer });
+    try ui.scaleStore(a, shell, &state.composer_scale);
+    try ui.displayStore(a, shell, &state.composer_visible, .flex, .none);
+    state.shell_elem = shell;
+
+    const menu_backdrop = try ui.button(a, "");
+    _ = menu_backdrop.absolute().inset(0).z(10)
+        .bgColor(.{ .r = 0, .g = 0, .b = 0, .a = 0 })
+        .on_click_fn(AppState.onCloseMenu, state);
+    try ui.displayStore(a, menu_backdrop, &state.menu_visible, .flex, .none);
+
+    const ocean_canvas = try ui.canvas(a);
+    _ = ocean_canvas.absolute().inset(0).wFull().hFull()
+        .with(.{ .pointer = false })
+        .paintCanvas(paintOcean, state, true);
+
+    const ocean_front = try ui.canvas(a);
+    _ = ocean_front.absolute().inset(0).wFull().hFull()
+        .with(.{ .pointer = false })
+        .paintCanvas(paintOceanFront, state, true);
+    try ui.displayStore(a, ocean_front, &state.intro_active, .block, .none);
+
+    // The input floats in the water; the layer moves it as the camera pans away.
+    const composer_layer = try ui.div(a);
+    _ = composer_layer.absolute().left(0).top(0).wFull().hFull().flex().itemsCenter().justifyCenter()
+        .children(&.{shell});
+    try ui.positionStore(a, composer_layer, &state.composer_offset);
+    try ui.displayStore(a, composer_layer, &state.composer_layer_shown, .flex, .none);
+
+    const workspace_view = try buildWorkspaceView(a, state);
+    try ui.positionStore(a, workspace_view, &state.workspace_offset);
+    try ui.displayStore(a, workspace_view, &state.workspace_shown, .flex, .none);
+
+    const stage = try ui.div(a);
+    _ = stage.relative().wFull().hScreen().bg(0x031528)
+        .children(&.{ ocean_canvas, composer_layer, workspace_view, ocean_front, menu_backdrop });
+
+    const transition_canvas = try ui.canvas(a);
+    _ = transition_canvas.absolute().inset(0).z(100).wFull().hFull()
+        .with(.{ .pointer = false })
+        .paintCanvas(paintTransition, state, true);
+    try ui.displayStore(a, transition_canvas, &state.transition_active, .block, .none);
+
+    const root = try ui.div(a);
+    _ = root.relative().wFull().hScreen().bg(0x031528).colorHex(0xF0F9FF)
+        .on_pointer_move_fn(AppState.onStagePointerMove, state)
+        .on_hover_fn(AppState.onStageHover, state)
+        .on_click_fn(AppState.onStagePress, state)
+        .children(&.{ stage, transition_canvas });
+    return root;
+}
+
+/// Frosted glass of the panels floating in the water, as the input.
+const panel_bg: u32 = 0x9E071E38;
+const panel_border: u32 = 0x6E3B72A6;
+const panel_shadow: ui.Shadow = .{ .offset_x = 0, .offset_y = 14, .blur = 48, .spread = -6, .color = .{ .r = 0.004, .g = 0.035, .b = 0.08, .a = 0.35 } };
+
+fn glassPanel(e: *ui.Element, radius: f32) *ui.Element {
+    return e.rounded(radius).bgColor(ui.rgba(panel_bg)).border(1, panel_border)
+        .with(.{ .glass = .{ .blur = 18, .specular = 0.42 } })
+        .with(.{ .shadow = panel_shadow });
+}
+
+/// The workspace floats in the water one view width to the right of the input; the camera pans
+/// to it after Enter. Its panels are frosted glass, so the ocean shows through them.
+fn buildWorkspaceView(a: std.mem.Allocator, state: *AppState) !*ui.Element {
+    const back_label = try ui.textNode(a, "← Volver al océano");
+    _ = back_label.fontSize(12).colorHex(0xEAF6FF);
+    const back_btn = try ui.button(a, "");
+    _ = back_btn.h(ui.px(34)).px(14).rounded(999)
+        .bgColor(ui.rgba(control_bg)).border(1, control_border)
+        .with(.{ .shadow = control_shadow })
+        .hover_of(&.{ .{ .bg = ui.rgba(control_hover_bg) }, .{ .border = ui.border(1, control_hover_border) } })
+        .children(&.{back_label})
+        .on_click_fn(AppState.onBackToOcean, state);
+
+    const mode_badge_text = try ui.textStore([]const u8, a, &state.type_label, "", "");
+    _ = mode_badge_text.fontSize(11).colorHex(0xBFE2FA);
+    const mode_badge = try ui.div(a);
+    _ = mode_badge.h(ui.px(26)).px(10).rounded(999).bgColor(ui.rgba(0xB0103A63)).border(1, 0xFF3C76AC)
+        .flex().itemsCenter().children(&.{mode_badge_text});
+
+    const header_prompt = try ui.textStore([]const u8, a, &state.submitted_prompt, "", "");
+    _ = header_prompt.fontSize(14).colorHex(0xF0F9FF);
+
+    const header_left = try ui.div(a);
+    _ = header_left.flex().itemsCenter().gap(12).children(&.{ back_btn, mode_badge, header_prompt });
+
+    const new_btn_label = try ui.textNode(a, "Nuevo prompt");
+    _ = new_btn_label.fontSize(12).colorHex(0xEAF6FF);
+    const new_btn = try ui.button(a, "");
+    _ = new_btn.h(ui.px(34)).px(14).rounded(999)
+        .bgColor(ui.rgba(control_bg)).border(1, control_border)
+        .with(.{ .shadow = control_shadow })
+        .hover_of(&.{ .{ .bg = ui.rgba(control_hover_bg) }, .{ .border = ui.border(1, control_hover_border) } })
+        .children(&.{new_btn_label})
+        .on_click_fn(AppState.onBackToOcean, state);
+
+    const topbar = try ui.div(a);
+    _ = glassPanel(topbar, 18).wFull().h(ui.px(60)).px(14)
+        .flex().itemsCenter().with(.{ .justify = .space_between })
+        .children(&.{ header_left, new_btn });
+
+    // Left outline sidebar
+    const outline_heading = try ui.textNode(a, "ESTRUCTURA");
+    _ = outline_heading.fontSize(11).colorHex(0x8FD3FA);
+
+    const s1_title = try ui.textNode(a, "01 · Portada");
+    _ = s1_title.fontSize(13).colorHex(0xF0F9FF);
+    const s1_card = try ui.div(a);
+    _ = s1_card.wFull().p(12).rounded(12).bgColor(ui.rgba(0xC0164673)).border(1, 0xFF4683BA)
+        .children(&.{s1_title});
+
+    const s2_title = try ui.textNode(a, "02 · Ideas clave");
+    _ = s2_title.fontSize(13).colorHex(0xCDEBFF);
+    const s2_card = try ui.div(a);
+    _ = s2_card.wFull().p(12).rounded(12).bgColor(ui.rgba(0x700A2B4C)).border(1, 0x8A2E6596)
+        .children(&.{s2_title});
+
+    const s3_title = try ui.textNode(a, "03 · Cierre visual");
+    _ = s3_title.fontSize(13).colorHex(0xCDEBFF);
+    const s3_card = try ui.div(a);
+    _ = s3_card.wFull().p(12).rounded(12).bgColor(ui.rgba(0x700A2B4C)).border(1, 0x8A2E6596)
+        .children(&.{s3_title});
+
+    const sidebar = try ui.div(a);
+    _ = glassPanel(sidebar, 18).w(ui.px(250)).hFull().p(16)
+        .flexCol().gap(10).children(&.{ outline_heading, s1_card, s2_card, s3_card });
+
+    // Main document / presentation preview sheet
+    const sheet_kicker = try ui.textStore([]const u8, a, &state.type_label, "", "");
+    _ = sheet_kicker.fontSize(12).colorHex(0x7DD3FC);
+
+    const sheet_title = try ui.textStore([]const u8, a, &state.submitted_prompt, "", "");
+    _ = sheet_title.fontSize(28).lineHeightMul(1.3).colorHex(0xFFFFFF);
+
+    const sheet_sub = try ui.textNode(a, "Lienzo nativo listo para comenzar a componer.");
+    _ = sheet_sub.fontSize(14).colorHex(0xA9D4F5);
+
+    const sheet_card = try ui.div(a);
+    _ = glassPanel(sheet_card, 22).wFull().maxW(ui.px(780)).minH(ui.px(440)).p(40)
+        .flexCol().justifyCenter().gap(14)
+        .children(&.{ sheet_kicker, sheet_title, sheet_sub });
+
+    const canvas_pane = try ui.div(a);
+    _ = canvas_pane.with(.{ .flex_grow = 1 }).hFull().flex().itemsCenter().justifyCenter()
+        .children(&.{sheet_card});
+
+    const body = try ui.div(a);
+    _ = body.wFull().with(.{ .flex_grow = 1 }).flex().gap(18)
+        .children(&.{ sidebar, canvas_pane });
+
+    const view = try ui.div(a);
+    _ = view.absolute().left(0).top(0).wFull().hFull().p(18).flexCol().gap(18)
+        .children(&.{ topbar, body });
+    return view;
+}
+
+/// Brightness and lap time of the light going round an attachment card.
+const card_light_strength: f32 = 0.3;
+const card_light_lap_seconds: f32 = 7.0;
+
+/// Logical size of an attachment card.
+const attachment_card_px: f32 = 76;
+/// Image thumbnails are decoded at twice the card size so they stay sharp up to 200 % scaling.
+const attachment_thumb_px: u32 = 2 * @as(u32, @intFromFloat(attachment_card_px));
+const attachment_max_bytes: u64 = 25 * 1024 * 1024;
+
+fn buildAttachmentPreview(a: std.mem.Allocator, state: *AppState) !*ui.Element {
+    var cards: [attachment_count]*ui.Element = undefined;
+    for (0..attachment_count) |i| {
+        const preview_image = try ui.image(a, "");
+        _ = preview_image.absolute().inset(0).wFull().hFull().rounded(13);
+        try ui.displayStore(a, preview_image, &state.attachment_is_image[i], .block, .none);
+        state.attachment_images[i] = preview_image;
+
+        // Document tile: a page in the colour of its type with the type's initial on it.
+        const doc_icon = try ui.svg(a, "");
+        _ = doc_icon.absolute().inset(0).wFull().hFull();
+        state.attachment_doc_icons[i] = doc_icon;
+        const letter = try ui.textStore([]const u8, a, &state.attachment_letters[i], "", "");
+        _ = letter.fontSize(16).colorHex(0xFFFFFF).mt(5);
+        const page = try ui.div(a);
+        _ = page.relative().w(ui.px(32)).h(ui.px(38)).flex().itemsCenter().justifyCenter()
+            .children(&.{ doc_icon, letter });
+        const name = try ui.textStore([]const u8, a, &state.attachment_names[i], "", "");
+        _ = name.fontSize(10).lineHeightPx(12).colorHex(0xD8EAF8);
+        const doc_tile = try ui.div(a);
+        _ = doc_tile.absolute().inset(0).flexCol().itemsCenter().justifyCenter().gap(5).px(4)
+            .children(&.{ page, name });
+        try ui.displayStore(a, doc_tile, &state.attachment_is_image[i], .none, .flex);
+
+        const remove_label = try ui.textNode(a, "×");
+        _ = remove_label.fontSize(13).colorHex(0xFFFFFF);
+        const remove = try ui.button(a, "");
+        state.remove_context[i] = .{ .state = state, .index = i };
+        _ = remove.absolute().top(4).right(4).z(2).w(ui.px(20)).h(ui.px(20))
+            .rounded(999).bgColor(ui.rgba(0xE6061829)).border(1, 0xFF4B7FB2)
+            .hover_of(&.{.{ .bg = ui.rgb(0x1D5A8C) }})
+            .children(&.{remove_label})
+            .on_click_fn(AppState.onRemoveAttachment, &state.remove_context[i]);
+
+        // Drawn over the thumbnail, so the light shows on images too.
+        const light = try ui.div(a);
+        _ = light.absolute().inset(0).rounded(14);
+        try ui.nativeGlowStore(a, light, &state.attachment_glows[i]);
+
+        const card = try ui.div(a);
+        _ = card.relative().w(ui.px(attachment_card_px)).h(ui.px(attachment_card_px)).rounded(14)
+            .bgColor(ui.rgba(0xFF0E2D4C)).border(1, 0xFF3A73A8)
+            .with(.{ .shadow = .{ .offset_x = 0, .offset_y = 6, .blur = 16, .spread = -4, .color = ui.rgba(0x80010810) } })
+            .children(&.{ preview_image, doc_tile, light, remove });
+        try ui.displayStore(a, card, &state.attachment_visible[i], .block, .none);
+        cards[i] = card;
+    }
+
+    const row = try ui.div(a);
+    _ = row.wFull().flex().itemsCenter().with(.{ .justify = .end }).gap(8).children(&.{
+        cards[0], cards[1], cards[2], cards[3],
+    });
+    return row;
+}
+
+fn firstFreeAttachment(state: *AppState) ?usize {
+    for (&state.attachment_visible, 0..) |*visible, i| {
+        if (!visible.get()) return i;
+    }
+    return null;
+}
+
+fn removeAttachment(state: *AppState, index: usize) void {
+    state.attachment_visible[index].set(false);
+    state.attachment_names[index].set("");
+    state.attachment_letters[index].set("");
+    // Frees the thumbnail now rather than when the slot is reused.
+    state.attachment_images[index].setImageThumbnail("", attachment_thumb_px) catch {};
+    if (state.attachment_owned_names[index]) |name| state.a.free(name);
+    state.attachment_owned_names[index] = null;
+}
+
+const AttachmentKind = enum { image, svg, pdf, office, text };
+
+const AttachmentType = struct {
+    ext: []const u8,
+    kind: AttachmentKind,
+    /// Initial and page colour of a document tile.
+    letter: []const u8 = "",
+    page_svg: []const u8 = "",
+};
+
+fn pageSvg(comptime fill: []const u8, comptime fold: []const u8) []const u8 {
+    return "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"32\" height=\"38\" viewBox=\"0 0 32 38\">" ++
+        "<path d=\"M5 0h16l11 11v22a5 5 0 0 1-5 5H5a5 5 0 0 1-5-5V5a5 5 0 0 1 5-5z\" fill=\"" ++ fill ++ "\"/>" ++
+        "<path d=\"M21 0l11 11h-7a4 4 0 0 1-4-4z\" fill=\"" ++ fold ++ "\"/></svg>";
+}
+
+const pdf_page = pageSvg("#D9434B", "#F09A9E");
+const word_page = pageSvg("#2F6FE0", "#93B6F2");
+const slides_page = pageSvg("#E0762F", "#F2B88F");
+const sheet_page = pageSvg("#25935A", "#8DD0AB");
+const text_page = pageSvg("#5D7690", "#AFC0D1");
+
+/// The only files that can be attached. Executables, scripts, shortcuts and macro-enabled
+/// Office files are not on the list, and every file must also look like its type inside.
+const attachment_types = [_]AttachmentType{
+    .{ .ext = ".png", .kind = .image },
+    .{ .ext = ".jpg", .kind = .image },
+    .{ .ext = ".jpeg", .kind = .image },
+    .{ .ext = ".gif", .kind = .image },
+    .{ .ext = ".bmp", .kind = .image },
+    .{ .ext = ".tif", .kind = .image },
+    .{ .ext = ".tiff", .kind = .image },
+    .{ .ext = ".svg", .kind = .svg },
+    .{ .ext = ".pdf", .kind = .pdf, .letter = "P", .page_svg = pdf_page },
+    .{ .ext = ".docx", .kind = .office, .letter = "D", .page_svg = word_page },
+    .{ .ext = ".pptx", .kind = .office, .letter = "P", .page_svg = slides_page },
+    .{ .ext = ".xlsx", .kind = .office, .letter = "X", .page_svg = sheet_page },
+    .{ .ext = ".csv", .kind = .text, .letter = "C", .page_svg = sheet_page },
+    .{ .ext = ".txt", .kind = .text, .letter = "T", .page_svg = text_page },
+    .{ .ext = ".md", .kind = .text, .letter = "M", .page_svg = text_page },
+};
+
+/// File-dialog filter built from `attachment_types`.
+const picker_filter = blk: {
+    var all: []const u8 = "";
+    var images: []const u8 = "";
+    var documents: []const u8 = "";
+    for (attachment_types) |t| {
+        const pattern = "*" ++ t.ext;
+        all = all ++ (if (all.len > 0) ";" else "") ++ pattern;
+        if (t.kind == .image or t.kind == .svg) {
+            images = images ++ (if (images.len > 0) ";" else "") ++ pattern;
+        } else {
+            documents = documents ++ (if (documents.len > 0) ";" else "") ++ pattern;
+        }
+    }
+    const utf8 = "Imágenes y documentos\x00" ++ all ++ "\x00Imágenes\x00" ++ images ++
+        "\x00Documentos\x00" ++ documents ++ "\x00\x00";
+    @setEvalBranchQuota(20_000);
+    break :blk std.unicode.utf8ToUtf16LeStringLiteral(utf8);
+};
+
+fn attachmentType(name: []const u8) ?AttachmentType {
+    const dot = std.mem.lastIndexOfScalar(u8, name, '.') orelse return null;
+    for (attachment_types) |t| {
+        if (std.ascii.eqlIgnoreCase(name[dot..], t.ext)) return t;
+    }
+    return null;
+}
+
+fn baseName(path: []const u8) []const u8 {
+    const separator = std.mem.lastIndexOfAny(u8, path, "\\/");
+    return if (separator) |at| path[at + 1 ..] else path;
+}
+
+/// A chosen file, read, checked and decoded on the picker thread.
+const PickedAttachment = struct {
+    kind: AttachmentType,
+    short_name: []u8,
+    /// The thumbnail of an image; null for a document, which shows the tile of its type.
+    image: ?ui.PreparedImage,
+
+    fn deinit(self: *PickedAttachment, a: std.mem.Allocator) void {
+        a.free(self.short_name);
+        if (self.image) |*image| image.deinit();
+    }
+};
+
+/// The window of this program the user is working in, to own the dialogs; null when another
+/// program has the foreground.
+fn appWindow() ?w.HWND {
+    const fg = w.GetForegroundWindow() orelse return null;
+    var pid: u32 = 0;
+    _ = w.GetWindowThreadProcessId(fg, &pid);
+    return if (pid == w.GetCurrentProcessId()) fg else null;
+}
+
+/// Runs on the picker thread: the dialog, then reading, checking and decoding each chosen file.
+/// Each file is handed to the UI thread as soon as it is ready (`showPickedAttachments`).
+fn pickAttachments(state: *AppState, owner: ?w.HWND) void {
+    defer state.picker_busy.store(false, .release);
+    state.picker_thread_id.store(w.GetCurrentThreadId(), .release);
+    const a = state.a;
+    const picked = openFilePicker(a, owner) catch |err| {
+        const text: []const u8 = if (err == error.TooManyFiles)
+            "Puedes elegir como máximo cuatro archivos a la vez."
+        else
+            "No se pudieron leer los archivos elegidos.";
+        showWarning(a, owner, text);
+        return;
+    } orelse return;
+    defer picked.deinit(a);
+
+    var report = std.ArrayListUnmanaged(u8){};
+    defer report.deinit(a);
+    for (picked.paths[0..picked.count]) |path| {
+        var item = prepareAttachment(a, path) catch |err| {
+            appendRefusal(a, &report, baseName(path), err);
+            continue;
+        };
+        if (!queuePicked(state, item)) {
+            item.deinit(a);
+            appendReportLine(a, &report, "Solo caben cuatro archivos adjuntos; el resto no se añadió.", .{});
+            break;
+        }
+    }
+    if (report.items.len > 0) showWarning(a, owner, report.items);
+}
+
+fn prepareAttachment(a: std.mem.Allocator, path: []const u8) !PickedAttachment {
+    const name = baseName(path);
+    const kind = attachmentType(name) orelse return error.AttachmentTypeNotAllowed;
+    {
+        const bytes = try readAttachment(a, path);
+        defer a.free(bytes);
+        try checkAttachmentContent(kind.kind, bytes);
+    }
+
+    var image: ?ui.PreparedImage = null;
+    if (kind.kind == .image or kind.kind == .svg) {
+        var prepared = try ui.prepareImageThumbnail(a, path, attachment_thumb_px);
+        if (!prepared.decoded()) {
+            prepared.deinit();
+            return error.AttachmentUnreadable;
+        }
+        image = prepared;
+    }
+    errdefer if (image) |*prepared| prepared.deinit();
+
+    const stem_end = std.mem.lastIndexOfScalar(u8, name, '.') orelse name.len;
+    return .{
+        .kind = kind,
+        .short_name = try shortenedFileName(a, name[0..stem_end]),
+        .image = image,
+    };
+}
+
+/// Hands `item` to the UI thread, unless the slots are all taken by shown or waiting files.
+fn queuePicked(state: *AppState, item: PickedAttachment) bool {
+    // Under the lock the UI thread shows files with, so shown and waiting files are not
+    // counted twice or missed.
+    state.picked_mutex.lock();
+    defer state.picked_mutex.unlock();
+    var taken = state.picked_count;
+    for (&state.attachment_visible) |*shown| {
+        if (shown.get()) taken += 1;
+    }
+    if (taken >= attachment_count) return false;
+    state.picked[state.picked_count] = item;
+    state.picked_count += 1;
+    return true;
+}
+
+/// Shows the files the picker thread has made ready. Runs on the UI thread, once a frame.
+fn showPickedAttachments(state: *AppState) void {
+    state.picked_mutex.lock();
+    defer state.picked_mutex.unlock();
+    for (state.picked[0..state.picked_count]) |*item| {
+        const slot = firstFreeAttachment(state) orelse {
+            item.deinit(state.a);
+            continue;
+        };
+        showAttachment(state, slot, item) catch item.deinit(state.a);
+    }
+    state.picked_count = 0;
+}
+
+/// Puts `item` in slot `index`; on success the slot owns its memory.
+fn showAttachment(state: *AppState, index: usize, item: *PickedAttachment) !void {
+    const image = state.attachment_images[index];
+    const shows_image = item.image != null;
+    if (item.image) |*prepared| {
+        try image.setImagePrepared(prepared);
+    } else {
+        try image.setImageThumbnail("", attachment_thumb_px);
+        try state.attachment_doc_icons[index].setImageSource(item.kind.page_svg);
+    }
+
+    if (state.attachment_owned_names[index]) |old| state.a.free(old);
+    state.attachment_owned_names[index] = item.short_name;
+    state.attachment_names[index].set(item.short_name);
+    state.attachment_letters[index].set(item.kind.letter);
+    state.attachment_is_image[index].set(shows_image);
+    state.attachment_visible[index].set(true);
+}
+
+/// Closes a dialog the picker thread still shows and waits for the thread, before the elements
+/// it hands files to are freed. Files it read after the window closed are dropped.
+fn stopPicker(state: *AppState) void {
+    const thread = state.picker_thread orelse return;
+    // Dialogs close on WM_CLOSE; the bound only keeps a stuck dialog from holding up the exit.
+    var tries: usize = 0;
+    while (state.picker_busy.load(.acquire)) : (tries += 1) {
+        if (tries == 150) {
+            thread.detach();
+            state.picker_thread = null;
+            return;
+        }
+        const id = state.picker_thread_id.load(.acquire);
+        if (id != 0) _ = w.EnumThreadWindows(id, closeShownWindow, 0);
+        std.Thread.sleep(20 * std.time.ns_per_ms);
+    }
+    thread.join();
+    state.picker_thread = null;
+    for (state.picked[0..state.picked_count]) |*item| item.deinit(state.a);
+    state.picked_count = 0;
+}
+
+fn closeShownWindow(hwnd: w.HWND, _: w.LPARAM) callconv(.winapi) i32 {
+    if (w.IsWindowVisible(hwnd) != 0) _ = w.PostMessageW(hwnd, w.WM_CLOSE, 0, 0);
+    return 1;
+}
+
+fn readAttachment(a: std.mem.Allocator, path: []const u8) ![]u8 {
+    const path_w = try std.unicode.utf8ToUtf16LeAllocZ(a, path);
+    defer a.free(path_w);
+    const raw = w.CreateFileW(path_w, w.GENERIC_READ, w.FILE_SHARE_READ | w.FILE_SHARE_WRITE, null, w.OPEN_EXISTING, w.FILE_ATTRIBUTE_NORMAL, null);
+    if (raw == w.INVALID_HANDLE_VALUE) return error.AttachmentOpenFailed;
+    const file: w.HANDLE = @ptrFromInt(@as(usize, @bitCast(raw)));
+    defer _ = w.CloseHandle(file);
+    var file_size: w.LARGE_INTEGER = undefined;
+    if (w.GetFileSizeEx(file, &file_size) == 0 or file_size.QuadPart < 0) return error.AttachmentOpenFailed;
+    if (file_size.QuadPart == 0) return error.AttachmentEmpty;
+    if (file_size.QuadPart > attachment_max_bytes) return error.AttachmentTooLarge;
+
+    const total: usize = @intCast(file_size.QuadPart);
+    const bytes = try a.alloc(u8, total);
+    errdefer a.free(bytes);
+    var done: usize = 0;
+    while (done < total) {
+        var got: u32 = 0;
+        const chunk: u32 = @intCast(@min(total - done, 1 << 24));
+        if (w.ReadFile(file, bytes.ptr + done, chunk, &got, null) == 0 or got == 0) return error.AttachmentOpenFailed;
+        done += got;
+    }
+    return bytes;
+}
+
+/// Refuses files whose bytes are not what their extension says (a renamed program, for
+/// example), Office files with macros and PDFs that run code or carry files.
+fn checkAttachmentContent(kind: AttachmentKind, bytes: []const u8) !void {
+    switch (kind) {
+        .image => if (!isRasterImage(bytes)) return error.AttachmentContentMismatch,
+        .svg => if (!motor.media.looksLikeSvgBytes(bytes)) return error.AttachmentContentMismatch,
+        .pdf => {
+            if (std.mem.indexOf(u8, bytes[0..@min(bytes.len, 1024)], "%PDF-") == null) return error.AttachmentContentMismatch;
+            for ([_][]const u8{ "/JavaScript", "/JS", "/Launch", "/EmbeddedFile" }) |name| {
+                if (hasPdfName(bytes, name)) return error.AttachmentActiveContent;
+            }
+        },
+        .office => {
+            if (!std.mem.startsWith(u8, bytes, "PK\x03\x04")) return error.AttachmentContentMismatch;
+            if (std.ascii.indexOfIgnoreCase(bytes, "vbaProject.bin") != null) return error.AttachmentHasMacros;
+        },
+        .text => {
+            const utf16 = std.mem.startsWith(u8, bytes, "\xFF\xFE") or std.mem.startsWith(u8, bytes, "\xFE\xFF");
+            if (!utf16 and std.mem.indexOfScalar(u8, bytes[0..@min(bytes.len, 64 * 1024)], 0) != null) {
+                return error.AttachmentContentMismatch;
+            }
+        },
+    }
+}
+
+fn isRasterImage(bytes: []const u8) bool {
+    const signatures = [_][]const u8{
+        "\x89PNG\r\n\x1a\n", "\xFF\xD8\xFF", "GIF87a", "GIF89a", "BM", "II*\x00", "MM\x00*",
+    };
+    for (signatures) |signature| {
+        if (std.mem.startsWith(u8, bytes, signature)) return true;
+    }
+    return false;
+}
+
+/// True when the PDF name `name` appears as a whole name (not as the start of a longer one).
+fn hasPdfName(bytes: []const u8, name: []const u8) bool {
+    var from: usize = 0;
+    while (std.mem.indexOfPos(u8, bytes, from, name)) |at| {
+        const next = at + name.len;
+        if (next >= bytes.len or !std.ascii.isAlphanumeric(bytes[next])) return true;
+        from = next;
+    }
+    return false;
+}
+
+fn shortenedFileName(a: std.mem.Allocator, name: []const u8) ![]u8 {
+    var index: usize = 0;
+    var chars: usize = 0;
+    while (index < name.len and chars < 11) : (chars += 1) {
+        index += 1;
+        while (index < name.len and name[index] & 0xC0 == 0x80) : (index += 1) {}
+    }
+    if (index == name.len) return a.dupe(u8, name);
+    return std.fmt.allocPrint(a, "{s}…", .{name[0..index]});
+}
+
+fn appendReportLine(a: std.mem.Allocator, report: *std.ArrayListUnmanaged(u8), comptime fmt: []const u8, args: anytype) void {
+    if (report.items.len > 0) report.appendSlice(a, "\n\n") catch return;
+    report.writer(a).print(fmt, args) catch {};
+}
+
+fn appendRefusal(a: std.mem.Allocator, report: *std.ArrayListUnmanaged(u8), name: []const u8, err: anyerror) void {
+    switch (err) {
+        error.AttachmentTypeNotAllowed => appendReportLine(a, report, "«{s}» no se puede adjuntar. Solo se admiten imágenes (PNG, JPG, GIF, BMP, TIFF, SVG), PDF, Word, PowerPoint, Excel y texto (TXT, MD, CSV).", .{name}),
+        error.AttachmentContentMismatch => appendReportLine(a, report, "«{s}» no es lo que dice su extensión, así que se bloqueó por seguridad.", .{name}),
+        error.AttachmentHasMacros => appendReportLine(a, report, "«{s}» contiene macros, así que se bloqueó por seguridad.", .{name}),
+        error.AttachmentActiveContent => appendReportLine(a, report, "«{s}» contiene código que se ejecuta solo o archivos incrustados, así que se bloqueó por seguridad.", .{name}),
+        error.AttachmentTooLarge => appendReportLine(a, report, "«{s}» pesa más de 25 MB.", .{name}),
+        error.AttachmentEmpty => appendReportLine(a, report, "«{s}» está vacío.", .{name}),
+        error.AttachmentUnreadable => appendReportLine(a, report, "No se pudo leer la imagen «{s}».", .{name}),
+        else => appendReportLine(a, report, "No se pudo abrir «{s}».", .{name}),
+    }
+}
+
+fn showWarning(a: std.mem.Allocator, owner: ?w.HWND, text: []const u8) void {
+    const text_w = std.unicode.utf8ToUtf16LeAllocZ(a, text) catch return;
+    defer a.free(text_w);
+    _ = w.MessageBoxW(owner, text_w, w.utf16z("Adjuntar archivos"), w.MB_OK | w.MB_ICONWARNING);
+}
+
+const PickedFiles = struct {
+    paths: [attachment_count][]u8 = undefined,
+    count: usize = 0,
+
+    fn deinit(self: *const PickedFiles, a: std.mem.Allocator) void {
+        for (self.paths[0..self.count]) |path| a.free(path);
+    }
+};
+
+fn openFilePicker(a: std.mem.Allocator, owner: ?w.HWND) !?PickedFiles {
+    const filter: [*:0]const u16 = picker_filter;
+    var file_path = [_]u16{0} ** 16384;
+    var dialog = w.OPENFILENAMEW{
+        .lStructSize = @sizeOf(w.OPENFILENAMEW),
+        .hwndOwner = owner,
+        .hInstance = null,
+        .lpstrFilter = filter,
+        .lpstrCustomFilter = null,
+        .nMaxCustFilter = 0,
+        .nFilterIndex = 1,
+        .lpstrFile = file_path[0..].ptr,
+        .nMaxFile = @intCast(file_path.len),
+        .lpstrFileTitle = null,
+        .nMaxFileTitle = 0,
+        .lpstrInitialDir = null,
+        .lpstrTitle = w.utf16z("Adjuntar archivos"),
+        .Flags = w.OFN_FILEMUSTEXIST | w.OFN_PATHMUSTEXIST | w.OFN_NOCHANGEDIR | w.OFN_EXPLORER | w.OFN_ALLOWMULTISELECT,
+        .nFileOffset = 0,
+        .nFileExtension = 0,
+        .lpstrDefExt = null,
+        .lCustData = 0,
+        .lpfnHook = null,
+        .lpTemplateName = null,
+        .pvReserved = null,
+        .dwReserved = 0,
+        .FlagsEx = 0,
+    };
+    if (w.GetOpenFileNameW(&dialog) == 0) return null;
+
+    var picked = PickedFiles{};
+    errdefer picked.deinit(a);
+    const first_end = std.mem.indexOfScalar(u16, &file_path, 0) orelse return error.InvalidFileDialogResult;
+    if (first_end == 0) return error.InvalidFileDialogResult;
+    const multi = first_end + 1 < file_path.len and file_path[first_end + 1] != 0;
+    if (!multi) {
+        picked.paths[0] = try std.unicode.utf16LeToUtf8Alloc(a, file_path[0..first_end]);
+        picked.count = 1;
+        return picked;
+    }
+
+    const directory = file_path[0..first_end];
+    var cursor = first_end + 1;
+    while (cursor < file_path.len and file_path[cursor] != 0) {
+        if (picked.count == attachment_count) return error.TooManyFiles;
+        const name_end = cursor + (std.mem.indexOfScalar(u16, file_path[cursor..], 0) orelse return error.InvalidFileDialogResult);
+        var full_path = std.ArrayListUnmanaged(u16){};
+        defer full_path.deinit(a);
+        try full_path.appendSlice(a, directory);
+        if (directory.len > 0 and directory[directory.len - 1] != '\\' and directory[directory.len - 1] != '/') {
+            try full_path.append(a, '\\');
+        }
+        try full_path.appendSlice(a, file_path[cursor..name_end]);
+        picked.paths[picked.count] = try std.unicode.utf16LeToUtf8Alloc(a, full_path.items);
+        picked.count += 1;
+        cursor = name_end + 1;
+    }
+    if (picked.count == 0) return error.InvalidFileDialogResult;
+    return picked;
+}
+
+fn runMain() !void {
+    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
+    defer if (builtin.mode == .Debug) {
+        if (gpa.deinit() == .leak) @panic("memory leak detected");
+    };
+    const a = if (builtin.mode == .Debug) gpa.allocator() else w.heap_allocator;
+
+    var state = AppState{
+        .a = a,
+        .is_docx = ui.stores(bool, a, false),
+        .menu_open = ui.stores(bool, a, false),
+        .menu_visible = ui.stores(bool, a, false),
+        .menu_progress = ui.stores(f32, a, 0),
+        .has_text = ui.stores(bool, a, false),
+        .type_label = ui.stores([]const u8, a, "Presentación"),
+        .composer_glow = ui.stores(ui.NativeGlow, a, .{}),
+        .composer_scale = ui.stores(f32, a, 1.0),
+        .composer_visible = ui.stores(bool, a, false),
+        .intro_active = ui.stores(bool, a, true),
+        .ppt_placeholder = ui.stores([]const u8, a, ""),
+        .docx_placeholder = ui.stores([]const u8, a, ""),
+        .view_workspace = ui.stores(bool, a, false),
+        .transition_active = ui.stores(bool, a, false),
+        .composer_offset = ui.stores([2]f32, a, .{ 0, 0 }),
+        .workspace_offset = ui.stores([2]f32, a, .{ 0, 0 }),
+        .composer_layer_shown = ui.stores(bool, a, true),
+        .workspace_shown = ui.stores(bool, a, false),
+        .submitted_prompt = ui.stores([]const u8, a, "Nueva presentación"),
+    };
+    for (&state.attachment_names) |*name| name.* = ui.stores([]const u8, a, "");
+    for (&state.attachment_visible) |*visible| visible.* = ui.stores(bool, a, false);
+    for (&state.attachment_is_image) |*is_image| is_image.* = ui.stores(bool, a, false);
+    for (&state.attachment_letters) |*letter| letter.* = ui.stores([]const u8, a, "");
+    for (&state.attachment_glows) |*glow| glow.* = ui.stores(ui.NativeGlow, a, .{});
+    try state.ocean.init(a, 1000, 640);
+    defer state.deinit();
+
+    const root = try buildUi(a, &state);
+    defer {
+        root.deinit();
+        a.destroy(root);
+    }
+    defer stopPicker(&state);
+
+    const animation_thread = try std.Thread.spawn(.{}, placeholderAnimation, .{&state});
+    defer {
+        state.animation_stopped.store(true, .release);
+        animation_thread.join();
+    }
+    const effects_thread = try std.Thread.spawn(.{}, nativeEffectsAnimation, .{&state});
+    defer {
+        state.animation_stopped.store(true, .release);
+        effects_thread.join();
+    }
+
+    var win = ui.window("Crear un documento");
+    _ = win.size(1280, 800).fontBytes(lato_regular_woff2);
+    try win.run(a, root);
+}
+
+fn nativeEffectsAnimation(state: *AppState) void {
+    const menu_duration_ns: i64 = 240 * std.time.ns_per_ms;
+    var previous_ns = w.clockNow();
+    var menu_target = false;
+    var menu_transition_start: i64 = 0;
+    var menu_transition_from: f32 = 0;
+    var progress: f32 = 0;
+    var scale_val: f32 = 1.0;
+    var glow = state.composer_glow.get();
+    var light_speed: f32 = 0;
+    var card_light_angle: f32 = 0;
+    const tau: f32 = 6.28318530718;
+    while (!state.animation_stopped.load(.acquire)) {
+        const now = w.clockNow();
+        const elapsed_ns = @max(now - previous_ns, 0);
+        previous_ns = now;
+        const dt = @min(@as(f32, @floatFromInt(elapsed_ns)) / @as(f32, @floatFromInt(std.time.ns_per_s)), 0.05);
+
+        const wants_menu = state.menu_open.get();
+        if (wants_menu != menu_target) {
+            menu_target = wants_menu;
+            menu_transition_start = now;
+            menu_transition_from = progress;
+            if (menu_target) state.menu_visible.set(true);
+        }
+        if (progress != @as(f32, if (menu_target) 1 else 0)) {
+            const t = @min(@as(f32, @floatFromInt(now - menu_transition_start)) / @as(f32, @floatFromInt(menu_duration_ns)), 1);
+            const eased = if (menu_target) 1 - (1 - t) * (1 - t) * (1 - t) * (1 - t) else t * t;
+            const end: f32 = if (menu_target) 1 else 0;
+            progress = menu_transition_from + (end - menu_transition_from) * eased;
+            if (t >= 1) progress = end;
+            state.menu_progress.set(progress);
+            if (t >= 1 and !menu_target) state.menu_visible.set(false);
+        }
+
+        const last_typing = state.last_typing_ns.load(.acquire);
+        const typing = state.has_text.get() and last_typing != 0 and
+            now - last_typing < 750 * std.time.ns_per_ms;
+        const hovered = state.composer_hovered.load(.acquire);
+        const hover_target: f32 = if (hovered) 1 else 0;
+        // A light runs around the input border: faint and slow at rest, a little brighter
+        // under the pointer or with text in it, full and fast while typing.
+        const shown = state.composer_visible.get() and !state.view_workspace.get();
+        const light_target: f32 = if (!shown) 0 else if (typing) 1 else if (hovered or state.has_text.get()) 0.42 else 0.26;
+        const speed_target: f32 = if (typing) tau / 1.75 else if (hovered) tau / 5.0 else tau / 7.0;
+
+        state.pointer_mutex.lock();
+        const pointer_x = state.pointer_x;
+        const pointer_y = state.pointer_y;
+        state.pointer_mutex.unlock();
+        const prev_glow = glow;
+        glow.x = approach(glow.x, pointer_x, dt / 0.25);
+        glow.y = approach(glow.y, pointer_y, dt / 0.25);
+        glow.hover_strength = approach(glow.hover_strength, hover_target, dt / 0.35);
+        glow.typing_strength = approach(
+            glow.typing_strength,
+            light_target,
+            dt / (if (light_target > glow.typing_strength) @as(f32, 0.25) else 0.95),
+        );
+        if (glow.typing_strength > 0) {
+            light_speed += (speed_target - light_speed) * @min(1.0, 3.0 * dt);
+            glow.angle += light_speed * dt;
+            if (glow.angle >= tau) glow.angle -= tau;
+        }
+        if (glow.x != prev_glow.x or glow.y != prev_glow.y or
+            glow.hover_strength != prev_glow.hover_strength or
+            glow.typing_strength != prev_glow.typing_strength or
+            glow.angle != prev_glow.angle)
+        {
+            state.composer_glow.set(glow);
+        }
+
+        // Each attachment card has a faint light going slowly round it, like the input at rest,
+        // a little behind the card before, so the lights do not move in step.
+        card_light_angle += tau / card_light_lap_seconds * dt;
+        if (card_light_angle >= tau) card_light_angle -= tau;
+        for (&state.attachment_glows, 0..) |*card_store, i| {
+            const old = card_store.get();
+            var card_glow = old;
+            const card_target: f32 = if (shown and state.attachment_visible[i].get()) card_light_strength else 0;
+            card_glow.typing_strength = approach(card_glow.typing_strength, card_target, dt / 0.6);
+            if (card_glow.typing_strength > 0) card_glow.angle = @mod(card_light_angle + @as(f32, @floatFromInt(i)) * 1.1, tau);
+            if (!std.meta.eql(card_glow, old)) card_store.set(card_glow);
+        }
+
+        const scale_target: f32 = if (state.composer_expanded.load(.acquire)) 1.05 else 1.0;
+        if (scale_val != scale_target) {
+            const diff = scale_target - scale_val;
+            if (@abs(diff) < 0.001) {
+                scale_val = scale_target;
+            } else {
+                scale_val += diff * @min(1.0, 14.0 * dt);
+            }
+            state.expand_scale_bits.store(@bitCast(scale_val), .release);
+        }
+
+        if (state.pending_transition_end.swap(false, .acq_rel)) {
+            state.transition_active.set(false);
+        }
+
+        const fast_anim = state.transition_active.get() or (scale_val != scale_target);
+        const sleep_ms: u64 = if (fast_anim) 8 else 16;
+        std.Thread.sleep(sleep_ms * std.time.ns_per_ms);
+    }
+}
+
+fn approach(current: f32, target: f32, amount: f32) f32 {
+    if (current < target) return @min(current + amount, target);
+    if (current > target) return @max(current - amount, target);
+    return current;
+}
+
+fn placeholderAnimation(state: *AppState) void {
+    const ppt_text = "Quiero una presentación sobre .....";
+    const docx_text = "Quiero un documento sobre .....";
+    while (!state.animation_stopped.load(.acquire)) {
+        if (state.has_text.get()) {
+            std.Thread.sleep(20 * std.time.ns_per_ms);
+            continue;
+        }
+
+        const is_docx = state.is_docx.get();
+        const value = if (is_docx) docx_text else ppt_text;
+        const store = if (is_docx) &state.docx_placeholder else &state.ppt_placeholder;
+        var slice_len: usize = 0;
+        while (slice_len < value.len and animationIsCurrent(state, is_docx)) {
+            slice_len = nextUtf8Boundary(value, slice_len);
+            store.set(value[0..slice_len]);
+            sleepWhileCurrent(state, is_docx, 65);
+        }
+        if (!animationIsCurrent(state, is_docx)) continue;
+
+        sleepWhileCurrent(state, is_docx, 1800);
+        while (slice_len > 0 and animationIsCurrent(state, is_docx)) {
+            slice_len = prevUtf8Boundary(value, slice_len);
+            store.set(value[0..slice_len]);
+            sleepWhileCurrent(state, is_docx, 30);
+        }
+        sleepWhileCurrent(state, is_docx, 400);
+    }
+}
+
+fn sleepWhileCurrent(state: *AppState, is_docx: bool, milliseconds: u64) void {
+    var remaining = milliseconds;
+    while (remaining > 0 and animationIsCurrent(state, is_docx)) {
+        const slice: u64 = @min(remaining, 20);
+        std.Thread.sleep(slice * std.time.ns_per_ms);
+        remaining -= slice;
+    }
+}
+
+fn animationIsCurrent(state: *AppState, is_docx: bool) bool {
+    return !state.animation_stopped.load(.acquire) and
+        !state.has_text.get() and state.is_docx.get() == is_docx;
+}
+
+fn nextUtf8Boundary(value: []const u8, index: usize) usize {
+    var next = index + 1;
+    while (next < value.len and value[next] & 0xC0 == 0x80) : (next += 1) {}
+    return next;
+}
+
+fn prevUtf8Boundary(value: []const u8, index: usize) usize {
+    var prev = if (index > 0) index - 1 else 0;
+    while (prev > 0 and value[prev] & 0xC0 == 0x80) : (prev -= 1) {}
+    return prev;
+}

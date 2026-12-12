@@ -42,14 +42,25 @@ pub const mode_wake: f32 = 12;
 pub const mode_glass: f32 = 13;
 pub const mode_shadow: f32 = 14;
 pub const mode_water_letter: f32 = 15;
+pub const mode_swipe: f32 = 16;
 
 /// Interactive water-refraction inputs for the GPU ocean shader (`mode_ocean`).
 pub const OceanParams = struct {
     time: f32 = 0,
+    /// Distance in scene units the camera still is behind its resting point. The surface, light
+    /// shafts and seafloor of `mode_ocean` are anchored to the water, so they stream past as it shrinks.
+    pull: f32 = 0,
+    /// How far the camera has moved to the right of its starting place, in scene units. The
+    /// water is anchored the same way, so it slides past while the camera pans.
+    pan: f32 = 0,
+    /// Share of the still water of the CPU stand-in in the GPU picture, 0 to 1. The first GPU
+    /// frames start from it and fade into the live water, so the switch from CPU does not jump.
+    still: f32 = 0,
     wave_img: ?*Image = null,
 };
 
-pub const OpKind = enum { draw, upload, clear_atlas, image, mesh, glass };
+/// `backdrop` draws one quad that samples the frame painted so far (`mode_glass`, `mode_swipe`).
+pub const OpKind = enum { draw, upload, clear_atlas, image, mesh, backdrop };
 
 pub const max_mesh_bones = 32;
 
@@ -153,7 +164,7 @@ pub const Cursor = enum(u8) { default, pointer, grab, grabbing, ibeam };
 pub const Info = struct {
     api: []const u8 = "CPU (GDI)",
     device_api: []const u8 = "",
-    device: []const u8 = "CPU (sin GPU)",
+    device: []const u8 = "CPU (no GPU)",
     driver: []const u8 = "",
 };
 
@@ -186,6 +197,13 @@ pub const Renderer = struct {
     meshes: std.ArrayListUnmanaged(MeshDraw) = .{},
     bone_mats: std.ArrayListUnmanaged([16]f32) = .{},
     gpu_active: bool = false,
+    /// True once the window has settled on its final backend: DX11 is presenting, or DX11
+    /// failed and the CPU path stays. Scenes use it to end a CPU-only loading screen.
+    backend_settled: bool = false,
+    /// When the window presented its first frame, on the `clockNow` clock; 0 until then.
+    first_present_ns: i64 = 0,
+    /// When the window switched from the CPU path to Direct3D 11, on the `clockNow` clock; 0 if it has not.
+    gpu_since_ns: i64 = 0,
 
     shelves: std.ArrayListUnmanaged(Shelf) = .{},
     next_y: i32 = 0,
@@ -344,7 +362,7 @@ pub const Renderer = struct {
         // Keep atlas uploads and clears.
         var kept: usize = 0;
         for (self.ops.items) |o| {
-            if (o.kind != .draw and o.kind != .image and o.kind != .mesh and o.kind != .glass) {
+            if (o.kind != .draw and o.kind != .image and o.kind != .mesh and o.kind != .backdrop) {
                 self.ops.items[kept] = o;
                 kept += 1;
             }
@@ -467,8 +485,10 @@ pub const Renderer = struct {
         );
     }
 
-    /// Draws an underwater ripple + caustic shimmer + micro-bubble shader
-    /// pulse around a newly typed letter (clipped strictly to `[clip_x0..clip_x1]`).
+    /// Draws the water ripple of a newly typed letter at (`cx`, `cy`): a drop of light, a flat
+    /// ring spreading `radius` device px along the line and a bubble or two. `age_norm` runs 0 to
+    /// 1 over its life. The quad is cut to the clip box, and the shader fades it out near the cut
+    /// so no straight edge shows. GPU only.
     pub fn waterLetterPulse(
         self: *Renderer,
         cx: f32,
@@ -505,7 +525,7 @@ pub const Renderer = struct {
             px1,
             py1,
             .{ radius, radius, 0, mode_water_letter },
-            .{ 0, 0, 0, 0 },
+            .{ px0, py0, px1, py1 },
             .{ .r = 0.25, .g = 0.78, .b = 0.98, .a = 1.0 },
             .{},
             .{ 1, 0, 0, 0 },
@@ -541,7 +561,7 @@ pub const Renderer = struct {
             .{ 1, 0, 0, 0 },
             .{ @max(blur_px, 0), @max(specular, 0), 0, 0 },
         );
-        self.ops.append(self.a, .{ .kind = .glass, .a = qidx, .b = 1 }) catch {};
+        self.ops.append(self.a, .{ .kind = .backdrop, .a = qidx, .b = 1 }) catch {};
         self.draw_start = self.verts.items.len / floats_per_quad;
     }
 
@@ -689,6 +709,12 @@ pub const Renderer = struct {
         if (!(w > 0 and h > 0)) return;
         const hw = w * 0.5;
         const hh = h * 0.5;
+        // The CPU stand-in for this shader (`Raster.oceanFallback`) is still. Recording the same
+        // quad every CPU frame lets the CPU damage diff repaint only what moves over the water.
+        const time = if (self.gpu_active) params.time else 0;
+        const pull = if (self.gpu_active) params.pull else 0;
+        const still = if (self.gpu_active) params.still else 0;
+        const pan = if (self.gpu_active) params.pan else 0;
         if (params.wave_img) |img| {
             if (img.w > 0 and img.h > 0) {
                 self.flush();
@@ -704,12 +730,12 @@ pub const Renderer = struct {
                     -hh,
                     hw,
                     hh,
-                    .{ hw, hh, 0, mode_ocean },
+                    .{ hw, hh, pan, mode_ocean },
                     .{ 0, 0, 0, 0 },
                     Color{ .r = 1, .g = 1, .b = 1, .a = 1 },
                     Color{},
                     .{ 1, 0, 0, 0 },
-                    .{ params.time, 1.0, 0, 0 },
+                    .{ time, 1.0, pull, still },
                 );
                 self.ops.append(self.a, .{ .kind = .image, .a = qidx, .b = iidx }) catch {};
                 self.draw_start = @as(usize, qidx) + 1;
@@ -725,30 +751,18 @@ pub const Renderer = struct {
             -hh,
             hw,
             hh,
-            .{ hw, hh, 0, mode_ocean },
+            .{ hw, hh, pan, mode_ocean },
             .{ 0, 0, 0, 0 },
             Color{ .r = 1, .g = 1, .b = 1, .a = 1 },
             Color{},
             .{ 1, 0, 0, 0 },
-            .{ params.time, 0.0, 0, 0 },
+            .{ time, 0.0, pull, still },
         );
     }
 
-    /// Full-viewport GPU cinematic liquid-current transition shader (`mode_wake`).
-    /// `kind`: 0 = curved caustic ocean wipe behind the 3D whale shark,
-    /// 1 = subtle luminous underwater slipstream shimmer in front of it.
-    pub fn transitionWave(
-        self: *Renderer,
-        x: f32,
-        y: f32,
-        w: f32,
-        h: f32,
-        time: f32,
-        progress: f32,
-        shark_u: f32,
-        shark_v: f32,
-        kind: f32,
-    ) void {
+    /// Full-viewport GPU mist and edge vignette (`mode_wake`) that swell while a giant passes
+    /// close in front of the camera; `progress` runs 0 to 1 over the pass. GPU only.
+    pub fn transitionWave(self: *Renderer, x: f32, y: f32, w: f32, h: f32, time: f32, progress: f32) void {
         if (!(w > 0 and h > 0)) return;
         const hw = w * 0.5;
         const hh = h * 0.5;
@@ -766,7 +780,50 @@ pub const Renderer = struct {
             Color{ .r = 1, .g = 1, .b = 1, .a = 1 },
             Color{},
             .{ 1, 0, 0, 0 },
-            .{ time, shark_u, shark_v, kind },
+            .{ time, 0, 0, 0 },
+        );
+    }
+
+    /// Full-viewport GPU post effect (`mode_swipe`) over everything drawn before it while the camera
+    /// pans: the picture smeared `blur_px` device px along the pan (signed, + when the scene moves
+    /// right on screen), bent by passing water and split into colour fringes toward the sides.
+    /// `strength` (0 to 1) follows the pan's speed; `time` is in seconds since the pan set off.
+    /// GPU only: the CPU cannot sample its own frame.
+    pub fn panSwipe(self: *Renderer, x: f32, y: f32, w: f32, h: f32, blur_px: f32, strength: f32, progress: f32, time: f32) void {
+        if (!self.gpu_active or !(w > 0 and h > 0) or !(strength > 0)) return;
+        self.flush();
+        const qidx: u32 = @intCast(self.verts.items.len / floats_per_quad);
+        self.swipeQuad(x, y, w, h, blur_px, strength, progress, time, 0);
+        self.ops.append(self.a, .{ .kind = .backdrop, .a = qidx, .b = 1 }) catch {};
+        self.draw_start = self.verts.items.len / floats_per_quad;
+    }
+
+    /// The light of the swipe, added over what is drawn before it: threads of plankton light
+    /// drawn out along the pan and a blade of sunlight slicing across at `progress` (0 to 1) of
+    /// the pan. Takes the same values as `panSwipe`. GPU only.
+    pub fn panSwipeLight(self: *Renderer, x: f32, y: f32, w: f32, h: f32, blur_px: f32, strength: f32, progress: f32, time: f32) void {
+        if (!self.gpu_active or !(w > 0 and h > 0) or !(strength > 0)) return;
+        self.swipeQuad(x, y, w, h, blur_px, strength, progress, time, 1);
+    }
+
+    fn swipeQuad(self: *Renderer, x: f32, y: f32, w: f32, h: f32, blur_px: f32, strength: f32, progress: f32, time: f32, pass: f32) void {
+        const hw = w * 0.5;
+        const hh = h * 0.5;
+        self.quadEx(
+            x,
+            y,
+            x + w,
+            y + h,
+            -hw,
+            -hh,
+            hw,
+            hh,
+            .{ hw, hh, blur_px, mode_swipe },
+            .{ 0, 0, 0, 0 },
+            Color{ .r = 1, .g = 1, .b = 1, .a = 1 },
+            Color{},
+            .{ 1, 0, 0, 0 },
+            .{ time, @min(strength, 1), progress, pass },
         );
     }
 

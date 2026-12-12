@@ -239,6 +239,7 @@ if not errorlevel 1 (
     set "ZIG=zig"
     exit /b 0
 )
+rem Zig 0.14.1 toolchain installed in the LOCALAPPDATA zig-toolchain folder.
 for %%P in (
     ".zig\zig.exe"
     "C:\Tools\zig\zig.exe"
@@ -246,6 +247,7 @@ for %%P in (
     "%LOCALAPPDATA%\Programs\zig\zig.exe"
     "%USERPROFILE%\scoop\shims\zig.exe"
     "%USERPROFILE%\scoop\apps\zig\current\zig.exe"
+    "%LOCALAPPDATA%\zig-toolchain\zig-x86_64-windows-0.14.1\zig.exe"
     "%LOCALAPPDATA%\Microsoft\WinGet\Links\zig.exe"
 ) do (
     if exist "%%~P" (

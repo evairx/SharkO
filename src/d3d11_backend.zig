@@ -266,6 +266,20 @@ const GpuMesh = struct {
     mat_textures: []GpuMaterialTex,
 };
 
+/// DXGI_ADAPTER_DESC.
+const AdapterDesc = extern struct {
+    description: [128]u16,
+    vendor_id: u32,
+    device_id: u32,
+    sub_sys_id: u32,
+    revision: u32,
+    dedicated_video_memory: usize,
+    dedicated_system_memory: usize,
+    shared_system_memory: usize,
+    adapter_luid_low: u32,
+    adapter_luid_high: i32,
+};
+
 pub const Backend = struct {
     a: std.mem.Allocator,
     hwnd: w.HWND,
@@ -299,6 +313,9 @@ pub const Backend = struct {
     width: i32 = 0,
     height: i32 = 0,
     feature_level: u32 = 0,
+    /// Name of the graphics card, as UTF-8.
+    adapter_name: [384]u8 = undefined,
+    adapter_name_len: usize = 0,
     vsync: bool = true,
 
     pub fn init(a: std.mem.Allocator, hwnd: w.HWND, width: i32, height: i32) !Backend {
@@ -374,8 +391,8 @@ pub const Backend = struct {
 
     pub fn info(self: *const Backend) struct { api: []const u8, device: []const u8, driver: []const u8 } {
         return .{
-            .api = "Direct3D 11",
-            .device = featureLevelName(self.feature_level),
+            .api = featureLevelName(self.feature_level),
+            .device = if (self.adapter_name_len > 0) self.adapter_name[0..self.adapter_name_len] else "GPU",
             .driver = "Hardware",
         };
     }
@@ -471,7 +488,7 @@ pub const Backend = struct {
                     if (op.a >= rr.meshes.items.len) continue;
                     try self.drawMeshOp(&rr.meshes.items[op.a], rr.bone_mats.items, &pipeline_3d);
                 },
-                .glass => {
+                .backdrop => {
                     if (pipeline_3d) {
                         self.restore2DPipeline();
                         pipeline_3d = false;
@@ -496,6 +513,7 @@ pub const Backend = struct {
         var adapter: ?*anyopaque = null;
         if (get_adapter(dxgi_device, &adapter) < 0) return error.D3D11NoSwapChain;
         defer release(adapter);
+        self.readAdapterName(adapter.?);
 
         const get_parent = method(adapter.?, 6, *const fn (*anyopaque, *const Guid, *?*anyopaque) callconv(.winapi) i32);
         var factory: ?*anyopaque = null;
@@ -510,6 +528,16 @@ pub const Backend = struct {
         }
         const associate = method(factory.?, 8, *const fn (*anyopaque, w.HWND, u32) callconv(.winapi) i32);
         _ = associate(factory.?, self.hwnd, dxgi_mwa_no_window_changes | dxgi_mwa_no_alt_enter);
+    }
+
+    fn readAdapterName(self: *Backend, adapter: *anyopaque) void {
+        const get_desc = method(adapter, 8, *const fn (*anyopaque, *AdapterDesc) callconv(.winapi) i32);
+        var desc: AdapterDesc = undefined;
+        self.adapter_name_len = 0;
+        if (get_desc(adapter, &desc) < 0) return;
+        const len = std.mem.indexOfScalar(u16, &desc.description, 0) orelse desc.description.len;
+        const n = std.unicode.utf16LeToUtf8(&self.adapter_name, desc.description[0..len]) catch return;
+        self.adapter_name_len = std.mem.trimRight(u8, self.adapter_name[0..n], " ").len;
     }
 
     fn tryFlipSwapChain(self: *Backend, factory: *anyopaque, width: i32, height: i32) bool {
@@ -1568,6 +1596,158 @@ test "DX11 draws frosted glass card with backdrop blur" {
     );
     try backend.drawFrame(&renderer);
 
+    const pixels = try readBackBuffer(&backend, std.testing.allocator, 128, 64);
+    defer std.testing.allocator.free(pixels);
+    // Left interior of glass sits over bright cyan; right interior sits over dark ocean -> left must be brighter.
+    const left_glass = pixels[(32 * 128 + 40) * 4 ..][0..4];
+    const right_glass = pixels[(32 * 128 + 88) * 4 ..][0..4];
+    try std.testing.expect(left_glass[0] > right_glass[0] + 25);
+    try std.testing.expect(left_glass[1] > right_glass[1] + 25);
+}
+
+test "DX11 typed-letter ripple shows a ring, fades at the cut edge and ends clean" {
+    const instance = w.GetModuleHandleW(null) orelse return error.ModuleUnavailable;
+    const class_name = w.utf16z("GolayoutDx11RippleSmoke");
+    const wnd_class = w.WNDCLASSEXW{
+        .cbSize = @sizeOf(w.WNDCLASSEXW),
+        .style = 0,
+        .lpfnWndProc = smokeWindowProc,
+        .cbClsExtra = 0,
+        .cbWndExtra = 0,
+        .hInstance = instance,
+        .hIcon = null,
+        .hCursor = null,
+        .hbrBackground = null,
+        .lpszMenuName = null,
+        .lpszClassName = class_name,
+        .hIconSm = null,
+    };
+    if (w.RegisterClassExW(&wnd_class) == 0) return error.WindowClassRegistrationFailed;
+    defer _ = w.UnregisterClassW(class_name, instance);
+
+    const hwnd = w.CreateWindowExW(0, class_name, class_name, 0, 0, 0, 128, 64, null, null, instance, null) orelse return error.WindowCreationFailed;
+    defer _ = w.DestroyWindow(hwnd);
+
+    var backend = try Backend.init(std.testing.allocator, hwnd, 128, 64);
+    defer backend.deinit();
+    var renderer = r.Renderer.init(std.testing.allocator);
+    defer renderer.deinit();
+    renderer.gpu_active = true;
+
+    const background = r.Color{ .r = 0.02, .g = 0.12, .b = 0.24, .a = 1 };
+    const blue = 0;
+    const at = struct {
+        fn px(pixels: []const u8, x: usize, y: usize) u8 {
+            return pixels[(y * 128 + x) * 4 + blue];
+        }
+    }.px;
+
+    // The letter sits 10 px right of the text box's left edge; the ring reaches 24 px.
+    renderer.begin(128, 64, 1);
+    renderer.clearColor(background);
+    try backend.drawFrame(&renderer);
+    const bare = try readBackBuffer(&backend, std.testing.allocator, 128, 64);
+    defer std.testing.allocator.free(bare);
+
+    renderer.begin(128, 64, 1);
+    renderer.clearColor(background);
+    renderer.waterLetterPulse(64, 32, 24, 0.35, 1.3, 54, 0, 128, 64);
+    try backend.drawFrame(&renderer);
+    const mid = try readBackBuffer(&backend, std.testing.allocator, 128, 64);
+    defer std.testing.allocator.free(mid);
+
+    // A third into its life the ring is about 15 px out along the line.
+    var ring: u8 = 0;
+    for (74..86) |x| ring = @max(ring, at(mid, x, 32));
+    try std.testing.expect(ring > at(bare, 80, 32) + 15);
+    // Where the quad was cut, the ripple has faded out: no straight edge.
+    for (0..64) |y| try std.testing.expect(at(mid, 54, y) <= at(bare, 54, y) + 3);
+
+    renderer.begin(128, 64, 1);
+    renderer.clearColor(background);
+    renderer.waterLetterPulse(64, 32, 24, 1.0, 1.3, 54, 0, 128, 64);
+    try backend.drawFrame(&renderer);
+    const done = try readBackBuffer(&backend, std.testing.allocator, 128, 64);
+    defer std.testing.allocator.free(done);
+    for (0..64) |y| {
+        for (40..90) |x| try std.testing.expect(at(done, x, y) <= at(bare, x, y) + 1);
+    }
+}
+
+test "DX11 pan swipe smears the picture drawn before it along the pan" {
+    const instance = w.GetModuleHandleW(null) orelse return error.ModuleUnavailable;
+    const class_name = w.utf16z("GolayoutDx11SwipeSmoke");
+    const wnd_class = w.WNDCLASSEXW{
+        .cbSize = @sizeOf(w.WNDCLASSEXW),
+        .style = 0,
+        .lpfnWndProc = smokeWindowProc,
+        .cbClsExtra = 0,
+        .cbWndExtra = 0,
+        .hInstance = instance,
+        .hIcon = null,
+        .hCursor = null,
+        .hbrBackground = null,
+        .lpszMenuName = null,
+        .lpszClassName = class_name,
+        .hIconSm = null,
+    };
+    if (w.RegisterClassExW(&wnd_class) == 0) return error.WindowClassRegistrationFailed;
+    defer _ = w.UnregisterClassW(class_name, instance);
+
+    const hwnd = w.CreateWindowExW(0, class_name, class_name, 0, 0, 0, 128, 64, null, null, instance, null) orelse return error.WindowCreationFailed;
+    defer _ = w.DestroyWindow(hwnd);
+
+    var backend = try Backend.init(std.testing.allocator, hwnd, 128, 64);
+    defer backend.deinit();
+    var renderer = r.Renderer.init(std.testing.allocator);
+    defer renderer.deinit();
+    renderer.gpu_active = true;
+
+    const background = r.Color{ .r = 0.02, .g = 0.12, .b = 0.24, .a = 1 };
+    const stripe = r.Color{ .r = 0.1, .g = 0.85, .b = 1.0, .a = 1 };
+    // A still frame: the stripe ends sharply.
+    renderer.begin(128, 64, 1);
+    renderer.clearColor(background);
+    renderer.rect(60, 0, 8, 64, 0, 0, stripe, .{});
+    renderer.panSwipe(0, 0, 128, 64, 32, 0, 0, 0);
+    try backend.drawFrame(&renderer);
+    const still = try readBackBuffer(&backend, std.testing.allocator, 128, 64);
+    defer std.testing.allocator.free(still);
+
+    // At full pan speed the stripe smears 16 px to each side; far from it the water stays dark.
+    renderer.begin(128, 64, 1);
+    renderer.clearColor(background);
+    renderer.rect(60, 0, 8, 64, 0, 0, stripe, .{});
+    renderer.panSwipe(0, 0, 128, 64, 32, 1, 0, 0);
+    try backend.drawFrame(&renderer);
+    const moving = try readBackBuffer(&backend, std.testing.allocator, 128, 64);
+    defer std.testing.allocator.free(moving);
+
+    const green = 1;
+    const at = struct {
+        fn px(pixels: []const u8, x: usize) u8 {
+            return pixels[(32 * 128 + x) * 4 + green];
+        }
+    }.px;
+    try std.testing.expect(at(still, 74) < 40);
+    try std.testing.expect(at(moving, 74) > at(still, 74) + 25);
+    try std.testing.expect(at(moving, 54) > at(still, 54) + 25);
+    try std.testing.expect(at(moving, 64) < at(still, 64));
+    try std.testing.expect(at(moving, 20) < 50);
+
+    // Half way through the pan the blade of light crosses the middle; the sides stay dark.
+    renderer.begin(128, 64, 1);
+    renderer.clearColor(background);
+    renderer.panSwipeLight(0, 0, 128, 64, 32, 1, 0.5, 0);
+    try backend.drawFrame(&renderer);
+    const lit = try readBackBuffer(&backend, std.testing.allocator, 128, 64);
+    defer std.testing.allocator.free(lit);
+    try std.testing.expect(at(lit, 64) > at(still, 20) + 40);
+    try std.testing.expect(at(lit, 10) < at(still, 20) + 15);
+}
+
+/// Copies the back buffer into a new BGRA8 array of `width` x `height` pixels, rows packed.
+fn readBackBuffer(backend: *Backend, a: std.mem.Allocator, width: u32, height: u32) ![]u8 {
     const get_buffer = method(backend.swap_chain.?, 9, *const fn (*anyopaque, u32, *const Guid, *?*anyopaque) callconv(.winapi) i32);
     const texture_iid = Guid{
         .data1 = 0x6f15aaf2,
@@ -1580,8 +1760,8 @@ test "DX11 draws frosted glass card with backdrop blur" {
     defer release(back_buffer);
 
     const staging_desc = Texture2DDesc{
-        .width = 128,
-        .height = 64,
+        .width = width,
+        .height = height,
         .mip_levels = 1,
         .array_size = 1,
         .format = dxgi_format_b8g8r8a8_unorm,
@@ -1614,10 +1794,9 @@ test "DX11 draws frosted glass card with backdrop blur" {
         unmap(backend.context.?, staging.?, 0);
     }
 
-    const pixels: [*]const u8 = @ptrCast(mapped.data orelse return error.D3D11ReadbackEmpty);
-    // Left interior of glass sits over bright cyan; right interior sits over dark ocean -> left must be brighter.
-    const left_glass = pixels[32 * mapped.row_pitch + 40 * 4 ..][0..4];
-    const right_glass = pixels[32 * mapped.row_pitch + 88 * 4 ..][0..4];
-    try std.testing.expect(left_glass[0] > right_glass[0] + 25);
-    try std.testing.expect(left_glass[1] > right_glass[1] + 25);
+    const src: [*]const u8 = @ptrCast(mapped.data orelse return error.D3D11ReadbackEmpty);
+    const row_bytes = @as(usize, width) * 4;
+    const out = try a.alloc(u8, row_bytes * height);
+    for (0..height) |y| @memcpy(out[y * row_bytes ..][0..row_bytes], src[y * mapped.row_pitch ..][0..row_bytes]);
+    return out;
 }

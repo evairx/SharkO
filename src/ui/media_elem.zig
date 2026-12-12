@@ -62,6 +62,59 @@ const AsyncFetch = struct {
     }
 };
 
+/// Decoded media: an SVG document, a premultiplied BGRA bitmap, or nothing when decoding failed.
+const Decoded = struct {
+    svg_doc: ?svg_mod.SvgDoc = null,
+    bitmap: ?media.DecodedBitmap = null,
+};
+
+/// Decodes SVG or raster `bytes`. `thumb_side` > 0 keeps a raster image only as a square
+/// thumbnail of that many pixels.
+fn decodeBytes(a: std.mem.Allocator, bytes: []const u8, try_svg: bool, thumb_side: u32) Decoded {
+    if (try_svg or media.looksLikeSvgBytes(bytes)) {
+        if (svg_mod.parse(a, bytes)) |doc| return .{ .svg_doc = doc } else |_| {}
+    }
+    const bitmap = if (thumb_side > 0)
+        media.decodeRasterThumbnail(a, bytes, thumb_side)
+    else
+        media.decodeRasterImage(a, bytes);
+    return if (bitmap) |bmp| .{ .bitmap = bmp } else |_| .{};
+}
+
+/// A local source read and decoded without touching any element, so a worker thread can do the
+/// slow part. `MediaState.adopt` shows it on the UI thread; until then it owns its memory.
+pub const Prepared = struct {
+    a: std.mem.Allocator,
+    source: []u8 = &.{},
+    content: Decoded = .{},
+
+    /// Reads a file path, data URI or inline SVG and decodes it. `thumb_side` > 0 keeps a
+    /// raster image only as a square thumbnail of that many pixels.
+    pub fn load(a: std.mem.Allocator, source: []const u8, prefer_svg: bool, thumb_side: u32) !Prepared {
+        if (media.classifySource(source) == .http_url) return error.DynamicHttpSourceUnsupported;
+        const loaded = try media.loadBytes(a, source, null);
+        defer a.free(loaded.data);
+        const owned_source = try a.dupe(u8, source);
+        return .{
+            .a = a,
+            .source = owned_source,
+            .content = decodeBytes(a, loaded.data, loaded.is_svg or prefer_svg, thumb_side),
+        };
+    }
+
+    /// True when the source decoded to an SVG document or a bitmap.
+    pub fn decoded(self: *const Prepared) bool {
+        return self.content.svg_doc != null or self.content.bitmap != null;
+    }
+
+    pub fn deinit(self: *Prepared) void {
+        if (self.content.svg_doc) |*doc| doc.deinit();
+        if (self.content.bitmap) |bmp| self.a.free(bmp.bgra);
+        if (self.source.len > 0) self.a.free(self.source);
+        self.* = .{ .a = self.a };
+    }
+};
+
 pub const MediaState = struct {
     a: std.mem.Allocator,
     prefer_svg: bool,
@@ -97,7 +150,7 @@ pub const MediaState = struct {
         } else {
             if (media.loadBytes(a, source, null)) |loaded| {
                 defer a.free(loaded.data);
-                ms.applyLoadedBytes(loaded.data, loaded.is_svg or prefer_svg);
+                _ = ms.show(decodeBytes(a, loaded.data, loaded.is_svg or prefer_svg, 0));
             } else |_| {
                 // Invalid/missing media degrades gracefully without panicking.
             }
@@ -131,27 +184,40 @@ pub const MediaState = struct {
     }
 
     pub fn setSource(self: *MediaState, source: []const u8) !bool {
+        return self.load(source, 0);
+    }
+
+    /// Like `setSource`, but a raster image is kept only as a `side` pixel square
+    /// thumbnail (centre crop, box-filtered). SVG sources stay vector.
+    pub fn setThumbnail(self: *MediaState, source: []const u8, side: u32) !bool {
+        return self.load(source, @max(side, 1));
+    }
+
+    fn load(self: *MediaState, source: []const u8, thumb_side: u32) !bool {
         if (source.len == 0) {
-            const had_size = self.nat_w != 0 or self.nat_h != 0;
-            if (self.svg_doc) |*doc| doc.deinit();
-            self.svg_doc = null;
-            if (self.owned_bgra.len > 0) self.a.free(self.owned_bgra);
-            self.owned_bgra = &.{};
-            self.img = .{};
-            self.cached_w = 0;
-            self.cached_h = 0;
             if (self.source.len > 0) self.a.free(self.source);
             self.source = &.{};
-            self.nat_w = 0;
-            self.nat_h = 0;
-            return had_size;
+            return self.show(.{});
         }
-        if (media.classifySource(source) == .http_url) return error.DynamicHttpSourceUnsupported;
-        const loaded = try media.loadBytes(self.a, source, null);
-        defer self.a.free(loaded.data);
-        const owned_source = try self.a.dupe(u8, source);
-        errdefer self.a.free(owned_source);
+        var prepared = try Prepared.load(self.a, source, self.prefer_svg, thumb_side);
+        return self.adopt(&prepared);
+    }
 
+    /// Shows `prepared`, taking over its memory, which must come from this state's allocator.
+    /// Returns true when the natural size changed.
+    pub fn adopt(self: *MediaState, prepared: *Prepared) bool {
+        std.debug.assert(prepared.a.ptr == self.a.ptr and prepared.a.vtable == self.a.vtable);
+        if (self.source.len > 0) self.a.free(self.source);
+        self.source = prepared.source;
+        const size_changed = self.show(prepared.content);
+        prepared.source = &.{};
+        prepared.content = .{};
+        return size_changed;
+    }
+
+    /// Replaces what is shown by `content`, taking over its memory. Returns true when the
+    /// natural size changed.
+    fn show(self: *MediaState, content: Decoded) bool {
         const old_w = self.nat_w;
         const old_h = self.nat_h;
         if (self.svg_doc) |*doc| doc.deinit();
@@ -161,11 +227,23 @@ pub const MediaState = struct {
         self.img = .{};
         self.cached_w = 0;
         self.cached_h = 0;
-        if (self.source.len > 0) self.a.free(self.source);
-        self.source = owned_source;
         self.nat_w = 0;
         self.nat_h = 0;
-        self.applyLoadedBytes(loaded.data, loaded.is_svg or self.prefer_svg);
+        if (content.svg_doc) |doc| {
+            self.svg_doc = doc;
+            self.nat_w = doc.width;
+            self.nat_h = doc.height;
+        } else if (content.bitmap) |bmp| {
+            self.owned_bgra = bmp.bgra;
+            self.img = .{
+                .id = allocImageId(),
+                .w = bmp.w,
+                .h = bmp.h,
+                .bgra = bmp.bgra,
+            };
+            self.nat_w = @floatFromInt(bmp.w);
+            self.nat_h = @floatFromInt(bmp.h);
+        }
         return old_w != self.nat_w or old_h != self.nat_h;
     }
 
@@ -208,47 +286,16 @@ pub const MediaState = struct {
         af.fetched = null;
         af.mu.unlock();
 
-        const old_w = self.nat_w;
-        const old_h = self.nat_h;
+        var size_changed = false;
         if (loaded) |l| {
             defer self.a.free(l.data);
-            self.applyLoadedBytes(l.data, l.is_svg or self.prefer_svg);
+            const content = decodeBytes(self.a, l.data, l.is_svg or self.prefer_svg, 0);
+            if (content.svg_doc != null or content.bitmap != null) size_changed = self.show(content);
         }
-        const size_changed = self.nat_w != old_w or self.nat_h != old_h;
         if (size_changed) {
             if (self.binding) |b| b.target.markLayoutDirty();
         }
         return .{ .paint = true, .layout = size_changed };
-    }
-
-    fn applyLoadedBytes(self: *MediaState, bytes: []const u8, try_svg: bool) void {
-        if (try_svg or media.looksLikeSvgBytes(bytes)) {
-            if (svg_mod.parse(self.a, bytes)) |doc| {
-                if (self.svg_doc) |*old| old.deinit();
-                self.svg_doc = doc;
-                self.nat_w = doc.width;
-                self.nat_h = doc.height;
-                self.cached_w = 0;
-                self.cached_h = 0;
-                return;
-            } else |_| {}
-        }
-        if (media.decodeRasterImage(self.a, bytes)) |bmp| {
-            if (self.svg_doc) |*old| {
-                old.deinit();
-                self.svg_doc = null;
-            }
-            if (self.owned_bgra.len > 0) self.a.free(self.owned_bgra);
-            self.owned_bgra = bmp.bgra;
-            self.img = .{
-                .id = allocImageId(),
-                .w = bmp.w,
-                .h = bmp.h,
-                .bgra = bmp.bgra,
-            };
-            self.nat_w = @floatFromInt(bmp.w);
-            self.nat_h = @floatFromInt(bmp.h);
-        } else |_| {}
     }
 
     /// Returns a ready-to-draw `gpu.Image` for `(pixel_w, pixel_h)` and `current_color`.

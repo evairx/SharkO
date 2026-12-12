@@ -58,6 +58,11 @@ pub fn scaleStore(a: std.mem.Allocator, e: *Element, state: *Store(f32)) !void {
     try store_mod.bindScaleStore(a, e, state);
 }
 
+/// Binds the left/top of an `absolute` element to a store; moving it repaints without layout.
+pub fn positionStore(a: std.mem.Allocator, e: *Element, state: *Store([2]f32)) !void {
+    try store_mod.bindPositionStore(a, e, state);
+}
+
 pub fn button(a: std.mem.Allocator, label: []const u8) !*Element {
     const e = try Element.create(a, .button);
     errdefer {

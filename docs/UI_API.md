@@ -24,10 +24,13 @@ Para código de aplicación usa únicamente `motor.ui` y `motor.win32` (para `w.
 | `ui.displayStore` | `fn (a: Allocator, e: *Element, st: *Store(bool), when_true: Display, when_false: Display) !void` | Enlaza `display` a un `Store(bool)` y solicita relayout al cambiar. |
 | `ui.nativeGlowStore` | `fn (a: Allocator, e: *Element, st: *Store(NativeGlow)) !void` | Enlaza el efecto de cursor y borde nativo a un elemento; los cambios invalidan solo su pintura. |
 | `ui.menuProgressStore` | `fn (a: Allocator, e: *Element, st: *Store(f32)) !void` | Anima escala y desplazamiento vertical de un menú con progreso `0..1`, sin recalcular el layout padre. |
+| `ui.scaleStore` | `fn (a: Allocator, e: *Element, st: *Store(f32)) !void` | Enlaza la escala de dibujo del elemento (sobre su centro) a un `Store(f32)`; no recalcula el layout. |
+| `ui.positionStore` | `fn (a: Allocator, e: *Element, st: *Store([2]f32)) !void` | Enlaza `left`/`top` de un elemento `absolute` a un `Store([2]f32)` en px lógicos, como `.moveTo(x, y)`: mueve el elemento y su subárbol sin recalcular el layout. Fija también `.wFull()`/`.hFull()` o un tamaño propio, porque deja de usar `right`/`bottom`. |
 | `ui.button` | `fn (a: Allocator, label: []const u8) !*Element` | Botón clickable: `flex`, centrado (`itemsCenter`, `justifyCenter`), cursor `pointer`. Si `label.len > 0` crea hijo de texto; si `label` es `""` permite adjuntar hijos propios (ej. `ui.svg`). |
 | `ui.svg` | `fn (a: Allocator, source: []const u8) !*Element` | Gráfico vectorial SVG desde `<svg>...</svg>` inline, ruta de archivo, `data:image/svg+xml` / base64 o URL `https://`. Hereda `currentColor` del ancestro (incluye `hover`/`active`) y ajusta el dibujo a su caja conservando la proporción. |
 | `ui.image` | `fn (a: Allocator, source: []const u8) !*Element` | Imagen raster (PNG, JPEG, BMP, GIF, TIFF, ICO) o SVG desde ruta de archivo, `data:image/...;base64,...`, base64 o URL `https://`. Ajusta el dibujo a su caja conservando la proporción; soporta `.rounded(...)`. |
 | `ui.inputText` | `fn (a: Allocator) !*Element` | Campo de texto editable UTF-8 (`<textarea>` multilínea por defecto o una línea con `.multiline(false)`). Acepta todos los estilos encadenables, cursor `ibeam`, selección y portapapeles Ctrl+C/X/V. |
+| `ui.prepareImageThumbnail` | `fn (a: Allocator, source: []const u8, lado_px: u32) !PreparedImage` | Lee y decodifica una miniatura (como `.setImageThumbnail`) **fuera del hilo de UI**, por ejemplo en un hilo propio, para que una foto grande no congele los frames. `prepared.decoded()` indica si se pudo leer; se entrega con `.setImagePrepared(&prepared)` en el hilo de UI y, si no se entrega, se libera con `prepared.deinit()`. No admite URLs. |
 | `ui.stores` | `fn (comptime T: type, a: Allocator, initial: T) Store(T)` | Crea un estado reactivo *thread-safe*. Requiere `defer st.deinit();`. |
 | `ui.window` | `fn (title: []const u8) Window` | Configura ventana (por defecto `800x600`). Encadena `.size(w, h)` y lanza `try win.run(a, root)`. |
 
@@ -53,10 +56,12 @@ Todos devuelven `*Element` (salvo `add`, `moveTo` y `deinit`), permitiendo encad
 ### Árbol e interacción
 - `.children(&.{ a, b, c })` — adjunta hijos al elemento.
 - `.add(child)` (`void`) — adjunta un hijo individual.
-- `.on_click_fn(fn_ptr, ctx)` — callback `*const fn (?*anyopaque) void` al completar click.
+- `.on_click_fn(fn_ptr, ctx)` — callback `*const fn (?*anyopaque) void` al completar click. Corre en el hilo de render: un diálogo modal (`GetOpenFileNameW`, `MessageBoxW`) o una lectura larga dentro detiene todos los frames, así que van en un hilo propio (patrón en `app-html/ui.zig`, `onAttachClick`).
 - `.on_hover_fn(fn_ptr, ctx)` — callback `*const fn (hovered: bool, ctx: ?*anyopaque) void` al entrar/salir el cursor.
 - `.on_pointer_move_fn(fn_ptr, ctx)` — callback `*const fn (x: f32, y: f32, ctx: ?*anyopaque) bool` mientras el cursor se mueve sobre el elemento; coordenadas locales en px lógicos. Devuelve `true` si cambió el pintado.
 - `.setImageSource(path)` — reemplaza el origen de un elemento `ui.image`/`ui.svg` con un archivo local, actualizando su tamaño y pintura; no admite URLs dinámicas.
+- `.setImageThumbnail(path, lado_px) !void` — como `setImageSource`, pero una imagen raster se guarda solo como miniatura cuadrada de `lado_px` píxeles de dispositivo: se endereza según su orientación EXIF, se recorta al cuadrado central y se reduce promediando áreas. No queda copia a tamaño completo en memoria (una foto de 3840×2400 ocupa 90 KB en vez de 35 MB). Los SVG siguen siendo vectoriales. `""` libera la imagen.
+- `.setImagePrepared(&prepared) !void` — muestra una miniatura de `ui.prepareImageThumbnail` y toma su memoria (`prepared` queda vacío). Llamar en el hilo de UI (callbacks o pintado de un canvas).
 - `.hover_of(&.{ ... })` — lista de `ui.Style` aplicada mientras el cursor está encima.
 - `.focus_of(&.{ ... })` — lista de `ui.Style` aplicada mientras el elemento tiene foco.
 - `.focus_within_of(&.{ ... })` — lista de `ui.Style` aplicada mientras el elemento o un descendiente tiene foco.

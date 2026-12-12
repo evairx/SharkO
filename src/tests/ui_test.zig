@@ -168,6 +168,48 @@ test "display Store marks the bound element for layout" {
     try std.testing.expectEqual(@as(usize, 2), dirty.items.len);
 }
 
+test "position Store moves an absolute layer and its children without layout" {
+    const a = std.testing.allocator;
+    layout.initScratch(a);
+    defer layout.deinitScratch();
+    defer store.dirty_queue.reset();
+
+    var pos = ui.stores([2]f32, a, .{ 0, 0 });
+    defer pos.deinit();
+
+    const card = try ui.div(a);
+    _ = card.w(ui.px(80)).h(ui.px(40));
+    const layer = try ui.div(a);
+    _ = layer.absolute().left(0).top(0).wFull().hFull().flex().itemsCenter().justifyCenter().children(&.{card});
+    const root = try ui.div(a);
+    defer {
+        root.deinit();
+        a.destroy(root);
+    }
+    _ = root.relative().w(ui.px(400)).h(ui.px(200)).children(&.{layer});
+    try ui.positionStore(a, layer, &pos);
+    layout.compute(root.node, 400, 200);
+    try std.testing.expectApproxEqAbs(@as(f32, 160), card.node.getRect().x, 0.01);
+    try std.testing.expectApproxEqAbs(@as(f32, 400), layer.node.getRect().w, 0.01);
+
+    pos.set(.{ -250, 0 });
+    var dummy: u8 = 0;
+    var scratch = std.ArrayListUnmanaged(*store.Binding){};
+    defer scratch.deinit(a);
+    var dirty = std.ArrayListUnmanaged(store.DirtyItem){};
+    defer dirty.deinit(a);
+    const change = store.flushBindingsInto(a, &dummy, &scratch, &dirty);
+
+    try std.testing.expect(!change.layout);
+    try std.testing.expect(change.paint);
+    try std.testing.expectApproxEqAbs(@as(f32, -90), card.node.getRect().x, 0.01);
+    try std.testing.expectApproxEqAbs(@as(f32, 400), layer.node.getRect().w, 0.01);
+
+    // A later full layout keeps the layer where the store put it.
+    layout.compute(root.node, 400, 200);
+    try std.testing.expectApproxEqAbs(@as(f32, -90), card.node.getRect().x, 0.01);
+}
+
 test "Store bindings stay on the queue attached to their app tree" {
     const a = std.testing.allocator;
     var visible = ui.stores(bool, a, false);
@@ -1601,4 +1643,136 @@ test "inputText smooth typing: hanging trailing spaces, paint-only scroll past m
     try std.testing.expectEqual(wrap_idx, is.caret);
     try std.testing.expect(!is.caret_eol);
     try std.testing.expectEqual(@as(usize, 1), is.caretToLine(is.caret).line);
+}
+
+/// 24-bit BMP whose left `split` columns are red and the rest blue.
+fn splitBmp(a: std.mem.Allocator, width: u32, height: u32, split: u32) ![]u8 {
+    const row = (width * 3 + 3) & ~@as(u32, 3);
+    const size = 54 + row * height;
+    const bytes = try a.alloc(u8, size);
+    @memset(bytes, 0);
+    bytes[0] = 'B';
+    bytes[1] = 'M';
+    std.mem.writeInt(u32, bytes[2..6], size, .little);
+    std.mem.writeInt(u32, bytes[10..14], 54, .little);
+    std.mem.writeInt(u32, bytes[14..18], 40, .little);
+    std.mem.writeInt(i32, bytes[18..22], @intCast(width), .little);
+    std.mem.writeInt(i32, bytes[22..26], @intCast(height), .little);
+    std.mem.writeInt(u16, bytes[26..28], 1, .little);
+    std.mem.writeInt(u16, bytes[28..30], 24, .little);
+    for (0..height) |y| {
+        for (0..width) |x| {
+            const o = 54 + y * row + x * 3;
+            if (x < split) bytes[o + 2] = 255 else bytes[o] = 255;
+        }
+    }
+    return bytes;
+}
+
+fn expectPixel(bgra: []const u8, side: usize, x: usize, y: usize, want: [4]u8) !void {
+    const o = (y * side + x) * 4;
+    try std.testing.expectEqualSlices(u8, &want, bgra[o .. o + 4]);
+}
+
+test "image thumbnail: centre square crop, exact box filter, no upscaling" {
+    const a = std.testing.allocator;
+    const red = [4]u8{ 0, 0, 255, 255 };
+    const blue = [4]u8{ 255, 0, 0, 255 };
+
+    // 64x32 split at x = 32: the centre square spans x 16..48, so half red, half blue.
+    const wide = try splitBmp(a, 64, 32, 32);
+    defer a.free(wide);
+    const thumb = try media_mod.decodeRasterThumbnail(a, wide, 8);
+    defer a.free(thumb.bgra);
+    try std.testing.expectEqual(@as(i32, 8), thumb.w);
+    try std.testing.expectEqual(@as(i32, 8), thumb.h);
+    for (0..8) |y| {
+        for (0..8) |x| try expectPixel(thumb.bgra, 8, x, y, if (x < 4) red else blue);
+    }
+
+    // 30x30 down to 4: each output pixel covers 7.5 source pixels; coverage weights still
+    // sum to exactly one pixel, so pure colours stay pure.
+    const square = try splitBmp(a, 30, 30, 15);
+    defer a.free(square);
+    const frac = try media_mod.decodeRasterThumbnail(a, square, 4);
+    defer a.free(frac.bgra);
+    for (0..4) |y| {
+        for (0..4) |x| try expectPixel(frac.bgra, 4, x, y, if (x < 2) red else blue);
+    }
+
+    // A 6x10 image is cropped to 6x6 and never scaled up.
+    const small = try splitBmp(a, 6, 10, 3);
+    defer a.free(small);
+    const kept = try media_mod.decodeRasterThumbnail(a, small, 64);
+    defer a.free(kept.bgra);
+    try std.testing.expectEqual(@as(i32, 6), kept.w);
+    try std.testing.expectEqual(@as(i32, 6), kept.h);
+}
+
+test "image element thumbnail keeps only the small square in memory" {
+    const a = std.testing.allocator;
+    const bmp = try splitBmp(a, 400, 300, 200);
+    defer a.free(bmp);
+    const b64_len = std.base64.standard.Encoder.calcSize(bmp.len);
+    const uri = try a.alloc(u8, "data:image/bmp;base64,".len + b64_len);
+    defer a.free(uri);
+    @memcpy(uri[0.."data:image/bmp;base64,".len], "data:image/bmp;base64,");
+    _ = std.base64.standard.Encoder.encode(uri["data:image/bmp;base64,".len..], bmp);
+
+    const img = try ui.image(a, "");
+    defer {
+        img.deinit();
+        a.destroy(img);
+    }
+    try img.setImageThumbnail(uri, 64);
+    const ms = img.media_state.?;
+    try std.testing.expectEqual(@as(f32, 64), ms.nat_w);
+    try std.testing.expectEqual(@as(f32, 64), ms.nat_h);
+    try std.testing.expectEqual(@as(usize, 64 * 64 * 4), ms.owned_bgra.len);
+
+    try img.setImageThumbnail("", 64);
+    try std.testing.expectEqual(@as(usize, 0), ms.owned_bgra.len);
+}
+
+test "image thumbnail decoded on a worker thread is shown by the element without leaks" {
+    const a = std.testing.allocator;
+    const bmp = try splitBmp(a, 400, 300, 200);
+    defer a.free(bmp);
+    const b64_len = std.base64.standard.Encoder.calcSize(bmp.len);
+    const uri = try a.alloc(u8, "data:image/bmp;base64,".len + b64_len);
+    defer a.free(uri);
+    @memcpy(uri[0.."data:image/bmp;base64,".len], "data:image/bmp;base64,");
+    _ = std.base64.standard.Encoder.encode(uri["data:image/bmp;base64,".len..], bmp);
+
+    const Worker = struct {
+        fn run(allocator: std.mem.Allocator, source: []const u8, out: *anyerror!ui.PreparedImage) void {
+            out.* = ui.prepareImageThumbnail(allocator, source, 64);
+        }
+    };
+    var result: anyerror!ui.PreparedImage = error.NotRun;
+    const thread = try std.Thread.spawn(.{}, Worker.run, .{ a, uri, &result });
+    thread.join();
+    var prepared = try result;
+    defer prepared.deinit();
+    try std.testing.expect(prepared.decoded());
+
+    // Before it is shown the element is untouched; after, it shows the same square
+    // `setImageThumbnail` would, and the prepared value is left empty.
+    const img = try ui.image(a, "");
+    defer {
+        img.deinit();
+        a.destroy(img);
+    }
+    const ms = img.media_state.?;
+    try std.testing.expectEqual(@as(f32, 0), ms.nat_w);
+    try img.setImagePrepared(&prepared);
+    try std.testing.expectEqual(@as(f32, 64), ms.nat_w);
+    try std.testing.expectEqual(@as(f32, 64), ms.nat_h);
+    try std.testing.expectEqual(@as(usize, 64 * 64 * 4), ms.owned_bgra.len);
+    try std.testing.expect(!prepared.decoded());
+
+    // A file that is not an image decodes to nothing.
+    var not_image = try ui.prepareImageThumbnail(a, "data:text/plain;base64,aGVsbG8=", 64);
+    defer not_image.deinit();
+    try std.testing.expect(!not_image.decoded());
 }

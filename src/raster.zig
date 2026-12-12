@@ -197,7 +197,7 @@ pub const Raster = struct {
                     for (self.clips.items) |c| self.drawImageClip(verts[base .. base + r.floats_per_quad], self.imgs[o.b], c);
                 },
                 .mesh => {},
-                .glass => {
+                .backdrop => {
                     const base = @as(usize, o.a) * r.floats_per_quad;
                     if (base + r.floats_per_quad <= verts.len) self.quad(verts[base .. base + r.floats_per_quad]);
                 },
@@ -241,7 +241,7 @@ pub const Raster = struct {
                     if (base + r.floats_per_quad > verts.len) continue;
                     self.drawImageClip(verts[base .. base + r.floats_per_quad], self.imgs[o.b], c);
                 },
-                .glass => {
+                .backdrop => {
                     const base = @as(usize, o.a) * r.floats_per_quad;
                     if (base + r.floats_per_quad > verts.len) continue;
                     self.quadClip(verts[base .. base + r.floats_per_quad], c);
@@ -300,7 +300,7 @@ pub const Raster = struct {
                 self.ellipse(v, cx0, cy0, cx1, cy1);
             } else if (mode == 11) {
                 self.oceanFallback(v, cx0, cy0, cx1, cy1);
-            } else if (mode == 12 or mode == 15) {
+            } else if (mode == 12 or mode == 15 or mode == 16) {
                 // GPU-only fluid/underwater shaders; skipped on frame 0 CPU fallback.
             } else if (mode == 14) {
                 self.boxShadow(v, cx0, cy0, cx1, cy1);
@@ -338,7 +338,7 @@ pub const Raster = struct {
             self.ellipse(v, cx0, cy0, cx1, cy1);
         } else if (mode == 11) {
             self.oceanFallback(v, cx0, cy0, cx1, cy1);
-        } else if (mode == 12 or mode == 15) {
+        } else if (mode == 12 or mode == 15 or mode == 16) {
             // GPU-only fluid/underwater shaders.
         } else if (mode == 14) {
             self.boxShadow(v, cx0, cy0, cx1, cy1);
@@ -421,29 +421,148 @@ pub const Raster = struct {
         }
     }
 
-    /// Fast CPU vertical pelagic gradient fallback for frame 0 before DX11 takes over.
+    /// CPU stand-in for the `mode_ocean` water shader, drawn before Direct3D 11 is ready and on
+    /// machines without it. Same camera and water colours, held still: the lit surface overhead
+    /// with its caustic network, the light shafts and the haze over the seafloor. Each pixel
+    /// depends only on its position, so partial repaints match; it runs eight pixels at a time
+    /// with a polynomial sine and no per-pixel branch.
     fn oceanFallback(self: *Raster, v: []const f32, ix0: i32, iy0: i32, ix1: i32, iy1: i32) void {
+        const x0 = v[0];
         const y0 = v[1];
-        const inv_h = 1.0 / @max(v[3] - y0, 1.0);
+        const w = @max(v[2] - x0, 1.0);
+        const h = @max(v[3] - y0, 1.0);
+        // World units from the view centre to its side edge, per unit of distance.
+        const half_span = w / h * ocean_tan_half_fov;
+        const lanes = OceanV{ 0, 1, 2, 3, 4, 5, 6, 7 };
+        const ndc_step: OceanV = @splat(2.0 / w);
+        const one: OceanV = @splat(1.0);
+        const zero: OceanV = @splat(0.0);
+
         var y = iy0;
         while (y < iy1) : (y += 1) {
-            const t = clamp01((@as(f32, @floatFromInt(y)) + 0.5 - y0) * inv_h);
-            var r_f: f32 = undefined;
-            var g_f: f32 = undefined;
-            var b_f: f32 = undefined;
-            if (t < 0.45) {
-                const k = t / 0.45;
-                r_f = 0.055 + (0.022 - 0.055) * k;
-                g_f = 0.310 + (0.155 - 0.310) * k;
-                b_f = 0.490 + (0.285 - 0.490) * k;
-            } else {
-                const k = (t - 0.45) / 0.55;
-                r_f = 0.022 + (0.008 - 0.022) * k;
-                g_f = 0.155 + (0.052 - 0.155) * k;
-                b_f = 0.285 + (0.115 - 0.285) * k;
+            const vy = clamp01((@as(f32, @floatFromInt(y)) + 0.5 - y0) / h);
+            const ray_y = (1.0 - vy * 2.0) * ocean_tan_half_fov;
+
+            // 1. Water colour by view elevation, lit from above, plus the mean ambient shimmer.
+            var base = oceanDepthColor(vy);
+            const glow = @exp(-vy * 3.4);
+            const shimmer = 0.035 * @exp(-vy * 2.15);
+            base[0] += 0.040 * glow + 0.18 * shimmer;
+            base[1] += 0.20 * glow + 0.62 * shimmer;
+            base[2] += 0.30 * glow + 0.84 * shimmer;
+
+            // 2. The underside of the surface: its even sheet of light goes in the row colour,
+            // the swell and the caustic network vary along the row.
+            var surf_dist: f32 = 0;
+            var surf_vis: f32 = 0;
+            if (ray_y > 0) {
+                surf_dist = ocean_surface_height / ray_y;
+                surf_vis = @exp(-surf_dist / 8.5) * smoothstep(0.0, 0.05, ray_y);
+                const sheet = 0.30 + 0.30 * smoothstep(0.02, 0.30, ray_y);
+                base[0] += 0.16 * sheet * surf_vis;
+                base[1] += 0.50 * sheet * surf_vis;
+                base[2] += 0.70 * sheet * surf_vis;
             }
-            const col = pack8(u8v(r_f), u8v(g_f), u8v(b_f));
-            fillUint32(self.px[@intCast(y * self.stride + ix0)..@intCast(y * self.stride + ix1)], col);
+            const surf_on = surf_vis > 0.003;
+
+            // 3. Light shafts crossing this row: centre, half width and strength in pixels.
+            var shaft_cx: [ocean_shafts.len]f32 = undefined;
+            var shaft_inv_hw: [ocean_shafts.len]f32 = undefined;
+            var shaft_lo: [ocean_shafts.len]f32 = undefined;
+            var shaft_hi: [ocean_shafts.len]f32 = undefined;
+            var shaft_amp: [ocean_shafts.len]f32 = undefined;
+            for (ocean_shafts, 0..) |sh, i| {
+                const hy = ray_y * sh.dist;
+                const below = ocean_surface_height - hy;
+                const in_water = below >= 0 and hy >= -ocean_floor_depth;
+                const px_per_unit = 0.5 * w / (sh.dist * half_span);
+                const hw_px = sh.half_width * px_per_unit;
+                // Columns lean a little as they descend, as in the shader.
+                const cx = (1.0 + (sh.x - below * 0.24) / (sh.dist * half_span)) * 0.5 * w;
+                shaft_cx[i] = cx;
+                shaft_inv_hw[i] = 1.0 / hw_px;
+                shaft_lo[i] = cx - 2.0 * hw_px;
+                shaft_hi[i] = cx + 2.0 * hw_px;
+                shaft_amp[i] = if (in_water) sh.strength * 0.25 * @exp(-below * 0.30) * @exp(-sh.dist / 15.0) else 0;
+            }
+
+            // 5. The seafloor shows through a lot of water: the row fades toward the sand colour.
+            var floor_mix: f32 = 0;
+            if (ray_y < 0) floor_mix = @exp(-(ocean_floor_depth / -ray_y) / 8.0);
+            const keep: OceanV = @splat(1.0 - floor_mix);
+            const ground_r: OceanV = @splat(0.034 * floor_mix);
+            const ground_g: OceanV = @splat(0.131 * floor_mix);
+            const ground_b: OceanV = @splat(0.205 * floor_mix);
+
+            // 6. Vignette, split into row and column terms.
+            const dv = vy - 0.42;
+            const vig_row: OceanV = @splat(dv * dv);
+
+            const base_r: OceanV = @splat(base[0]);
+            const base_g: OceanV = @splat(base[1]);
+            const base_b: OceanV = @splat(base[2]);
+            const surf_x: OceanV = @splat(half_span * surf_dist);
+            const surf_vis_v: OceanV = @splat(surf_vis);
+            const row_start: usize = @intCast(y * self.stride);
+
+            var x = ix0;
+            while (x < ix1) : (x += 8) {
+                const px_x = @as(OceanV, @splat(@as(f32, @floatFromInt(x)) + 0.5 - x0)) + lanes;
+                const ndc = px_x * ndc_step - one;
+                var cr = base_r;
+                var cg = base_g;
+                var cb = base_b;
+
+                if (surf_on) {
+                    const sx = ndc * surf_x;
+                    const sz = surf_dist;
+                    const warp = fastSin8(sx * @as(OceanV, @splat(0.8)) + @as(OceanV, @splat(0.6 * sz + 1.3))) * @as(OceanV, @splat(0.45));
+                    const q = sx + warp;
+                    const wave = fastSin8(q * @as(OceanV, @splat(3.1)) + @as(OceanV, @splat(0.9 * sz))) +
+                        fastSin8(q * @as(OceanV, @splat(-1.7)) + @as(OceanV, @splat(2.6 * sz + 2.1))) +
+                        fastSin8(q * @as(OceanV, @splat(-1.4)) + @as(OceanV, @splat(-2.9 * sz + 4.0)));
+                    var ridge = @max(one - @abs(wave) * @as(OceanV, @splat(0.42)), zero);
+                    ridge = ridge * ridge;
+                    ridge = ridge * ridge;
+                    const swell = fastSin8(sx * @as(OceanV, @splat(0.62)) + @as(OceanV, @splat(0.35 * sz))) * surf_vis_v;
+                    ridge *= surf_vis_v;
+                    cr += swell * @as(OceanV, @splat(0.016)) + ridge * @as(OceanV, @splat(0.186));
+                    cg += swell * @as(OceanV, @splat(0.050)) + ridge * @as(OceanV, @splat(0.484));
+                    cb += swell * @as(OceanV, @splat(0.070)) + ridge * @as(OceanV, @splat(0.595));
+                }
+
+                const chunk_lo = @as(f32, @floatFromInt(x)) - x0;
+                const chunk_hi = chunk_lo + 8.0;
+                var light: OceanV = zero;
+                for (0..ocean_shafts.len) |i| {
+                    if (shaft_amp[i] <= 0.002 or shaft_hi[i] < chunk_lo or shaft_lo[i] > chunk_hi) continue;
+                    const dx = (px_x - @as(OceanV, @splat(shaft_cx[i]))) * @as(OceanV, @splat(shaft_inv_hw[i]));
+                    var bump = @max(one - dx * dx * @as(OceanV, @splat(0.25)), zero);
+                    bump = bump * bump;
+                    bump = bump * bump;
+                    light += bump * @as(OceanV, @splat(shaft_amp[i]));
+                }
+                cr += light * @as(OceanV, @splat(0.20));
+                cg += light * @as(OceanV, @splat(0.66));
+                cb += light * @as(OceanV, @splat(0.84));
+
+                cr = cr * keep + ground_r;
+                cg = cg * keep + ground_g;
+                cb = cb * keep + ground_b;
+
+                const hx = ndc * @as(OceanV, @splat(0.5 * 1.15));
+                const vig = one - (hx * hx + vig_row) * @as(OceanV, @splat(0.22));
+                const packed_px = packOcean8(cr * vig, cg * vig, cb * vig);
+
+                const start = row_start + @as(usize, @intCast(x));
+                const n: usize = @intCast(@min(ix1 - x, 8));
+                if (n == 8) {
+                    self.px[start..][0..8].* = packed_px;
+                } else {
+                    const arr: [8]u32 = packed_px;
+                    @memcpy(self.px[start..][0..n], arr[0..n]);
+                }
+            }
         }
     }
 
@@ -592,51 +711,79 @@ pub const Raster = struct {
         const hh = v[9];
         const radii = [4]f32{ v[12], v[13], v[14], v[15] };
         const fill = [4]f32{ v[16], v[17], v[18], v[19] };
-        const dcos = v[20];
-        const dsin = v[21];
-        const dcos_half = v[22];
-        const strength = v[23];
+        // An edge glow (mode 4) only lights pixels within `ring_w` of the border; deeper in
+        // the box |distance| >= ring_w, its opacity is exactly zero and the row skips them.
+        const ring_w = @max(v[10], 0.5);
+        const corner = @max(@max(radii[0], radii[1]), @max(@max(radii[2], radii[3]), ring_w));
 
         var y = iy0;
         while (y < iy1) : (y += 1) {
             const py = @as(f32, @floatFromInt(y)) + 0.5;
             const local_y = v[5] + (py - y0) * by;
             const row = self.px[@intCast(y * self.stride + ix0)..@intCast(y * self.stride + ix1)];
-            for (row, 0..) |*dst, i| {
-                const px = @as(f32, @floatFromInt(ix0 + @as(i32, @intCast(i)))) + 0.5;
-                const local_x = v[4] + (px - x0) * bx;
-                const radius = if (local_y < 0)
-                    (if (local_x < 0) radii[0] else radii[1])
-                else
-                    (if (local_x < 0) radii[3] else radii[2]);
-                const qx = @abs(local_x) - hw + radius;
-                const qy = @abs(local_y) - hh + radius;
-                const outside_x = @max(qx, 0);
-                const outside_y = @max(qy, 0);
-                const distance = @sqrt(outside_x * outside_x + outside_y * outside_y) +
-                    @min(@max(qx, qy), 0) - radius;
-
-                var opacity: f32 = 0;
-                if (mode == 3 or mode == 5) {
-                    const radial_distance = @sqrt(
-                        (local_x - dcos) * (local_x - dcos) +
-                            (local_y - dsin) * (local_y - dsin),
-                    ) / dcos_half;
-                    opacity = (1 - smoothstep(0, 0.7, radial_distance)) * clamp01(0.5 - distance);
-                    if (mode == 5) opacity *= 1 - smoothstep(0, 2.5, @abs(distance));
-                } else {
-                    const radial_x = local_x / @max(hw, 1);
-                    const radial_y = local_y / @max(hh, 1);
-                    const radial_len = @sqrt(@max(radial_x * radial_x + radial_y * radial_y, 0.0001));
-                    const direction = (radial_x * dcos + radial_y * dsin) / radial_len;
-                    const core = smoothstep(dcos_half, 1, direction);
-                    const halo = smoothstep(0.78, 1, direction);
-                    const ring = 1 - smoothstep(0, @max(v[10], 0.5), @abs(distance));
-                    opacity = (0.72 * core + 0.22 * halo) * ring * strength;
+            var skip_lo = row.len;
+            var skip_hi = row.len;
+            if (mode == 4 and bx > 0) {
+                // One local unit of margin keeps rounding at the span ends on the lit side.
+                const ay = @abs(local_y) + 1;
+                const lim = (if (ay <= hh - corner) hw - ring_w else if (ay <= hh - ring_w) hw - corner else 0) - 1;
+                if (lim > 0) {
+                    const first = @as(f32, @floatFromInt(ix0)) + 0.5 - x0;
+                    const lo = @ceil((-lim - v[4]) / bx - first);
+                    const hi = @floor((lim - v[4]) / bx - first) + 1;
+                    const len_f: f32 = @floatFromInt(row.len);
+                    if (hi > lo and hi > 0 and lo < len_f) {
+                        skip_lo = @intFromFloat(@max(lo, 0));
+                        skip_hi = @intFromFloat(@min(hi, len_f));
+                    }
                 }
-                if (opacity <= 0) continue;
-                blend(dst, u8v(fill[0] * opacity), u8v(fill[1] * opacity), u8v(fill[2] * opacity), u8v(fill[3] * opacity));
             }
+            effectRun(row[0..skip_lo], 0, v, ix0, x0, bx, local_y, radii, fill, mode);
+            effectRun(row[skip_hi..], skip_hi, v, ix0, x0, bx, local_y, radii, fill, mode);
+        }
+    }
+
+    fn effectRun(run: []u32, first: usize, v: []const f32, ix0: i32, x0: f32, bx: f32, local_y: f32, radii: [4]f32, fill: [4]f32, mode: u8) void {
+        const hw = v[8];
+        const hh = v[9];
+        const dcos = v[20];
+        const dsin = v[21];
+        const dcos_half = v[22];
+        const strength = v[23];
+        for (run, first..) |*dst, i| {
+            const px = @as(f32, @floatFromInt(ix0 + @as(i32, @intCast(i)))) + 0.5;
+            const local_x = v[4] + (px - x0) * bx;
+            const radius = if (local_y < 0)
+                (if (local_x < 0) radii[0] else radii[1])
+            else
+                (if (local_x < 0) radii[3] else radii[2]);
+            const qx = @abs(local_x) - hw + radius;
+            const qy = @abs(local_y) - hh + radius;
+            const outside_x = @max(qx, 0);
+            const outside_y = @max(qy, 0);
+            const distance = @sqrt(outside_x * outside_x + outside_y * outside_y) +
+                @min(@max(qx, qy), 0) - radius;
+
+            var opacity: f32 = 0;
+            if (mode == 3 or mode == 5) {
+                const radial_distance = @sqrt(
+                    (local_x - dcos) * (local_x - dcos) +
+                        (local_y - dsin) * (local_y - dsin),
+                ) / dcos_half;
+                opacity = (1 - smoothstep(0, 0.7, radial_distance)) * clamp01(0.5 - distance);
+                if (mode == 5) opacity *= 1 - smoothstep(0, 2.5, @abs(distance));
+            } else {
+                const radial_x = local_x / @max(hw, 1);
+                const radial_y = local_y / @max(hh, 1);
+                const radial_len = @sqrt(@max(radial_x * radial_x + radial_y * radial_y, 0.0001));
+                const direction = (radial_x * dcos + radial_y * dsin) / radial_len;
+                const core = smoothstep(dcos_half, 1, direction);
+                const halo = smoothstep(0.78, 1, direction);
+                const ring = 1 - smoothstep(0, @max(v[10], 0.5), @abs(distance));
+                opacity = (0.72 * core + 0.22 * halo) * ring * strength;
+            }
+            if (opacity <= 0) continue;
+            blend(dst, u8v(fill[0] * opacity), u8v(fill[1] * opacity), u8v(fill[2] * opacity), u8v(fill[3] * opacity));
         }
     }
 
@@ -1192,6 +1339,60 @@ fn clamp01(f: f32) f32 {
     if (f < 0) return 0;
     if (f > 1) return 1;
     return f;
+}
+
+// The ocean scene of `mode_ocean` (shaders/dx11/d3d11.hlsl): camera, surface and seafloor.
+const ocean_tan_half_fov: f32 = 0.30934;
+const ocean_surface_height: f32 = 2.4;
+const ocean_floor_depth: f32 = 4.0;
+
+const OceanV = @Vector(8, f32);
+
+/// Light shafts of the still CPU ocean: distance ahead, place across, half width, strength.
+const ocean_shafts = [_]struct { dist: f32, x: f32, half_width: f32, strength: f32 }{
+    .{ .dist = 6.5, .x = -2.6, .half_width = 0.30, .strength = 0.9 },
+    .{ .dist = 8.0, .x = -0.6, .half_width = 0.22, .strength = 0.7 },
+    .{ .dist = 7.0, .x = 1.9, .half_width = 0.34, .strength = 1.0 },
+    .{ .dist = 11.0, .x = -4.4, .half_width = 0.20, .strength = 0.6 },
+    .{ .dist = 12.5, .x = 0.9, .half_width = 0.25, .strength = 0.75 },
+    .{ .dist = 10.0, .x = 4.2, .half_width = 0.28, .strength = 0.8 },
+    .{ .dist = 15.0, .x = -1.8, .half_width = 0.22, .strength = 0.55 },
+};
+
+/// Water colour by view elevation `y` (0 top, 1 bottom), as `oceanDepthColor` in the shader.
+fn oceanDepthColor(y: f32) [3]f32 {
+    const top = [3]f32{ 0.056, 0.335, 0.525 };
+    const mid = [3]f32{ 0.022, 0.155, 0.285 };
+    const bot = [3]f32{ 0.008, 0.054, 0.120 };
+    var out: [3]f32 = undefined;
+    if (y < 0.44) {
+        const k = smoothstep(0.0, 0.44, y);
+        for (0..3) |i| out[i] = top[i] + (mid[i] - top[i]) * k;
+    } else {
+        const k = smoothstep(0.44, 1.0, y);
+        for (0..3) |i| out[i] = mid[i] + (bot[i] - mid[i]) * k;
+    }
+    return out;
+}
+
+/// Sine to within 0.001: a parabola through the half period, refined once.
+fn fastSin8(x: OceanV) OceanV {
+    const tau: OceanV = @splat(std.math.tau);
+    const a = x - @round(x * @as(OceanV, @splat(1.0 / std.math.tau))) * tau;
+    const y = a * @as(OceanV, @splat(4.0 / std.math.pi)) - a * @abs(a) * @as(OceanV, @splat(4.0 / (std.math.pi * std.math.pi)));
+    return (y * @abs(y) - y) * @as(OceanV, @splat(0.225)) + y;
+}
+
+/// Eight 0..1 colours to 0x00RRGGBB pixels.
+fn packOcean8(cr: OceanV, cg: OceanV, cb: OceanV) @Vector(8, u32) {
+    const zero: OceanV = @splat(0.0);
+    const one: OceanV = @splat(1.0);
+    const k: OceanV = @splat(255.0);
+    const half: OceanV = @splat(0.5);
+    const r8: @Vector(8, u32) = @intFromFloat(@min(@max(cr, zero), one) * k + half);
+    const g8: @Vector(8, u32) = @intFromFloat(@min(@max(cg, zero), one) * k + half);
+    const b8: @Vector(8, u32) = @intFromFloat(@min(@max(cb, zero), one) * k + half);
+    return r8 * @as(@Vector(8, u32), @splat(65536)) + g8 * @as(@Vector(8, u32), @splat(256)) + b8;
 }
 
 fn smoothstep(edge0: f32, edge1: f32, value: f32) f32 {
