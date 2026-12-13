@@ -624,7 +624,7 @@ const chat_attach_icon: u32 = 0xD4EBF9;
 const chat_send_bg: u32 = 0xFF1583B0;
 const chat_send_hover_bg: u32 = 0xFF1B9BD0;
 /// Padding of the message list, which `fitChat` keeps clear below the newest message.
-const chat_list_pad_bottom: f32 = 12;
+const chat_list_pad_bottom: f32 = 14;
 
 const chat_attach_icon_svg =
     \\<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18.375 12.739l-7.693 7.693a4.5 4.5 0 01-6.364-6.364l10.94-10.94A3 3 0 1119.5 7.372L8.552 18.32m.009-.01l-.01.01m5.699-9.941l-7.81 7.81a1.5 1.5 0 002.112 2.13"/></svg>
@@ -644,11 +644,11 @@ fn buildWorkspaceView(a: std.mem.Allocator, state: *AppState) !*ui.Element {
     var rows: [chat_slots]*ui.Element = undefined;
     for (0..chat_slots) |i| {
         const message = try ui.textStore([]const u8, a, &state.chat_texts[i], "", "");
-        _ = message.fontSize(13).lineHeightMul(1.625).colorHex(chat_bubble_text);
+        _ = message.fontSize(15).lineHeightMul(1.55).colorHex(chat_bubble_text);
         const bubble = try ui.div(a);
-        _ = bubble.maxW(ui.pct(85)).px(14).py(8).bgColor(ui.rgba(chat_bubble_bg))
-            .with(.{ .radius = .{ .tl = 16, .tr = 6, .br = 16, .bl = 16 } })
-            .fontSize(13).lineHeightMul(1.625).colorHex(chat_bubble_text)
+        _ = bubble.maxW(ui.pct(85)).px(16).py(10).bgColor(ui.rgba(chat_bubble_bg))
+            .with(.{ .radius = .{ .tl = 18, .tr = 7, .br = 18, .bl = 18 } })
+            .fontSize(15).lineHeightMul(1.55).colorHex(chat_bubble_text)
             .children(&.{message});
         const row = try ui.div(a);
         _ = row.wFull().flexShrink(0).flex().with(.{ .justify = .end }).children(&.{bubble});
@@ -658,7 +658,7 @@ fn buildWorkspaceView(a: std.mem.Allocator, state: *AppState) !*ui.Element {
     state.chat_rows = rows;
 
     const chat_list = try ui.div(a);
-    _ = chat_list.absolute().inset(0).p4(20, 16, chat_list_pad_bottom, 16).flexCol().gap(16)
+    _ = chat_list.absolute().inset(0).p4(24, 20, chat_list_pad_bottom, 20).flexCol().gap(18)
         .children(&rows);
 
     const chat_area = try ui.div(a);
@@ -669,47 +669,47 @@ fn buildWorkspaceView(a: std.mem.Allocator, state: *AppState) !*ui.Element {
     var chips: [attachment_count]*ui.Element = undefined;
     for (0..attachment_count) |i| {
         const name = try ui.textStore([]const u8, a, &state.chat_file_names[i], "", "");
-        _ = name.fontSize(11.5).colorHex(chat_attach_icon);
+        _ = name.fontSize(13).colorHex(chat_attach_icon);
         const remove_label = try ui.textNode(a, "×");
-        _ = remove_label.fontSize(12).colorHex(chat_attach_icon);
+        _ = remove_label.fontSize(14).colorHex(chat_attach_icon);
         state.chat_file_context[i] = .{ .state = state, .index = i };
         const remove = try ui.button(a, "");
-        _ = remove.w(ui.px(18)).h(ui.px(18)).rounded(999)
+        _ = remove.w(ui.px(22)).h(ui.px(22)).rounded(999)
             .hover_of(&.{.{ .bg = ui.rgba(chat_attach_hover_bg) }})
             .children(&.{remove_label})
             .on_click_fn(AppState.onRemoveChatFile, &state.chat_file_context[i]);
         const chip = try ui.div(a);
-        _ = chip.h(ui.px(24)).p4(0, 3, 0, 10).gap(4).flex().itemsCenter().rounded(999)
+        _ = chip.h(ui.px(28)).p4(0, 3, 0, 12).gap(4).flex().itemsCenter().rounded(999)
             .bgColor(ui.rgba(chat_attach_bg)).border(1, chat_attach_border)
             .children(&.{ name, remove });
         try ui.displayStore(a, chip, &state.chat_file_visible[i], .flex, .none);
         chips[i] = chip;
     }
     const chips_row = try ui.div(a);
-    _ = chips_row.wFull().flex().with(.{ .wrap = true }).gap(6).children(&chips);
+    _ = chips_row.wFull().flex().with(.{ .wrap = true }).gap(8).children(&chips);
     try ui.displayStore(a, chips_row, &state.chat_files_any, .flex, .none);
 
     const sidebar_input = try ui.inputText(a);
-    _ = sidebar_input.rows(1).placeholder("Escribe un mensaje...").wFull().maxH(ui.px(112))
+    _ = sidebar_input.rows(1).placeholder("Escribe un mensaje...").wFull().maxH(ui.px(132))
         .bgColor(.{ .r = 0, .g = 0, .b = 0, .a = 0 }).colorHex(chat_input_text)
-        .placeholderColorHex(chat_placeholder).fontSize(13).lineHeightMul(1.375)
+        .placeholderColorHex(chat_placeholder).fontSize(15).lineHeightMul(1.4)
         .scrollbarColorHex(0x143A57)
         .on_submit_fn(AppState.onChatSubmit, state);
     state.sidebar_input = sidebar_input;
 
     const attach_icon_el = try ui.svg(a, chat_attach_icon_svg);
-    _ = attach_icon_el.w(ui.px(14)).h(ui.px(14));
+    _ = attach_icon_el.w(ui.px(17)).h(ui.px(17));
     const attach_btn = try ui.button(a, "");
-    _ = attach_btn.w(ui.px(28)).h(ui.px(28)).flexShrink(0).rounded(999)
+    _ = attach_btn.w(ui.px(34)).h(ui.px(34)).flexShrink(0).rounded(999)
         .bgColor(ui.rgba(chat_attach_bg)).border(1, chat_attach_border).colorHex(chat_attach_icon)
         .hover_of(&.{.{ .bg = ui.rgba(chat_attach_hover_bg) }})
         .children(&.{attach_icon_el})
         .on_click_fn(AppState.onChatAttachClick, state);
 
     const send_icon = try ui.svg(a, chat_send_icon_svg);
-    _ = send_icon.w(ui.px(14)).h(ui.px(14));
+    _ = send_icon.w(ui.px(17)).h(ui.px(17));
     const send_btn = try ui.button(a, "");
-    _ = send_btn.w(ui.px(28)).h(ui.px(28)).flexShrink(0).rounded(999)
+    _ = send_btn.w(ui.px(34)).h(ui.px(34)).flexShrink(0).rounded(999)
         .bgColor(ui.rgba(chat_send_bg)).colorHex(0xFFFFFF)
         .hover_of(&.{.{ .bg = ui.rgba(chat_send_hover_bg) }})
         .children(&.{send_icon})
@@ -720,16 +720,16 @@ fn buildWorkspaceView(a: std.mem.Allocator, state: *AppState) !*ui.Element {
         .children(&.{ attach_btn, send_btn });
 
     const chat_box = try ui.div(a);
-    _ = chat_box.wFull().px(12).py(10).flexCol().gap(8).rounded(16)
+    _ = chat_box.wFull().px(14).py(12).flexCol().gap(10).rounded(18)
         .bgColor(ui.rgba(chat_box_bg)).border(1, chat_box_border)
         .focus_within_of(&.{.{ .border = ui.border(1, chat_box_focus_border) }})
         .children(&.{ chips_row, sidebar_input, actions });
 
     const chat_footer = try ui.div(a);
-    _ = chat_footer.wFull().flexShrink(0).p4(6, 12, 12, 12).children(&.{chat_box});
+    _ = chat_footer.wFull().flexShrink(0).p4(8, 16, 16, 16).children(&.{chat_box});
 
     const sidebar = try ui.div(a);
-    _ = sidebar.w(ui.px(320)).hFull().flexShrink(0).bgColor(ui.rgba(chat_sidebar_bg))
+    _ = sidebar.w(ui.px(400)).hFull().flexShrink(0).bgColor(ui.rgba(chat_sidebar_bg))
         .with(.{ .shadow = .{ .offset_x = -6, .offset_y = 0, .blur = 24, .spread = -4, .color = .{ .r = 0, .g = 0.02, .b = 0.05, .a = 0.3 } } })
         .flexCol().children(&.{ chat_area, chat_footer });
 

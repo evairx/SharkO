@@ -492,6 +492,11 @@ pub const Font = struct {
 
     /// Rasterizes glyph g at size px with anti-aliasing. alloc owns alpha.
     pub fn rasterize(self: *const Font, a: std.mem.Allocator, g: u16, size: f32) Error!Glyph {
+        return self.rasterizeShifted(a, g, size, 0);
+    }
+
+    /// Rasterizes glyph `g` with its outline moved `dx` px right, for sub-pixel pen positions.
+    pub fn rasterizeShifted(self: *const Font, a: std.mem.Allocator, g: u16, size: f32, dx: f32) Error!Glyph {
         if (!(size > 0) or size > 1e4 or @as(i32, g) >= self.num_glyphs) return Glyph{};
         var budget: i32 = 256;
         var o = try self.loadOutline(a, g, &budget);
@@ -512,6 +517,9 @@ pub const Font = struct {
             start = end + 1;
         }
         if (segs.items.len == 0) return Glyph{};
+        if (dx != 0) {
+            for (segs.items) |*p| p.x += dx;
+        }
 
         var min_x: f32 = std.math.inf(f32);
         var min_y: f32 = std.math.inf(f32);

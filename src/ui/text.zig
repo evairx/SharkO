@@ -10,11 +10,36 @@ const interact = @import("interact.zig");
 
 pub const Span = struct { start: usize, end: usize, w: f32 };
 
-const GlyphKey = struct { g: u16, size_bits: u32 };
+const GlyphKey = struct { g: u16, size_bits: u32, bin: u8 };
 
-fn glyphKey(g: u16, size: f32) GlyphKey {
-    return .{ .g = g, .size_bits = @bitCast(size) };
+fn glyphKey(g: u16, size: f32, bin: u8) GlyphKey {
+    return .{ .g = g, .size_bits = @bitCast(size), .bin = bin };
 }
+
+/// Glyphs are rasterized at this many horizontal sub-pixel offsets, so letters keep the font's
+/// spacing instead of each snapping to a whole pixel.
+const subpixel_bins = 4;
+
+/// Splits a pen position into the whole pixel a glyph is drawn at and its sub-pixel bin.
+fn penSplit(pen: f32) struct { x: f32, bin: u8 } {
+    const whole = @floor(pen);
+    const b: i32 = @intFromFloat(@round((pen - whole) * subpixel_bins));
+    if (b >= subpixel_bins) return .{ .x = whole + 1, .bin = 0 };
+    return .{ .x = whole, .bin = @intCast(b) };
+}
+
+/// Coverage curve applied to glyph bitmaps: a mild gamma lift keeps thin strokes of small text
+/// solid instead of washed out.
+const coverage_gamma: f32 = 1.25;
+const coverage_lut: [256]u8 = blk: {
+    @setEvalBranchQuota(100_000);
+    var t: [256]u8 = undefined;
+    for (0..256) |i| {
+        const v = @as(f32, @floatFromInt(i)) / 255.0;
+        t[i] = @intFromFloat(@round(std.math.pow(f32, v, 1.0 / coverage_gamma) * 255.0));
+    }
+    break :blk t;
+};
 
 const CachedGlyph = struct {
     region: gpu.AtlasRegion = .{},
@@ -371,8 +396,9 @@ pub const Typesetter = struct {
         var it = view.iterator();
         while (it.nextCodepoint()) |cp| {
             const g = self.glyphIndex(cp);
-            const cg = self.cached(rr, g, size);
-            if (cg.w > 0) rr.glyphClipped(roundf(pen) + cg.left, baseline + cg.top, cg.region, col, cx0, cy0, cx1, cy1);
+            const at = penSplit(pen);
+            const cg = self.cached(rr, g, size, at.bin);
+            if (cg.w > 0) rr.glyphClipped(at.x + cg.left, baseline + cg.top, cg.region, col, cx0, cy0, cx1, cy1);
             pen += self.font.advance(g, size);
         }
     }
@@ -383,19 +409,22 @@ pub const Typesetter = struct {
         var it = view.iterator();
         while (it.nextCodepoint()) |cp| {
             const g = self.glyphIndex(cp);
-            const cg = self.cached(rr, g, size);
-            if (cg.w > 0) rr.glyph(roundf(pen) + cg.left, baseline + cg.top, cg.region, col);
+            const at = penSplit(pen);
+            const cg = self.cached(rr, g, size, at.bin);
+            if (cg.w > 0) rr.glyph(at.x + cg.left, baseline + cg.top, cg.region, col);
             pen += self.font.advance(g, size);
         }
         return pen;
     }
 
-    fn cached(self: *Typesetter, rr: *gpu.Renderer, g: u16, size: f32) CachedGlyph {
-        const k = glyphKey(g, size);
+    fn cached(self: *Typesetter, rr: *gpu.Renderer, g: u16, size: f32, bin: u8) CachedGlyph {
+        const k = glyphKey(g, size, bin);
         if (self.glyphs.get(k)) |c| {
             if (c.w == 0 or c.atlas_version == rr.atlasGeneration()) return c;
         }
-        const bm = self.font.rasterize(self.a, g, size) catch font_mod.Glyph{};
+        const dx = @as(f32, @floatFromInt(bin)) / subpixel_bins;
+        const bm = self.font.rasterizeShifted(self.a, g, size, dx) catch font_mod.Glyph{};
+        for (bm.alpha) |*v| v.* = coverage_lut[v.*];
         defer if (bm.alpha.len > 0) self.a.free(bm.alpha);
         self.rasterized += 1;
         var c = CachedGlyph{ .left = @floatFromInt(bm.left), .top = @floatFromInt(bm.top) };
