@@ -136,7 +136,7 @@ zig build emit-html                           :: print translated Zig to stdout 
 :: Build ONE chosen app into bin/ (directory or .zig file; keeps bin/ clean)
 .\build.bat "./app-html"                      :: release: app-html\ui.zig  -> bin\app-html.exe
 .\build.bat "./app-zig"                       :: release: app-zig\main.zig -> bin\app-zig.exe
-.\build.bat "./app-html" dev                  :: dev:     no console + F1/F2 -> bin\app-html-dev.exe
+.\build.bat "./app-html" dev                  :: dev:     log console + F1/F2 -> bin\app-html-dev.exe
 .\build.bat dev "./app-zig"                   :: dev:     no console + F1/F2 -> bin\app-zig-dev.exe
 .\build.bat "app-html/ui.zig"                 :: direct .zig file          -> bin\app-html.exe
 

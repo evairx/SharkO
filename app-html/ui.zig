@@ -24,6 +24,12 @@ const attach_icon =
 
 const attachment_count = 4;
 
+/// Messages the chat in the workspace sidebar can hold; the oldest leave first.
+const chat_slots = 32;
+
+/// Dev builds open a console behind the app that echoes everything sent from the inputs.
+const dev_console = build_options.devtools;
+
 /// Solid fill and border of the controls inside the input (type selector, attach button).
 const control_bg: u32 = 0xF2154670;
 const control_border: u32 = 0xFF4683BA;
@@ -66,6 +72,8 @@ const AppState = struct {
     attachment_glows: [attachment_count]ui.Store(ui.NativeGlow) = undefined,
     attachment_doc_icons: [attachment_count]*ui.Element = undefined,
     attachment_owned_names: [attachment_count]?[]u8 = .{null} ** attachment_count,
+    /// Full path of each attached file, written to the dev console when the prompt is sent.
+    attachment_paths: [attachment_count]?[]u8 = .{null} ** attachment_count,
     remove_context: [attachment_count]AttachmentContext = undefined,
     chat_input: ?*ui.Element = null,
     last_typing_ns: std.atomic.Value(i64) = std.atomic.Value(i64).init(0),
@@ -81,8 +89,16 @@ const AppState = struct {
     workspace_offset: ui.Store([2]f32),
     composer_layer_shown: ui.Store(bool),
     workspace_shown: ui.Store(bool),
-    submitted_prompt: ui.Store([]const u8),
-    submitted_prompt_owned: ?[]u8 = null,
+    /// Messages of the workspace chat, oldest first; slots `0..chat_count` are shown.
+    chat_texts: [chat_slots]ui.Store([]const u8) = undefined,
+    chat_visible: [chat_slots]ui.Store(bool) = undefined,
+    chat_owned: [chat_slots]?[]u8 = .{null} ** chat_slots,
+    chat_count: usize = 0,
+    chat_bubbles: [chat_slots]*ui.Element = undefined,
+    /// The space between the sidebar header and its input that the messages must fit in.
+    chat_area: ?*ui.Element = null,
+    sidebar_input: ?*ui.Element = null,
+    console: DevConsole = .{},
     pending_transition_end: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
     animation_stopped: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
     /// The file dialog and the reading of the chosen files run on their own thread: the dialog's
@@ -109,8 +125,14 @@ const AppState = struct {
         for (&self.attachment_owned_names) |*name| {
             if (name.*) |owned| self.a.free(owned);
         }
-        if (self.submitted_prompt_owned) |owned| self.a.free(owned);
-        self.submitted_prompt.deinit();
+        for (&self.attachment_paths) |*path| {
+            if (path.*) |owned| self.a.free(owned);
+        }
+        for (&self.chat_texts) |*chat_text| chat_text.deinit();
+        for (&self.chat_visible) |*visible| visible.deinit();
+        for (&self.chat_owned) |*message| {
+            if (message.*) |owned| self.a.free(owned);
+        }
         self.workspace_shown.deinit();
         self.composer_layer_shown.deinit();
         self.workspace_offset.deinit();
@@ -171,16 +193,16 @@ const AppState = struct {
         if (self.transition_active.get() or self.view_workspace.get()) return;
 
         const trimmed = std.mem.trim(u8, value, " \t\r\n");
-        if (trimmed.len > 0) {
-            if (self.a.dupe(u8, trimmed)) |copy| {
-                if (self.submitted_prompt_owned) |old| self.a.free(old);
-                self.submitted_prompt_owned = copy;
-                self.submitted_prompt.set(copy);
-            } else |_| {}
-        } else {
-            const fallback: []const u8 = if (self.is_docx.get()) "Nuevo documento" else "Nueva presentación";
-            self.submitted_prompt.set(fallback);
+        if (dev_console) {
+            for (self.attachment_paths, 0..) |path, index| {
+                if (!self.attachment_visible[index].get()) continue;
+                if (path) |full| self.console.attachment(baseName(full), full);
+            }
+            self.console.message(trimmed);
         }
+        // A prompt from the input starts a new conversation in the workspace chat.
+        clearChat(self);
+        if (trimmed.len > 0) appendChat(self, trimmed);
 
         self.menu_open.set(false);
         self.menu_visible.set(false);
@@ -213,6 +235,18 @@ const AppState = struct {
         self.ocean.panTo(0, 0);
         self.view_workspace.set(false);
         self.transition_active.set(true);
+    }
+
+    /// Enter in the sidebar input sends the message to the chat above it.
+    fn onChatSubmit(value: []const u8, ctx: ?*anyopaque) void {
+        const self: *AppState = @ptrCast(@alignCast(ctx.?));
+        sendChatMessage(self, value);
+    }
+
+    fn onChatSend(ctx: ?*anyopaque) void {
+        const self: *AppState = @ptrCast(@alignCast(ctx.?));
+        const input = self.sidebar_input orelse return;
+        sendChatMessage(self, input.getValue());
     }
 
     /// Opens the file dialog on the picker thread, so the ocean keeps moving behind it.
@@ -312,6 +346,7 @@ fn paintOcean(rr: *gpu.Renderer, x: f32, y: f32, width: f32, height: f32, scale:
     // The ocean paints on the UI thread every frame: files the picker thread has read join the
     // input from here.
     showPickedAttachments(self);
+    fitChat(self);
     self.ocean_mutex.lock();
     defer self.ocean_mutex.unlock();
     self.ocean.mouse_in_composer = self.composer_hovered.load(.acquire);
@@ -568,12 +603,13 @@ fn glassPanel(e: *ui.Element, radius: f32) *ui.Element {
 }
 
 /// The workspace floats in the water one view width to the right of the input; the camera pans
-/// to it after Enter. Its panels are frosted glass, so the ocean shows through them.
+/// to it after Enter. It holds only the chat, a frosted-glass sidebar on the right edge, so the
+/// ocean shows through the rest of the view.
 fn buildWorkspaceView(a: std.mem.Allocator, state: *AppState) !*ui.Element {
-    const back_label = try ui.textNode(a, "← Volver al océano");
+    const back_label = try ui.textNode(a, "← Volver");
     _ = back_label.fontSize(12).colorHex(0xEAF6FF);
     const back_btn = try ui.button(a, "");
-    _ = back_btn.h(ui.px(34)).px(14).rounded(999)
+    _ = back_btn.h(ui.px(32)).px(13).rounded(999)
         .bgColor(ui.rgba(control_bg)).border(1, control_border)
         .with(.{ .shadow = control_shadow })
         .hover_of(&.{ .{ .bg = ui.rgba(control_hover_bg) }, .{ .border = ui.border(1, control_hover_border) } })
@@ -586,81 +622,207 @@ fn buildWorkspaceView(a: std.mem.Allocator, state: *AppState) !*ui.Element {
     _ = mode_badge.h(ui.px(26)).px(10).rounded(999).bgColor(ui.rgba(0xB0103A63)).border(1, 0xFF3C76AC)
         .flex().itemsCenter().children(&.{mode_badge_text});
 
-    const header_prompt = try ui.textStore([]const u8, a, &state.submitted_prompt, "", "");
-    _ = header_prompt.fontSize(14).colorHex(0xF0F9FF);
+    const header = try ui.div(a);
+    _ = header.wFull().flexShrink(0).flex().itemsCenter().with(.{ .justify = .space_between })
+        .children(&.{ back_btn, mode_badge });
 
-    const header_left = try ui.div(a);
-    _ = header_left.flex().itemsCenter().gap(12).children(&.{ back_btn, mode_badge, header_prompt });
+    // Messages stack from the top. The list is absolute in a box that only flex-grow sizes, so
+    // it never pushes the input down; `fitChat` drops the oldest when they no longer fit.
+    var bubbles: [chat_slots]*ui.Element = undefined;
+    for (0..chat_slots) |i| {
+        const message = try ui.textStore([]const u8, a, &state.chat_texts[i], "", "");
+        _ = message.fontSize(14).lineHeightMul(1.45).colorHex(0xF0F9FF);
+        const bubble = try ui.div(a);
+        _ = bubble.wFull().flexShrink(0).px(14).py(10).rounded(14)
+            .bgColor(ui.rgba(0xC0164673)).border(1, 0xFF4683BA)
+            .children(&.{message});
+        try ui.displayStore(a, bubble, &state.chat_visible[i], .block, .none);
+        bubbles[i] = bubble;
+    }
+    state.chat_bubbles = bubbles;
 
-    const new_btn_label = try ui.textNode(a, "Nuevo prompt");
-    _ = new_btn_label.fontSize(12).colorHex(0xEAF6FF);
-    const new_btn = try ui.button(a, "");
-    _ = new_btn.h(ui.px(34)).px(14).rounded(999)
+    const chat_list = try ui.div(a);
+    _ = chat_list.absolute().inset(0).flexCol().gap(10).children(&bubbles);
+
+    const chat_area = try ui.div(a);
+    _ = chat_area.relative().wFull().flex1().children(&.{chat_list});
+    state.chat_area = chat_area;
+
+    const sidebar_input = try ui.inputText(a);
+    _ = sidebar_input.rows(2).placeholder("Escribe un mensaje…").wFull().minH(ui.px(42)).maxH(ui.px(150))
+        .bgColor(.{ .r = 0, .g = 0, .b = 0, .a = 0 }).colorHex(0xF0F9FF)
+        .placeholderColorHex(0x799BB8).fontSize(14.5).lineHeightMul(1.45)
+        .scrollbarColorHex(0x1E5685)
+        .on_submit_fn(AppState.onChatSubmit, state);
+    state.sidebar_input = sidebar_input;
+    const input_holder = try ui.div(a);
+    _ = input_holder.flex1().children(&.{sidebar_input});
+
+    const send_icon = try ui.svg(a,
+        \\<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>
+    );
+    _ = send_icon.w(ui.px(16)).h(ui.px(16));
+    const send_btn = try ui.button(a, "");
+    _ = send_btn.w(ui.px(34)).h(ui.px(34)).flexShrink(0).rounded(999)
         .bgColor(ui.rgba(control_bg)).border(1, control_border)
         .with(.{ .shadow = control_shadow })
+        .colorHex(0xEAF6FF)
         .hover_of(&.{ .{ .bg = ui.rgba(control_hover_bg) }, .{ .border = ui.border(1, control_hover_border) } })
-        .children(&.{new_btn_label})
-        .on_click_fn(AppState.onBackToOcean, state);
+        .children(&.{send_icon})
+        .on_click_fn(AppState.onChatSend, state);
 
-    const topbar = try ui.div(a);
-    _ = glassPanel(topbar, 18).wFull().h(ui.px(60)).px(14)
-        .flex().itemsCenter().with(.{ .justify = .space_between })
-        .children(&.{ header_left, new_btn });
-
-    // Left outline sidebar
-    const outline_heading = try ui.textNode(a, "ESTRUCTURA");
-    _ = outline_heading.fontSize(11).colorHex(0x8FD3FA);
-
-    const s1_title = try ui.textNode(a, "01 · Portada");
-    _ = s1_title.fontSize(13).colorHex(0xF0F9FF);
-    const s1_card = try ui.div(a);
-    _ = s1_card.wFull().p(12).rounded(12).bgColor(ui.rgba(0xC0164673)).border(1, 0xFF4683BA)
-        .children(&.{s1_title});
-
-    const s2_title = try ui.textNode(a, "02 · Ideas clave");
-    _ = s2_title.fontSize(13).colorHex(0xCDEBFF);
-    const s2_card = try ui.div(a);
-    _ = s2_card.wFull().p(12).rounded(12).bgColor(ui.rgba(0x700A2B4C)).border(1, 0x8A2E6596)
-        .children(&.{s2_title});
-
-    const s3_title = try ui.textNode(a, "03 · Cierre visual");
-    _ = s3_title.fontSize(13).colorHex(0xCDEBFF);
-    const s3_card = try ui.div(a);
-    _ = s3_card.wFull().p(12).rounded(12).bgColor(ui.rgba(0x700A2B4C)).border(1, 0x8A2E6596)
-        .children(&.{s3_title});
+    const chat_composer = try ui.div(a);
+    _ = chat_composer.wFull().flexShrink(0).flex().with(.{ .align_items = .end }).gap(8)
+        .px(12).py(10).rounded(16).bgColor(ui.rgba(0xB00A2B4C)).border(1, 0x8A2E6596)
+        .focus_within_of(&.{.{ .border = ui.border(1.1, 0x9E5094CC) }})
+        .children(&.{ input_holder, send_btn });
 
     const sidebar = try ui.div(a);
-    _ = glassPanel(sidebar, 18).w(ui.px(250)).hFull().p(16)
-        .flexCol().gap(10).children(&.{ outline_heading, s1_card, s2_card, s3_card });
-
-    // Main document / presentation preview sheet
-    const sheet_kicker = try ui.textStore([]const u8, a, &state.type_label, "", "");
-    _ = sheet_kicker.fontSize(12).colorHex(0x7DD3FC);
-
-    const sheet_title = try ui.textStore([]const u8, a, &state.submitted_prompt, "", "");
-    _ = sheet_title.fontSize(28).lineHeightMul(1.3).colorHex(0xFFFFFF);
-
-    const sheet_sub = try ui.textNode(a, "Lienzo nativo listo para comenzar a componer.");
-    _ = sheet_sub.fontSize(14).colorHex(0xA9D4F5);
-
-    const sheet_card = try ui.div(a);
-    _ = glassPanel(sheet_card, 22).wFull().maxW(ui.px(780)).minH(ui.px(440)).p(40)
-        .flexCol().justifyCenter().gap(14)
-        .children(&.{ sheet_kicker, sheet_title, sheet_sub });
-
-    const canvas_pane = try ui.div(a);
-    _ = canvas_pane.with(.{ .flex_grow = 1 }).hFull().flex().itemsCenter().justifyCenter()
-        .children(&.{sheet_card});
-
-    const body = try ui.div(a);
-    _ = body.wFull().with(.{ .flex_grow = 1 }).flex().gap(18)
-        .children(&.{ sidebar, canvas_pane });
+    _ = glassPanel(sidebar, 18).w(ui.px(380)).hFull().p(14)
+        .flexCol().gap(12).children(&.{ header, chat_area, chat_composer });
 
     const view = try ui.div(a);
-    _ = view.absolute().left(0).top(0).wFull().hFull().p(18).flexCol().gap(18)
-        .children(&.{ topbar, body });
+    _ = view.absolute().left(0).top(0).wFull().hFull().p(18).flex().with(.{ .justify = .end })
+        .children(&.{sidebar});
     return view;
 }
+
+/// Sends `value` from the sidebar input: it joins the chat, goes to the dev console and the
+/// input is cleared. Blank messages are ignored.
+fn sendChatMessage(state: *AppState, value: []const u8) void {
+    const trimmed = std.mem.trim(u8, value, " \t\r\n");
+    if (trimmed.len == 0) return;
+    // Copied before the input is cleared: `value` may point into the input's own buffer.
+    appendChat(state, trimmed);
+    if (dev_console) state.console.message(trimmed);
+    if (state.sidebar_input) |input| _ = input.value("");
+}
+
+fn appendChat(state: *AppState, text: []const u8) void {
+    const copy = state.a.dupe(u8, text) catch return;
+    var dropped: ?[]u8 = null;
+    if (state.chat_count == chat_slots) {
+        dropped = state.chat_owned[0];
+        std.mem.copyForwards(?[]u8, state.chat_owned[0 .. chat_slots - 1], state.chat_owned[1..]);
+        state.chat_count -= 1;
+    }
+    state.chat_owned[state.chat_count] = copy;
+    state.chat_count += 1;
+    syncChat(state, dropped);
+}
+
+fn dropOldestChat(state: *AppState) void {
+    if (state.chat_count == 0) return;
+    const dropped = state.chat_owned[0];
+    std.mem.copyForwards(?[]u8, state.chat_owned[0 .. chat_slots - 1], state.chat_owned[1..]);
+    state.chat_owned[chat_slots - 1] = null;
+    state.chat_count -= 1;
+    syncChat(state, dropped);
+}
+
+fn clearChat(state: *AppState) void {
+    for (&state.chat_texts) |*chat_text| chat_text.set("");
+    for (&state.chat_owned) |*message| {
+        if (message.*) |owned| state.a.free(owned);
+        message.* = null;
+    }
+    state.chat_count = 0;
+    for (&state.chat_visible) |*visible| visible.set(false);
+}
+
+/// Shows the messages in `chat_owned`, then frees `dropped`. Every slot is emptied first: a store
+/// keeps its old slice when the new text is equal, so a freed slice must not stay in any store.
+fn syncChat(state: *AppState, dropped: ?[]u8) void {
+    for (&state.chat_texts) |*chat_text| chat_text.set("");
+    if (dropped) |owned| state.a.free(owned);
+    for (0..chat_slots) |i| {
+        state.chat_texts[i].set(state.chat_owned[i] orelse "");
+        state.chat_visible[i].set(i < state.chat_count);
+    }
+}
+
+/// Drops the oldest message while the newest no longer fits above the input. Runs on the UI
+/// thread once a frame, after layout; one message per frame is enough to settle.
+fn fitChat(state: *AppState) void {
+    if (state.chat_count < 2 or !state.workspace_shown.get()) return;
+    const area = state.chat_area orelse return;
+    const ab = area.node.getRect();
+    if (ab.h <= 0) return;
+    const last = state.chat_bubbles[state.chat_count - 1].node.getRect();
+    if (last.h > 0 and last.y + last.h > ab.y + ab.h + 0.5) dropOldestChat(state);
+}
+
+/// Dev builds only: a console window opened behind the app. Each prompt sent shows there as its
+/// attached files, one `[name.extension](full path)` per line, then the message itself.
+const DevConsole = struct {
+    out: ?w.HANDLE = null,
+    allocated: bool = false,
+
+    fn open(self: *DevConsole) void {
+        if (!dev_console) return;
+        // Fails when the app already runs in a console (a build without -Dgui); that one is used.
+        self.allocated = w.AllocConsole() != 0;
+        const raw = w.CreateFileW(w.utf16z("CONOUT$"), w.GENERIC_READ | w.GENERIC_WRITE, w.FILE_SHARE_READ | w.FILE_SHARE_WRITE, null, w.OPEN_EXISTING, 0, null);
+        if (raw != w.INVALID_HANDLE_VALUE) self.out = @ptrFromInt(@as(usize, @bitCast(raw)));
+        if (!self.allocated) return;
+        _ = w.SetConsoleTitleW(w.utf16z("app-html · consola dev"));
+        // Ctrl+C or the close button of a console end its process, and this console is the app's.
+        _ = w.SetConsoleCtrlHandler(null, 1);
+        const hwnd = w.GetConsoleWindow() orelse return;
+        if (w.GetSystemMenu(hwnd, 0)) |menu| _ = w.DeleteMenu(menu, w.SC_CLOSE, w.MF_BYCOMMAND);
+        // Behind every other window, without taking the focus: the app opens in front of it.
+        _ = w.SetWindowPos(hwnd, w.HWND_BOTTOM, 0, 0, 0, 0, w.SWP_NOMOVE | w.SWP_NOSIZE | w.SWP_NOACTIVATE);
+    }
+
+    fn close(self: *DevConsole) void {
+        if (!dev_console) return;
+        if (self.out) |out| _ = w.CloseHandle(out);
+        self.out = null;
+        if (self.allocated) _ = w.FreeConsole();
+        self.allocated = false;
+    }
+
+    fn attachment(self: *const DevConsole, name: []const u8, path: []const u8) void {
+        self.write("[");
+        self.write(name);
+        self.write("](");
+        self.write(path);
+        self.write(")\n");
+    }
+
+    /// The message line; a blank line closes the entry.
+    fn message(self: *const DevConsole, text: []const u8) void {
+        if (text.len > 0) {
+            self.write(text);
+            self.write("\n");
+        }
+        self.write("\n");
+    }
+
+    /// Writes UTF-8 `text` through a stack buffer of UTF-16, so any language shows as typed.
+    fn write(self: *const DevConsole, text: []const u8) void {
+        const out = self.out orelse return;
+        var buf: [256]u16 = undefined;
+        var len: usize = 0;
+        var it = (std.unicode.Utf8View.init(text) catch return).iterator();
+        while (it.nextCodepoint()) |cp| {
+            if (len + 2 > buf.len) {
+                _ = w.WriteConsoleW(out, &buf, @intCast(len), null, null);
+                len = 0;
+            }
+            if (cp < 0x10000) {
+                buf[len] = @intCast(cp);
+                len += 1;
+            } else {
+                const v: u32 = cp - 0x10000;
+                buf[len] = @intCast(0xD800 + (v >> 10));
+                buf[len + 1] = @intCast(0xDC00 + (v & 0x3FF));
+                len += 2;
+            }
+        }
+        if (len > 0) _ = w.WriteConsoleW(out, &buf, @intCast(len), null, null);
+    }
+};
 
 /// Brightness and lap time of the light going round an attachment card.
 const card_light_strength: f32 = 0.3;
@@ -742,6 +904,8 @@ fn removeAttachment(state: *AppState, index: usize) void {
     state.attachment_images[index].setImageThumbnail("", attachment_thumb_px) catch {};
     if (state.attachment_owned_names[index]) |name| state.a.free(name);
     state.attachment_owned_names[index] = null;
+    if (state.attachment_paths[index]) |path| state.a.free(path);
+    state.attachment_paths[index] = null;
 }
 
 const AttachmentKind = enum { image, svg, pdf, office, text };
@@ -823,11 +987,14 @@ fn baseName(path: []const u8) []const u8 {
 const PickedAttachment = struct {
     kind: AttachmentType,
     short_name: []u8,
+    /// The full path the file was chosen from.
+    path: []u8,
     /// The thumbnail of an image; null for a document, which shows the tile of its type.
     image: ?ui.PreparedImage,
 
     fn deinit(self: *PickedAttachment, a: std.mem.Allocator) void {
         a.free(self.short_name);
+        a.free(self.path);
         if (self.image) |*image| image.deinit();
     }
 };
@@ -894,9 +1061,12 @@ fn prepareAttachment(a: std.mem.Allocator, path: []const u8) !PickedAttachment {
     errdefer if (image) |*prepared| prepared.deinit();
 
     const stem_end = std.mem.lastIndexOfScalar(u8, name, '.') orelse name.len;
+    const short_name = try shortenedFileName(a, name[0..stem_end]);
+    errdefer a.free(short_name);
     return .{
         .kind = kind,
-        .short_name = try shortenedFileName(a, name[0..stem_end]),
+        .short_name = short_name,
+        .path = try a.dupe(u8, path),
         .image = image,
     };
 }
@@ -944,6 +1114,8 @@ fn showAttachment(state: *AppState, index: usize, item: *PickedAttachment) !void
 
     if (state.attachment_owned_names[index]) |old| state.a.free(old);
     state.attachment_owned_names[index] = item.short_name;
+    if (state.attachment_paths[index]) |old| state.a.free(old);
+    state.attachment_paths[index] = item.path;
     state.attachment_names[index].set(item.short_name);
     state.attachment_letters[index].set(item.kind.letter);
     state.attachment_is_image[index].set(shows_image);
@@ -1154,6 +1326,10 @@ fn openFilePicker(a: std.mem.Allocator, owner: ?w.HWND) !?PickedFiles {
 }
 
 fn runMain() !void {
+    var console = DevConsole{};
+    console.open();
+    defer console.close();
+
     var gpa = std.heap.GeneralPurposeAllocator(.{}){};
     defer if (builtin.mode == .Debug) {
         if (gpa.deinit() == .leak) @panic("memory leak detected");
@@ -1180,13 +1356,15 @@ fn runMain() !void {
         .workspace_offset = ui.stores([2]f32, a, .{ 0, 0 }),
         .composer_layer_shown = ui.stores(bool, a, true),
         .workspace_shown = ui.stores(bool, a, false),
-        .submitted_prompt = ui.stores([]const u8, a, "Nueva presentación"),
     };
     for (&state.attachment_names) |*name| name.* = ui.stores([]const u8, a, "");
     for (&state.attachment_visible) |*visible| visible.* = ui.stores(bool, a, false);
     for (&state.attachment_is_image) |*is_image| is_image.* = ui.stores(bool, a, false);
     for (&state.attachment_letters) |*letter| letter.* = ui.stores([]const u8, a, "");
     for (&state.attachment_glows) |*glow| glow.* = ui.stores(ui.NativeGlow, a, .{});
+    for (&state.chat_texts) |*chat_text| chat_text.* = ui.stores([]const u8, a, "");
+    for (&state.chat_visible) |*visible| visible.* = ui.stores(bool, a, false);
+    state.console = console;
     try state.ocean.init(a, 1000, 640);
     defer state.deinit();
 

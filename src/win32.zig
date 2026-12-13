@@ -185,6 +185,9 @@ pub const SWP_NOMOVE: u32 = 0x0002;
 pub const SWP_NOZORDER: u32 = 0x0004;
 pub const SWP_NOACTIVATE: u32 = 0x0010;
 pub const SWP_NOCOPYBITS: u32 = 0x0100;
+pub const HWND_BOTTOM: ?HWND = @ptrFromInt(1);
+pub const SC_CLOSE: u32 = 0xF060;
+pub const MF_BYCOMMAND: u32 = 0x00000000;
 
 pub const WINDOWPOS = extern struct {
     hwnd: HWND,
@@ -276,6 +279,8 @@ pub extern "user32" fn CloseClipboard() callconv(.winapi) i32;
 pub extern "user32" fn EmptyClipboard() callconv(.winapi) i32;
 pub extern "user32" fn GetClipboardData(u32) callconv(.winapi) ?HANDLE;
 pub extern "user32" fn SetClipboardData(u32, HANDLE) callconv(.winapi) ?HANDLE;
+pub extern "user32" fn GetSystemMenu(HWND, i32) callconv(.winapi) ?HMENU;
+pub extern "user32" fn DeleteMenu(HMENU, u32, u32) callconv(.winapi) i32;
 
 // gdi32
 pub extern "gdi32" fn CreateCompatibleDC(?HDC) callconv(.winapi) ?HDC;
@@ -335,6 +340,12 @@ pub extern "kernel32" fn LoadLibraryW([*:0]const u16) callconv(.winapi) ?HINSTAN
 pub extern "kernel32" fn LoadLibraryExW([*:0]const u16, ?HANDLE, u32) callconv(.winapi) ?HINSTANCE;
 pub extern "kernel32" fn GetProcAddress(HINSTANCE, [*:0]const u8) callconv(.winapi) ?*anyopaque;
 pub extern "kernel32" fn FreeLibrary(HINSTANCE) callconv(.winapi) i32;
+pub extern "kernel32" fn AllocConsole() callconv(.winapi) i32;
+pub extern "kernel32" fn FreeConsole() callconv(.winapi) i32;
+pub extern "kernel32" fn GetConsoleWindow() callconv(.winapi) ?HWND;
+pub extern "kernel32" fn SetConsoleTitleW([*:0]const u16) callconv(.winapi) i32;
+pub extern "kernel32" fn SetConsoleCtrlHandler(?*const fn (u32) callconv(.winapi) i32, i32) callconv(.winapi) i32;
+pub extern "kernel32" fn WriteConsoleW(HANDLE, [*]const u16, u32, ?*u32, ?*anyopaque) callconv(.winapi) i32;
 
 /// Reads UTF-8 text from the Windows clipboard. Caller frees returned slice.
 pub fn getClipboardUtf8(a: std.mem.Allocator) ?[]u8 {

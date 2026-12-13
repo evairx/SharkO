@@ -65,7 +65,7 @@ zig build emit-html                               :: imprime el .zig en consola 
 :: Compilar UNA app elegida por ruta en bin/ (carpeta o archivo .zig)
 .\build.bat "./app-html"                          :: release: app-html\ui.zig   -> bin\app-html.exe
 .\build.bat "./app-zig"                           :: release: app-zig\main.zig  -> bin\app-zig.exe
-.\build.bat "./app-html" dev                      :: dev:     sin consola + F1/F2 -> bin\app-html-dev.exe
+.\build.bat "./app-html" dev                      :: dev:     consola de registro + F1/F2 -> bin\app-html-dev.exe
 .\build.bat dev "./app-zig"                       :: dev:     sin consola + F1/F2 -> bin\app-zig-dev.exe
 .\build.bat "app-html/ui.zig"                     :: archivo .zig directo       -> bin\app-html.exe
 
@@ -80,6 +80,7 @@ zig build test                                    :: corre todos los tests unita
 - **F1**: HUD en pantalla (FPS, uso de CPU, backend).
 - **F2**: Ventana independiente de componentes estilo DevTools (layout/paint por elemento).
 - **F3**: Alternar VSync.
+- **Consola de registro** (`app-html`): se abre detrás de la app y muestra cada envío del input: primero los archivos adjuntos como `[nombre.extensión](ruta completa)` y luego el mensaje.
 - `GOLAYOUT_LOG`: ruta del archivo de log de rendimiento (por defecto junto al `.exe`).
 - `GOLAYOUT_PROFILE_CSV`: escribe una fila CSV por frame con tiempos por fase en ms.
 
