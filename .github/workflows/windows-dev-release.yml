@@ -1,0 +1,53 @@
+name: Windows dev build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: windows-dev-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Zig 0.14.1
+        uses: mlugg/setup-zig@v2
+        with:
+          version: 0.14.1
+
+      - name: Build app-zig (dev)
+        shell: cmd
+        run: call build.bat dev "./app-zig"
+
+      - name: Build app-html (dev)
+        shell: cmd
+        run: call build.bat dev "./app-html"
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-dev-${{ github.run_number }}
+          path: bin/*.exe
+
+      - name: Publish release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          SHORT_SHA="${GITHUB_SHA::7}"
+          TAG="dev-${GITHUB_RUN_NUMBER}"
+          MSG="$(git log -1 --pretty=%s)"
+          gh release create "$TAG" bin/*.exe \
+            --target "$GITHUB_SHA" \
+            --title "Windows dev #${GITHUB_RUN_NUMBER} (${SHORT_SHA})" \
+            --notes "Build dev de Windows (F1 HUD, F2 DevTools, perflog) del commit ${SHORT_SHA}: ${MSG}" \
+            --prerelease
