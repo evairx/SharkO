@@ -240,19 +240,6 @@ const AppState = struct {
         self.transition_active.set(true);
     }
 
-    /// Pans the camera back to the input; the top overlay draws the swipe.
-    fn onBackToOcean(ctx: ?*anyopaque) void {
-        const self: *AppState = @ptrCast(@alignCast(ctx.?));
-        if (self.transition_active.get()) return;
-        self.ocean_mutex.lock();
-        defer self.ocean_mutex.unlock();
-        if (self.ocean.panTarget() != 1 or self.ocean.panShare() != 1) return;
-        self.pending_transition_end.store(false, .release);
-        self.ocean.panTo(0, 0);
-        self.view_workspace.set(false);
-        self.transition_active.set(true);
-    }
-
     /// Enter in the sidebar input sends the message to the chat above it.
     fn onChatSubmit(value: []const u8, ctx: ?*anyopaque) void {
         const self: *AppState = @ptrCast(@alignCast(ctx.?));
@@ -648,7 +635,8 @@ const chat_send_icon_svg =
 ;
 
 /// The workspace floats in the water one view width to the right of the input; the camera pans
-/// to it after Enter. The chat is a solid sidebar on the left edge; the ocean fills the rest.
+/// to it after Enter. The chat is a solid sidebar on the right edge with a light shadow cast over
+/// the ocean, which fills the rest.
 fn buildWorkspaceView(a: std.mem.Allocator, state: *AppState) !*ui.Element {
     // Messages stack from the top, each sent message right-aligned in its bubble. The list is
     // absolute in a box that only flex-grow sizes, so it never pushes the input down; `fitChat`
@@ -742,21 +730,12 @@ fn buildWorkspaceView(a: std.mem.Allocator, state: *AppState) !*ui.Element {
 
     const sidebar = try ui.div(a);
     _ = sidebar.w(ui.px(320)).hFull().flexShrink(0).bgColor(ui.rgba(chat_sidebar_bg))
+        .with(.{ .shadow = .{ .offset_x = -6, .offset_y = 0, .blur = 24, .spread = -4, .color = .{ .r = 0, .g = 0.02, .b = 0.05, .a = 0.3 } } })
         .flexCol().children(&.{ chat_area, chat_footer });
 
-    const back_label = try ui.textNode(a, "← Volver");
-    _ = back_label.fontSize(12).colorHex(0xEAF6FF);
-    const back_btn = try ui.button(a, "");
-    _ = back_btn.absolute().top(18).right(18).h(ui.px(32)).px(13).rounded(999)
-        .bgColor(ui.rgba(control_bg)).border(1, control_border)
-        .with(.{ .shadow = control_shadow })
-        .hover_of(&.{ .{ .bg = ui.rgba(control_hover_bg) }, .{ .border = ui.border(1, control_hover_border) } })
-        .children(&.{back_label})
-        .on_click_fn(AppState.onBackToOcean, state);
-
     const view = try ui.div(a);
-    _ = view.absolute().left(0).top(0).wFull().hFull().flex()
-        .children(&.{ sidebar, back_btn });
+    _ = view.absolute().left(0).top(0).wFull().hFull().flex().with(.{ .justify = .end })
+        .children(&.{sidebar});
     return view;
 }
 
