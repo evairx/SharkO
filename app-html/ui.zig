@@ -94,7 +94,14 @@ const AppState = struct {
     chat_visible: [chat_slots]ui.Store(bool) = undefined,
     chat_owned: [chat_slots]?[]u8 = .{null} ** chat_slots,
     chat_count: usize = 0,
-    chat_bubbles: [chat_slots]*ui.Element = undefined,
+    chat_rows: [chat_slots]*ui.Element = undefined,
+    /// Files attached in the chat input, waiting for the next message.
+    chat_file_names: [attachment_count]ui.Store([]const u8) = undefined,
+    chat_file_visible: [attachment_count]ui.Store(bool) = undefined,
+    chat_file_owned_names: [attachment_count]?[]u8 = .{null} ** attachment_count,
+    chat_file_paths: [attachment_count]?[]u8 = .{null} ** attachment_count,
+    chat_files_any: ui.Store(bool),
+    chat_file_context: [attachment_count]AttachmentContext = undefined,
     /// The space between the sidebar header and its input that the messages must fit in.
     chat_area: ?*ui.Element = null,
     sidebar_input: ?*ui.Element = null,
@@ -133,6 +140,15 @@ const AppState = struct {
         for (&self.chat_owned) |*message| {
             if (message.*) |owned| self.a.free(owned);
         }
+        for (&self.chat_file_names) |*name| name.deinit();
+        for (&self.chat_file_visible) |*visible| visible.deinit();
+        for (&self.chat_file_owned_names) |*name| {
+            if (name.*) |owned| self.a.free(owned);
+        }
+        for (&self.chat_file_paths) |*path| {
+            if (path.*) |owned| self.a.free(owned);
+        }
+        self.chat_files_any.deinit();
         self.workspace_shown.deinit();
         self.composer_layer_shown.deinit();
         self.workspace_offset.deinit();
@@ -252,15 +268,18 @@ const AppState = struct {
     /// Opens the file dialog on the picker thread, so the ocean keeps moving behind it.
     fn onAttachClick(ctx: ?*anyopaque) void {
         const self: *AppState = @ptrCast(@alignCast(ctx.?));
-        if (self.picker_busy.load(.acquire)) return;
-        // A finished picker thread is joined here, before the next one starts.
-        if (self.picker_thread) |thread| thread.join();
-        self.picker_thread = null;
-        self.picker_busy.store(true, .release);
-        self.picker_thread = std.Thread.spawn(.{}, pickAttachments, .{ self, appWindow() }) catch {
-            self.picker_busy.store(false, .release);
-            return;
-        };
+        startPicker(self, false);
+    }
+
+    /// The attach button of the chat input: its files go with the next chat message.
+    fn onChatAttachClick(ctx: ?*anyopaque) void {
+        const self: *AppState = @ptrCast(@alignCast(ctx.?));
+        startPicker(self, true);
+    }
+
+    fn onRemoveChatFile(ctx: ?*anyopaque) void {
+        const attachment: *AttachmentContext = @ptrCast(@alignCast(ctx.?));
+        removeChatFile(attachment.state, attachment.index);
     }
 
     fn onRemoveAttachment(ctx: ?*anyopaque) void {
@@ -602,100 +621,215 @@ fn glassPanel(e: *ui.Element, radius: f32) *ui.Element {
         .with(.{ .shadow = panel_shadow });
 }
 
+/// Colours of the chat sidebar, a dark ocean palette.
+const chat_sidebar_bg: u32 = 0xFF041524;
+const chat_bubble_bg: u32 = 0xFF0E4A6B;
+const chat_bubble_text: u32 = 0xF2FAFD;
+const chat_box_bg: u32 = 0xFF072138;
+const chat_box_border: u32 = 0xFF1B4B72;
+const chat_box_focus_border: u32 = 0xFF2C72A6;
+const chat_input_text: u32 = 0xE8F4FA;
+const chat_placeholder: u32 = 0x7FA6C2;
+const chat_attach_bg: u32 = 0xFF123A5C;
+const chat_attach_hover_bg: u32 = 0xFF194D78;
+const chat_attach_border: u32 = 0xFF265E8A;
+const chat_attach_icon: u32 = 0xD4EBF9;
+const chat_send_bg: u32 = 0xFF1583B0;
+const chat_send_hover_bg: u32 = 0xFF1B9BD0;
+/// Padding of the message list, which `fitChat` keeps clear below the newest message.
+const chat_list_pad_bottom: f32 = 12;
+
+const chat_attach_icon_svg =
+    \\<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18.375 12.739l-7.693 7.693a4.5 4.5 0 01-6.364-6.364l10.94-10.94A3 3 0 1119.5 7.372L8.552 18.32m.009-.01l-.01.01m5.699-9.941l-7.81 7.81a1.5 1.5 0 002.112 2.13"/></svg>
+;
+
+const chat_send_icon_svg =
+    \\<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 10.5L12 3m0 0l7.5 7.5M12 3v18"/></svg>
+;
+
 /// The workspace floats in the water one view width to the right of the input; the camera pans
-/// to it after Enter. It holds only the chat, a frosted-glass sidebar on the right edge, so the
-/// ocean shows through the rest of the view.
+/// to it after Enter. The chat is a solid sidebar on the left edge; the ocean fills the rest.
 fn buildWorkspaceView(a: std.mem.Allocator, state: *AppState) !*ui.Element {
+    // Messages stack from the top, each sent message right-aligned in its bubble. The list is
+    // absolute in a box that only flex-grow sizes, so it never pushes the input down; `fitChat`
+    // drops the oldest when they no longer fit.
+    var rows: [chat_slots]*ui.Element = undefined;
+    for (0..chat_slots) |i| {
+        const message = try ui.textStore([]const u8, a, &state.chat_texts[i], "", "");
+        _ = message.fontSize(13).lineHeightMul(1.625).colorHex(chat_bubble_text);
+        const bubble = try ui.div(a);
+        _ = bubble.maxW(ui.pct(85)).px(14).py(8).bgColor(ui.rgba(chat_bubble_bg))
+            .with(.{ .radius = .{ .tl = 16, .tr = 6, .br = 16, .bl = 16 } })
+            .fontSize(13).lineHeightMul(1.625).colorHex(chat_bubble_text)
+            .children(&.{message});
+        const row = try ui.div(a);
+        _ = row.wFull().flexShrink(0).flex().with(.{ .justify = .end }).children(&.{bubble});
+        try ui.displayStore(a, row, &state.chat_visible[i], .flex, .none);
+        rows[i] = row;
+    }
+    state.chat_rows = rows;
+
+    const chat_list = try ui.div(a);
+    _ = chat_list.absolute().inset(0).p4(20, 16, chat_list_pad_bottom, 16).flexCol().gap(16)
+        .children(&rows);
+
+    const chat_area = try ui.div(a);
+    _ = chat_area.relative().wFull().flex1().children(&.{chat_list});
+    state.chat_area = chat_area;
+
+    // Files attached in the chat input, as chips above the text.
+    var chips: [attachment_count]*ui.Element = undefined;
+    for (0..attachment_count) |i| {
+        const name = try ui.textStore([]const u8, a, &state.chat_file_names[i], "", "");
+        _ = name.fontSize(11.5).colorHex(chat_attach_icon);
+        const remove_label = try ui.textNode(a, "×");
+        _ = remove_label.fontSize(12).colorHex(chat_attach_icon);
+        state.chat_file_context[i] = .{ .state = state, .index = i };
+        const remove = try ui.button(a, "");
+        _ = remove.w(ui.px(18)).h(ui.px(18)).rounded(999)
+            .hover_of(&.{.{ .bg = ui.rgba(chat_attach_hover_bg) }})
+            .children(&.{remove_label})
+            .on_click_fn(AppState.onRemoveChatFile, &state.chat_file_context[i]);
+        const chip = try ui.div(a);
+        _ = chip.h(ui.px(24)).p4(0, 3, 0, 10).gap(4).flex().itemsCenter().rounded(999)
+            .bgColor(ui.rgba(chat_attach_bg)).border(1, chat_attach_border)
+            .children(&.{ name, remove });
+        try ui.displayStore(a, chip, &state.chat_file_visible[i], .flex, .none);
+        chips[i] = chip;
+    }
+    const chips_row = try ui.div(a);
+    _ = chips_row.wFull().flex().with(.{ .wrap = true }).gap(6).children(&chips);
+    try ui.displayStore(a, chips_row, &state.chat_files_any, .flex, .none);
+
+    const sidebar_input = try ui.inputText(a);
+    _ = sidebar_input.rows(1).placeholder("Escribe un mensaje...").wFull().maxH(ui.px(112))
+        .bgColor(.{ .r = 0, .g = 0, .b = 0, .a = 0 }).colorHex(chat_input_text)
+        .placeholderColorHex(chat_placeholder).fontSize(13).lineHeightMul(1.375)
+        .scrollbarColorHex(0x143A57)
+        .on_submit_fn(AppState.onChatSubmit, state);
+    state.sidebar_input = sidebar_input;
+
+    const attach_icon_el = try ui.svg(a, chat_attach_icon_svg);
+    _ = attach_icon_el.w(ui.px(14)).h(ui.px(14));
+    const attach_btn = try ui.button(a, "");
+    _ = attach_btn.w(ui.px(28)).h(ui.px(28)).flexShrink(0).rounded(999)
+        .bgColor(ui.rgba(chat_attach_bg)).border(1, chat_attach_border).colorHex(chat_attach_icon)
+        .hover_of(&.{.{ .bg = ui.rgba(chat_attach_hover_bg) }})
+        .children(&.{attach_icon_el})
+        .on_click_fn(AppState.onChatAttachClick, state);
+
+    const send_icon = try ui.svg(a, chat_send_icon_svg);
+    _ = send_icon.w(ui.px(14)).h(ui.px(14));
+    const send_btn = try ui.button(a, "");
+    _ = send_btn.w(ui.px(28)).h(ui.px(28)).flexShrink(0).rounded(999)
+        .bgColor(ui.rgba(chat_send_bg)).colorHex(0xFFFFFF)
+        .hover_of(&.{.{ .bg = ui.rgba(chat_send_hover_bg) }})
+        .children(&.{send_icon})
+        .on_click_fn(AppState.onChatSend, state);
+
+    const actions = try ui.div(a);
+    _ = actions.wFull().flex().itemsCenter().with(.{ .justify = .space_between })
+        .children(&.{ attach_btn, send_btn });
+
+    const chat_box = try ui.div(a);
+    _ = chat_box.wFull().px(12).py(10).flexCol().gap(8).rounded(16)
+        .bgColor(ui.rgba(chat_box_bg)).border(1, chat_box_border)
+        .focus_within_of(&.{.{ .border = ui.border(1, chat_box_focus_border) }})
+        .children(&.{ chips_row, sidebar_input, actions });
+
+    const chat_footer = try ui.div(a);
+    _ = chat_footer.wFull().flexShrink(0).p4(6, 12, 12, 12).children(&.{chat_box});
+
+    const sidebar = try ui.div(a);
+    _ = sidebar.w(ui.px(320)).hFull().flexShrink(0).bgColor(ui.rgba(chat_sidebar_bg))
+        .flexCol().children(&.{ chat_area, chat_footer });
+
     const back_label = try ui.textNode(a, "← Volver");
     _ = back_label.fontSize(12).colorHex(0xEAF6FF);
     const back_btn = try ui.button(a, "");
-    _ = back_btn.h(ui.px(32)).px(13).rounded(999)
+    _ = back_btn.absolute().top(18).right(18).h(ui.px(32)).px(13).rounded(999)
         .bgColor(ui.rgba(control_bg)).border(1, control_border)
         .with(.{ .shadow = control_shadow })
         .hover_of(&.{ .{ .bg = ui.rgba(control_hover_bg) }, .{ .border = ui.border(1, control_hover_border) } })
         .children(&.{back_label})
         .on_click_fn(AppState.onBackToOcean, state);
 
-    const mode_badge_text = try ui.textStore([]const u8, a, &state.type_label, "", "");
-    _ = mode_badge_text.fontSize(11).colorHex(0xBFE2FA);
-    const mode_badge = try ui.div(a);
-    _ = mode_badge.h(ui.px(26)).px(10).rounded(999).bgColor(ui.rgba(0xB0103A63)).border(1, 0xFF3C76AC)
-        .flex().itemsCenter().children(&.{mode_badge_text});
-
-    const header = try ui.div(a);
-    _ = header.wFull().flexShrink(0).flex().itemsCenter().with(.{ .justify = .space_between })
-        .children(&.{ back_btn, mode_badge });
-
-    // Messages stack from the top. The list is absolute in a box that only flex-grow sizes, so
-    // it never pushes the input down; `fitChat` drops the oldest when they no longer fit.
-    var bubbles: [chat_slots]*ui.Element = undefined;
-    for (0..chat_slots) |i| {
-        const message = try ui.textStore([]const u8, a, &state.chat_texts[i], "", "");
-        _ = message.fontSize(14).lineHeightMul(1.45).colorHex(0xF0F9FF);
-        const bubble = try ui.div(a);
-        _ = bubble.wFull().flexShrink(0).px(14).py(10).rounded(14)
-            .bgColor(ui.rgba(0xC0164673)).border(1, 0xFF4683BA)
-            .children(&.{message});
-        try ui.displayStore(a, bubble, &state.chat_visible[i], .block, .none);
-        bubbles[i] = bubble;
-    }
-    state.chat_bubbles = bubbles;
-
-    const chat_list = try ui.div(a);
-    _ = chat_list.absolute().inset(0).flexCol().gap(10).children(&bubbles);
-
-    const chat_area = try ui.div(a);
-    _ = chat_area.relative().wFull().flex1().children(&.{chat_list});
-    state.chat_area = chat_area;
-
-    const sidebar_input = try ui.inputText(a);
-    _ = sidebar_input.rows(2).placeholder("Escribe un mensaje…").wFull().minH(ui.px(42)).maxH(ui.px(150))
-        .bgColor(.{ .r = 0, .g = 0, .b = 0, .a = 0 }).colorHex(0xF0F9FF)
-        .placeholderColorHex(0x799BB8).fontSize(14.5).lineHeightMul(1.45)
-        .scrollbarColorHex(0x1E5685)
-        .on_submit_fn(AppState.onChatSubmit, state);
-    state.sidebar_input = sidebar_input;
-    const input_holder = try ui.div(a);
-    _ = input_holder.flex1().children(&.{sidebar_input});
-
-    const send_icon = try ui.svg(a,
-        \\<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>
-    );
-    _ = send_icon.w(ui.px(16)).h(ui.px(16));
-    const send_btn = try ui.button(a, "");
-    _ = send_btn.w(ui.px(34)).h(ui.px(34)).flexShrink(0).rounded(999)
-        .bgColor(ui.rgba(control_bg)).border(1, control_border)
-        .with(.{ .shadow = control_shadow })
-        .colorHex(0xEAF6FF)
-        .hover_of(&.{ .{ .bg = ui.rgba(control_hover_bg) }, .{ .border = ui.border(1, control_hover_border) } })
-        .children(&.{send_icon})
-        .on_click_fn(AppState.onChatSend, state);
-
-    const chat_composer = try ui.div(a);
-    _ = chat_composer.wFull().flexShrink(0).flex().with(.{ .align_items = .end }).gap(8)
-        .px(12).py(10).rounded(16).bgColor(ui.rgba(0xB00A2B4C)).border(1, 0x8A2E6596)
-        .focus_within_of(&.{.{ .border = ui.border(1.1, 0x9E5094CC) }})
-        .children(&.{ input_holder, send_btn });
-
-    const sidebar = try ui.div(a);
-    _ = glassPanel(sidebar, 18).w(ui.px(380)).hFull().p(14)
-        .flexCol().gap(12).children(&.{ header, chat_area, chat_composer });
-
     const view = try ui.div(a);
-    _ = view.absolute().left(0).top(0).wFull().hFull().p(18).flex().with(.{ .justify = .end })
-        .children(&.{sidebar});
+    _ = view.absolute().left(0).top(0).wFull().hFull().flex()
+        .children(&.{ sidebar, back_btn });
     return view;
 }
 
-/// Sends `value` from the sidebar input: it joins the chat, goes to the dev console and the
-/// input is cleared. Blank messages are ignored.
+/// Sends the chat input: its files and text go to the dev console, the message joins the chat
+/// and the input is cleared. Nothing is sent with neither text nor files.
 fn sendChatMessage(state: *AppState, value: []const u8) void {
     const trimmed = std.mem.trim(u8, value, " \t\r\n");
-    if (trimmed.len == 0) return;
+    const has_files = state.chat_files_any.get();
+    if (trimmed.len == 0 and !has_files) return;
+    if (dev_console) {
+        for (state.chat_file_paths, 0..) |path, index| {
+            if (!state.chat_file_visible[index].get()) continue;
+            if (path) |full| state.console.attachment(baseName(full), full);
+        }
+        state.console.message(trimmed);
+    }
     // Copied before the input is cleared: `value` may point into the input's own buffer.
-    appendChat(state, trimmed);
-    if (dev_console) state.console.message(trimmed);
+    if (trimmed.len > 0) {
+        appendChat(state, trimmed);
+    } else {
+        appendChatFileNames(state);
+    }
+    for (0..attachment_count) |index| removeChatFile(state, index);
     if (state.sidebar_input) |input| _ = input.value("");
+}
+
+/// A message with files and no text shows the names of its files.
+fn appendChatFileNames(state: *AppState) void {
+    var names = std.ArrayListUnmanaged(u8){};
+    defer names.deinit(state.a);
+    for (state.chat_file_paths, 0..) |path, index| {
+        if (!state.chat_file_visible[index].get()) continue;
+        const full = path orelse continue;
+        if (names.items.len > 0) names.appendSlice(state.a, ", ") catch return;
+        names.appendSlice(state.a, baseName(full)) catch return;
+    }
+    if (names.items.len > 0) appendChat(state, names.items);
+}
+
+/// Puts a file the picker thread read in the first free chip of the chat input; on success
+/// the chip owns its memory.
+fn showChatFile(state: *AppState, item: *PickedAttachment) !void {
+    const index = for (&state.chat_file_visible, 0..) |*visible, i| {
+        if (!visible.get()) break i;
+    } else return error.NoFreeSlot;
+    const name = baseName(item.path);
+    const ext_at = std.mem.lastIndexOfScalar(u8, name, '.') orelse name.len;
+    const label = try std.mem.concat(state.a, u8, &.{ item.short_name, name[ext_at..] });
+    // Frees the name and the unused thumbnail; the path moves to the chip.
+    const path = item.path;
+    item.path = item.path[0..0];
+    item.deinit(state.a);
+
+    state.chat_file_names[index].set("");
+    if (state.chat_file_owned_names[index]) |old| state.a.free(old);
+    state.chat_file_owned_names[index] = label;
+    state.chat_file_names[index].set(label);
+    if (state.chat_file_paths[index]) |old| state.a.free(old);
+    state.chat_file_paths[index] = path;
+    state.chat_file_visible[index].set(true);
+    state.chat_files_any.set(true);
+}
+
+fn removeChatFile(state: *AppState, index: usize) void {
+    state.chat_file_visible[index].set(false);
+    state.chat_file_names[index].set("");
+    if (state.chat_file_owned_names[index]) |name| state.a.free(name);
+    state.chat_file_owned_names[index] = null;
+    if (state.chat_file_paths[index]) |path| state.a.free(path);
+    state.chat_file_paths[index] = null;
+    var any = false;
+    for (&state.chat_file_visible) |*visible| any = any or visible.get();
+    state.chat_files_any.set(any);
 }
 
 fn appendChat(state: *AppState, text: []const u8) void {
@@ -748,8 +882,8 @@ fn fitChat(state: *AppState) void {
     const area = state.chat_area orelse return;
     const ab = area.node.getRect();
     if (ab.h <= 0) return;
-    const last = state.chat_bubbles[state.chat_count - 1].node.getRect();
-    if (last.h > 0 and last.y + last.h > ab.y + ab.h + 0.5) dropOldestChat(state);
+    const last = state.chat_rows[state.chat_count - 1].node.getRect();
+    if (last.h > 0 and last.y + last.h > ab.y + ab.h - chat_list_pad_bottom + 0.5) dropOldestChat(state);
 }
 
 /// Dev builds only: a console window opened behind the app. Each prompt sent shows there as its
@@ -991,6 +1125,7 @@ const PickedAttachment = struct {
     path: []u8,
     /// The thumbnail of an image; null for a document, which shows the tile of its type.
     image: ?ui.PreparedImage,
+    for_chat: bool,
 
     fn deinit(self: *PickedAttachment, a: std.mem.Allocator) void {
         a.free(self.short_name);
@@ -1010,7 +1145,20 @@ fn appWindow() ?w.HWND {
 
 /// Runs on the picker thread: the dialog, then reading, checking and decoding each chosen file.
 /// Each file is handed to the UI thread as soon as it is ready (`showPickedAttachments`).
-fn pickAttachments(state: *AppState, owner: ?w.HWND) void {
+fn startPicker(state: *AppState, for_chat: bool) void {
+    if (state.picker_busy.load(.acquire)) return;
+    // A finished picker thread is joined here, before the next one starts.
+    if (state.picker_thread) |thread| thread.join();
+    state.picker_thread = null;
+    state.picker_busy.store(true, .release);
+    state.picker_thread = std.Thread.spawn(.{}, pickAttachments, .{ state, appWindow(), for_chat }) catch {
+        state.picker_busy.store(false, .release);
+        return;
+    };
+}
+
+/// Runs on the picker thread for the input (`for_chat` false) or the chat input (true).
+fn pickAttachments(state: *AppState, owner: ?w.HWND, for_chat: bool) void {
     defer state.picker_busy.store(false, .release);
     state.picker_thread_id.store(w.GetCurrentThreadId(), .release);
     const a = state.a;
@@ -1027,7 +1175,7 @@ fn pickAttachments(state: *AppState, owner: ?w.HWND) void {
     var report = std.ArrayListUnmanaged(u8){};
     defer report.deinit(a);
     for (picked.paths[0..picked.count]) |path| {
-        var item = prepareAttachment(a, path) catch |err| {
+        var item = prepareAttachment(a, path, for_chat) catch |err| {
             appendRefusal(a, &report, baseName(path), err);
             continue;
         };
@@ -1040,7 +1188,8 @@ fn pickAttachments(state: *AppState, owner: ?w.HWND) void {
     if (report.items.len > 0) showWarning(a, owner, report.items);
 }
 
-fn prepareAttachment(a: std.mem.Allocator, path: []const u8) !PickedAttachment {
+/// The chat shows a file by its name only, so `for_chat` skips decoding a thumbnail.
+fn prepareAttachment(a: std.mem.Allocator, path: []const u8, for_chat: bool) !PickedAttachment {
     const name = baseName(path);
     const kind = attachmentType(name) orelse return error.AttachmentTypeNotAllowed;
     {
@@ -1050,7 +1199,7 @@ fn prepareAttachment(a: std.mem.Allocator, path: []const u8) !PickedAttachment {
     }
 
     var image: ?ui.PreparedImage = null;
-    if (kind.kind == .image or kind.kind == .svg) {
+    if (!for_chat and (kind.kind == .image or kind.kind == .svg)) {
         var prepared = try ui.prepareImageThumbnail(a, path, attachment_thumb_px);
         if (!prepared.decoded()) {
             prepared.deinit();
@@ -1068,6 +1217,7 @@ fn prepareAttachment(a: std.mem.Allocator, path: []const u8) !PickedAttachment {
         .short_name = short_name,
         .path = try a.dupe(u8, path),
         .image = image,
+        .for_chat = for_chat,
     };
 }
 
@@ -1077,8 +1227,13 @@ fn queuePicked(state: *AppState, item: PickedAttachment) bool {
     // counted twice or missed.
     state.picked_mutex.lock();
     defer state.picked_mutex.unlock();
-    var taken = state.picked_count;
-    for (&state.attachment_visible) |*shown| {
+    if (state.picked_count == attachment_count) return false;
+    var taken: usize = 0;
+    for (state.picked[0..state.picked_count]) |waiting| {
+        if (waiting.for_chat == item.for_chat) taken += 1;
+    }
+    const shown_slots = if (item.for_chat) &state.chat_file_visible else &state.attachment_visible;
+    for (shown_slots) |*shown| {
         if (shown.get()) taken += 1;
     }
     if (taken >= attachment_count) return false;
@@ -1092,6 +1247,10 @@ fn showPickedAttachments(state: *AppState) void {
     state.picked_mutex.lock();
     defer state.picked_mutex.unlock();
     for (state.picked[0..state.picked_count]) |*item| {
+        if (item.for_chat) {
+            showChatFile(state, item) catch item.deinit(state.a);
+            continue;
+        }
         const slot = firstFreeAttachment(state) orelse {
             item.deinit(state.a);
             continue;
@@ -1356,6 +1515,7 @@ fn runMain() !void {
         .workspace_offset = ui.stores([2]f32, a, .{ 0, 0 }),
         .composer_layer_shown = ui.stores(bool, a, true),
         .workspace_shown = ui.stores(bool, a, false),
+        .chat_files_any = ui.stores(bool, a, false),
     };
     for (&state.attachment_names) |*name| name.* = ui.stores([]const u8, a, "");
     for (&state.attachment_visible) |*visible| visible.* = ui.stores(bool, a, false);
@@ -1364,6 +1524,8 @@ fn runMain() !void {
     for (&state.attachment_glows) |*glow| glow.* = ui.stores(ui.NativeGlow, a, .{});
     for (&state.chat_texts) |*chat_text| chat_text.* = ui.stores([]const u8, a, "");
     for (&state.chat_visible) |*visible| visible.* = ui.stores(bool, a, false);
+    for (&state.chat_file_names) |*name| name.* = ui.stores([]const u8, a, "");
+    for (&state.chat_file_visible) |*visible| visible.* = ui.stores(bool, a, false);
     state.console = console;
     try state.ocean.init(a, 1000, 640);
     defer state.deinit();
