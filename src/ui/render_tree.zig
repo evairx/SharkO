@@ -34,15 +34,25 @@ fn freeMeasureCtx(ctx: ?*anyopaque, a: std.mem.Allocator) void {
     }
 }
 
+pub const default_font_weight: u16 = 400;
+
 pub fn resolve(ts: *text.Typesetter, e: *element.Element, c: color.Rgba, size: f32) void {
+    const weight = if (e.parent) |p| p.used_weight else default_font_weight;
+    resolveWeighted(ts, e, c, size, weight);
+}
+
+fn resolveWeighted(ts: *text.Typesetter, e: *element.Element, c: color.Rgba, size: f32, weight: u16) void {
     var col = c;
     if (e.user_color) |uc| col = uc;
     var sz = size;
     if (e.font_size_user > 0) sz = e.font_size_user;
-    const measured = e.used_size == sz;
-    if (!color.eql(e.used_color, col) or e.used_size != sz) {
+    var wt = weight;
+    if (e.font_weight_user > 0) wt = e.font_weight_user;
+    const measured = e.used_size == sz and e.used_weight == wt;
+    if (!color.eql(e.used_color, col) or e.used_size != sz or e.used_weight != wt) {
         e.used_color = col;
         e.used_size = sz;
+        e.used_weight = wt;
         e.invalidatePaint();
     }
     if (e.kind == .text) {
@@ -57,7 +67,7 @@ pub fn resolve(ts: *text.Typesetter, e: *element.Element, c: color.Rgba, size: f
             e.free_measure_ctx = freeMeasureCtx;
         }
     }
-    for (e.kids.items) |ch| resolve(ts, ch, col, sz);
+    for (e.kids.items) |ch| resolveWeighted(ts, ch, col, sz, wt);
 }
 
 pub fn resolveSubtree(ts: *text.Typesetter, e: *element.Element) void {

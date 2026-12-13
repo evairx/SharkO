@@ -263,6 +263,11 @@ pub extern "user32" fn BeginPaint(HWND, *PAINTSTRUCT) callconv(.winapi) ?HDC;
 pub extern "user32" fn EndPaint(HWND, *const PAINTSTRUCT) callconv(.winapi) i32;
 pub extern "user32" fn InvalidateRect(HWND, ?*const RECT, i32) callconv(.winapi) i32;
 pub extern "user32" fn SetWindowPos(HWND, ?HWND, i32, i32, i32, i32, u32) callconv(.winapi) i32;
+pub const HMONITOR = *opaque {};
+pub const MONITOR_DEFAULTTONEAREST: u32 = 2;
+pub const MONITORINFO = extern struct { cbSize: u32 = @sizeOf(MONITORINFO), rcMonitor: RECT = std.mem.zeroes(RECT), rcWork: RECT = std.mem.zeroes(RECT), dwFlags: u32 = 0 };
+pub extern "user32" fn MonitorFromWindow(HWND, u32) callconv(.winapi) ?HMONITOR;
+pub extern "user32" fn GetMonitorInfoW(HMONITOR, *MONITORINFO) callconv(.winapi) i32;
 pub extern "user32" fn SetWindowLongPtrW(HWND, i32, isize) callconv(.winapi) isize;
 pub extern "user32" fn GetWindowLongPtrW(HWND, i32) callconv(.winapi) isize;
 pub extern "user32" fn AdjustWindowRectEx(*RECT, u32, i32, u32) callconv(.winapi) i32;
@@ -346,6 +351,23 @@ pub extern "kernel32" fn GetConsoleWindow() callconv(.winapi) ?HWND;
 pub extern "kernel32" fn SetConsoleTitleW([*:0]const u16) callconv(.winapi) i32;
 pub extern "kernel32" fn SetConsoleCtrlHandler(?*const fn (u32) callconv(.winapi) i32, i32) callconv(.winapi) i32;
 pub extern "kernel32" fn WriteConsoleW(HANDLE, [*]const u16, u32, ?*u32, ?*anyopaque) callconv(.winapi) i32;
+pub extern "kernel32" fn ReadConsoleW(HANDLE, [*]u16, u32, *u32, ?*anyopaque) callconv(.winapi) i32;
+
+pub const EXCEPTION_RECORD = extern struct {
+    ExceptionCode: u32,
+    ExceptionFlags: u32,
+    ExceptionRecord: ?*EXCEPTION_RECORD,
+    ExceptionAddress: ?*anyopaque,
+    NumberParameters: u32,
+    ExceptionInformation: [15]usize,
+};
+pub const EXCEPTION_POINTERS = extern struct {
+    ExceptionRecord: *EXCEPTION_RECORD,
+    ContextRecord: ?*anyopaque,
+};
+pub const EXCEPTION_EXECUTE_HANDLER: i32 = 1;
+pub const TopLevelExceptionFilter = *const fn (*EXCEPTION_POINTERS) callconv(.winapi) i32;
+pub extern "kernel32" fn SetUnhandledExceptionFilter(?TopLevelExceptionFilter) callconv(.winapi) ?TopLevelExceptionFilter;
 
 /// Reads UTF-8 text from the Windows clipboard. Caller frees returned slice.
 pub fn getClipboardUtf8(a: std.mem.Allocator) ?[]u8 {

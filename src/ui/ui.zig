@@ -140,6 +140,8 @@ pub const Window = struct {
     width: i32,
     height: i32,
     font_bytes: ?[]const u8 = null,
+    bold_font_bytes: ?[]const u8 = null,
+    black_font_bytes: ?[]const u8 = null,
 
     pub fn size(self: *Window, width: i32, height: i32) *Window {
         self.width = width;
@@ -153,9 +155,19 @@ pub const Window = struct {
         return self;
     }
 
+    /// Preloads the bold (700) and black (900) faces of the same family as `fontBytes`, for
+    /// text set with `fontWeight`.
+    pub fn fontWeightBytes(self: *Window, bold: ?[]const u8, black: ?[]const u8) *Window {
+        self.bold_font_bytes = bold;
+        self.black_font_bytes = black;
+        return self;
+    }
+
     pub fn run(self: *Window, a: std.mem.Allocator, root: *Element) !void {
         var app = try run_mod.App.initWithFont(a, root, self.title, self.width, self.height, self.font_bytes);
         defer app.deinit();
+        if (self.bold_font_bytes) |b| app.addFace(.bold, b);
+        if (self.black_font_bytes) |b| app.addFace(.black, b);
         try app.run();
     }
 };

@@ -1124,6 +1124,10 @@ fn appendStyleValue(a: std.mem.Allocator, out: *std.ArrayListUnmanaged(u8), valu
             try out.appendSlice(a, " = ");
             try appendFloat(a, out, v);
         },
+        .font_weight => |v| {
+            try out.appendSlice(a, "font_weight = ");
+            try out.writer(a).print("{d}", .{v});
+        },
         .line_height => |v| {
             try out.appendSlice(a, "line_height = .{ .kind = .");
             try out.appendSlice(a, @tagName(v.kind));

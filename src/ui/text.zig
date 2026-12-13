@@ -1,5 +1,5 @@
-//! Text typesetting: measure, wrap and draw with one font, caching glyph
-//! bitmaps in the renderer's atlas and quads per element.
+//! Text typesetting: measure, wrap and draw with one font family in up to three weights
+//! (400, 700, 900), caching glyph bitmaps in the renderer's atlas and quads per element.
 const std = @import("std");
 const font_mod = @import("../font.zig");
 const gpu = @import("../renderer.zig");
@@ -10,10 +10,10 @@ const interact = @import("interact.zig");
 
 pub const Span = struct { start: usize, end: usize, w: f32 };
 
-const GlyphKey = struct { g: u16, size_bits: u32, bin: u8 };
+const GlyphKey = struct { g: u16, size_bits: u32, bin: u8, face: u8 };
 
-fn glyphKey(g: u16, size: f32, bin: u8) GlyphKey {
-    return .{ .g = g, .size_bits = @bitCast(size), .bin = bin };
+fn glyphKey(g: u16, size: f32, bin: u8, face: u8) GlyphKey {
+    return .{ .g = g, .size_bits = @bitCast(size), .bin = bin, .face = face };
 }
 
 /// Glyphs are rasterized at this many horizontal sub-pixel offsets, so letters keep the font's
@@ -50,11 +50,24 @@ const CachedGlyph = struct {
     atlas_version: i32 = 0,
 };
 
+/// Faces of the family by weight; a missing weight falls back to the regular face.
+pub const Face = enum(u8) { regular = 0, bold = 1, black = 2 };
+
+pub fn faceForWeight(weight: u16) Face {
+    if (weight >= 800) return .black;
+    if (weight >= 600) return .bold;
+    return .regular;
+}
+
 pub const Typesetter = struct {
     a: std.mem.Allocator,
+    /// The face measuring and drawing use now: the regular one, except while an element in
+    /// another weight is measured or drawn.
     font: *font_mod.Font,
-    ascii: [128]u16 = [_]u16{0} ** 128,
-    ascii_ok: [128]bool = [_]bool{false} ** 128,
+    faces: [3]?*font_mod.Font = .{ null, null, null },
+    face: Face = .regular,
+    ascii: [3][128]u16 = [_][128]u16{[_]u16{0} ** 128} ** 3,
+    ascii_ok: [3][128]bool = [_][128]bool{[_]bool{false} ** 128} ** 3,
     glyphs: std.AutoHashMapUnmanaged(GlyphKey, CachedGlyph) = .{},
     lines: std.ArrayListUnmanaged(Span) = .{},
     scratch: std.ArrayListUnmanaged(usize) = .{},
@@ -63,7 +76,27 @@ pub const Typesetter = struct {
     rasterized: i32 = 0,
 
     pub fn init(a: std.mem.Allocator, f: *font_mod.Font) Typesetter {
-        return .{ .a = a, .font = f };
+        return .{ .a = a, .font = f, .faces = .{ f, null, null } };
+    }
+
+    /// Adds the bold (700) or black (900) face of the family.
+    pub fn setFace(self: *Typesetter, face: Face, f: *font_mod.Font) void {
+        self.faces[@intFromEnum(face)] = f;
+    }
+
+    /// Switches to the face of `weight` and returns the face to restore afterwards.
+    pub fn useWeight(self: *Typesetter, weight: u16) Face {
+        const prev = self.face;
+        var face = faceForWeight(weight);
+        if (self.faces[@intFromEnum(face)] == null) face = .regular;
+        self.face = face;
+        self.font = self.faces[@intFromEnum(face)].?;
+        return prev;
+    }
+
+    pub fn restoreFace(self: *Typesetter, face: Face) void {
+        self.face = face;
+        self.font = self.faces[@intFromEnum(face)].?;
     }
     pub fn deinit(self: *Typesetter) void {
         self.glyphs.deinit(self.a);
@@ -74,10 +107,11 @@ pub const Typesetter = struct {
     fn glyphIndex(self: *Typesetter, r: u21) u16 {
         if (r < 128) {
             const i: usize = @intCast(r);
-            if (self.ascii_ok[i]) return self.ascii[i];
+            const f = @intFromEnum(self.face);
+            if (self.ascii_ok[f][i]) return self.ascii[f][i];
             const g = self.font.glyphIndex(r);
-            self.ascii[i] = g;
-            self.ascii_ok[i] = true;
+            self.ascii[f][i] = g;
+            self.ascii_ok[f][i] = true;
             return g;
         }
         return self.font.glyphIndex(r);
@@ -105,6 +139,8 @@ pub const Typesetter = struct {
     /// Splits the element's text into measured words. Collapses runs of
     /// spaces and starts a new line at '\n'.
     pub fn prepare(self: *Typesetter, e: *element.Element) void {
+        const prev = self.useWeight(e.used_weight);
+        defer self.restoreFace(prev);
         e.text_cache.invalidate();
         e.measured = false;
         const a = self.a;
@@ -283,6 +319,8 @@ pub const Typesetter = struct {
 
     pub fn measureElem(self: *Typesetter, e_opt: ?*element.Element, known_w: layout.Opt, known_h: layout.Opt, avail_w: layout.Space) layout.Size {
         const e = e_opt orelse return .{ .w = known_w.v, .h = known_h.v };
+        const prev = self.useWeight(e.used_weight);
+        defer self.restoreFace(prev);
         var w = known_w.v;
         if (!known_w.ok) {
             switch (avail_w.kind) {
@@ -306,6 +344,8 @@ pub const Typesetter = struct {
 
     /// Draws a text element's lines inside its box, caching quads per element.
     pub fn draw(self: *Typesetter, rr: *gpu.Renderer, e: *element.Element, s: f32, xf: interact.Xform) void {
+        const prev = self.useWeight(e.used_weight);
+        defer self.restoreFace(prev);
         const key = element.TextKey{
             .box = e.node.getRect(),
             .scale = s,
@@ -418,7 +458,7 @@ pub const Typesetter = struct {
     }
 
     fn cached(self: *Typesetter, rr: *gpu.Renderer, g: u16, size: f32, bin: u8) CachedGlyph {
-        const k = glyphKey(g, size, bin);
+        const k = glyphKey(g, size, bin, @intFromEnum(self.face));
         if (self.glyphs.get(k)) |c| {
             if (c.w == 0 or c.atlas_version == rr.atlasGeneration()) return c;
         }

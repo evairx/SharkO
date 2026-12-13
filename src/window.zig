@@ -287,10 +287,29 @@ fn windowDPI(hwnd: w.HWND) u32 {
     return if (d != 0) d else 96;
 }
 
-fn outerSize(cw: i32, ch: i32, dpi: u32) struct { w: i32, h: i32 } {
+const OuterSize = struct { w: i32, h: i32 };
+
+fn outerSize(cw: i32, ch: i32, dpi: u32) OuterSize {
     var rc = w.RECT{ .left = 0, .top = 0, .right = @intCast(@divTrunc(cw * @as(i32, @intCast(dpi)), 96)), .bottom = @intCast(@divTrunc(ch * @as(i32, @intCast(dpi)), 96)) };
     _ = w.AdjustWindowRectEx(&rc, w.WS_OVERLAPPEDWINDOW, 0, 0);
     return .{ .w = rc.right - rc.left, .h = rc.bottom - rc.top };
+}
+
+/// Shrinks and centers the window when it is larger than the monitor's work
+/// area (the screen minus the taskbar), so a 1366x768 laptop shows all of it.
+fn fitToWorkArea(hwnd: w.HWND, os: OuterSize) void {
+    const mon = w.MonitorFromWindow(hwnd, w.MONITOR_DEFAULTTONEAREST) orelse return;
+    var mi = w.MONITORINFO{};
+    if (w.GetMonitorInfoW(mon, &mi) == 0) return;
+    const wa = mi.rcWork;
+    const aw = wa.right - wa.left;
+    const ah = wa.bottom - wa.top;
+    if (os.w <= aw and os.h <= ah) return;
+    const nw = @min(os.w, aw);
+    const nh = @min(os.h, ah);
+    const x = wa.left + @divTrunc(aw - nw, 2);
+    const y = wa.top + @divTrunc(ah - nh, 2);
+    _ = w.SetWindowPos(hwnd, null, x, y, nw, nh, w.SWP_NOZORDER | w.SWP_NOACTIVATE);
 }
 
 fn applyCursor(win: *Window) void {
@@ -655,6 +674,7 @@ pub fn run(a: std.mem.Allocator, opts: Options, paint: *const fn (*r.Renderer, ?
         const os2 = outerSize(opts.width, opts.height, windowDPI(hwnd));
         _ = w.SetWindowPos(hwnd, null, 0, 0, os2.w, os2.h, w.SWP_NOMOVE | w.SWP_NOZORDER | w.SWP_NOACTIVATE);
     }
+    fitToWorkArea(hwnd, outerSize(opts.width, opts.height, windowDPI(hwnd)));
 
     win.render_thread = try std.Thread.spawn(.{}, renderLoop, .{&win});
     win.signal();

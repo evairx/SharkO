@@ -198,6 +198,7 @@ pub const Element = struct {
     placeholder_color: ?color.Rgba = null,
     scrollbar_color: ?color.Rgba = null,
     font_size_user: f32 = 0,
+    font_weight_user: u16 = 0,
     line_height: style.LineHeight = .{},
     scale: f32 = 1,
     cursor: gpu.Cursor = .default,
@@ -210,6 +211,8 @@ pub const Element = struct {
     z_pos: std.ArrayListUnmanaged(*Element) = .{},
     used_color: color.Rgba = .{ .r = 0, .g = 0, .b = 0, .a = 1 },
     used_size: f32 = 0,
+    /// Inherited font weight the text is set in: 400, 700 or 900.
+    used_weight: u16 = 400,
 
     words: std.ArrayListUnmanaged(Word) = .{},
     space_w: f32 = 0,
@@ -444,6 +447,11 @@ pub const Element = struct {
     }
     pub fn fontSize(self: *Element, size_px: f32) *Element {
         return self.with(.{ .font_size = size_px });
+    }
+
+    /// Font weight of this text and its children: 400, 700 or 900.
+    pub fn fontWeight(self: *Element, weight: u16) *Element {
+        return self.with(.{ .font_weight = weight });
     }
     pub fn lineHeightMul(self: *Element, mul: f32) *Element {
         return self.with(.{ .line_height = .{ .kind = .mult, .v = mul } });
@@ -843,7 +851,7 @@ pub const Element = struct {
         const lh_changed = !style.LineHeight.eql(pr.line_height, self.line_height);
         if (!color.eql(pr.bg, self.bg_color) or pr.scale != self.scale or !radiiEql(pr.radius, self.radius) or border_changed or shadow_changed or glass_changed or outline_changed or ph_changed or sb_changed or lh_changed or z_changed) c.paint = true;
         if (z_changed) c.z = true;
-        if (!optColorEql(pr.color, self.user_color) or pr.font_size != self.font_size_user) c.text = true;
+        if (!optColorEql(pr.color, self.user_color) or pr.font_size != self.font_size_user or pr.font_weight != self.font_weight_user) c.text = true;
 
         const wd = pr.width.resolve(viewW, viewH);
         const ht = pr.height.resolve(viewW, viewH);
@@ -868,7 +876,7 @@ pub const Element = struct {
         if (st.display != pr.display or st.position != pos_mode or !insetsEql(st.insets, insets) or
             st.direction != pr.direction or st.wrap != pr.wrap or st.justify != pr.justify or st.align_items != pr.align_items or st.align_self != pr.align_self or
             st.grow != pr.flex_grow or st.shrink != pr.flex_shrink or !dimEql(st.basis, basis_d) or
-            pr.font_size != self.font_size_user or lh_changed or
+            pr.font_size != self.font_size_user or pr.font_weight != self.font_weight_user or lh_changed or
             !dimEql(st.width, wd) or !dimEql(st.height, ht) or
             !dimEql(st.min_width, min_wd) or !dimEql(st.min_height, min_ht) or
             !dimEql(st.max_width, max_wd) or !dimEql(st.max_height, max_ht) or
@@ -899,6 +907,7 @@ pub const Element = struct {
         self.placeholder_color = pr.placeholder_color;
         self.scrollbar_color = pr.scrollbar_color;
         self.font_size_user = pr.font_size;
+        self.font_weight_user = pr.font_weight;
         self.line_height = pr.line_height;
         self.scale = pr.scale;
         self.hidden = pr.display == .none;

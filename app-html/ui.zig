@@ -9,6 +9,8 @@ const gpu = motor.renderer;
 const ocean_mod = @import("ocean.zig");
 
 const lato_regular_woff2 = @embedFile("fonts/Lato-Regular.woff2");
+const lato_bold_woff2 = @embedFile("fonts/Lato-Bold.woff2");
+const lato_black_woff2 = @embedFile("fonts/Lato-Black.woff2");
 
 const ppt_icon_svg =
     \\<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3v4a1 1 0 0 0 1 1h4"/><path d="M5 18h1.5a1.5 1.5 0 0 0 0 -3h-1.5v6"/><path d="M11 18h1.5a1.5 1.5 0 0 0 0 -3h-1.5v6"/><path d="M16.5 15h3"/><path d="M18 15v6"/><path d="M5 12v-7a2 2 0 0 1 2 -2h7l5 5v4"/></svg>
@@ -331,10 +333,22 @@ const AttachmentContext = struct {
     index: usize,
 };
 
-pub const panic = if (builtin.mode == .ReleaseSmall)
+pub const panic = if (dev_console)
+    std.debug.FullPanic(devPanic)
+else if (builtin.mode == .ReleaseSmall)
     std.debug.no_panic
 else
     std.debug.FullPanic(std.debug.defaultPanic);
+
+/// Dev builds: a panic is written to the dev console, which stays open until Enter.
+fn devPanic(msg: []const u8, first_trace_addr: ?usize) noreturn {
+    _ = first_trace_addr;
+    crash_console.write("\nLa app se cerró por un error: ");
+    crash_console.write(msg);
+    crash_console.write("\n");
+    crash_console.waitForEnter();
+    w.ExitProcess(3);
+}
 
 pub fn main() void {
     runMain() catch |err| {
@@ -887,12 +901,39 @@ const DevConsole = struct {
         _ = w.SetWindowPos(hwnd, w.HWND_BOTTOM, 0, 0, 0, 0, w.SWP_NOMOVE | w.SWP_NOSIZE | w.SWP_NOACTIVATE);
     }
 
+    /// Reports crashes in this console instead of closing it with the app.
+    fn watchCrashes(self: *const DevConsole) void {
+        if (!dev_console) return;
+        crash_console = self.*;
+        _ = w.SetUnhandledExceptionFilter(onCrash);
+        self.write("Consola dev de app-html: aquí se ve lo que envías y cualquier error.\n\n");
+    }
+
+    /// Keeps the console open until Enter is pressed, so a fatal error can be read.
+    fn waitForEnter(self: *const DevConsole) void {
+        if (self.out == null) return;
+        self.write("Presiona Enter para cerrar esta ventana.\n");
+        const raw = w.CreateFileW(w.utf16z("CONIN$"), w.GENERIC_READ | w.GENERIC_WRITE, w.FILE_SHARE_READ | w.FILE_SHARE_WRITE, null, w.OPEN_EXISTING, 0, null);
+        if (raw == w.INVALID_HANDLE_VALUE) return;
+        const in: w.HANDLE = @ptrFromInt(@as(usize, @bitCast(raw)));
+        defer _ = w.CloseHandle(in);
+        var buf: [64]u16 = undefined;
+        var got: u32 = 0;
+        _ = w.ReadConsoleW(in, &buf, buf.len, &got, null);
+    }
+
     fn close(self: *DevConsole) void {
         if (!dev_console) return;
         if (self.out) |out| _ = w.CloseHandle(out);
         self.out = null;
         if (self.allocated) _ = w.FreeConsole();
         self.allocated = false;
+    }
+
+    fn hex(self: *const DevConsole, v: usize) void {
+        var buf: [2 + 16]u8 = undefined;
+        const text = std.fmt.bufPrint(&buf, "0x{X}", .{v}) catch return;
+        self.write(text);
     }
 
     fn attachment(self: *const DevConsole, name: []const u8, path: []const u8) void {
@@ -936,6 +977,29 @@ const DevConsole = struct {
         if (len > 0) _ = w.WriteConsoleW(out, &buf, @intCast(len), null, null);
     }
 };
+
+/// The dev console that crash reports go to; set once the console is open.
+var crash_console: DevConsole = .{};
+
+/// Dev builds: an unhandled exception (an access violation, say) is written to the dev console
+/// with where it happened, and the console waits for Enter instead of vanishing with the app.
+fn onCrash(info: *w.EXCEPTION_POINTERS) callconv(.winapi) i32 {
+    const rec = info.ExceptionRecord;
+    const at = @intFromPtr(rec.ExceptionAddress);
+    const base = @intFromPtr(w.GetModuleHandleW(null));
+    crash_console.write("\nLa app se cerró por un error: código ");
+    crash_console.hex(rec.ExceptionCode);
+    if (at >= base and at - base < 64 << 20) {
+        crash_console.write(" en app+");
+        crash_console.hex(at - base);
+    } else {
+        crash_console.write(" en ");
+        crash_console.hex(at);
+    }
+    crash_console.write("\n");
+    crash_console.waitForEnter();
+    return w.EXCEPTION_EXECUTE_HANDLER;
+}
 
 /// Brightness and lap time of the light going round an attachment card.
 const card_light_strength: f32 = 0.3;
@@ -1467,7 +1531,19 @@ fn runMain() !void {
     var console = DevConsole{};
     console.open();
     defer console.close();
+    console.watchCrashes();
+    runApp(console) catch |err| {
+        if (dev_console) {
+            console.write("\nLa app no pudo iniciar: ");
+            console.write(@errorName(err));
+            console.write("\n");
+            console.waitForEnter();
+        }
+        return err;
+    };
+}
 
+fn runApp(console: DevConsole) !void {
     var gpa = std.heap.GeneralPurposeAllocator(.{}){};
     defer if (builtin.mode == .Debug) {
         if (gpa.deinit() == .leak) @panic("memory leak detected");
@@ -1528,7 +1604,7 @@ fn runMain() !void {
     }
 
     var win = ui.window("Crear un documento");
-    _ = win.size(1280, 800).fontBytes(lato_regular_woff2);
+    _ = win.size(1240, 680).fontBytes(lato_regular_woff2).fontWeightBytes(lato_bold_woff2, lato_black_woff2);
     try win.run(a, root);
 }
 

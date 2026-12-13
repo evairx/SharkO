@@ -37,6 +37,8 @@ pub const App = struct {
     fnt: *font_mod.Font,
     font_data: []const u8,
     font_mapped: bool,
+    /// Bold (700) and black (900) faces of the same family, when the app embeds them.
+    weight_faces: [2]?FontMapping = .{ null, null },
     title: []const u8,
     width: i32,
     height: i32,
@@ -94,7 +96,27 @@ pub const App = struct {
         };
     }
 
+    /// Adds the bold or black face of the app's font from TTF, WOFF or WOFF2 bytes. A face
+    /// that fails to load is left out, and text in that weight falls back to the regular face.
+    pub fn addFace(self: *App, face: text.Face, raw: []const u8) void {
+        if (face == .regular) return;
+        const fm = loadCustomFont(self.a, raw) catch return;
+        const slot = &self.weight_faces[@intFromEnum(face) - 1];
+        if (slot.*) |old| {
+            self.a.destroy(old.fnt);
+            self.a.free(@constCast(old.data));
+        }
+        slot.* = fm;
+        self.ts.setFace(face, fm.fnt);
+    }
+
     pub fn deinit(self: *App) void {
+        for (self.weight_faces) |opt| {
+            if (opt) |fm| {
+                self.a.destroy(fm.fnt);
+                self.a.free(@constCast(fm.data));
+            }
+        }
         self.overlays.deinit(self.a);
         self.dirty.deinit(self.a);
         self.store_dirty.deinit(self.a);
