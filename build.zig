@@ -1,7 +1,10 @@
 const std = @import("std");
 
 pub fn build(b: *std.Build) void {
-    const target = b.standardTargetOptions(.{});
+    // Executables run on other machines than the one that builds them (CI runners have newer
+    // CPUs, AVX-512 among them), so the CPU defaults to the x86-64 baseline instead of `native`.
+    // `-Dcpu=native` still builds for the machine at hand.
+    const target = b.standardTargetOptions(.{ .default_target = .{ .cpu_model = .baseline } });
     const optimize = b.standardOptimizeOption(.{});
 
     // Both release and dev app builds may use -Dgui to avoid a console window.
