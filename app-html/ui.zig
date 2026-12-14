@@ -71,6 +71,13 @@ const AppState = struct {
     composer_visible: ui.Store(bool),
     /// True until the opening flight ends; shows the layer painted over the input.
     intro_active: ui.Store(bool),
+    /// The "Actualizando" spinner in the bottom-right corner while Direct3D 11 loads.
+    loader_visible: ui.Store(bool),
+    loader_motion: ui.Store(ui.Motion),
+    /// Set by the ocean paint: the first frame is on screen, and the renderer has settled on its
+    /// backend (the opening flight is starting).
+    first_frame_painted: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
+    backend_ready: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
     shell_elem: ?*ui.Element = null,
     composer_elem: ?*ui.Element = null,
     composer_hovered: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
@@ -182,6 +189,8 @@ const AppState = struct {
         self.ppt_placeholder.deinit();
         self.docx_placeholder.deinit();
         self.intro_active.deinit();
+        self.loader_visible.deinit();
+        self.loader_motion.deinit();
         self.composer_visible.deinit();
         self.composer_scale.deinit();
         self.composer_glow.deinit();
@@ -423,6 +432,73 @@ fn paintOcean(rr: *gpu.Renderer, x: f32, y: f32, width: f32, height: f32, scale:
     self.workspace_shown.set(pan > 0 or target > 0);
     if (self.ocean.takeReveal()) self.composer_visible.set(true);
     if (self.ocean.intro.phase == .settled) self.intro_active.set(false);
+    self.first_frame_painted.store(true, .release);
+    if (self.ocean.intro.phase != .loading) self.backend_ready.store(true, .release);
+}
+
+/// Size of the spinner beside "Actualizando", in logical px.
+const loader_spinner_size: f32 = 18;
+/// One turn of the spinner, in seconds.
+const loader_turn_seconds: f32 = 0.9;
+/// Where the loader rests and where it fades in from and out to.
+const loader_hidden_pose: ui.Motion = .{ .opacity = 0, .scale = 0.94 };
+const loader_shown_pose: ui.Motion = .{ .opacity = 1, .scale = 1 };
+
+/// The spinner: a faint ring with a bright arc running round it, its tail fading out. Drawn with
+/// dots and a ring, which both the CPU path and Direct3D 11 draw.
+fn paintLoaderSpinner(rr: *gpu.Renderer, x: f32, y: f32, width: f32, height: f32, scale: f32, raw: ?*anyopaque) void {
+    _ = raw;
+    const size = @min(width, height);
+    if (!(size > 0)) return;
+    const thick = 2.0 * scale;
+    const radius = size * 0.5 - thick;
+    if (!(radius > 0)) return;
+    const cx = x + width * 0.5;
+    const cy = y + height * 0.5;
+    rr.circleRing(x, y, width, height, 0, 0, radius, thick, loaderColor(0.16));
+
+    const tau: f32 = 6.28318530718;
+    const ns = @as(f64, @floatFromInt(@mod(w.clockNow(), 3600 * std.time.ns_per_s)));
+    const turns: f32 = @floatCast(@mod(ns / (@as(f64, loader_turn_seconds) * std.time.ns_per_s), 1.0));
+    const head = turns * tau;
+    const sweep = tau * 0.72;
+    const dots = 30;
+    const dot = thick * 0.5;
+    var i: usize = 0;
+    while (i < dots) : (i += 1) {
+        // From the end of the tail (faint) to the head (bright).
+        const t = @as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(dots - 1));
+        const angle = head - sweep * (1.0 - t) - tau * 0.25;
+        const px = cx + @cos(angle) * radius;
+        const py = cy + @sin(angle) * radius;
+        rr.ellipse(px - dot - 0.5, py - dot - 0.5, dot * 2 + 1, dot * 2 + 1, dot, dot, 0, loaderColor(0.06 + 0.94 * t * t));
+    }
+}
+
+fn loaderColor(alpha: f32) gpu.Color {
+    return .{ .r = 0.80 * alpha, .g = 0.93 * alpha, .b = 1.0 * alpha, .a = alpha };
+}
+
+/// The "Actualizando" pill in the bottom-right corner, shown while the window still draws on the
+/// CPU and Direct3D 11 loads.
+fn buildLoader(a: std.mem.Allocator, state: *AppState) !*ui.Element {
+    const spinner = try ui.canvas(a);
+    _ = spinner.w(ui.px(loader_spinner_size)).h(ui.px(loader_spinner_size)).flexShrink(0)
+        .with(.{ .pointer = false })
+        .paintCanvas(paintLoaderSpinner, state, true);
+
+    const label = try ui.textNode(a, "Actualizando");
+    _ = label.fontSize(13).fontWeight(700).colorHex(0xDCEFFB);
+
+    const loader = try ui.div(a);
+    _ = loader.absolute().right(24).bottom(22).z(120).flex().itemsCenter().gap(10)
+        .px(14).py(8).rounded(999)
+        .bgColor(ui.rgba(0xB0061A30)).border(1, 0x553B72A6)
+        .with(.{ .pointer = false })
+        .children(&.{ spinner, label });
+    try ui.motionStore(a, loader, &state.loader_motion);
+    try ui.displayStore(a, loader, &state.loader_visible, .flex, .none);
+    return loader;
 }
 
 /// Rows the input covers at rest, in the ocean canvas's pixels (its layout box ignores the
@@ -640,12 +716,14 @@ pub fn buildUi(a: std.mem.Allocator, state: *AppState) !*ui.Element {
         .paintCanvas(paintTransition, state, true);
     try ui.displayStore(a, transition_canvas, &state.transition_active, .block, .none);
 
+    const loader = try buildLoader(a, state);
+
     const root = try ui.div(a);
     _ = root.relative().wFull().hScreen().bg(0x031528).colorHex(0xF0F9FF)
         .on_pointer_move_fn(AppState.onStagePointerMove, state)
         .on_hover_fn(AppState.onStageHover, state)
         .on_click_fn(AppState.onStagePress, state)
-        .children(&.{ stage, transition_canvas });
+        .children(&.{ stage, transition_canvas, loader });
     return root;
 }
 
@@ -1603,6 +1681,8 @@ fn runApp(console: DevConsole) !void {
         .composer_scale = ui.stores(f32, a, 1.0),
         .composer_visible = ui.stores(bool, a, false),
         .intro_active = ui.stores(bool, a, true),
+        .loader_visible = ui.stores(bool, a, true),
+        .loader_motion = ui.stores(ui.Motion, a, loader_hidden_pose),
         .ppt_placeholder = ui.stores([]const u8, a, ""),
         .docx_placeholder = ui.stores([]const u8, a, ""),
         .view_workspace = ui.stores(bool, a, false),
@@ -1671,6 +1751,8 @@ const Motions = struct {
     card_opacity: [attachment_count]motion.Tween = .{motion.Tween.init(1)} ** attachment_count,
     card_scale: [attachment_count]motion.Tween = .{motion.Tween.init(1)} ** attachment_count,
     composer_scale: motion.Tween = motion.Tween.init(1),
+    loader_opacity: motion.Tween = motion.Tween.init(loader_hidden_pose.opacity),
+    loader_scale: motion.Tween = motion.Tween.init(loader_hidden_pose.scale),
 
     menu_open: bool = false,
     trigger_hovered: bool = false,
@@ -1679,6 +1761,8 @@ const Motions = struct {
     attach_presses: u32 = 0,
     card_shown: [attachment_count]bool = .{false} ** attachment_count,
     composer_expanded: bool = false,
+    loader_shown: bool = false,
+    loader_done: bool = false,
 
     /// Starts tweens for whatever changed since the last frame.
     fn retarget(m: *Motions, state: *AppState, now: i64) void {
@@ -1750,6 +1834,18 @@ const Motions = struct {
             }
         }
 
+        // The loader fades in once the first frame is on screen and fades away as soon as
+        // Direct3D 11 is ready, while the opening flight starts.
+        if (!m.loader_done and state.backend_ready.load(.acquire)) {
+            m.loader_done = true;
+            m.loader_opacity.animate(loader_hidden_pose.opacity, 260, .power2_in, now);
+            m.loader_scale.animate(loader_hidden_pose.scale, 260, .power2_in, now);
+        } else if (!m.loader_done and !m.loader_shown and state.first_frame_painted.load(.acquire)) {
+            m.loader_shown = true;
+            m.loader_opacity.animate(loader_shown_pose.opacity, 280, .power2_out, now);
+            m.loader_scale.animate(loader_shown_pose.scale, 420, .back_out_soft, now);
+        }
+
         const expanded = state.composer_expanded.load(.acquire);
         if (expanded != m.composer_expanded) {
             m.composer_expanded = expanded;
@@ -1802,6 +1898,15 @@ const Motions = struct {
         if (m.composer_scale.update(now)) {
             running = true;
             state.expand_scale_bits.store(@bitCast(m.composer_scale.value), .release);
+        }
+        const loader_fading = m.loader_opacity.update(now);
+        const loader_scaling = m.loader_scale.update(now);
+        if (loader_fading or loader_scaling) {
+            running = true;
+            state.loader_motion.set(.{ .opacity = m.loader_opacity.value, .scale = m.loader_scale.value });
+        }
+        if (m.loader_done and !m.loader_opacity.active and !m.loader_scale.active and state.loader_visible.get()) {
+            state.loader_visible.set(false);
         }
         return running;
     }
