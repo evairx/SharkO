@@ -338,7 +338,11 @@ pub const Element = struct {
         } else if (self.has_z_subtree) {
             self.markZDirty();
         }
-        if (c.kind == .image or c.kind == .svg or c.kind == .input_text or c.has_image_subtree) {
+        // A canvas that animates draws something new every frame, so no parent may replay a
+        // recorded copy of it; this flag also keeps those parents out of the paint cache.
+        if (c.kind == .image or c.kind == .svg or c.kind == .input_text or c.has_image_subtree or
+            (c.kind == .canvas and c.always_animate))
+        {
             self.propagateHasImage();
         }
     }
@@ -380,6 +384,9 @@ pub const Element = struct {
         self.paint_canvas = f;
         self.canvas_ctx = ctx;
         self.always_animate = animate;
+        if (animate) {
+            if (self.parent) |owner| owner.propagateHasImage();
+        }
         self.invalidatePaint();
         return self;
     }

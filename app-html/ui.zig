@@ -246,6 +246,13 @@ const AppState = struct {
         self.composer_expanded.store(true, .release);
         self.has_text.set(value.len > 0);
         if (value.len > 0) self.last_typing_ns.store(w.clockNow(), .release);
+        if (dev_console) self.console.typing(value);
+    }
+
+    /// The sidebar input shows in the dev console as it is typed, as the first input does.
+    fn onChatInputChange(value: []const u8, ctx: ?*anyopaque) void {
+        const self: *AppState = @ptrCast(@alignCast(ctx.?));
+        if (dev_console) self.console.typing(value);
     }
 
     fn onSubmit(value: []const u8, ctx: ?*anyopaque) void {
@@ -479,7 +486,7 @@ fn loaderColor(alpha: f32) gpu.Color {
     return .{ .r = 0.80 * alpha, .g = 0.93 * alpha, .b = 1.0 * alpha, .a = alpha };
 }
 
-/// The "Actualizando" pill in the bottom-right corner, shown while the window still draws on the
+/// The "Actualizando" spinner and text in the bottom-right corner, shown while the window still draws on the
 /// CPU and Direct3D 11 loads.
 fn buildLoader(a: std.mem.Allocator, state: *AppState) !*ui.Element {
     const spinner = try ui.canvas(a);
@@ -491,9 +498,7 @@ fn buildLoader(a: std.mem.Allocator, state: *AppState) !*ui.Element {
     _ = label.fontSize(13).fontWeight(700).colorHex(0xDCEFFB);
 
     const loader = try ui.div(a);
-    _ = loader.absolute().right(24).bottom(22).z(120).flex().itemsCenter().gap(10)
-        .px(14).py(8).rounded(999)
-        .bgColor(ui.rgba(0xB0061A30)).border(1, 0x553B72A6)
+    _ = loader.absolute().right(28).bottom(24).z(120).flex().itemsCenter().gap(10)
         .with(.{ .pointer = false })
         .children(&.{ spinner, label });
     try ui.motionStore(a, loader, &state.loader_motion);
@@ -824,6 +829,7 @@ fn buildWorkspaceView(a: std.mem.Allocator, state: *AppState) !*ui.Element {
         .bgColor(.{ .r = 0, .g = 0, .b = 0, .a = 0 }).colorHex(chat_input_text)
         .placeholderColorHex(chat_placeholder).fontSize(15).lineHeightMul(1.4)
         .scrollbarColorHex(0x143A57)
+        .on_change_fn(AppState.onChatInputChange, state)
         .on_submit_fn(AppState.onChatSubmit, state);
     state.sidebar_input = sidebar_input;
 
@@ -995,11 +1001,14 @@ fn fitChat(state: *AppState) void {
     if (last.h > 0 and last.y + last.h > ab.y + ab.h - chat_list_pad_bottom + 0.5) dropOldestChat(state);
 }
 
-/// Dev builds only: a console window opened behind the app. Each prompt sent shows there as its
-/// attached files, one `[name.extension](full path)` per line, then the message itself.
+/// Dev builds only: a console window opened behind the app. What is being typed in either input
+/// shows live on its last line, after `> `. Each prompt sent replaces that line with its attached
+/// files, one `[name.extension](full path)` per line, then the message itself.
 const DevConsole = struct {
     out: ?w.HANDLE = null,
     allocated: bool = false,
+    /// Where the live line of the text being typed starts, while one is shown.
+    live_at: ?w.COORD = null,
 
     fn open(self: *DevConsole) void {
         if (!dev_console) return;
@@ -1022,7 +1031,7 @@ const DevConsole = struct {
         if (!dev_console) return;
         crash_console = self.*;
         _ = w.SetUnhandledExceptionFilter(onCrash);
-        self.write("Consola dev de app-html: aquí se ve lo que envías y cualquier error.\n\n");
+        self.write("Consola dev de app-html: aquí se ve lo que escribes, lo que envías y cualquier error.\n\n");
     }
 
     /// Keeps the console open until Enter is pressed, so a fatal error can be read.
@@ -1052,7 +1061,37 @@ const DevConsole = struct {
         self.write(text);
     }
 
-    fn attachment(self: *const DevConsole, name: []const u8, path: []const u8) void {
+    /// Shows `text`, the input as it is now, on the live line, in place of what it showed before.
+    fn typing(self: *DevConsole, text: []const u8) void {
+        const out = self.out orelse return;
+        self.clearLive();
+        if (text.len == 0) return;
+        var info: w.CONSOLE_SCREEN_BUFFER_INFO = undefined;
+        if (w.GetConsoleScreenBufferInfo(out, &info) == 0) return;
+        self.live_at = info.dwCursorPosition;
+        self.write("> ");
+        self.write(text);
+    }
+
+    /// Blanks the live line and puts the cursor back where it started.
+    fn clearLive(self: *DevConsole) void {
+        const out = self.out orelse return;
+        const at = self.live_at orelse return;
+        self.live_at = null;
+        var info: w.CONSOLE_SCREEN_BUFFER_INFO = undefined;
+        if (w.GetConsoleScreenBufferInfo(out, &info) == 0) return;
+        const width: i32 = info.dwSize.X;
+        const cur = info.dwCursorPosition;
+        const cells = (@as(i32, cur.Y) - at.Y) * width + (@as(i32, cur.X) - at.X);
+        if (cells > 0) {
+            var filled: u32 = 0;
+            _ = w.FillConsoleOutputCharacterW(out, ' ', @intCast(cells), at, &filled);
+        }
+        _ = w.SetConsoleCursorPosition(out, at);
+    }
+
+    fn attachment(self: *DevConsole, name: []const u8, path: []const u8) void {
+        self.clearLive();
         self.write("[");
         self.write(name);
         self.write("](");
@@ -1061,7 +1100,8 @@ const DevConsole = struct {
     }
 
     /// The message line; a blank line closes the entry.
-    fn message(self: *const DevConsole, text: []const u8) void {
+    fn message(self: *DevConsole, text: []const u8) void {
+        self.clearLive();
         if (text.len > 0) {
             self.write(text);
             self.write("\n");

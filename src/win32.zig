@@ -352,6 +352,18 @@ pub extern "kernel32" fn SetConsoleTitleW([*:0]const u16) callconv(.winapi) i32;
 pub extern "kernel32" fn SetConsoleCtrlHandler(?*const fn (u32) callconv(.winapi) i32, i32) callconv(.winapi) i32;
 pub extern "kernel32" fn WriteConsoleW(HANDLE, [*]const u16, u32, ?*u32, ?*anyopaque) callconv(.winapi) i32;
 pub extern "kernel32" fn ReadConsoleW(HANDLE, [*]u16, u32, *u32, ?*anyopaque) callconv(.winapi) i32;
+pub const COORD = extern struct { X: i16, Y: i16 };
+pub const SMALL_RECT = extern struct { Left: i16, Top: i16, Right: i16, Bottom: i16 };
+pub const CONSOLE_SCREEN_BUFFER_INFO = extern struct {
+    dwSize: COORD,
+    dwCursorPosition: COORD,
+    wAttributes: u16,
+    srWindow: SMALL_RECT,
+    dwMaximumWindowSize: COORD,
+};
+pub extern "kernel32" fn GetConsoleScreenBufferInfo(HANDLE, *CONSOLE_SCREEN_BUFFER_INFO) callconv(.winapi) i32;
+pub extern "kernel32" fn SetConsoleCursorPosition(HANDLE, COORD) callconv(.winapi) i32;
+pub extern "kernel32" fn FillConsoleOutputCharacterW(HANDLE, u16, u32, COORD, *u32) callconv(.winapi) i32;
 
 pub const EXCEPTION_RECORD = extern struct {
     ExceptionCode: u32,
