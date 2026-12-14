@@ -54,6 +54,12 @@ pub fn menuProgressStore(a: std.mem.Allocator, e: *Element, state: *Store(f32)) 
     try store_mod.bindMenuProgressStore(a, e, state);
 }
 
+/// Binds scale, opacity and (for `absolute` elements) position to a `Store(Motion)`;
+/// an animation loop sets the store each frame. Paint-only: no layout pass.
+pub fn motionStore(a: std.mem.Allocator, e: *Element, state: *Store(element.Motion)) !void {
+    try store_mod.bindMotionStore(a, e, state);
+}
+
 pub fn scaleStore(a: std.mem.Allocator, e: *Element, state: *Store(f32)) !void {
     try store_mod.bindScaleStore(a, e, state);
 }

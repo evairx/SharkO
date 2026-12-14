@@ -7,6 +7,7 @@ const w = motor.win32;
 const ui = motor.ui;
 const gpu = motor.renderer;
 const ocean_mod = @import("ocean.zig");
+const motion = @import("motion.zig");
 
 const lato_regular_woff2 = @embedFile("fonts/Lato-Regular.woff2");
 const lato_bold_woff2 = @embedFile("fonts/Lato-Bold.woff2");
@@ -44,7 +45,21 @@ const AppState = struct {
     is_docx: ui.Store(bool),
     menu_open: ui.Store(bool),
     menu_visible: ui.Store(bool),
-    menu_progress: ui.Store(f32),
+    /// Fade, rise and scale of the type menu and of each of its two options.
+    menu_motion: ui.Store(ui.Motion),
+    option_motion: [2]ui.Store(ui.Motion) = undefined,
+    /// Hover lift and press bounce of the type selector and the attach button.
+    trigger_motion: ui.Store(ui.Motion),
+    attach_motion: ui.Store(ui.Motion),
+    trigger_hovered: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
+    attach_hovered: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
+    /// Bumped on each press, so the animation thread plays one bounce per click.
+    trigger_presses: std.atomic.Value(u32) = std.atomic.Value(u32).init(0),
+    attach_presses: std.atomic.Value(u32) = std.atomic.Value(u32).init(0),
+    /// Set by the click handlers of the input and its controls; the stage handler, which runs
+    /// last for the same click, reads them to decide whether the input grows or the menu closes.
+    composer_clicked: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
+    controls_clicked: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
     has_text: ui.Store(bool),
     type_label: ui.Store([]const u8),
     composer_glow: ui.Store(ui.NativeGlow),
@@ -65,6 +80,8 @@ const AppState = struct {
     pointer_y: f32 = 0,
     attachment_names: [attachment_count]ui.Store([]const u8) = undefined,
     attachment_visible: [attachment_count]ui.Store(bool) = undefined,
+    /// Pop-in of each attachment card when a file lands in it.
+    card_motion: [attachment_count]ui.Store(ui.Motion) = undefined,
     /// True when the slot shows an image thumbnail, false for a document tile.
     attachment_is_image: [attachment_count]ui.Store(bool) = undefined,
     /// Initial of the document type, drawn on its tile.
@@ -128,6 +145,10 @@ const AppState = struct {
     fn deinit(self: *AppState) void {
         for (&self.attachment_names) |*name| name.deinit();
         for (&self.attachment_visible) |*visible| visible.deinit();
+        for (&self.card_motion) |*m| m.deinit();
+        for (&self.option_motion) |*m| m.deinit();
+        self.trigger_motion.deinit();
+        self.attach_motion.deinit();
         for (&self.attachment_is_image) |*is_image| is_image.deinit();
         for (&self.attachment_letters) |*letter| letter.deinit();
         for (&self.attachment_glows) |*glow| glow.deinit();
@@ -164,7 +185,7 @@ const AppState = struct {
         self.composer_visible.deinit();
         self.composer_scale.deinit();
         self.composer_glow.deinit();
-        self.menu_progress.deinit();
+        self.menu_motion.deinit();
         self.menu_visible.deinit();
         self.has_text.deinit();
         self.menu_open.deinit();
@@ -174,10 +195,27 @@ const AppState = struct {
         self.ocean.deinit();
     }
 
+    /// Opening the menu leaves the input's size alone: only typing or a click on the text grows it.
     fn onOpenMenu(ctx: ?*anyopaque) void {
         const self: *AppState = @ptrCast(@alignCast(ctx.?));
-        self.composer_expanded.store(true, .release);
+        _ = self.trigger_presses.fetchAdd(1, .acq_rel);
         self.menu_open.set(!self.menu_open.get());
+    }
+
+    /// Any click inside the type selector or its menu.
+    fn onControlsClick(ctx: ?*anyopaque) void {
+        const self: *AppState = @ptrCast(@alignCast(ctx.?));
+        self.controls_clicked.store(true, .release);
+    }
+
+    fn onTriggerHover(hovered: bool, ctx: ?*anyopaque) void {
+        const self: *AppState = @ptrCast(@alignCast(ctx.?));
+        self.trigger_hovered.store(hovered, .release);
+    }
+
+    fn onAttachHover(hovered: bool, ctx: ?*anyopaque) void {
+        const self: *AppState = @ptrCast(@alignCast(ctx.?));
+        self.attach_hovered.store(hovered, .release);
     }
 
     fn onSelectPpt(ctx: ?*anyopaque) void {
@@ -191,11 +229,6 @@ const AppState = struct {
         const self: *AppState = @ptrCast(@alignCast(ctx.?));
         self.is_docx.set(true);
         self.type_label.set("Documento");
-        self.menu_open.set(false);
-    }
-
-    fn onCloseMenu(ctx: ?*anyopaque) void {
-        const self: *AppState = @ptrCast(@alignCast(ctx.?));
         self.menu_open.set(false);
     }
 
@@ -257,6 +290,8 @@ const AppState = struct {
     /// Opens the file dialog on the picker thread, so the ocean keeps moving behind it.
     fn onAttachClick(ctx: ?*anyopaque) void {
         const self: *AppState = @ptrCast(@alignCast(ctx.?));
+        self.controls_clicked.store(true, .release);
+        _ = self.attach_presses.fetchAdd(1, .acq_rel);
         startPicker(self, false);
     }
 
@@ -284,7 +319,7 @@ const AppState = struct {
 
     fn onComposerClick(ctx: ?*anyopaque) void {
         const self: *AppState = @ptrCast(@alignCast(ctx.?));
-        self.composer_expanded.store(true, .release);
+        self.composer_clicked.store(true, .release);
     }
 
     fn onComposerPointerMove(x: f32, y: f32, ctx: ?*anyopaque) bool {
@@ -314,14 +349,16 @@ const AppState = struct {
         self.ocean_mutex.unlock();
     }
 
+    /// Runs last for every click, after the handlers of the elements under the pointer.
+    /// A click on the type selector, its menu or the attach button keeps the input as it is,
+    /// so it does not grow when the menu or the file dialog opens.
     fn onStagePress(ctx: ?*anyopaque) void {
         const self: *AppState = @ptrCast(@alignCast(ctx.?));
+        const in_controls = self.controls_clicked.swap(false, .acq_rel);
+        const in_composer = self.composer_clicked.swap(false, .acq_rel);
         if (self.view_workspace.get()) return;
-        if (self.composer_hovered.load(.acquire)) {
-            self.composer_expanded.store(true, .release);
-        } else if (!self.menu_open.get()) {
-            self.composer_expanded.store(false, .release);
-        }
+        if (!in_controls and self.menu_open.get()) self.menu_open.set(false);
+        if (!in_controls) self.composer_expanded.store(in_composer, .release);
         self.ocean_mutex.lock();
         if (self.ocean.mouse_active) self.ocean.pointerDown(self.ocean.mouse_x, self.ocean.mouse_y);
         self.ocean_mutex.unlock();
@@ -497,7 +534,9 @@ pub fn buildUi(a: std.mem.Allocator, state: *AppState) !*ui.Element {
         .colorHex(0xF4FAFF).fontSize(13).gap(7)
         .hover_of(&.{ .{ .bg = ui.rgba(control_hover_bg) }, .{ .border = ui.border(1, control_hover_border) } })
         .children(&.{ ppt_icon_holder, docx_icon_holder, selected_label, dropdown_arrow })
+        .on_hover_fn(AppState.onTriggerHover, state)
         .on_click_fn(AppState.onOpenMenu, state);
+    try ui.motionStore(a, dropdown_trigger, &state.trigger_motion);
 
     const ppt_option_icon = try ui.svg(a, ppt_icon_svg);
     _ = ppt_option_icon.w(ui.px(16)).h(ui.px(16)).colorHex(0xDDF0FF);
@@ -507,6 +546,7 @@ pub fn buildUi(a: std.mem.Allocator, state: *AppState) !*ui.Element {
     _ = ppt_option.wFull().h(ui.px(36)).px(10).rounded(8).gap(9).hover_of(&.{.{ .bg = ui.rgb(0x1F5A8F) }})
         .children(&.{ ppt_option_icon, ppt_option_label })
         .on_click_fn(AppState.onSelectPpt, state);
+    try ui.motionStore(a, ppt_option, &state.option_motion[0]);
 
     const docx_option_icon = try ui.svg(a, docx_icon_svg);
     _ = docx_option_icon.w(ui.px(16)).h(ui.px(16)).colorHex(0xDDF0FF);
@@ -516,18 +556,19 @@ pub fn buildUi(a: std.mem.Allocator, state: *AppState) !*ui.Element {
     _ = docx_option.wFull().h(ui.px(36)).px(10).rounded(8).gap(9).hover_of(&.{.{ .bg = ui.rgb(0x1F5A8F) }})
         .children(&.{ docx_option_icon, docx_option_label })
         .on_click_fn(AppState.onSelectDocx, state);
+    try ui.motionStore(a, docx_option, &state.option_motion[1]);
 
     const dropdown_menu = try ui.div(a);
     _ = dropdown_menu.absolute().top(42).left(0).z(20).w(ui.px(180)).p(5).rounded(13)
         .bgColor(ui.rgba(0xFA0D2C4B)).border(1, 0xFF3C76AC)
-        .scaleBy(0.92)
         .with(.{ .shadow = .{ .offset_x = 0, .offset_y = 12, .blur = 30, .spread = -2, .color = ui.rgba(0xA0010810) } })
         .flexCol().gap(2).children(&.{ ppt_option, docx_option });
     try ui.displayStore(a, dropdown_menu, &state.menu_visible, .flex, .none);
-    try ui.menuProgressStore(a, dropdown_menu, &state.menu_progress);
+    try ui.motionStore(a, dropdown_menu, &state.menu_motion);
 
     const dropdown = try ui.div(a);
-    _ = dropdown.relative().z(20).flex().itemsCenter().children(&.{ dropdown_trigger, dropdown_menu });
+    _ = dropdown.relative().z(20).flex().itemsCenter().children(&.{ dropdown_trigger, dropdown_menu })
+        .on_click_fn(AppState.onControlsClick, state);
 
     const attach_icon_node = try ui.svg(a, attach_icon);
     _ = attach_icon_node.w(ui.px(16)).h(ui.px(16));
@@ -537,7 +578,10 @@ pub fn buildUi(a: std.mem.Allocator, state: *AppState) !*ui.Element {
         .with(.{ .shadow = control_shadow })
         .colorHex(0xEAF6FF)
         .hover_of(&.{ .{ .bg = ui.rgba(control_hover_bg) }, .{ .border = ui.border(1, control_hover_border) } })
-        .children(&.{attach_icon_node}).on_click_fn(AppState.onAttachClick, state);
+        .children(&.{attach_icon_node})
+        .on_hover_fn(AppState.onAttachHover, state)
+        .on_click_fn(AppState.onAttachClick, state);
+    try ui.motionStore(a, attach_button, &state.attach_motion);
 
     const controls_row = try ui.div(a);
     _ = controls_row.wFull().flex().itemsCenter().gap(9).children(&.{ dropdown, attach_button });
@@ -564,12 +608,6 @@ pub fn buildUi(a: std.mem.Allocator, state: *AppState) !*ui.Element {
     try ui.displayStore(a, shell, &state.composer_visible, .flex, .none);
     state.shell_elem = shell;
 
-    const menu_backdrop = try ui.button(a, "");
-    _ = menu_backdrop.absolute().inset(0).z(10)
-        .bgColor(.{ .r = 0, .g = 0, .b = 0, .a = 0 })
-        .on_click_fn(AppState.onCloseMenu, state);
-    try ui.displayStore(a, menu_backdrop, &state.menu_visible, .flex, .none);
-
     const ocean_canvas = try ui.canvas(a);
     _ = ocean_canvas.absolute().inset(0).wFull().hFull()
         .with(.{ .pointer = false })
@@ -594,7 +632,7 @@ pub fn buildUi(a: std.mem.Allocator, state: *AppState) !*ui.Element {
 
     const stage = try ui.div(a);
     _ = stage.relative().wFull().hScreen().bg(0x031528)
-        .children(&.{ ocean_canvas, composer_layer, workspace_view, ocean_front, menu_backdrop });
+        .children(&.{ ocean_canvas, composer_layer, workspace_view, ocean_front });
 
     const transition_canvas = try ui.canvas(a);
     _ = transition_canvas.absolute().inset(0).z(100).wFull().hFull()
@@ -1056,6 +1094,7 @@ fn buildAttachmentPreview(a: std.mem.Allocator, state: *AppState) !*ui.Element {
             .with(.{ .shadow = .{ .offset_x = 0, .offset_y = 6, .blur = 16, .spread = -4, .color = ui.rgba(0x80010810) } })
             .children(&.{ preview_image, doc_tile, light, remove });
         try ui.displayStore(a, card, &state.attachment_visible[i], .block, .none);
+        try ui.motionStore(a, card, &state.card_motion[i]);
         cards[i] = card;
     }
 
@@ -1555,7 +1594,9 @@ fn runApp(console: DevConsole) !void {
         .is_docx = ui.stores(bool, a, false),
         .menu_open = ui.stores(bool, a, false),
         .menu_visible = ui.stores(bool, a, false),
-        .menu_progress = ui.stores(f32, a, 0),
+        .menu_motion = ui.stores(ui.Motion, a, menu_closed_pose),
+        .trigger_motion = ui.stores(ui.Motion, a, .{}),
+        .attach_motion = ui.stores(ui.Motion, a, .{}),
         .has_text = ui.stores(bool, a, false),
         .type_label = ui.stores([]const u8, a, "Presentación"),
         .composer_glow = ui.stores(ui.NativeGlow, a, .{}),
@@ -1574,6 +1615,8 @@ fn runApp(console: DevConsole) !void {
     };
     for (&state.attachment_names) |*name| name.* = ui.stores([]const u8, a, "");
     for (&state.attachment_visible) |*visible| visible.* = ui.stores(bool, a, false);
+    for (&state.card_motion) |*m| m.* = ui.stores(ui.Motion, a, .{});
+    for (&state.option_motion) |*m| m.* = ui.stores(ui.Motion, a, .{ .opacity = 0 });
     for (&state.attachment_is_image) |*is_image| is_image.* = ui.stores(bool, a, false);
     for (&state.attachment_letters) |*letter| letter.* = ui.stores([]const u8, a, "");
     for (&state.attachment_glows) |*glow| glow.* = ui.stores(ui.NativeGlow, a, .{});
@@ -1608,14 +1651,165 @@ fn runApp(console: DevConsole) !void {
     try win.run(a, root);
 }
 
+/// Where the type menu rests open, below the selector, and where it starts from and goes back to.
+const menu_open_y: f32 = 40;
+const menu_closed_pose: ui.Motion = .{ .scale = 0.94, .opacity = 0, .x = 0, .y = 30, .move = true };
+/// The input grows a little while it is in use.
+const composer_expanded_scale: f32 = 1.05;
+/// The type selector and the attach button lift this much under the pointer.
+const control_hover_scale: f32 = 1.05;
+
+/// The tweens behind the motion stores; only the effects thread touches them.
+const Motions = struct {
+    menu_opacity: motion.Tween = motion.Tween.init(0),
+    menu_scale: motion.Tween = motion.Tween.init(menu_closed_pose.scale),
+    menu_y: motion.Tween = motion.Tween.init(menu_closed_pose.y),
+    option_opacity: [2]motion.Tween = .{ motion.Tween.init(0), motion.Tween.init(0) },
+    option_scale: [2]motion.Tween = .{ motion.Tween.init(0.92), motion.Tween.init(0.92) },
+    trigger_scale: motion.Tween = motion.Tween.init(1),
+    attach_scale: motion.Tween = motion.Tween.init(1),
+    card_opacity: [attachment_count]motion.Tween = .{motion.Tween.init(1)} ** attachment_count,
+    card_scale: [attachment_count]motion.Tween = .{motion.Tween.init(1)} ** attachment_count,
+    composer_scale: motion.Tween = motion.Tween.init(1),
+
+    menu_open: bool = false,
+    trigger_hovered: bool = false,
+    attach_hovered: bool = false,
+    trigger_presses: u32 = 0,
+    attach_presses: u32 = 0,
+    card_shown: [attachment_count]bool = .{false} ** attachment_count,
+    composer_expanded: bool = false,
+
+    /// Starts tweens for whatever changed since the last frame.
+    fn retarget(m: *Motions, state: *AppState, now: i64) void {
+        const wants_menu = state.menu_open.get();
+        if (wants_menu != m.menu_open) {
+            m.menu_open = wants_menu;
+            if (wants_menu) {
+                state.menu_visible.set(true);
+                // Fades in quickly, glides down with a long expo tail and settles with a slight
+                // overshoot; the options follow one after the other.
+                m.menu_opacity.animate(1, 200, .power2_out, now);
+                m.menu_y.animate(menu_open_y, 460, .expo_out, now);
+                m.menu_scale.animate(1, 420, .back_out_soft, now);
+                for (&m.option_opacity, &m.option_scale, 0..) |*o, *sc, i| {
+                    const delay: f32 = 50 + 55 * @as(f32, @floatFromInt(i));
+                    o.animateDelayed(1, 260, delay, .power2_out, now);
+                    sc.animateDelayed(1, 380, delay, .back_out, now);
+                }
+            } else {
+                // Closing is shorter and accelerates out, as GSAP's power2.in.
+                m.menu_opacity.animate(0, 150, .power2_in, now);
+                m.menu_y.animate(menu_closed_pose.y + 4, 170, .power2_in, now);
+                m.menu_scale.animate(0.96, 170, .power2_in, now);
+                for (&m.option_opacity, &m.option_scale) |*o, *sc| {
+                    o.animate(0, 110, .power2_in, now);
+                    sc.animate(0.92, 150, .power2_in, now);
+                }
+            }
+        }
+
+        const trigger_hovered = state.trigger_hovered.load(.acquire);
+        const trigger_presses = state.trigger_presses.load(.acquire);
+        const trigger_rest: f32 = if (trigger_hovered) control_hover_scale else 1;
+        if (trigger_presses != m.trigger_presses) {
+            m.trigger_presses = trigger_presses;
+            m.trigger_scale.play(0.93, trigger_rest, 560, .elastic_out, now);
+        } else if (trigger_hovered != m.trigger_hovered) {
+            m.trigger_scale.animate(trigger_rest, if (trigger_hovered) 360 else 280, if (trigger_hovered) .back_out else .power3_out, now);
+        }
+        m.trigger_hovered = trigger_hovered;
+
+        const attach_hovered = state.attach_hovered.load(.acquire);
+        const attach_presses = state.attach_presses.load(.acquire);
+        const attach_rest: f32 = if (attach_hovered) control_hover_scale else 1;
+        if (attach_presses != m.attach_presses) {
+            m.attach_presses = attach_presses;
+            m.attach_scale.play(0.9, attach_rest, 600, .elastic_out, now);
+        } else if (attach_hovered != m.attach_hovered) {
+            m.attach_scale.animate(attach_rest, if (attach_hovered) 360 else 280, if (attach_hovered) .back_out else .power3_out, now);
+        }
+        m.attach_hovered = attach_hovered;
+
+        // Cards that got a file this frame pop in one after the other.
+        var popped: f32 = 0;
+        for (0..attachment_count) |i| {
+            const shown = state.attachment_visible[i].get();
+            if (shown == m.card_shown[i]) continue;
+            m.card_shown[i] = shown;
+            if (shown) {
+                const delay = 70 * popped;
+                popped += 1;
+                m.card_opacity[i].set(0);
+                m.card_scale[i].set(0.6);
+                m.card_opacity[i].animateDelayed(1, 240, delay, .power2_out, now);
+                m.card_scale[i].animateDelayed(1, 520, delay, .back_out, now);
+            } else {
+                m.card_opacity[i].set(1);
+                m.card_scale[i].set(1);
+            }
+        }
+
+        const expanded = state.composer_expanded.load(.acquire);
+        if (expanded != m.composer_expanded) {
+            m.composer_expanded = expanded;
+            if (expanded) {
+                m.composer_scale.animate(composer_expanded_scale, 560, .back_out_soft, now);
+            } else {
+                m.composer_scale.animate(1, 420, .power3_out, now);
+            }
+        }
+    }
+
+    /// Advances every tween and writes the ones that moved. Returns true while any still runs.
+    fn step(m: *Motions, state: *AppState, now: i64) bool {
+        var running = false;
+        const menu_fading = m.menu_opacity.update(now);
+        const menu_moving = m.menu_y.update(now);
+        const menu_scaling = m.menu_scale.update(now);
+        if (menu_fading or menu_moving or menu_scaling) running = true;
+        state.menu_motion.set(.{
+            .opacity = m.menu_opacity.value,
+            .scale = m.menu_scale.value,
+            .x = 0,
+            .y = m.menu_y.value,
+            .move = true,
+        });
+        if (!m.menu_open and !m.menu_opacity.active and !m.menu_y.active and !m.menu_scale.active and
+            state.menu_visible.get())
+        {
+            state.menu_visible.set(false);
+            m.menu_y.set(menu_closed_pose.y);
+            m.menu_scale.set(menu_closed_pose.scale);
+            state.menu_motion.set(menu_closed_pose);
+        }
+        for (&m.option_opacity, &m.option_scale, 0..) |*o, *sc, i| {
+            const a = o.update(now);
+            const b = sc.update(now);
+            if (a or b) running = true;
+            state.option_motion[i].set(.{ .opacity = o.value, .scale = sc.value });
+        }
+        if (m.trigger_scale.update(now)) running = true;
+        state.trigger_motion.set(.{ .scale = m.trigger_scale.value });
+        if (m.attach_scale.update(now)) running = true;
+        state.attach_motion.set(.{ .scale = m.attach_scale.value });
+        for (&m.card_opacity, &m.card_scale, 0..) |*o, *sc, i| {
+            const a = o.update(now);
+            const b = sc.update(now);
+            if (a or b) running = true;
+            state.card_motion[i].set(.{ .opacity = o.value, .scale = sc.value });
+        }
+        if (m.composer_scale.update(now)) {
+            running = true;
+            state.expand_scale_bits.store(@bitCast(m.composer_scale.value), .release);
+        }
+        return running;
+    }
+};
+
 fn nativeEffectsAnimation(state: *AppState) void {
-    const menu_duration_ns: i64 = 240 * std.time.ns_per_ms;
     var previous_ns = w.clockNow();
-    var menu_target = false;
-    var menu_transition_start: i64 = 0;
-    var menu_transition_from: f32 = 0;
-    var progress: f32 = 0;
-    var scale_val: f32 = 1.0;
+    var motions: Motions = .{};
     var glow = state.composer_glow.get();
     var light_speed: f32 = 0;
     var card_light_angle: f32 = 0;
@@ -1626,22 +1820,8 @@ fn nativeEffectsAnimation(state: *AppState) void {
         previous_ns = now;
         const dt = @min(@as(f32, @floatFromInt(elapsed_ns)) / @as(f32, @floatFromInt(std.time.ns_per_s)), 0.05);
 
-        const wants_menu = state.menu_open.get();
-        if (wants_menu != menu_target) {
-            menu_target = wants_menu;
-            menu_transition_start = now;
-            menu_transition_from = progress;
-            if (menu_target) state.menu_visible.set(true);
-        }
-        if (progress != @as(f32, if (menu_target) 1 else 0)) {
-            const t = @min(@as(f32, @floatFromInt(now - menu_transition_start)) / @as(f32, @floatFromInt(menu_duration_ns)), 1);
-            const eased = if (menu_target) 1 - (1 - t) * (1 - t) * (1 - t) * (1 - t) else t * t;
-            const end: f32 = if (menu_target) 1 else 0;
-            progress = menu_transition_from + (end - menu_transition_from) * eased;
-            if (t >= 1) progress = end;
-            state.menu_progress.set(progress);
-            if (t >= 1 and !menu_target) state.menu_visible.set(false);
-        }
+        motions.retarget(state, now);
+        const tweening = motions.step(state, now);
 
         const last_typing = state.last_typing_ns.load(.acquire);
         const typing = state.has_text.get() and last_typing != 0 and
@@ -1693,22 +1873,11 @@ fn nativeEffectsAnimation(state: *AppState) void {
             if (!std.meta.eql(card_glow, old)) card_store.set(card_glow);
         }
 
-        const scale_target: f32 = if (state.composer_expanded.load(.acquire)) 1.05 else 1.0;
-        if (scale_val != scale_target) {
-            const diff = scale_target - scale_val;
-            if (@abs(diff) < 0.001) {
-                scale_val = scale_target;
-            } else {
-                scale_val += diff * @min(1.0, 14.0 * dt);
-            }
-            state.expand_scale_bits.store(@bitCast(scale_val), .release);
-        }
-
         if (state.pending_transition_end.swap(false, .acq_rel)) {
             state.transition_active.set(false);
         }
 
-        const fast_anim = state.transition_active.get() or (scale_val != scale_target);
+        const fast_anim = state.transition_active.get() or tweening;
         const sleep_ms: u64 = if (fast_anim) 8 else 16;
         std.Thread.sleep(sleep_ms * std.time.ns_per_ms);
     }

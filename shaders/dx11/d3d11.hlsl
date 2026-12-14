@@ -219,7 +219,7 @@ float4 psMain(VertexOutput i) : SV_TARGET {
         float4 color = imageTexture.Sample(imageSampler, i.local);
         float2 p = (i.local - 0.5) * i.size.xy * 2;
         float distance = roundedDistance(p, i.size.xy, i.radii);
-        return color * saturate(0.5 - distance);
+        return color * saturate(0.5 - distance) * i.fill.a;
     }
 
     if (i.mode == 9) {

@@ -186,6 +186,9 @@ pub const Renderer = struct {
     w: i32 = 0,
     h: i32 = 0,
     scale: f32 = 1,
+    /// Opacity applied to every quad recorded now: the product of the opacities of the
+    /// elements being painted. Reset to 1 each frame.
+    alpha_mul: f32 = 1,
 
     clear: Color = .{ .a = 1 },
 
@@ -252,6 +255,7 @@ pub const Renderer = struct {
         self.w = w;
         self.h = h;
         self.scale = scale;
+        self.alpha_mul = 1;
         self.clear = .{ .a = 1 };
         self.verts.clearRetainingCapacity();
         self.draw_start = 0;
@@ -398,11 +402,24 @@ pub const Renderer = struct {
         py1: f32,
         size: [4]f32,
         radii: [4]f32,
-        fill: Color,
-        border: Color,
+        fill_in: Color,
+        border_in: Color,
         xform: [4]f32,
         extra: [4]f32,
     ) void {
+        var fill = fill_in;
+        var border = border_in;
+        if (self.alpha_mul != 1) {
+            // Premultiplied colors fade by scaling every channel. Only rects and gradients
+            // carry a color in `border`: images keep their id there (and fade by `fill.a`),
+            // the radial, edge and ring lights keep their centre and strength.
+            const k = self.alpha_mul;
+            fill = .{ .r = fill.r * k, .g = fill.g * k, .b = fill.b * k, .a = fill.a * k };
+            const mode = size[3];
+            if (mode == mode_rect or mode == mode_linear_gradient or mode == mode_radial_gradient) {
+                border = .{ .r = border.r * k, .g = border.g * k, .b = border.b * k, .a = border.a * k };
+            }
+        }
         self.verts.appendSlice(self.a, &.{
             x0,       y0,       x1,       y1,
             px0,      py0,      px1,      py1,

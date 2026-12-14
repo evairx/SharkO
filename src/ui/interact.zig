@@ -99,7 +99,7 @@ fn hitZ(e: *element.Element, x: f32, y: f32, xf: Xform, chain: *std.ArrayListUnm
 
 fn hitFlow(e: *element.Element, x: f32, y: f32, xf: Xform, chain: *std.ArrayListUnmanaged(*element.Element), a: std.mem.Allocator) bool {
     if (e.hidden or e.has_z) return false;
-    if (e.scale != 1) return hit(e, x, y, xf, chain, a);
+    if (e.scale != 1 or e.opacity != 1) return hit(e, x, y, xf, chain, a);
     var i = e.kids.items.len;
     while (i > 0) {
         i -= 1;

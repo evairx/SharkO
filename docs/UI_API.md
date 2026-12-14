@@ -24,6 +24,7 @@ Para código de aplicación usa únicamente `motor.ui` y `motor.win32` (para `w.
 | `ui.displayStore` | `fn (a: Allocator, e: *Element, st: *Store(bool), when_true: Display, when_false: Display) !void` | Enlaza `display` a un `Store(bool)` y solicita relayout al cambiar. |
 | `ui.nativeGlowStore` | `fn (a: Allocator, e: *Element, st: *Store(NativeGlow)) !void` | Enlaza el efecto de cursor y borde nativo a un elemento; los cambios invalidan solo su pintura. |
 | `ui.menuProgressStore` | `fn (a: Allocator, e: *Element, st: *Store(f32)) !void` | Anima escala y desplazamiento vertical de un menú con progreso `0..1`, sin recalcular el layout padre. |
+| `ui.motionStore` | `fn (a: Allocator, e: *Element, st: *Store(ui.Motion)) !void` | Enlaza escala, opacidad y (con `move = true`, en elementos `absolute`) posición a un `Store(ui.Motion)` que un hilo de animación actualiza cada frame; solo repinta, no recalcula el layout. |
 | `ui.scaleStore` | `fn (a: Allocator, e: *Element, st: *Store(f32)) !void` | Enlaza la escala de dibujo del elemento (sobre su centro) a un `Store(f32)`; no recalcula el layout. |
 | `ui.positionStore` | `fn (a: Allocator, e: *Element, st: *Store([2]f32)) !void` | Enlaza `left`/`top` de un elemento `absolute` a un `Store([2]f32)` en px lógicos, como `.moveTo(x, y)`: mueve el elemento y su subárbol sin recalcular el layout. Fija también `.wFull()`/`.hFull()` o un tamaño propio, porque deja de usar `right`/`bottom`. |
 | `ui.button` | `fn (a: Allocator, label: []const u8) !*Element` | Botón clickable: `flex`, centrado (`itemsCenter`, `justifyCenter`), cursor `pointer`. Si `label.len > 0` crea hijo de texto; si `label` es `""` permite adjuntar hijos propios (ej. `ui.svg`). |
@@ -84,6 +85,7 @@ Todos devuelven `*Element` (salvo `add`, `moveTo` y `deinit`), permitiendo encad
 - `.with(.{ .shadow = .{ .offset_x, .offset_y, .blur, .spread, .color } })` — sombra de caja nativa aproximada mediante capas SDF.
 - `.outline(width, 0xRRGGBB)` — contorno exterior alrededor de la caja.
 - `.scaleBy(f)` — escala visual centrada (crea contexto de apilamiento si `f != 1`).
+- `.opacityBy(f)` — opacidad `0..1` del elemento y todo su contenido, texto e imágenes incluidos (crea contexto de apilamiento si `f != 1`).
 
 ### Layout, dimensiones y espaciado
 - `.flex()` — `display = .flex` (fila por defecto).

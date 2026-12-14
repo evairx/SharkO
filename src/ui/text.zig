@@ -354,6 +354,7 @@ pub const Typesetter = struct {
             .xf_ty = xf.ty,
             .atlas = rr.atlasGeneration(),
             .col = e.used_color.premul(),
+            .alpha = rr.alpha_mul,
         };
         if (e.text_cache.hit(key)) {
             rr.replay(e.text_cache.quads.items);

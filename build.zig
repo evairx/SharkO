@@ -72,6 +72,17 @@ pub fn build(b: *std.Build) void {
     appendTranslatorFlags(b, emit_html, module_only, html_title, html_width, html_height);
     b.step("emit-html", "Print translated Zig UI for -Dhtml to stdout").dependOn(&emit_html.step);
 
+    // Internal host model packer (`src/tools/glbpack.zig`): an app with a `models/` folder gets
+    // its .glb files slimmed (only the clips in `models/clips.txt`) and deflated at build time,
+    // embedded through the generated `@import("models")`.
+    const glbpack_host = b.addExecutable(.{
+        .name = "glbpack",
+        .root_source_file = b.path("src/tools/glbpack.zig"),
+        .target = b.graph.host,
+        .optimize = .ReleaseSafe,
+    });
+    configureOptimize(glbpack_host, .ReleaseSafe);
+
     // 3. Selected application executable (ONE app per build).
     const app_step = b.step("app", "Build the selected -Dapp executable");
     const run_step = b.step("run", "Build and run the selected -Dapp");
@@ -79,6 +90,7 @@ pub fn build(b: *std.Build) void {
     switch (resolveAppTarget(b, app_path, app_name_opt)) {
         .ok => |resolved| {
             const app_exe = addMotorApp(b, resolved.name, resolved.entry, target, optimize, motor_mod, build_opts_mod, gui);
+            addAppModels(b, app_exe.root_module, glbpack_host, resolved.dir);
             const install_app = b.addInstallArtifact(app_exe, .{});
             b.getInstallStep().dependOn(&install_app.step);
             app_step.dependOn(&install_app.step);
@@ -96,6 +108,7 @@ pub fn build(b: *std.Build) void {
 
     // Convenience shortcut to preview `app-html/ui.zig` without installing extra binaries.
     const preview_html = addMotorApp(b, "app-html", b.path("app-html/ui.zig"), target, optimize, motor_mod, build_opts_mod, gui);
+    addAppModels(b, preview_html.root_module, glbpack_host, "app-html");
     const run_html = b.addRunArtifact(preview_html);
     b.step("run-html", "Build and run app-html/ui.zig").dependOn(&run_html.step);
 
@@ -118,6 +131,7 @@ pub fn build(b: *std.Build) void {
     });
     ocean_tests.root_module.addImport("motor", motor_mod);
     ocean_tests.root_module.addImport("build_options", build_opts_mod);
+    addAppModels(b, ocean_tests.root_module, glbpack_host, "app-html");
     linkWin(ocean_tests);
     const run_ocean_tests = b.addRunArtifact(ocean_tests);
     b.step("test-ocean", "Run app-html scene tests").dependOn(&run_ocean_tests.step);
@@ -138,6 +152,8 @@ const ResolvedApp = union(enum) {
     ok: struct {
         name: []const u8,
         entry: std.Build.LazyPath,
+        /// Folder of the app, where an optional `models/` folder lives.
+        dir: []const u8,
     },
     err: []const u8,
 };
@@ -171,6 +187,7 @@ fn resolveAppTarget(b: *std.Build, raw: []const u8, name_opt: ?[]const u8) Resol
         return .{ .ok = .{
             .name = name_opt orelse derived,
             .entry = resolvePath(b, norm),
+            .dir = std.fs.path.dirname(norm) orelse ".",
         } };
     }
 
@@ -217,6 +234,7 @@ fn resolveAppTarget(b: *std.Build, raw: []const u8, name_opt: ?[]const u8) Resol
     return .{ .ok = .{
         .name = name_opt orelse derived,
         .entry = resolvePath(b, joined),
+        .dir = norm,
     } };
 }
 
@@ -242,6 +260,41 @@ fn addMotorApp(
     if (gui) exe.subsystem = .Windows;
     configureOptimize(exe, optimize);
     return exe;
+}
+
+/// When `<app_dir>/models` holds .glb files, packs them with `glbpack` and adds the generated
+/// `@import("models")` to `module`. Apps without models are left as they are.
+fn addAppModels(b: *std.Build, module: *std.Build.Module, glbpack: *std.Build.Step.Compile, app_dir: []const u8) void {
+    const models_dir = std.fs.path.join(b.allocator, &.{ app_dir, "models" }) catch @panic("OOM");
+    var dir = (if (std.fs.path.isAbsolute(models_dir))
+        std.fs.openDirAbsolute(models_dir, .{ .iterate = true })
+    else
+        b.build_root.handle.openDir(models_dir, .{ .iterate = true })) catch return;
+    defer dir.close();
+
+    var names = std.ArrayList([]const u8).init(b.allocator);
+    var it = dir.iterate();
+    while (it.next() catch null) |ent| {
+        if (ent.kind == .file and std.ascii.endsWithIgnoreCase(ent.name, ".glb")) {
+            names.append(b.allocator.dupe(u8, ent.name) catch @panic("OOM")) catch @panic("OOM");
+        }
+    }
+    if (names.items.len == 0) return;
+    // A fixed order keeps the packed output, and the build cache, stable.
+    std.mem.sort([]const u8, names.items, {}, struct {
+        fn lessThan(_: void, x: []const u8, y: []const u8) bool {
+            return std.mem.lessThan(u8, x, y);
+        }
+    }.lessThan);
+
+    const run = b.addRunArtifact(glbpack);
+    const out_dir = run.addOutputDirectoryArg("models");
+    if (dir.access("clips.txt", .{})) |_| {
+        run.addArg("--clips");
+        run.addFileArg(resolvePath(b, b.pathJoin(&.{ models_dir, "clips.txt" })));
+    } else |_| {}
+    for (names.items) |name| run.addFileArg(resolvePath(b, b.pathJoin(&.{ models_dir, name })));
+    module.addAnonymousImport("models", .{ .root_source_file = out_dir.path(b, "models.zig") });
 }
 
 fn resolvePath(b: *std.Build, p: []const u8) std.Build.LazyPath {

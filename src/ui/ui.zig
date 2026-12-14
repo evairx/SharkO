@@ -12,6 +12,7 @@ const media_elem = @import("media_elem.zig");
 
 pub const Element = element.Element;
 pub const NativeGlow = element.NativeGlow;
+pub const Motion = element.Motion;
 pub const Rgba = color.Rgba;
 pub const Dim = style.Dim;
 pub const Pos = style.Pos;
@@ -86,6 +87,7 @@ pub const displayStore = primitives.displayStore;
 pub const nativeGlowStore = primitives.nativeGlowStore;
 pub const menuProgressStore = primitives.menuProgressStore;
 pub const scaleStore = primitives.scaleStore;
+pub const motionStore = primitives.motionStore;
 pub const positionStore = primitives.positionStore;
 
 /// A clickable button container (Flex, centered, hand cursor).

@@ -1119,7 +1119,7 @@ fn appendStyleValue(a: std.mem.Allocator, out: *std.ArrayListUnmanaged(u8), valu
             try out.appendSlice(a, " = ");
             try appendColor(a, out, v);
         },
-        .font_size, .scale, .gap, .top, .right, .bottom, .left, .inset, .flex_grow, .flex_shrink, .aspect_ratio => |v| {
+        .font_size, .scale, .opacity, .gap, .top, .right, .bottom, .left, .inset, .flex_grow, .flex_shrink, .aspect_ratio => |v| {
             try out.appendSlice(a, @tagName(std.meta.activeTag(value)));
             try out.appendSlice(a, " = ");
             try appendFloat(a, out, v);

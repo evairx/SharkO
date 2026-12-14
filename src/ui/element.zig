@@ -28,6 +28,16 @@ pub const NativeGlow = struct {
     typing_strength: f32 = 0,
 };
 
+/// Animated transform of an element, driven by a `Store(Motion)` (see `ui.motionStore`).
+/// `x`/`y` move an `absolute` element only when `move` is true.
+pub const Motion = struct {
+    scale: f32 = 1,
+    opacity: f32 = 1,
+    x: f32 = 0,
+    y: f32 = 0,
+    move: bool = false,
+};
+
 pub const DragOptions = struct {
     pos: ?style.Pos = null,
     bounds: DragBounds = .parent,
@@ -67,11 +77,13 @@ pub const TextKey = struct {
     xf_ty: f32 = 0,
     atlas: i32 = 0,
     col: gpu.Color = .{},
+    /// Opacity the quads were recorded with (`Renderer.alpha_mul`).
+    alpha: f32 = 1,
 
     pub fn eql(a: TextKey, b: TextKey) bool {
         return a.box.x == b.box.x and a.box.y == b.box.y and a.box.w == b.box.w and a.box.h == b.box.h and
             a.scale == b.scale and a.xf_k == b.xf_k and a.xf_tx == b.xf_tx and a.xf_ty == b.xf_ty and
-            a.atlas == b.atlas and a.col.r == b.col.r and a.col.g == b.col.g and a.col.b == b.col.b and a.col.a == b.col.a;
+            a.atlas == b.atlas and a.alpha == b.alpha and a.col.r == b.col.r and a.col.g == b.col.g and a.col.b == b.col.b and a.col.a == b.col.a;
     }
 };
 
@@ -99,9 +111,11 @@ pub const PaintKey = struct {
     xf_tx: f32 = 0,
     xf_ty: f32 = 0,
     atlas: i32 = 0,
+    /// Opacity the quads were recorded with (`Renderer.alpha_mul`).
+    alpha: f32 = 1,
 
     pub fn eql(a: PaintKey, b: PaintKey) bool {
-        return a.scale == b.scale and a.xf_k == b.xf_k and a.xf_tx == b.xf_tx and a.xf_ty == b.xf_ty and a.atlas == b.atlas;
+        return a.scale == b.scale and a.xf_k == b.xf_k and a.xf_tx == b.xf_tx and a.xf_ty == b.xf_ty and a.atlas == b.atlas and a.alpha == b.alpha;
     }
 };
 
@@ -201,6 +215,8 @@ pub const Element = struct {
     font_weight_user: u16 = 0,
     line_height: style.LineHeight = .{},
     scale: f32 = 1,
+    /// Opacity of this element and its subtree, 0..1.
+    opacity: f32 = 1,
     cursor: gpu.Cursor = .default,
     hidden: bool = false,
     has_z: bool = false,
@@ -464,6 +480,10 @@ pub const Element = struct {
     }
     pub fn scaleBy(self: *Element, f: f32) *Element {
         return self.with(.{ .scale = f });
+    }
+    /// Fades the element and everything inside it (0 transparent, 1 opaque).
+    pub fn opacityBy(self: *Element, v: f32) *Element {
+        return self.with(.{ .opacity = v });
     }
     pub fn padding(self: *Element, e: layout.Edges) *Element {
         return self.with(.{ .padding = e });
@@ -823,7 +843,7 @@ pub const Element = struct {
     }
 
     pub fn computedProps(self: *Element) style.Props {
-        var pr = style.Props{ .justify = .start, .align_items = .stretch, .scale = 1 };
+        var pr = style.Props{ .justify = .start, .align_items = .stretch, .scale = 1, .opacity = 1 };
         for (self.base.items) |s| style.apply(&pr, s);
         if (self.hovered) for (self.hover.items) |s| style.apply(&pr, s);
         if (self.focused) for (self.focus.items) |s| style.apply(&pr, s);
@@ -840,7 +860,7 @@ pub const Element = struct {
         var c = Change{};
 
         const z_changed = pr.has_z != self.has_z or pr.z != self.z_index;
-        const stack_changed = z_changed or (pr.scale != 1) != (self.scale != 1) or (pr.display == .none) != self.hidden;
+        const stack_changed = z_changed or (pr.scale != 1) != (self.scale != 1) or (pr.opacity != 1) != (self.opacity != 1) or (pr.display == .none) != self.hidden;
         const border_changed = pr.border.width != self.border_width or !color.eql(pr.border.color, self.border_color) or
             pr.border_left.width != self.border_left_width or !color.eql(pr.border_left.color, self.border_left_color);
         const shadow_changed = !shadowOptEql(pr.shadow, self.shadow);
@@ -849,7 +869,7 @@ pub const Element = struct {
         const ph_changed = !optColorEql(pr.placeholder_color, self.placeholder_color);
         const sb_changed = !optColorEql(pr.scrollbar_color, self.scrollbar_color);
         const lh_changed = !style.LineHeight.eql(pr.line_height, self.line_height);
-        if (!color.eql(pr.bg, self.bg_color) or pr.scale != self.scale or !radiiEql(pr.radius, self.radius) or border_changed or shadow_changed or glass_changed or outline_changed or ph_changed or sb_changed or lh_changed or z_changed) c.paint = true;
+        if (!color.eql(pr.bg, self.bg_color) or pr.scale != self.scale or pr.opacity != self.opacity or !radiiEql(pr.radius, self.radius) or border_changed or shadow_changed or glass_changed or outline_changed or ph_changed or sb_changed or lh_changed or z_changed) c.paint = true;
         if (z_changed) c.z = true;
         if (!optColorEql(pr.color, self.user_color) or pr.font_size != self.font_size_user or pr.font_weight != self.font_weight_user) c.text = true;
 
@@ -910,6 +930,7 @@ pub const Element = struct {
         self.font_weight_user = pr.font_weight;
         self.line_height = pr.line_height;
         self.scale = pr.scale;
+        self.opacity = pr.opacity;
         self.hidden = pr.display == .none;
         self.has_z = pr.has_z;
         self.z_index = pr.z;
@@ -950,7 +971,7 @@ pub const Element = struct {
     }
 
     pub fn isStackingContext(self: *const Element) bool {
-        return self.parent == null or self.has_z or self.scale != 1;
+        return self.parent == null or self.has_z or self.scale != 1 or self.opacity != 1;
     }
 
     pub fn propagateHasZ(self: *Element) void {
@@ -993,7 +1014,7 @@ pub const Element = struct {
                 }
                 continue;
             }
-            if (c.scale != 1) continue;
+            if (c.scale != 1 or c.opacity != 1) continue;
             if (c.has_z_subtree) root_sc.collectZChildren(c);
         }
     }

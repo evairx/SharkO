@@ -287,6 +287,10 @@ pub fn bindMenuProgressStore(a: std.mem.Allocator, elem: *element.Element, st: *
     try bindElementValueStore(f32, a, elem, st, applyMenuProgress);
 }
 
+pub fn bindMotionStore(a: std.mem.Allocator, elem: *element.Element, st: *Store(element.Motion)) !void {
+    try bindElementValueStore(element.Motion, a, elem, st, applyMotion);
+}
+
 pub fn bindScaleStore(a: std.mem.Allocator, elem: *element.Element, st: *Store(f32)) !void {
     try bindElementValueStore(f32, a, elem, st, applyScale);
 }
@@ -370,6 +374,19 @@ fn applyMenuProgress(elem: *element.Element, progress: f32) element.Change {
         .paint = style_change.paint or moved,
         .moved = moved,
     };
+}
+
+fn applyMotion(elem: *element.Element, m: element.Motion) element.Change {
+    var c = element.Change{};
+    const s = if (m.scale > 0.001) m.scale else 0.001;
+    c.merge(elem.setBaseStyle(.{ .scale = s }) catch .{});
+    c.merge(elem.setBaseStyle(.{ .opacity = m.opacity }) catch .{});
+    if (m.move) {
+        const moved = elem.moveTo(m.x, m.y);
+        c.paint = c.paint or moved;
+        c.moved = c.moved or moved;
+    }
+    return c;
 }
 
 fn applyPosition(elem: *element.Element, pos: [2]f32) element.Change {

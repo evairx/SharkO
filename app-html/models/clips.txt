@@ -1,0 +1,7 @@
+# Animation clips the app plays (app-html/ocean.zig, findAnimation).
+# The build packs only these into the app; the .glb files here keep every clip.
+Swim
+SwimFast
+TurnLeft
+TurnRight
+IdleFloat

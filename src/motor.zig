@@ -11,6 +11,7 @@ pub const d3d11 = @import("d3d11_backend.zig");
 pub const svg = @import("svg.zig");
 pub const media = @import("media.zig");
 pub const model3d = @import("model3d.zig");
+pub const packed_asset = @import("packed_asset.zig");
 
 pub const translator = struct {
     pub const parser = @import("translator/parser.zig");

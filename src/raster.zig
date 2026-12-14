@@ -1165,6 +1165,9 @@ pub const Raster = struct {
         const hh = dh * 0.5;
         const cxf = x0 + hw;
         const cyf = y0 + hh;
+        // Fill alpha fades the whole image (element opacity); 255 keeps the exact old path.
+        const fade8: u32 = @intFromFloat(@min(@max(v[19], 0), 1) * 255 + 0.5);
+        if (fade8 == 0) return;
 
         if (!rounded and dw == @as(f32, @floatFromInt(sw)) and dh == @as(f32, @floatFromInt(sh)) and x0 == @trunc(x0) and y0 == @trunc(y0)) {
             const ox: i32 = @intFromFloat(x0);
@@ -1184,7 +1187,11 @@ pub const Raster = struct {
                     const sg: u32 = srow[o + 1];
                     const sr: u32 = srow[o + 2];
                     const sa: u32 = srow[o + 3];
-                    blend(&drow[@intCast(x)], sr, sg, sb, sa);
+                    if (fade8 < 255) {
+                        blend(&drow[@intCast(x)], mul255(sr, fade8), mul255(sg, fade8), mul255(sb, fade8), mul255(sa, fade8));
+                    } else {
+                        blend(&drow[@intCast(x)], sr, sg, sb, sa);
+                    }
                 }
             }
             return;
@@ -1222,6 +1229,7 @@ pub const Raster = struct {
                     cov = roundedMask(@as(f32, @floatFromInt(x)) + 0.5 - cxf, py, hw, hh, tl, tr, br, bl);
                     if (cov == 0) continue;
                 }
+                if (fade8 < 255) cov = mul255(cov, fade8);
                 const fx = (@as(f32, @floatFromInt(x)) + 0.5 - x0) * step_x - 0.5;
                 var xa: i32 = @intFromFloat(@floor(fx));
                 const wx = fx - @as(f32, @floatFromInt(xa));

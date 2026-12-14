@@ -397,6 +397,19 @@ fn isLeafKind(e: *const element.Element) bool {
 
 pub fn paintIn(rr: *gpu.Renderer, ts: *text.Typesetter, e: *element.Element, s: f32, xf_in: interact.Xform) void {
     if (e.hidden) return;
+    if (e.opacity != 1) {
+        // The element and its subtree are recorded with their colors faded.
+        if (e.opacity <= 0) return;
+        const prev_alpha = rr.alpha_mul;
+        rr.alpha_mul = prev_alpha * e.opacity;
+        defer rr.alpha_mul = prev_alpha;
+        paintInOpaque(rr, ts, e, s, xf_in);
+        return;
+    }
+    paintInOpaque(rr, ts, e, s, xf_in);
+}
+
+fn paintInOpaque(rr: *gpu.Renderer, ts: *text.Typesetter, e: *element.Element, s: f32, xf_in: interact.Xform) void {
     if (isLeafKind(e)) {
         const b = e.node.getRect();
         var xf = xf_in;
@@ -409,7 +422,7 @@ pub fn paintIn(rr: *gpu.Renderer, ts: *text.Typesetter, e: *element.Element, s: 
     var key: element.PaintKey = undefined;
     var m: usize = 0;
     if (cacheable) {
-        key = .{ .scale = s, .xf_k = xf_in.k, .xf_tx = xf_in.tx, .xf_ty = xf_in.ty, .atlas = rr.atlasGeneration() };
+        key = .{ .scale = s, .xf_k = xf_in.k, .xf_tx = xf_in.tx, .xf_ty = xf_in.ty, .atlas = rr.atlasGeneration(), .alpha = rr.alpha_mul };
         if (e.paint_cache.hit(key)) {
             rr.replay(e.paint_cache.quads.items);
             return;
@@ -441,7 +454,7 @@ pub fn paintIn(rr: *gpu.Renderer, ts: *text.Typesetter, e: *element.Element, s: 
 
 fn paintFlow(rr: *gpu.Renderer, ts: *text.Typesetter, e: *element.Element, s: f32, xf: interact.Xform) void {
     if (e.hidden or e.has_z) return;
-    if (e.scale != 1) {
+    if (e.scale != 1 or e.opacity != 1) {
         paintIn(rr, ts, e, s, xf);
         return;
     }
@@ -453,6 +466,18 @@ fn paintFlow(rr: *gpu.Renderer, ts: *text.Typesetter, e: *element.Element, s: f3
 
 pub fn paintClipped(rr: *gpu.Renderer, ts: *text.Typesetter, e: *element.Element, s: f32, xf_in: interact.Xform, clips: []const layout.Rect) void {
     if (e.hidden or !intersectsAny(e.vis_bounds, clips)) return;
+    if (e.opacity != 1) {
+        if (e.opacity <= 0) return;
+        const prev_alpha = rr.alpha_mul;
+        rr.alpha_mul = prev_alpha * e.opacity;
+        defer rr.alpha_mul = prev_alpha;
+        paintClippedOpaque(rr, ts, e, s, xf_in, clips);
+        return;
+    }
+    paintClippedOpaque(rr, ts, e, s, xf_in, clips);
+}
+
+fn paintClippedOpaque(rr: *gpu.Renderer, ts: *text.Typesetter, e: *element.Element, s: f32, xf_in: interact.Xform, clips: []const layout.Rect) void {
     const b = e.node.getRect();
     var xf = xf_in;
     if (e.scale != 1) xf = xf.scaled(e.scale, b);
@@ -478,7 +503,7 @@ pub fn paintClipped(rr: *gpu.Renderer, ts: *text.Typesetter, e: *element.Element
 
 fn paintFlowClipped(rr: *gpu.Renderer, ts: *text.Typesetter, e: *element.Element, s: f32, xf: interact.Xform, clips: []const layout.Rect) void {
     if (e.hidden or e.has_z or !intersectsAny(e.vis_bounds, clips)) return;
-    if (e.scale != 1) {
+    if (e.scale != 1 or e.opacity != 1) {
         paintClipped(rr, ts, e, s, xf, clips);
         return;
     }

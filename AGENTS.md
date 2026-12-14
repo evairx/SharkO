@@ -111,6 +111,10 @@ src/                  Zig UI and rendering engine (imported as `@import("motor")
     parser.zig        Minimal HTML parser extracting <body>...</body>
     tailwind.zig      Tailwind utility class parser mapped to motor UI styles
     codegen.zig       Zig source generator targeting @import("motor").ui (preserves HTML ids)
+  tools/
+    glbpack.zig       Build-time host tool: packs an app's models/*.glb (only the clips in
+                      models/clips.txt, unused data dropped, deflated) into @import("models")
+  packed_asset.zig    Inflates those packed models once at startup (std.compress.flate)
   tests/              Unit tests (layout, font, raster, ui, translator)
 shaders/
   dx11/
@@ -120,6 +124,8 @@ app-zig/
 app-html/
   index.html          HTML + Tailwind visual UI (`<body>...</body>` only)
   ui.zig              Editable Zig UI generated from index.html (where AI adds interactivity)
+  motion.zig          Tweens and GSAP-style easing curves (written here, no library)
+  models/             Shark .glb files as exported; clips.txt lists the clips the app plays
   ui.backup.zig       Previous app-html interface preserved before redesign
 README.md             User-facing project overview and quickstart (Spanish)
 ```
