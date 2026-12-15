@@ -14,7 +14,12 @@
 //! downloaded: if a newer one is published between the two requests, the Worker answers 410 and
 //! the updater starts over once.
 //!
-//! Without internet, or when the Worker fails, the launcher goes on with the files it has.
+//! Each file is checked on its own: a pak that already is the latest version's stays, and only the
+//! DLL is downloaded (and the other way round); a release with a new pak brings both.
+//! Once the Worker has named the latest version, a DLL or pak that isn't it is never loaded: if
+//! its download fails, the exe stays on "Actualizando" and tries again every 30 s.
+//! Without internet, or when the Worker has never answered, the launcher goes on with the files
+//! it has.
 //! Local builds (version 0.0.0) never update, so a DLL built by hand isn't replaced.
 //! HTTP is WinHTTP (winhttp.dll, a system DLL, loaded on first use); everything is streamed
 //! through fixed buffers, nothing is allocated.
@@ -320,32 +325,69 @@ pub fn due() bool {
     return !checked_once or GetTickCount64() -% last_check >= retry_ms;
 }
 
+/// What the launcher may do with the files next to it after a check.
+pub const Verdict = enum {
+    /// Both files are the latest version's (already, or just downloaded): load them.
+    current,
+    /// The latest version isn't known (no internet, Worker down, no versions published, local
+    /// build): load what is there.
+    unknown,
+    /// The Worker named the latest version, a file here isn't it and its download failed: don't
+    /// load anything, stay on "Actualizando" and try again in `retry_ms`.
+    blocked,
+};
+
+/// The last version the Worker described, so a check that can't reach it later still knows
+/// which files are right.
+var known: ?Latest = null;
+
 /// Asks the Worker for the latest version and brings `dll` and `pak` (full paths, no NUL) up to
-/// it. Never fails: on any error the files stay as they are. True when it replaced a file.
-pub fn check(dll: []const u16, pak: []const u16) bool {
-    if (!enabled) return false;
+/// it, each on its own: a file whose size and SHA-256 already match stays; one that doesn't is
+/// downloaded to `<file>.part`, checked, and only then put in place of the old one. Nothing is
+/// loaded during the check, so the window stays on its CPU frame and "Actualizando".
+pub fn check(dll: []const u16, pak: []const u16) Verdict {
+    if (!enabled) return .unknown;
     checked_once = true;
     defer last_check = GetTickCount64();
     var attempt: u32 = 0;
     while (attempt < 2) : (attempt += 1) {
-        const changed = once(dll, pak) catch |err| {
+        return once(dll, pak) catch |err| {
             if (err == error.Gone) {
                 console.print("[update] Salió una versión nueva mientras descargaba: pregunto de nuevo.", .{});
                 continue;
             }
             if (err == error.HttpStatus) {
-                console.print("[update] No actualicé: {s} (HTTP {d}). Sigo con los archivos que tengo.", .{ describe(err), last_status });
+                console.print("[update] No pude actualizar: {s} (HTTP {d}).", .{ describe(err), last_status });
             } else {
-                console.print("[update] No actualicé: {s}. Sigo con los archivos que tengo.", .{describe(err)});
+                console.print("[update] No pude actualizar: {s}.", .{describe(err)});
             }
-            return false;
+            return judgeLocal();
         };
-        return changed;
     }
-    return false;
+    return judgeLocal();
 }
 
-fn once(dll: []const u16, pak: []const u16) Error!bool {
+/// After a failed check: when the Worker described a version earlier, the files must be that
+/// version's to load; otherwise the launcher goes on with what it has.
+fn judgeLocal() Verdict {
+    const l = known orelse {
+        console.print("[update] No sé cuál es la última versión: sigo con los archivos que tengo.", .{});
+        return .unknown;
+    };
+    const dll_ok = matches(dll_final.z(), l.dll);
+    const pak_ok = matches(pak_final.z(), l.pak);
+    if (dll_ok and pak_ok) return .current;
+    console.print("[update] {s}{s}{s} no es de la versión {s}: no lo cargo y sigo en \"Actualizando\". Pruebo de nuevo en {d} s.", .{
+        if (dll_ok) "" else "core.dll",
+        if (!dll_ok and !pak_ok) " ni " else "",
+        if (pak_ok) "" else "assets.pak",
+        l.ver(),
+        retry_ms / 1000,
+    });
+    return .blocked;
+}
+
+fn once(dll: []const u16, pak: []const u16) Error!Verdict {
     try dll_final.set(dll, "");
     try pak_final.set(pak, "");
     try dll_part.set(dll, ".part");
@@ -355,24 +397,36 @@ fn once(dll: []const u16, pak: []const u16) Error!bool {
 
     console.print("[update] Pregunto a {s} por la última versión de " ++ opts.update_env ++ "...", .{opts.update_host});
     var text: TextSink = .{};
-    try get("v: latest\r\nenv: " ++ opts.update_env ++ "\r\nAccept: text/plain\r\n", &text);
+    get("v: latest\r\nenv: " ++ opts.update_env ++ "\r\nAccept: text/plain\r\n", &text) catch |err| {
+        if (err == error.NotFound) {
+            // The Worker answered: this environment has no versions at all, so none is "the latest".
+            console.print("[update] " ++ opts.update_env ++ " no tiene versiones publicadas: sigo con los archivos que tengo.", .{});
+            known = null;
+            return .unknown;
+        }
+        return err;
+    };
     const latest = try parseLatest(text.buf[0..text.len]);
     if (!latest.dll.present or !latest.pak.present) {
-        console.print("[update] La versión {s} no trae core.dll y assets.pak: no actualizo.", .{latest.ver()});
-        return false;
+        console.print("[update] La versión {s} no trae core.dll y assets.pak: sigo con los archivos que tengo.", .{latest.ver()});
+        known = null;
+        return .unknown;
     }
+    known = latest;
     const need_dll = !matches(dll_final.z(), latest.dll);
     const need_pak = !matches(pak_final.z(), latest.pak);
     if (!need_dll and !need_pak) {
-        console.print("[update] Ya tengo la versión {s}.", .{latest.ver()});
-        return false;
+        console.print("[update] La DLL y el pak ya son la versión {s}.", .{latest.ver()});
+        return .current;
     }
-    console.print("[update] La última versión es {s}: descargo{s}{s}.", .{
+    console.print("[update] La última versión es {s}. {s} el pak {s}: descargo {s}.", .{
         latest.ver(),
-        if (need_dll) " core.dll" else "",
-        if (need_pak) " assets.pak" else "",
+        if (need_dll) "La DLL no es esa versión;" else "La DLL ya es esa versión;",
+        if (need_pak) "tampoco" else "sí, lo dejo",
+        if (need_dll and need_pak) "los dos" else if (need_dll) "solo core.dll" else "solo assets.pak",
     });
-    // Both downloads first; the old files are replaced only once both new ones are good.
+    // Both downloads first; the old files are replaced only once every new one is good, so the
+    // folder never holds a DLL of one version and a pak of another.
     if (need_dll) try download(latest.ver(), "core.dll", &dll_part, latest.dll);
     if (need_pak) download(latest.ver(), "assets.pak", &pak_part, latest.pak) catch |err| {
         if (need_dll) _ = w.DeleteFileW(dll_part.z());
@@ -380,8 +434,11 @@ fn once(dll: []const u16, pak: []const u16) Error!bool {
     };
     if (need_dll) try replace(&dll_part, &dll_final, &dll_old);
     if (need_pak) try replace(&pak_part, &pak_final, &pak_old);
-    console.print("[update] Listo: la versión {s} está junto al exe.", .{latest.ver()});
-    return true;
+    console.print("[update] Listo: {s} de la versión {s} junto al exe (hash comprobado).", .{
+        if (need_dll and need_pak) "core.dll y assets.pak" else if (need_dll) "core.dll" else "assets.pak",
+        latest.ver(),
+    });
+    return .current;
 }
 
 test "parse the Worker's description" {

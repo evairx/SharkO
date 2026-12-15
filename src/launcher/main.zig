@@ -176,10 +176,17 @@ fn watchMain(_: ?*anyopaque) callconv(.winapi) u32 {
     // The files as they were at the last try, and at the last look.
     var last: ?[2]Stamp = null;
     var seen: [2]Stamp = undefined;
+    var blocked = false;
     while (true) {
         // Before the DLL is loaded, and again every 30 s while the exe waits on "Actualizando":
         // bring the DLL and the pak up to the latest version the Worker publishes (update.zig).
-        if (update.due()) _ = update.check(dll_path.buf[0..dll_path.len], pak_path.buf[0..pak_path.len]);
+        // A DLL or pak that the Worker says isn't the latest version is never loaded: the exe
+        // waits on "Actualizando" until its download works.
+        if (update.due()) blocked = update.check(dll_path.buf[0..dll_path.len], pak_path.buf[0..pak_path.len]) == .blocked;
+        if (blocked) {
+            w.Sleep(poll_ms);
+            continue;
+        }
         const now = [2]Stamp{ Stamp.of(&dll_path), Stamp.of(&pak_path) };
         if (last) |l| {
             if (std.meta.eql(l, now)) {
