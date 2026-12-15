@@ -21,15 +21,13 @@ fn appSemver(out: *abi.SemVer) callconv(.c) void {
     out.* = version;
 }
 
-fn appContract() callconv(.c) u16 {
-    return abi.contract;
-}
-
+/// The DLL decides whether it runs on this exe and this pak; the exe only reports what it says.
 fn appRun(host: *const abi.Host) callconv(.c) i32 {
-    if (host.size != @sizeOf(abi.Host) or host.contract != abi.contract) return abi.exit_bad_host;
+    if (host.host_contract < abi.min_host_contract or host.host_contract > abi.host_contract or
+        host.size < @sizeOf(abi.Host)) return abi.exit_bad_host;
     const pak_bytes = readWhole(host.pak_path) catch return abi.exit_bad_pak;
     const header = models.pak.readHeader(pak_bytes) catch return abi.exit_bad_pak;
-    if (header.contract != abi.contract) return abi.exit_bad_pak;
+    if (header.contract != abi.pak_contract) return abi.exit_bad_pak;
     models.install(pak_bytes);
 
     // From here on the app owns the launcher's window.
@@ -70,6 +68,5 @@ fn readWhole(path: [*:0]const u16) ![]const u8 {
 
 comptime {
     @export(&appSemver, .{ .name = abi.version_symbol });
-    @export(&appContract, .{ .name = abi.contract_symbol });
     @export(&appRun, .{ .name = abi.run_symbol });
 }

@@ -1,10 +1,10 @@
 //! The app's asset file (`<app>.pak`): the 3D models (with the textures inside them) that the
 //! DLL loads, kept out of the DLL so each can be replaced on its own. Written at build time by
-//! src/tools/glbpack.zig (`--pak`); the launcher exe reads its header to check the contract and
-//! the DLL reads the whole file (src/launcher/pak_models.zig).
+//! src/tools/glbpack.zig (`--pak`); the DLL reads the whole file and checks its contract
+//! (src/launcher/pak_models.zig). The exe never opens it.
 //!
 //! Layout, little endian:
-//!   header (24 bytes): "APAK", u16 format, u16 contract (abi.zig), u16 major, u16 minor, u32 patch,
+//!   header (24 bytes): "APAK", u16 format, u16 contract (abi.pak_contract), u16 major, u16 minor, u32 patch,
 //!                      u32 count, u32 0
 //!   count entries:     u16 name_len, name, u32 offset, u32 packed_len, u32 raw_len
 //!   data:              each entry's raw deflate stream at its offset from the file start
@@ -23,7 +23,7 @@ pub const Version = struct {
 };
 
 pub const Header = struct {
-    /// The launcher contract the pak was built for (abi.contract).
+    /// The pak contract it was built for (abi.pak_contract).
     contract: u16,
     version: Version,
     count: u32,
@@ -97,7 +97,7 @@ pub fn write(a: std.mem.Allocator, version: Version, entries: []const Packed) ![
     const ow = out.writer();
     try ow.writeAll(magic);
     try ow.writeInt(u16, format, .little);
-    try ow.writeInt(u16, abi.contract, .little);
+    try ow.writeInt(u16, abi.pak_contract, .little);
     try ow.writeInt(u16, version.major, .little);
     try ow.writeInt(u16, version.minor, .little);
     try ow.writeInt(u32, version.patch, .little);
@@ -127,7 +127,7 @@ test "a written pak reads back" {
     });
     defer a.free(bytes);
     const h = try readHeader(bytes);
-    try std.testing.expectEqual(abi.contract, h.contract);
+    try std.testing.expectEqual(abi.pak_contract, h.contract);
     try std.testing.expectEqual(@as(u16, 1), h.version.major);
     try std.testing.expectEqual(@as(u32, 30), h.version.patch);
     var it = try Iterator.init(bytes);

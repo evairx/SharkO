@@ -86,11 +86,12 @@ Con `launcher` (así compila CI cada release dev), la app queda en tres archivos
 
 Cómo arranca:
 
-- El exe busca la `.dll` y el `.pak` en su misma carpeta. Si falta alguno, no carga o es de otro contrato, se queda en "Actualizando" y revisa cada 2 s; vuelve a intentar apenas cambia alguno de los dos archivos.
+- El exe busca la `.dll` y el `.pak` en su misma carpeta. Si falta alguno, la DLL no carga o la app dice que no, se queda en "Actualizando" y revisa cada 2 s; vuelve a intentar apenas cambia alguno de los dos archivos.
 - Hay una sola ventana: la app toma la del exe y dibuja en ella, primero por CPU y después con DX11. No se cierra ni se abre otra.
 - El spinner de "Actualizando" lo dibuja un hilo propio, así que sigue fluido aunque arrastres o redimensiones la ventana.
-- Contrato (`src/launcher/abi.zig`, `contract`): dice si los tres archivos encajan. Si la DLL o el pak son de otro contrato, el exe no los carga; hace falta el exe que va con ellos.
-- Versión: solo nombra el release y los tres archivos llevan la misma. CI la pide a Turso antes de compilar: la última de ese ambiente más uno, empezando en 0.0.1 y contando 0.0.9, 0.1.0 ... 0.9.9, 1.0.0. Dev y prod cuentan por separado. En builds locales es 0.0.0, o la que pases con `APP_VERSION`.
+- El exe no revisa versiones: la DLL decide si corre en ese exe y con ese pak (`src/launcher/abi.zig`: `host_contract` para el exe, `pak_contract` para el pak). Si dice que no, el exe se queda en "Actualizando". Así el exe puede quedarse igual por muchos releases; una DLL nueva sigue aceptando los exes viejos desde `min_host_contract`.
+- Versiones: la DLL y el pak llevan la del release. CI la pide a Turso antes de compilar: la última de ese ambiente más uno, empezando en 0.0.1 y contando 0.0.9, 0.1.0 ... 0.9.9, 1.0.0. Dev y prod cuentan por separado. En builds locales es 0.0.0, o la que pases con `APP_VERSION`. El exe tiene su propia versión (`launcher_version` en `build.zig`, hoy 0.0.1) y se sube a mano cuando sale un exe nuevo.
+- Para vaciar la base de versiones: workflow "Turso reset" en Actions, escribiendo `BORRAR TODO`. El próximo push a main vuelve a 0.0.1.
 - En `dev`, la consola dev muestra cada paso del launcher (`[launcher] ...`): qué archivos encontró, sus versiones, cada error y cuándo abre la app. La app sigue escribiendo en la misma consola.
 - El texto "Actualizando" del exe viene de `src/launcher/loader_text.bin`; se regenera con `zig build loader-text` (en Windows lee el WOFF2 de Lato; en otros sistemas pasa un TTF con `-Dloader_font`).
 

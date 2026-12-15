@@ -60,8 +60,8 @@ jobs:
         run: call build.bat dev "./app-zig"
 
       # app-html ships as three files: app-html-dev.exe (the window, its first frame and
-      # "Actualizando"), app-html-dev.dll (the app) and app-html-dev.pak (its models), all three
-      # with this build's version.
+      # "Actualizando"; its own version, set in build.zig), app-html-dev.dll (the app) and
+      # app-html-dev.pak (its models), these two with this build's version.
       - name: Build app-html (dev, exe + DLL + pak)
         shell: cmd
         env:
@@ -94,7 +94,7 @@ jobs:
             gh release create "$TAG" bin/*.exe bin/*.dll bin/*.pak \
               --target "$GITHUB_SHA" \
               --title "Windows dev ${VERSION} (${SHORT_SHA})" \
-              --notes "Build dev ${VERSION} de Windows (F1 HUD, F2 DevTools, perflog) del commit ${SHORT_SHA}: ${MSG}. app-html va en tres archivos que van juntos en la misma carpeta: app-html-dev.exe (la ventana, el primer cuadro y \"Actualizando\"), app-html-dev.dll (la app) y app-html-dev.pak (los modelos), los tres versión ${VERSION}. Sin la DLL o el pak, el exe se queda en \"Actualizando\"." \
+              --notes "Build dev ${VERSION} de Windows (F1 HUD, F2 DevTools, perflog) del commit ${SHORT_SHA}: ${MSG}. app-html va en tres archivos que van juntos en la misma carpeta: app-html-dev.exe (la ventana, el primer cuadro y \"Actualizando\"), app-html-dev.dll (la app) y app-html-dev.pak (los modelos), la DLL y el pak en la versión ${VERSION}; el exe tiene su propia versión y cambia solo en una actualización grande. Sin la DLL o el pak, el exe se queda en \"Actualizando\"." \
               --prerelease
           fi
           echo "release_tag=$TAG" >> "$GITHUB_OUTPUT"

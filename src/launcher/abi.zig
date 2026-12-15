@@ -1,14 +1,19 @@
-//! Contract between the launcher exe, the app DLL and the app's .pak.
+//! What the launcher exe, the app DLL and the app's .pak agree on.
 //!
-//! Two numbers, kept apart:
-//!   - `contract` says whether the three files fit together: the exe starts a DLL and a pak only
-//!     when both carry the exe's contract, and stays on "Actualizando" otherwise. A change to
-//!     `Host`, to the symbols below or to what the exe expects of the pak is a new contract:
-//!     raise it, and the exe of that contract has to ship too.
-//!   - the version (major.minor.patch) only names a release. CI takes it from the versions
-//!     database: one more than the environment's last, counting 0.0.1 ... 0.0.9, 0.1.0 ... 0.9.9,
-//!     1.0.0 and on. The three files of a release carry the same version. It decides nothing.
-pub const contract: u16 = 2;
+//! The exe is meant to stay the same for a long time while the DLL and the pak change with every
+//! release, so the exe decides nothing about versions: it loads the DLL, calls `app_run` with a
+//! `Host`, and stays on "Actualizando" if the app says no. The DLL decides:
+//!   - `host_contract` names the `Host` layout and the symbols the exe looks up. Raising it means
+//!     a new exe has to ship; a DLL accepts every host contract from `min_host_contract` up to
+//!     the one it was built with, so new DLLs keep working on old exes.
+//!   - `pak_contract` says which pak a DLL reads. Only the DLL checks it.
+//!   - the version (major.minor.patch) only names a release. The DLL and the pak take theirs from
+//!     the versions database in CI (0.0.1 ... 0.0.9, 0.1.0 ... 0.9.9, 1.0.0 and on); the exe has
+//!     its own, set by hand in build.zig when a new exe ships.
+pub const host_contract: u16 = 1;
+/// The oldest exe's host contract this DLL still runs on.
+pub const min_host_contract: u16 = 1;
+pub const pak_contract: u16 = 2;
 
 pub const SemVer = extern struct {
     major: u16,
@@ -34,13 +39,9 @@ pub fn parse(comptime text: []const u8) SemVer {
     }
 }
 
-/// Exported by the DLL: writes its version.
+/// Exported by the DLL: writes its version. Only for the console; optional.
 pub const version_symbol = "app_semver";
 pub const VersionFn = *const fn (out: *SemVer) callconv(.c) void;
-
-/// Exported by the DLL: the contract it was built for.
-pub const contract_symbol = "app_contract";
-pub const ContractFn = *const fn () callconv(.c) u16;
 
 /// Exported by the DLL: runs the app until its window closes; returns the exit code.
 pub const run_symbol = "app_run";
@@ -48,18 +49,17 @@ pub const RunFn = *const fn (host: *const Host) callconv(.c) i32;
 
 /// `app_run` returns this when the pak can't be read; the app never touched the window.
 pub const exit_bad_pak: i32 = 20;
-/// `app_run` returns this when the `Host` it gets is not the one it was built for; the app never
-/// touched the window.
+/// `app_run` returns this when it can't run on this exe (its host contract is too old or too new);
+/// the app never touched the window.
 pub const exit_bad_host: i32 = 21;
 
-/// What the launcher hands to the app.
+/// What the launcher hands to the app. Keep the fields of a host contract as they are: a later one
+/// only adds fields at the end.
 pub const Host = extern struct {
     /// `@sizeOf(Host)` as the exe built it.
     size: u32 = @sizeOf(Host),
-    contract: u16 = contract,
+    host_contract: u16 = host_contract,
     launcher_version: SemVer,
-    app_version: SemVer,
-    pak_version: SemVer,
     /// Full path of the .pak file, UTF-16 with a terminating zero.
     pak_path: [*:0]const u16,
     /// The launcher's window (an HWND), on screen with the first frame. The app takes it over and

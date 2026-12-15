@@ -114,15 +114,17 @@ src/                  Zig UI and rendering engine (imported as `@import("motor")
   launcher/
     main.zig          Launcher exe (`-Dlauncher`): only the app's first frame; a watcher thread looks
                       for <app>.dll and <app>.pak (every 2 s), the main thread starts the app in the
-                      exe's own window once both carry the exe's contract; dev builds log each step
+                      exe's own window; the exe checks no versions (the DLL decides); dev builds
+                      log each step
     splash.zig        The exe's window: app title/size, ocean + label drawn on the CPU, spinner on its
                       own thread (smooth during drags); the app takes this window over (window.zig
                       `Launcher`), so there is only ever one window
     console.zig       Dev console the exe and then the app write to
     app_dll.zig       DLL root: wraps the app's own entry file, reads the pak, exports
-                      app_semver/app_contract/app_run
-    abi.zig           exe <-> DLL <-> pak contract; raise `contract` on any breaking change. The
-                      version (from Turso in CI) only names the release
+                      app_semver/app_run; checks the host and pak contracts
+    abi.zig           host_contract (Host layout, raise only with a new exe; DLLs accept from
+                      min_host_contract up) and pak_contract (DLL <-> pak). DLL/pak version from
+                      Turso in CI; the exe's own is launcher_version in build.zig
     pak.zig           <app>.pak format (models with their textures, deflated)
     pak_models.zig    @import("models") of launcher builds: models found in the pak
     loader_text.bin   "Actualizando" masks the exe embeds (zig build loader-text)

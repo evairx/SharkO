@@ -3,9 +3,10 @@
 //! that sit next to it, in that same window:
 //!   - `<app>.dll`: Direct3D 11 and the whole app;
 //!   - `<app>.pak`: the app's 3D models and their textures, which the DLL loads.
-//! The three work together only when they carry the same contract (abi.zig). While either file is
-//! missing, of another contract or does not load, the exe stays on "Actualizando": a watcher
-//! thread looks again every 2 s and tries again as soon as one of the files changes.
+//! The exe checks no versions: the DLL decides whether it runs on this exe and this pak (abi.zig),
+//! since the exe stays the same for many releases. While either file is missing, the DLL does not
+//! load or the app says no, the exe stays on "Actualizando": a watcher thread looks again every
+//! 2 s and tries again as soon as one of the files changes.
 //! Dev builds open the dev console first and report every step and every error there; the app
 //! keeps writing to the same console.
 //!
@@ -16,7 +17,6 @@ const builtin = @import("builtin");
 const w = @import("win32");
 const opts = @import("launcher_options");
 const abi = @import("abi.zig");
-const pak = @import("pak.zig");
 const console = @import("console.zig");
 const splash = @import("splash.zig");
 
@@ -67,14 +67,12 @@ var dll_path: Path = .{};
 var pak_path: Path = .{};
 var show_buf: [4096]u8 = undefined;
 
-const version = abi.parse(opts.version);
+const version = abi.parse(opts.launcher_version);
 
 /// What the watcher thread hands to the main thread once the app's files are there and fit.
 const Ready = struct {
     module: w.HINSTANCE,
     run_fn: abi.RunFn,
-    app_version: abi.SemVer,
-    pak_version: abi.SemVer,
 };
 var ready: Ready = undefined;
 /// Set by the watcher with `ready`; the main thread takes it and starts the app.
@@ -88,7 +86,7 @@ var window: ?w.HWND = null;
 
 pub fn main() void {
     console.open();
-    console.print("[launcher] {s} {d}.{d}.{d} (contrato {d}): abro la ventana con el primer cuadro dibujado por CPU.", .{ opts.app_name, version.major, version.minor, version.patch, abi.contract });
+    console.print("[launcher] {s} {d}.{d}.{d} (contrato de host {d}): abro la ventana con el primer cuadro dibujado por CPU.", .{ opts.app_name, version.major, version.minor, version.patch, abi.host_contract });
     // Per-monitor v2 DPI awareness, as the app's window uses.
     _ = w.SetProcessDpiAwarenessContext(@as(isize, -4));
     window = splash.open();
@@ -124,16 +122,14 @@ fn startApp() void {
     console.print("[launcher] Abro la app en esta misma ventana: dibuja ahí apenas tenga su primer cuadro.", .{});
     const host: abi.Host = .{
         .launcher_version = version,
-        .app_version = ready.app_version,
-        .pak_version = ready.pak_version,
         .pak_path = pak_path.z(),
         .window = window,
         .release_window = if (window != null) splash.release else null,
     };
     const code = ready.run_fn(&host);
     switch (code) {
-        abi.exit_bad_pak => console.print("[launcher] ERROR: la app no pudo leer {s} (dañado o de otro contrato).", .{pak_name}),
-        abi.exit_bad_host => console.print("[launcher] ERROR: la DLL no acepta este exe (contrato distinto): hace falta el exe que va con ella.", .{}),
+        abi.exit_bad_pak => console.print("[launcher] La DLL no acepta {s} (dañado o de otra versión de la app).", .{pak_name}),
+        abi.exit_bad_host => console.print("[launcher] La DLL no corre en este exe (contrato de host {d}): hace falta un exe nuevo.", .{abi.host_contract}),
         else => {
             console.print("[launcher] La app se cerró (código {d}).", .{code});
             w.ExitProcess(@bitCast(code));
@@ -204,40 +200,20 @@ fn prepare(stamps: [2]Stamp) bool {
     if (!stamps[1].exists) console.print("[launcher] No encuentro {s} junto al exe.", .{pak_name});
     if (!stamps[0].exists or !stamps[1].exists) return false;
 
-    const header = readPakHeader() catch |err| {
-        console.print("[launcher] ERROR: no pude leer {s}: {s}", .{ pak_name, describe(err) });
-        return false;
-    };
-    const pv = header.version;
-    console.print("[launcher] {s} es la versión {d}.{d}.{d}, contrato {d} ({d} KB).", .{ pak_name, pv.major, pv.minor, pv.patch, header.contract, stamps[1].size / 1024 });
-    if (header.contract != abi.contract) {
-        console.print("[launcher] Ese pak es del contrato {d} y este exe del {d}: hace falta el exe que va con él.", .{ header.contract, abi.contract });
-        return false;
-    }
-
     console.print("[launcher] Cargo {s} ({d} KB)...", .{ dll_name, stamps[0].size / 1024 });
     const module = load() catch |err| {
         console.print("[launcher] ERROR: no pude cargar {s}: {s}", .{ dll_path.show(&show_buf), describe(err) });
         return false;
     };
-    const version_fn: abi.VersionFn = @ptrCast(w.GetProcAddress(module, abi.version_symbol) orelse return unload(module, error.NotAnApp));
-    const contract_fn: abi.ContractFn = @ptrCast(w.GetProcAddress(module, abi.contract_symbol) orelse return unload(module, error.OldDll));
     const run_fn: abi.RunFn = @ptrCast(w.GetProcAddress(module, abi.run_symbol) orelse return unload(module, error.NotAnApp));
-    var app_version: abi.SemVer = .{ .major = 0, .minor = 0, .patch = 0 };
-    version_fn(&app_version);
-    const dll_contract = contract_fn();
-    console.print("[launcher] {s} es la versión {d}.{d}.{d}, contrato {d}.", .{ dll_name, app_version.major, app_version.minor, app_version.patch, dll_contract });
-    if (dll_contract != abi.contract) {
-        console.print("[launcher] Esa DLL es del contrato {d} y este exe del {d}: hace falta el exe que va con ella.", .{ dll_contract, abi.contract });
-        _ = w.FreeLibrary(module);
-        return false;
+    // The DLL's version, for the console only.
+    if (w.GetProcAddress(module, abi.version_symbol)) |p| {
+        const version_fn: abi.VersionFn = @ptrCast(p);
+        var v: abi.SemVer = .{ .major = 0, .minor = 0, .patch = 0 };
+        version_fn(&v);
+        console.print("[launcher] {s} es la versión {d}.{d}.{d}.", .{ dll_name, v.major, v.minor, v.patch });
     }
-    ready = .{
-        .module = module,
-        .run_fn = run_fn,
-        .app_version = app_version,
-        .pak_version = .{ .major = pv.major, .minor = pv.minor, .patch = pv.patch },
-    };
+    ready = .{ .module = module, .run_fn = run_fn };
     return true;
 }
 
@@ -245,17 +221,6 @@ fn unload(module: w.HINSTANCE, err: anyerror) bool {
     console.print("[launcher] ERROR: {s}: {s}", .{ dll_name, describe(err) });
     _ = w.FreeLibrary(module);
     return false;
-}
-
-fn readPakHeader() !pak.Header {
-    const raw = w.CreateFileW(pak_path.z(), w.GENERIC_READ, w.FILE_SHARE_READ, null, w.OPEN_EXISTING, 0, null);
-    if (raw == w.INVALID_HANDLE_VALUE) return lastError();
-    const h: w.HANDLE = @ptrFromInt(@as(usize, @bitCast(raw)));
-    defer _ = w.CloseHandle(h);
-    var head: [pak.header_len]u8 = undefined;
-    var got: u32 = 0;
-    if (w.ReadFile(h, &head, head.len, &got, null) == 0) return lastError();
-    return pak.readHeader(head[0..got]);
 }
 
 fn load() !w.HINSTANCE {
@@ -284,10 +249,6 @@ fn describe(err: anyerror) []const u8 {
         error.NotADll => "no es una DLL de Windows de 64 bits válida (¿descarga incompleta?)",
         error.MissingDependency => "le falta un archivo que necesita para cargar",
         error.NotAnApp => "no es una DLL de esta app",
-        error.OldDll => "es una DLL de antes de los contratos: hace falta una nueva",
-        error.NotAPak => "no es un pak de esta app",
-        error.WrongFormat => "es un pak de un formato que este exe no conoce",
-        error.Truncated => "está incompleto (¿descarga a medias?)",
         error.AccessDenied => "acceso denegado",
         error.FileBusy => "el archivo está en uso (¿se está copiando?)",
         error.FileNotFound => "no existe",
