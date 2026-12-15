@@ -1,8 +1,10 @@
 //! Launcher exe: the app's first frame and nothing else. It opens the app's window, draws the
-//! still ocean and "Actualizando" on the CPU (splash.zig), and starts the app from the two files
-//! that sit next to it, in that same window:
-//!   - `<app>.dll`: Direct3D 11 and the whole app;
-//!   - `<app>.pak`: the app's 3D models and their textures, which the DLL loads.
+//! still ocean and "Actualizando" on the CPU (splash.zig), and starts the app from its files in
+//! %LOCALAPPDATA%\<app>\ (not next to the exe, which may sit on the Desktop), in that same window:
+//!   - `core.dll`: Direct3D 11 and the whole app;
+//!   - `assets.pak`: the app's 3D models and their textures, which the DLL loads.
+//! A build's `<app>.dll` and `<app>.pak` next to the exe are copied there when that folder has none
+//! (and, in local builds, which never update, whenever they change). The dev log goes there too.
 //! The exe checks no versions: the DLL decides whether it runs on this exe and this pak (abi.zig),
 //! since the exe stays the same for many releases. While either file is missing, the DLL does not
 //! load or the app says no, the exe stays on "Actualizando": a watcher thread looks again every
@@ -25,8 +27,12 @@ const update = @import("update.zig");
 
 pub const panic = if (builtin.mode == .ReleaseSmall) std.debug.no_panic else std.debug.FullPanic(std.debug.defaultPanic);
 
-const dll_name = opts.app_name ++ ".dll";
-const pak_name = opts.app_name ++ ".pak";
+/// The app's files in its folder under %LOCALAPPDATA%, named as the Worker serves them.
+const dll_name = "core.dll";
+const pak_name = "assets.pak";
+/// The same files as a build leaves them next to the exe.
+const beside_dll_name = opts.app_name ++ ".dll";
+const beside_pak_name = opts.app_name ++ ".pak";
 const max_path = 32768;
 const poll_ms: u32 = 2000;
 
@@ -66,6 +72,10 @@ const Path = struct {
 
 // Globals, so the 64 KB path buffers live in .bss and not on the stack or in the file.
 var exe_dir: Path = .{};
+var data_dir: Path = .{};
+var beside_dll: Path = .{};
+var beside_pak: Path = .{};
+var copy_part: Path = .{};
 var dll_path: Path = .{};
 var pak_path: Path = .{};
 var show_buf: [4096]u8 = undefined;
@@ -163,11 +173,63 @@ fn findFiles() !void {
     if (n == 0 or n >= max_path) return error.ExeFolderUnknown;
     exe_dir.len = std.mem.lastIndexOfScalar(u16, exe_dir.buf[0..n], '\\') orelse return error.ExeFolderUnknown;
     exe_dir.buf[exe_dir.len] = 0;
-    try dll_path.appendUtf16(exe_dir.buf[0..exe_dir.len]);
+    try beside_dll.appendUtf16(exe_dir.buf[0..exe_dir.len]);
+    try beside_dll.append("\\" ++ beside_dll_name);
+    try beside_pak.appendUtf16(exe_dir.buf[0..exe_dir.len]);
+    try beside_pak.append("\\" ++ beside_pak_name);
+
+    // %LOCALAPPDATA%\<app>, created if missing. Without LOCALAPPDATA, the exe's own folder.
+    const base = w.GetEnvironmentVariableW(std.unicode.utf8ToUtf16LeStringLiteral("LOCALAPPDATA"), &data_dir.buf, max_path);
+    if (base != 0 and base < max_path) {
+        data_dir.len = base;
+        try data_dir.append("\\" ++ opts.app_name);
+        if (w.CreateDirectoryW(data_dir.z(), null) == 0 and w.GetLastError() != 183) { // ERROR_ALREADY_EXISTS
+            console.print("[launcher] No pude crear {s}: uso la carpeta del exe.", .{data_dir.show(&show_buf)});
+            data_dir.len = 0;
+        }
+    }
+    if (data_dir.len == 0) try data_dir.appendUtf16(exe_dir.buf[0..exe_dir.len]);
+    try dll_path.appendUtf16(data_dir.buf[0..data_dir.len]);
     try dll_path.append("\\" ++ dll_name);
-    try pak_path.appendUtf16(exe_dir.buf[0..exe_dir.len]);
+    try pak_path.appendUtf16(data_dir.buf[0..data_dir.len]);
     try pak_path.append("\\" ++ pak_name);
-    console.print("[launcher] Busco {s} y {s} en {s}", .{ dll_name, pak_name, exe_dir.show(&show_buf) });
+    console.print("[launcher] Los archivos de la app van en {s}", .{data_dir.show(&show_buf)});
+    // The app's dev log (golayout.log) goes there too, not next to the exe.
+    const log_var = std.unicode.utf8ToUtf16LeStringLiteral("GOLAYOUT_LOG");
+    if (w.GetEnvironmentVariableW(log_var, null, 0) == 0) {
+        copy_part.len = 0;
+        copy_part.appendUtf16(data_dir.buf[0..data_dir.len]) catch return;
+        copy_part.append("\\golayout.log") catch return;
+        _ = w.SetEnvironmentVariableW(log_var, copy_part.z());
+    }
+}
+
+/// Copies a build's `<app>.dll` and `<app>.pak` from next to the exe into the app's folder: when
+/// the folder has none, and in local builds (which never update) whenever they differ. The copy
+/// keeps the file's write time, so an unchanged file isn't copied again.
+fn importBeside() void {
+    importOne(&beside_dll, &dll_path, beside_dll_name, dll_name);
+    importOne(&beside_pak, &pak_path, beside_pak_name, pak_name);
+}
+
+fn importOne(src: *const Path, dst: *const Path, comptime src_name: []const u8, comptime dst_name: []const u8) void {
+    if (std.mem.eql(u16, src.buf[0..src.len], dst.buf[0..dst.len])) return;
+    const from = Stamp.of(src);
+    if (!from.exists) return;
+    const to = Stamp.of(dst);
+    if (to.exists and (update.enabled or std.meta.eql(from, to))) return;
+    copy_part.len = 0;
+    copy_part.appendUtf16(dst.buf[0..dst.len]) catch return;
+    copy_part.append(".part") catch return;
+    // Copied beside the target first, then put in place, so the folder never holds half a file.
+    if (w.CopyFileW(src.z(), copy_part.z(), 0) == 0 or
+        w.MoveFileExW(copy_part.z(), dst.z(), 0x1 | 0x8) == 0) // REPLACE_EXISTING | WRITE_THROUGH
+    {
+        _ = w.DeleteFileW(copy_part.z());
+        console.print("[launcher] No pude copiar " ++ src_name ++ " a la carpeta de la app.", .{});
+        return;
+    }
+    console.print("[launcher] Copié " ++ src_name ++ " de junto al exe como " ++ dst_name ++ ".", .{});
 }
 
 /// The watcher thread: looks at the two files every 2 s and, when they changed, checks them and
@@ -177,7 +239,9 @@ fn watchMain(_: ?*anyopaque) callconv(.winapi) u32 {
     var last: ?[2]Stamp = null;
     var seen: [2]Stamp = undefined;
     var blocked = false;
+    importBeside();
     while (true) {
+        if (!update.enabled) importBeside();
         // Before the DLL is loaded, and again every 30 s while the exe waits on "Actualizando":
         // bring the DLL and the pak up to the latest version the Worker publishes (update.zig).
         // A DLL or pak that the Worker says isn't the latest version is never loaded: the exe
@@ -220,8 +284,8 @@ fn watchMain(_: ?*anyopaque) callconv(.winapi) u32 {
 /// Checks the app's files and loads the DLL into `ready`. False when the exe should stay on
 /// "Actualizando".
 fn prepare(stamps: [2]Stamp) bool {
-    if (!stamps[0].exists) console.print("[launcher] No encuentro {s} junto al exe.", .{dll_name});
-    if (!stamps[1].exists) console.print("[launcher] No encuentro {s} junto al exe.", .{pak_name});
+    if (!stamps[0].exists) console.print("[launcher] No encuentro {s} en la carpeta de la app.", .{dll_name});
+    if (!stamps[1].exists) console.print("[launcher] No encuentro {s} en la carpeta de la app.", .{pak_name});
     if (!stamps[0].exists or !stamps[1].exists) return false;
 
     console.print("[launcher] Cargo {s} ({d} KB)...", .{ dll_name, stamps[0].size / 1024 });

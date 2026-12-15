@@ -68,6 +68,10 @@ pub var launcher: Launcher = .{};
 /// Set with `launcher` and kept after `run` has taken its window.
 pub var from_launcher = false;
 
+/// The app's version as the launcher's DLL was built ("v0.0.4"), for the app to show; null in a
+/// plain exe.
+pub var app_version: ?[]const u8 = null;
+
 /// True when the app was opened by the launcher exe, whose window already shows the loader.
 pub fn launchedFromSplash() bool {
     return from_launcher;

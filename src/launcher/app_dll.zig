@@ -34,6 +34,7 @@ fn appRun(host: *const abi.Host) callconv(.c) i32 {
 
     // From here on the app owns the launcher's window.
     motor.window.from_launcher = host.window != null;
+    motor.window.app_version = "v" ++ build.version;
     motor.window.launcher = .{
         .hwnd = @ptrCast(host.window),
         .release = host.release_window,

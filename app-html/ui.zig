@@ -74,6 +74,8 @@ const AppState = struct {
     /// The "Actualizando" spinner in the bottom-right corner while Direct3D 11 loads.
     loader_visible: ui.Store(bool),
     loader_motion: ui.Store(ui.Motion),
+    /// The DLL's version, "vX.X.X", in the bottom-left corner once Direct3D 11 has taken over.
+    version_motion: ui.Store(ui.Motion),
     /// Set by the ocean paint: the first frame is on screen, and the renderer has settled on its
     /// backend (the opening flight is starting).
     first_frame_painted: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
@@ -191,6 +193,7 @@ const AppState = struct {
         self.intro_active.deinit();
         self.loader_visible.deinit();
         self.loader_motion.deinit();
+        self.version_motion.deinit();
         self.composer_visible.deinit();
         self.composer_scale.deinit();
         self.composer_glow.deinit();
@@ -512,6 +515,16 @@ fn buildLoader(a: std.mem.Allocator, state: *AppState) !*ui.Element {
     return loader;
 }
 
+/// The DLL's version ("vX.X.X") in the bottom-left corner, across from where "Actualizando" was.
+/// The launcher's DLL sets it; a plain exe has none and shows nothing.
+fn buildVersion(a: std.mem.Allocator, state: *AppState) !*ui.Element {
+    const label = try ui.textNode(a, motor.window.app_version orelse "");
+    _ = label.absolute().left(28).bottom(24).z(120).fontSize(13).fontWeight(700).colorHex(0xDCEFFB)
+        .with(.{ .pointer = false });
+    try ui.motionStore(a, label, &state.version_motion);
+    return label;
+}
+
 /// Rows the input covers at rest, in the ocean canvas's pixels (its layout box ignores the
 /// approach scale of the opening flight), or null while it is hidden.
 fn composerRows(self: *AppState, canvas_y: f32, scale: f32) ?ocean_mod.Rows {
@@ -728,13 +741,14 @@ pub fn buildUi(a: std.mem.Allocator, state: *AppState) !*ui.Element {
     try ui.displayStore(a, transition_canvas, &state.transition_active, .block, .none);
 
     const loader = try buildLoader(a, state);
+    const version_label = try buildVersion(a, state);
 
     const root = try ui.div(a);
     _ = root.relative().wFull().hScreen().bg(0x031528).colorHex(0xF0F9FF)
         .on_pointer_move_fn(AppState.onStagePointerMove, state)
         .on_hover_fn(AppState.onStageHover, state)
         .on_click_fn(AppState.onStagePress, state)
-        .children(&.{ stage, transition_canvas, loader });
+        .children(&.{ stage, transition_canvas, loader, version_label });
     return root;
 }
 
@@ -1733,6 +1747,7 @@ fn runApp(console: DevConsole) !void {
         .intro_active = ui.stores(bool, a, true),
         .loader_visible = ui.stores(bool, a, true),
         .loader_motion = ui.stores(ui.Motion, a, loaderStartPose()),
+        .version_motion = ui.stores(ui.Motion, a, .{ .opacity = 0 }),
         .ppt_placeholder = ui.stores([]const u8, a, ""),
         .docx_placeholder = ui.stores([]const u8, a, ""),
         .view_workspace = ui.stores(bool, a, false),
@@ -1803,6 +1818,7 @@ const Motions = struct {
     composer_scale: motion.Tween = motion.Tween.init(1),
     loader_opacity: motion.Tween = motion.Tween.init(loader_hidden_pose.opacity),
     loader_scale: motion.Tween = motion.Tween.init(loader_hidden_pose.scale),
+    version_opacity: motion.Tween = motion.Tween.init(0),
 
     menu_open: bool = false,
     trigger_hovered: bool = false,
@@ -1957,6 +1973,12 @@ const Motions = struct {
         }
         if (m.loader_done and !m.loader_opacity.active and !m.loader_scale.active and state.loader_visible.get()) {
             state.loader_visible.set(false);
+            // "Actualizando" is gone: the version takes its turn, bottom left.
+            if (motor.window.app_version != null) m.version_opacity.animate(1, 320, .power2_out, now);
+        }
+        if (m.version_opacity.update(now)) {
+            running = true;
+            state.version_motion.set(.{ .opacity = m.version_opacity.value });
         }
         return running;
     }

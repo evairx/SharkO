@@ -356,6 +356,8 @@ pub const WIN32_FILE_ATTRIBUTE_DATA = extern struct {
 pub extern "kernel32" fn GetFileAttributesExW([*:0]const u16, i32, *WIN32_FILE_ATTRIBUTE_DATA) callconv(.winapi) i32;
 pub extern "kernel32" fn MoveFileExW([*:0]const u16, [*:0]const u16, u32) callconv(.winapi) i32;
 pub extern "kernel32" fn DeleteFileW([*:0]const u16) callconv(.winapi) i32;
+pub extern "kernel32" fn CopyFileW([*:0]const u16, [*:0]const u16, i32) callconv(.winapi) i32;
+pub extern "kernel32" fn CreateDirectoryW([*:0]const u16, ?*anyopaque) callconv(.winapi) i32;
 pub extern "kernel32" fn GetLastError() callconv(.winapi) u32;
 pub extern "kernel32" fn GetCurrentProcess() callconv(.winapi) HANDLE;
 pub extern "kernel32" fn GetCurrentProcessId() callconv(.winapi) u32;
@@ -379,6 +381,7 @@ pub extern "kernel32" fn CreateEventW(?*anyopaque, i32, i32, ?[*:0]const u16) ca
 pub extern "kernel32" fn SetEvent(HANDLE) callconv(.winapi) i32;
 pub extern "kernel32" fn WaitForSingleObject(HANDLE, u32) callconv(.winapi) u32;
 pub extern "kernel32" fn GetEnvironmentVariableW([*:0]const u16, ?[*]u16, u32) callconv(.winapi) u32;
+pub extern "kernel32" fn SetEnvironmentVariableW([*:0]const u16, ?[*:0]const u16) callconv(.winapi) i32;
 pub extern "kernel32" fn GetProcessHeap() callconv(.winapi) ?HANDLE;
 pub extern "kernel32" fn HeapAlloc(HANDLE, u32, usize) callconv(.winapi) ?*anyopaque;
 pub extern "kernel32" fn HeapReAlloc(HANDLE, u32, *anyopaque, usize) callconv(.winapi) ?*anyopaque;
