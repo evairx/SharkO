@@ -103,10 +103,70 @@ jobs:
           echo "release_tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
-  # Records the release in the versions database (Turso): the version, one artifact per released
-  # app-html file, and a deployment to dev. Prod deployments are not made here.
-  record:
+  # Puts app-html's three files in the R2 bucket "storage", under versions/dev/<version>/ as
+  # app.exe, core.dll and assets.pak, where the Worker "versiones" (worker/versiones/) serves them.
+  # Only adds or replaces this version's three objects: nothing else in the bucket is touched.
+  # Runs before the record, so Turso never names a version whose files aren't in R2 yet.
+  # Needs the GitHub environment R2 with the secrets R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY
+  # (an R2 API token limited to the bucket storage, Object Read & Write). Without them it only
+  # warns, and the record keeps the GitHub release download as each file's url.
+  upload:
     needs: [version, build]
+    runs-on: ubuntu-latest
+    environment: R2
+    permissions:
+      contents: read
+    outputs:
+      uploaded: ${{ steps.r2.outputs.uploaded }}
+    env:
+      R2_ENDPOINT: https://794fba985baca5dedfebff9d64777da4.r2.cloudflarestorage.com
+      R2_BUCKET: storage
+    steps:
+      - name: Download released files
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release download "${{ needs.build.outputs.release_tag }}" -R "$GITHUB_REPOSITORY" \
+            -p 'app-html-dev.exe' -p 'app-html-dev.dll' -p 'app-html-dev.pak' -D release
+          ls -l release
+
+      - name: Upload to R2 (versions/dev/<version>/)
+        id: r2
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          if [ -z "$AWS_ACCESS_KEY_ID" ] || [ -z "$AWS_SECRET_ACCESS_KEY" ]; then
+            # Not set up yet: the release still goes to Turso, with its GitHub download as the url.
+            echo "::warning::Faltan los secrets R2_ACCESS_KEY_ID y R2_SECRET_ACCESS_KEY del environment R2: esta versión no se sube a R2 y el worker no podrá entregarla."
+            echo "uploaded=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          PREFIX="versions/dev/${VERSION}"
+          for pair in "app-html-dev.exe app.exe" "app-html-dev.dll core.dll" "app-html-dev.pak assets.pak"; do
+            set -- $pair
+            SRC="release/$1"; KEY="$PREFIX/$2"
+            SHA="$(sha256sum "$SRC" | cut -d' ' -f1)"
+            aws s3api put-object --endpoint-url "$R2_ENDPOINT" --bucket "$R2_BUCKET" --key "$KEY" \
+              --body "$SRC" --content-type application/octet-stream --metadata "sha256=$SHA" > /dev/null
+            GOT="$(aws s3api head-object --endpoint-url "$R2_ENDPOINT" --bucket "$R2_BUCKET" --key "$KEY" --query ContentLength --output text)"
+            WANT="$(stat -c %s "$SRC")"
+            if [ "$GOT" != "$WANT" ]; then
+              echo "::error::$KEY quedó con $GOT bytes en R2, no $WANT"
+              exit 1
+            fi
+            echo "Subí $KEY: $WANT bytes, sha256 $SHA"
+          done
+          echo "uploaded=true" >> "$GITHUB_OUTPUT"
+
+  # Records the release in the versions database (Turso): the version, one artifact per released
+  # app-html file (its place in R2), and a deployment to dev. Prod deployments are not made here.
+  record:
+    needs: [version, build, upload]
     runs-on: ubuntu-latest
     environment: TURSO
     permissions:
@@ -133,7 +193,34 @@ jobs:
           BRANCH: ${{ github.ref_name }}
           CI_RUN_ID: ${{ github.run_id }}
           DEPLOY_ENV: dev
+          R2_BUCKET: ${{ needs.upload.outputs.uploaded == 'true' && 'storage' || '' }}
           PUSHER: ${{ github.actor }}
         run: |
           export REASON="Push a ${BRANCH} por ${PUSHER}: $(git log -1 --pretty=%s)"
           python3 .github/scripts/turso_record.py release/app-html-dev.exe release/app-html-dev.dll release/app-html-dev.pak
+
+      # Asks the Worker for the latest dev version, as the exe does, and downloads core.dll through
+      # it. Only a warning when it fails (for example while the Worker has no Turso secrets yet):
+      # the release is already in R2 and Turso.
+      - name: Check the Worker serves this version
+        if: needs.upload.outputs.uploaded == 'true'
+        continue-on-error: true
+        env:
+          WORKER: https://versiones.akongamer14.workers.dev/
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          for i in 1 2 3 4 5 6; do
+            BODY="$(curl -sS -H 'v: latest' -H 'env: dev' -H 'Accept: text/plain' "$WORKER" || true)"
+            if printf '%s\n' "$BODY" | grep -qx "version=$VERSION"; then break; fi
+            echo "El worker aún no dice $VERSION (intento $i): $BODY"
+            sleep 10
+          done
+          printf '%s\n' "$BODY"
+          printf '%s\n' "$BODY" | grep -qx "version=$VERSION" || { echo "::warning::El worker no entrega $VERSION como la última de dev."; exit 1; }
+          curl -sS -f -H "v: $VERSION" -H 'env: dev' -H 'f: core.dll' -o core.dll "$WORKER"
+          WANT="$(sha256sum release/app-html-dev.dll | cut -d' ' -f1)"
+          GOT="$(sha256sum core.dll | cut -d' ' -f1)"
+          [ "$GOT" = "$WANT" ] || { echo "::warning::core.dll del worker no coincide ($GOT, se esperaba $WANT)"; exit 1; }
+          echo "El worker entrega $VERSION y su core.dll coincide (sha256 $GOT)."
+          CODE="$(curl -sS -o /dev/null -w '%{http_code}' -H 'v: 0.0.0' -H 'env: dev' -H 'f: core.dll' "$WORKER")"
+          echo "Una versión antigua responde HTTP $CODE (se espera 410)."

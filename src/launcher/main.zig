@@ -7,6 +7,8 @@
 //! since the exe stays the same for many releases. While either file is missing, the DLL does not
 //! load or the app says no, the exe stays on "Actualizando": a watcher thread looks again every
 //! 2 s and tries again as soon as one of the files changes.
+//! Before loading them, the exe asks the Worker "versiones" for the latest version and downloads
+//! the DLL and the pak when the ones it has aren't that version (update.zig).
 //! Dev builds open the dev console first and report every step and every error there; the app
 //! keeps writing to the same console.
 //!
@@ -19,6 +21,7 @@ const opts = @import("launcher_options");
 const abi = @import("abi.zig");
 const console = @import("console.zig");
 const splash = @import("splash.zig");
+const update = @import("update.zig");
 
 pub const panic = if (builtin.mode == .ReleaseSmall) std.debug.no_panic else std.debug.FullPanic(std.debug.defaultPanic);
 
@@ -174,6 +177,9 @@ fn watchMain(_: ?*anyopaque) callconv(.winapi) u32 {
     var last: ?[2]Stamp = null;
     var seen: [2]Stamp = undefined;
     while (true) {
+        // Before the DLL is loaded, and again every 30 s while the exe waits on "Actualizando":
+        // bring the DLL and the pak up to the latest version the Worker publishes (update.zig).
+        if (update.due()) _ = update.check(dll_path.buf[0..dll_path.len], pak_path.buf[0..pak_path.len]);
         const now = [2]Stamp{ Stamp.of(&dll_path), Stamp.of(&pak_path) };
         if (last) |l| {
             if (std.meta.eql(l, now)) {

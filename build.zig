@@ -24,6 +24,11 @@ pub fn build(b: *std.Build) void {
     const launcher_title = b.option([]const u8, "launcher_title", "Window title of the launcher exe (the app's)") orelse "Crear un documento";
     const launcher_width = b.option(i32, "launcher_width", "Client width of the launcher window in logical px") orelse 1240;
     const launcher_height = b.option(i32, "launcher_height", "Client height of the launcher window in logical px") orelse 680;
+    // The launcher exe asks this host's Worker "versiones" (worker/versiones/) for the latest
+    // version of its environment and downloads the DLL and pak from it. Empty: no updates.
+    // Local builds (app_version 0.0.0) never update, whatever this says.
+    const update_host = b.option([]const u8, "update_host", "Host of the Worker the launcher updates from (empty = no updates)") orelse "versiones.akongamer14.workers.dev";
+    const update_env = b.option([]const u8, "update_env", "Environment the launcher asks the Worker for (dev or prod; default dev for -Ddevtools builds, prod otherwise)") orelse (if (devtools) "dev" else "prod");
     const app_version = b.option([]const u8, "app_version", "Version of a launcher build's DLL and pak, major.minor.patch (CI reads it from the versions database; 0.0.0 = local build)") orelse "0.0.0";
     if (!isVersion(app_version)) std.debug.panic("-Dapp_version must be major.minor.patch, got \"{s}\"", .{app_version});
 
@@ -125,7 +130,7 @@ pub fn build(b: *std.Build) void {
                 .title = launcher_title,
                 .width = launcher_width,
                 .height = launcher_height,
-            });
+            }, .{ .host = update_host, .env = update_env });
             const install_exe = b.addInstallArtifact(parts.exe, .{});
             const install_dll = b.addInstallArtifact(parts.dll, .{ .implib_dir = .disabled, .pdb_dir = .disabled, .h_dir = .disabled });
             const install_pak = b.addInstallFileWithDir(parts.pak, .bin, b.fmt("{s}.pak", .{resolved.name}));
@@ -324,6 +329,12 @@ const LauncherWindow = struct {
     height: i32,
 };
 
+/// Where the launcher exe updates from (src/launcher/update.zig).
+const LauncherUpdate = struct {
+    host: []const u8,
+    env: []const u8,
+};
+
 /// The launcher exe's own version. The exe stays the same for many releases, so this changes by
 /// hand, only when a new exe ships; the DLL and the pak take theirs from the versions database
 /// (`-Dapp_version`).
@@ -350,6 +361,7 @@ fn addLauncherApp(
     devtools: bool,
     app_version: []const u8,
     window: LauncherWindow,
+    update: LauncherUpdate,
 ) LauncherApp {
     const launcher_opts = b.addOptions();
     launcher_opts.addOption([]const u8, "app_name", name);
@@ -359,6 +371,8 @@ fn addLauncherApp(
     launcher_opts.addOption([]const u8, "window_title", window.title);
     launcher_opts.addOption(i32, "window_width", window.width);
     launcher_opts.addOption(i32, "window_height", window.height);
+    launcher_opts.addOption([]const u8, "update_host", update.host);
+    launcher_opts.addOption([]const u8, "update_env", update.env);
     const launcher_opts_mod = launcher_opts.createModule();
 
     // One models module for the app and the DLL entry, so the pak the entry installs is the one

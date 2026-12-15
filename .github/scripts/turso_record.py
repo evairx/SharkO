@@ -28,6 +28,8 @@ Environment:
   CI_RUN_ID                the GitHub Actions run (both modes)
   VERSION_TAG              e.g. 0.0.7 (the one --next printed)
   RELEASE_TAG              e.g. dev-0.0.7 (the GitHub release the files are attached to)
+  R2_BUCKET                when set, the files are in that R2 bucket under versions/<env>/<version>/
+                           (app.exe, core.dll, assets.pak) and each artifact's url says so
   GITHUB_REPOSITORY, COMMIT_SHA, BRANCH, REASON
 Arguments: the released files, `--next` or `--reset`. `--sqlite <db>` first uses a local SQLite file instead
 (dry run).
@@ -205,15 +207,27 @@ def schema_statements():
     return [(s.strip(), ()) for s in "\n".join(lines).split(";") if s.strip()]
 
 
-def file_info(path, repo, release_tag):
+# Names of the released files in R2 (versions/<env>/<version>/<name>), by their extension. The
+# release workflow uploads them under these names and the Worker "versiones" serves them.
+R2_NAMES = {".exe": "app.exe", ".dll": "core.dll", ".pak": "assets.pak"}
+
+
+def file_info(path, repo, release_tag, r2_base=None):
     h = hashlib.sha256()
     with open(path, "rb") as f:
         for chunk in iter(lambda: f.read(1 << 20), b""):
             h.update(chunk)
     name = os.path.basename(path)
+    if r2_base:
+        ext = os.path.splitext(name)[1].lower()
+        if ext not in R2_NAMES:
+            fail(f"{name} no es un .exe, .dll ni .pak: no sé su nombre en R2")
+        url = f"{r2_base}/{R2_NAMES[ext]}"
+    else:
+        url = f"https://github.com/{repo}/releases/download/{release_tag}/{name}"
     return {
         "name": name,
-        "url": f"https://github.com/{repo}/releases/download/{release_tag}/{name}",
+        "url": url,
         "sha256": h.hexdigest(),
         "size": os.path.getsize(path),
     }
@@ -362,7 +376,12 @@ def main():
     if not again and tag in deployed_tags(db, deploy_env):
         fail(f"{tag} ya está desplegada en {deploy_env} por otra corrida: pide la versión con --next")
 
-    files = [file_info(p, env["GITHUB_REPOSITORY"], env["RELEASE_TAG"]) for p in args]
+    # With R2_BUCKET set, each artifact's url is where the release workflow put the file in R2
+    # (r2://<bucket>/versions/<env>/<version>/<name>); otherwise its GitHub release download.
+    r2_base = None
+    if env.get("R2_BUCKET"):
+        r2_base = f"r2://{env['R2_BUCKET']}/versions/{deploy_env}/{tag}"
+    files = [file_info(p, env["GITHUB_REPOSITORY"], env["RELEASE_TAG"], r2_base) for p in args]
     for f in files:
         print(f"artefacto {f['name']}: {f['size']} bytes, sha256 {f['sha256']}")
 
