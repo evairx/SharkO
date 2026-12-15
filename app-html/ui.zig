@@ -1142,7 +1142,11 @@ var crash_console: DevConsole = .{};
 fn onCrash(info: *w.EXCEPTION_POINTERS) callconv(.winapi) i32 {
     const rec = info.ExceptionRecord;
     const at = @intFromPtr(rec.ExceptionAddress);
-    const base = @intFromPtr(w.GetModuleHandleW(null));
+    // The module this code lives in: the exe, or the app DLL when a launcher runs it.
+    // GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT
+    var module: ?w.HINSTANCE = null;
+    _ = w.GetModuleHandleExW(0x4 | 0x2, @ptrCast(&onCrash), &module);
+    const base = @intFromPtr(module orelse w.GetModuleHandleW(null));
     crash_console.write("\nLa app se cerró por un error: código ");
     crash_console.hex(rec.ExceptionCode);
     if (at >= base and at - base < 64 << 20) {

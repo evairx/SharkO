@@ -28,15 +28,21 @@ jobs:
         shell: cmd
         run: call build.bat dev "./app-zig"
 
-      - name: Build app-html (dev)
+      # app-html ships as a launcher: app-html-dev.exe carries app-html-dev.dll, and the DLL is
+      # also published on its own so it can be dropped next to an older exe.
+      - name: Build app-html (dev, launcher + DLL)
         shell: cmd
-        run: call build.bat dev "./app-html"
+        env:
+          APP_VERSION: ${{ github.run_number }}
+        run: call build.bat dev "./app-html" launcher
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
           name: windows-dev-${{ github.run_number }}
-          path: bin/*.exe
+          path: |
+            bin/*.exe
+            bin/*.dll
 
       - name: Publish release
         shell: bash
@@ -46,8 +52,8 @@ jobs:
           SHORT_SHA="${GITHUB_SHA::7}"
           TAG="dev-${GITHUB_RUN_NUMBER}"
           MSG="$(git log -1 --pretty=%s)"
-          gh release create "$TAG" bin/*.exe \
+          gh release create "$TAG" bin/*.exe bin/*.dll \
             --target "$GITHUB_SHA" \
             --title "Windows dev #${GITHUB_RUN_NUMBER} (${SHORT_SHA})" \
-            --notes "Build dev de Windows (F1 HUD, F2 DevTools, perflog) del commit ${SHORT_SHA}: ${MSG}" \
+            --notes "Build dev de Windows (F1 HUD, F2 DevTools, perflog) del commit ${SHORT_SHA}: ${MSG}. app-html-dev.exe trae su DLL adentro; para probar solo la DLL nueva, pon app-html-dev.dll junto a un exe anterior." \
             --prerelease

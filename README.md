@@ -68,12 +68,24 @@ zig build emit-html                               :: imprime el .zig en consola 
 .\build.bat "./app-html" dev                      :: dev:     consola de registro + F1/F2 -> bin\app-html-dev.exe
 .\build.bat dev "./app-zig"                       :: dev:     sin consola + F1/F2 -> bin\app-zig-dev.exe
 .\build.bat "app-html/ui.zig"                     :: archivo .zig directo       -> bin\app-html.exe
+.\build.bat dev "./app-html" launcher             :: la app como DLL + launcher -> bin\app-html-dev.exe y bin\app-html-dev.dll
 
 :: Ejecutar y probar
 zig build run -Dapp=app-zig                       :: ejecuta app-zig
 zig build run-html                                :: ejecuta app-html (desde app-html/ui.zig)
 zig build test                                    :: corre todos los tests unitarios (layout, font, raster, ui, traductor)
 ```
+
+## Launcher: la app como DLL
+
+Con `launcher` (así compila CI cada release dev), la app queda en `<nombre>.dll` y `<nombre>.exe` es un launcher chico que trae esa DLL adentro:
+
+- Al abrir el exe, busca `<nombre>.dll` en su misma carpeta. Si está y es igual o más nueva que la que trae adentro, carga esa.
+- Si no está, es más vieja o no carga, escribe la DLL que trae junto al exe (o en `%TEMP%` si esa carpeta no se puede escribir) y carga esa.
+- Para probar una versión nueva sin cambiar el exe: baja solo la `.dll` del release nuevo, ponla junto al exe viejo y ábrelo.
+- La versión es el número del run de CI (`dev-<n>`); los builds locales son la versión 0 y siempre usan la DLL que traen.
+- En `dev`, la consola dev muestra cada paso del launcher (`[launcher] ...`): qué DLL encontró, si la extrajo, qué versión cargó y cualquier error. La app sigue escribiendo en la misma consola.
+- Si cambia el contrato entre exe y DLL (`src/launcher/abi.zig`), hace falta el exe de esa misma release.
 
 ## Teclas y variables en modo `dev`
 

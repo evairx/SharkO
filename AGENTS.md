@@ -111,6 +111,11 @@ src/                  Zig UI and rendering engine (imported as `@import("motor")
     parser.zig        Minimal HTML parser extracting <body>...</body>
     tailwind.zig      Tailwind utility class parser mapped to motor UI styles
     codegen.zig       Zig source generator targeting @import("motor").ui (preserves HTML ids)
+  launcher/
+    main.zig          Launcher exe (`-Dlauncher`): carries the app DLL, writes it next to itself when
+                      missing/older/unloadable, loads the newest one; dev builds log each step to the console
+    app_dll.zig       DLL root: wraps the app's own entry file and exports app_abi/app_version/app_run
+    abi.zig           Launcher <-> DLL contract; bump `version` on any breaking change
   tools/
     glbpack.zig       Build-time host tool: packs an app's models/*.glb (only the clips in
                       models/clips.txt, unused data dropped, deflated) into @import("models")
@@ -145,6 +150,7 @@ zig build emit-html                           :: print translated Zig to stdout 
 .\build.bat "./app-html" dev                  :: dev:     log console + F1/F2 -> bin\app-html-dev.exe
 .\build.bat dev "./app-zig"                   :: dev:     no console + F1/F2 -> bin\app-zig-dev.exe
 .\build.bat "app-html/ui.zig"                 :: direct .zig file          -> bin\app-html.exe
+.\build.bat dev "./app-html" launcher         :: app as DLL + launcher     -> bin\app-html-dev.exe + .dll
 
 :: Run & test
 zig build run -Dapp=app-zig                   :: build and run selected app
