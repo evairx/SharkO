@@ -1,0 +1,56 @@
+name: Smoke
+
+on:
+  push:
+    branches: [ci-smoke]
+
+jobs:
+  launcher:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout this branch
+        uses: actions/checkout@v4
+
+      - name: Setup Zig 0.14.1
+        uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        with:
+          version: 0.14.1
+
+      # No APP_VERSION: a local build (0.0.0), which never asks the Worker, so the files under test
+      # are the ones built here.
+      - name: Build exe + DLL + pak
+        shell: cmd
+        run: call build.bat dev "./app-html" launcher || exit /b 1
+
+      - name: Launcher scenarios and 100 launches
+        shell: pwsh
+        run: ./.github/smoke.ps1
+
+  # The same late start message on the code before this fix (dev-0.0.5): shows the bug it fixes.
+  before-fix:
+    runs-on: windows-latest
+    continue-on-error: true
+    timeout-minutes: 15
+    steps:
+      - name: Checkout this branch
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Take the source of dev-0.0.5
+        shell: bash
+        run: git checkout 270d7f0 -- src app-html build.zig build.bat
+
+      - name: Setup Zig 0.14.1
+        uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        with:
+          version: 0.14.1
+
+      - name: Build exe + DLL + pak
+        shell: cmd
+        run: call build.bat dev "./app-html" launcher || exit /b 1
+
+      - name: Late start message
+        shell: pwsh
+        run: ./.github/smoke.ps1 -Only aviso

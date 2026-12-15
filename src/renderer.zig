@@ -233,8 +233,6 @@ pub const Renderer = struct {
     wake_ctx: ?*anyopaque = null,
     can_partial_fn: ?*const fn (?*anyopaque) bool = null,
     can_partial_ctx: ?*anyopaque = null,
-    on_toggle_vsync: ?*const fn (?*anyopaque) bool = null,
-    toggle_vsync_ctx: ?*anyopaque = null,
 
     pub fn init(a: std.mem.Allocator) Renderer {
         return .{ .a = a };
@@ -325,12 +323,6 @@ pub const Renderer = struct {
 
     pub fn isVSync(self: *const Renderer) bool {
         return self.vsync_on;
-    }
-
-    pub fn toggleVSync(self: *Renderer) void {
-        if (self.on_toggle_vsync) |f| {
-            self.vsync_on = f(self.toggle_vsync_ctx);
-        }
     }
 
     pub fn canPartial(self: *const Renderer) bool {

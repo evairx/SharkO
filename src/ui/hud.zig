@@ -1,25 +1,19 @@
-//! F1 HUD overlay: live FPS, CPU load of the whole machine and of one core,
-//! RAM as Task Manager shows it, graphics API, first frame and CPU -> DX11
-//! switch times, graphics card and VSync status. Dev builds open with it shown.
+//! F1 HUD overlay, three lines only: frames per second, time per frame in ms
+//! and the render API. Dev builds open with it shown.
 //! Keeps its last snapshot cached when the app is idle.
 //! Compiled out cleanly when build_options.devtools is false.
 const std = @import("std");
 const build_options = @import("build_options");
 const layout = @import("../layout.zig");
 const gpu = @import("../renderer.zig");
-const w = @import("../win32.zig");
 const element = @import("element.zig");
 const text = @import("text.zig");
-const color = @import("color.zig");
 const rt = @import("render_tree.zig");
 
 const hud_refresh_every_ns: i64 = 250 * std.time.ns_per_ms;
 const hud_idle_after_ns: i64 = 1200 * std.time.ns_per_ms;
 
-const col_cpu_good: u32 = 0xA6E3A1;
-const col_cpu_warn: u32 = 0xFB923C;
-const col_cpu_bad: u32 = 0xF87171;
-const col_cpu_idle: u32 = 0x9DA5B4;
+const col_value: u32 = 0xFFFFFF;
 
 pub const Hud = if (!build_options.devtools) struct {
     visible: bool = false,
@@ -44,25 +38,11 @@ pub const Hud = if (!build_options.devtools) struct {
     a: std.mem.Allocator,
     root: *element.Element,
     fps_el: *element.Element,
-    cpu_el: *element.Element,
-    ram_el: *element.Element,
+    ms_el: *element.Element,
     api_el: *element.Element,
-    start_el: *element.Element,
-    gpu_el: *element.Element,
-    vsync_el: *element.Element,
 
-    /// Logical processors, to turn one-core load into a share of the whole machine.
-    cpus: f64,
-    /// Process creation on the `clockNow` clock: start times count from it.
-    process_start_ns: i64,
-    shown_first_ns: i64 = -1,
-    shown_gpu_ns: i64 = -1,
-    shown_settled: bool = false,
-
-    vsync_on: bool = true,
     frames: i32 = 0,
     since_ns: i64 = 0,
-    last_cpu_ns: i64 = 0,
     last_active_ns: i64 = 0,
     started: bool = false,
     visible: bool = false,
@@ -76,9 +56,9 @@ pub const Hud = if (!build_options.devtools) struct {
     prev_visible: bool = false,
     prev_box: layout.Rect = .{},
 
-    fn makeLine(a: std.mem.Allocator, txt: []const u8, hex: u32) !*element.Element {
+    fn makeLine(a: std.mem.Allocator, hex: u32) !*element.Element {
         const t = try element.Element.create(a, .text);
-        t.text = txt;
+        t.text = "";
         _ = t.colorHex(hex);
         const box_el = try element.Element.create(a, .div);
         _ = box_el.p2(1, 0).children(&.{t});
@@ -86,30 +66,12 @@ pub const Hud = if (!build_options.devtools) struct {
     }
 
     pub fn init(a: std.mem.Allocator, ts: *text.Typesetter) !Hud {
-        const labels = try element.Element.create(a, .div);
-        _ = labels.children(&.{
-            try makeLine(a, "FPS", col_cpu_good),
-            try makeLine(a, "CPU", col_cpu_good),
-            try makeLine(a, "RAM", col_cpu_good),
-            try makeLine(a, "API", col_cpu_good),
-            try makeLine(a, "START", col_cpu_good),
-            try makeLine(a, "GPU", col_cpu_good),
-            try makeLine(a, "VSYNC", col_cpu_good),
-        });
-
-        const v_fps = try makeLine(a, "", 0xFFFFFF);
-        const v_cpu = try makeLine(a, "", col_cpu_good);
-        const v_ram = try makeLine(a, "", 0xFFFFFF);
-        const v_api = try makeLine(a, "", 0xFFFFFF);
-        const v_start = try makeLine(a, "", 0xFFFFFF);
-        const v_gpu = try makeLine(a, "", 0xFFFFFF);
-        const v_vsync = try makeLine(a, "", 0xFFFFFF);
-
-        const values = try element.Element.create(a, .div);
-        _ = values.children(&.{ v_fps, v_cpu, v_ram, v_api, v_start, v_gpu, v_vsync });
+        const l_fps = try makeLine(a, col_value);
+        const l_ms = try makeLine(a, col_value);
+        const l_api = try makeLine(a, col_value);
 
         const panel = try element.Element.create(a, .div);
-        _ = panel.flex().gap(6).p2(5, 10).bg(0xB4000000).children(&.{ labels, values });
+        _ = panel.p2(5, 10).bg(0xB4000000).children(&.{ l_fps, l_ms, l_api });
 
         const root = try element.Element.create(a, .div);
         _ = root.flex().itemsStart().p(8).fontSize(13).children(&.{panel});
@@ -119,15 +81,9 @@ pub const Hud = if (!build_options.devtools) struct {
         return .{
             .a = a,
             .root = root,
-            .fps_el = v_fps.kids.items[0],
-            .cpu_el = v_cpu.kids.items[0],
-            .ram_el = v_ram.kids.items[0],
-            .api_el = v_api.kids.items[0],
-            .start_el = v_start.kids.items[0],
-            .gpu_el = v_gpu.kids.items[0],
-            .vsync_el = v_vsync.kids.items[0],
-            .cpus = @floatFromInt(@max(std.Thread.getCpuCount() catch 1, 1)),
-            .process_start_ns = w.processStartClockNs(),
+            .fps_el = l_fps.kids.items[0],
+            .ms_el = l_ms.kids.items[0],
+            .api_el = l_api.kids.items[0],
         };
     }
 
@@ -142,7 +98,6 @@ pub const Hud = if (!build_options.devtools) struct {
         self.paused = false;
         self.resumed = false;
         self.frames = 0;
-        self.last_cpu_ns = 0;
         self.last_active_ns = 0;
     }
 
@@ -153,7 +108,6 @@ pub const Hud = if (!build_options.devtools) struct {
             self.resumed = true;
             self.frames = 0;
             self.since_ns = now_ns;
-            self.last_cpu_ns = w.processCpuTimeNs();
         }
     }
 
@@ -186,7 +140,7 @@ pub const Hud = if (!build_options.devtools) struct {
         if (toggled_on) self.prev_visible = true;
         const entering_pause = !self.paused and self.last_active_ns != 0 and (now_ns - self.last_active_ns) >= hud_idle_after_ns;
         const needs_update = toggled_on or !self.started or self.resumed or self.dirty or entering_pause or
-            rr.atlasGeneration() != self.gen or rr.isVSync() != self.vsync_on or
+            rr.atlasGeneration() != self.gen or
             (!self.paused and (now_ns - self.since_ns) >= hud_refresh_every_ns);
         if (needs_update) {
             const b = self.box();
@@ -205,37 +159,23 @@ pub const Hud = if (!build_options.devtools) struct {
         if (!self.visible) return false;
         self.prev_visible = true;
 
+        // The API changes when the window moves from CPU drawing to Direct3D 11.
         const g = rr.atlasGeneration();
         if (!self.started or g != self.gen) {
             self.gen = g;
-            const inf = rr.getInfo();
-            self.setStatic(ts, self.api_el, inf.api);
-            // The device name lives in the backend, which can go away: keep a copy.
-            self.setOwned(ts, self.gpu_el, inf.device);
-        }
-        if (rr.first_present_ns != self.shown_first_ns or rr.gpu_since_ns != self.shown_gpu_ns or rr.backend_settled != self.shown_settled) {
-            self.showStart(ts, rr);
+            self.setStatic(ts, self.api_el, rr.getInfo().api);
         }
 
         var just_started = false;
         if (!self.started) {
-            self.setStatic(ts, self.fps_el, "measuring…");
-            self.setColor(self.cpu_el, col_cpu_idle);
-            self.setStatic(ts, self.cpu_el, "measuring…");
-            self.showRam(ts);
+            self.setStatic(ts, self.fps_el, "… FPS");
+            self.setStatic(ts, self.ms_el, "… ms");
             self.frames = 0;
             self.since_ns = now_ns;
             self.started = true;
-            self.last_cpu_ns = w.processCpuTimeNs();
             self.resumed = false;
             just_started = true;
             if (self.last_active_ns == 0) self.last_active_ns = now_ns;
-        }
-
-        const vs = rr.isVSync();
-        if (self.vsync_el.text.len == 0 or vs != self.vsync_on) {
-            self.vsync_on = vs;
-            self.setStatic(ts, self.vsync_el, if (vs) "on · max 120 FPS" else "off");
         }
 
         if (self.last_active_ns != 0 and (now_ns - self.last_active_ns) >= hud_idle_after_ns) {
@@ -248,10 +188,6 @@ pub const Hud = if (!build_options.devtools) struct {
             self.paused = false;
             if (self.resumed) {
                 self.resumed = false;
-                self.setStatic(ts, self.fps_el, "measuring…");
-                self.setColor(self.cpu_el, col_cpu_idle);
-                self.setStatic(ts, self.cpu_el, "measuring…");
-                self.last_cpu_ns = w.processCpuTimeNs();
             } else if (count_frame and !just_started) {
                 self.frames += 1;
             }
@@ -260,22 +196,9 @@ pub const Hud = if (!build_options.devtools) struct {
             if (elapsed >= hud_refresh_every_ns and self.frames > 0) {
                 const elapsed_s = @as(f64, @floatFromInt(elapsed)) / 1_000_000_000.0;
                 const fps = @as(f64, @floatFromInt(self.frames)) / elapsed_s;
-                const ms = 1000.0 / fps;
-                var buf: [64]u8 = undefined;
-                const fps_str = std.fmt.bufPrint(&buf, "{d:.0}  ·  {d:.2} ms", .{ fps, ms }) catch "0";
-                self.setOwned(ts, self.fps_el, fps_str);
-
-                const cur_cpu = w.processCpuTimeNs();
-                const d_cpu = @max(cur_cpu - self.last_cpu_ns, 0);
-                self.last_cpu_ns = cur_cpu;
-                // Share of one core, and of the whole machine as Task Manager shows it.
-                const pct = @as(f64, @floatFromInt(d_cpu)) / @as(f64, @floatFromInt(elapsed)) * 100.0;
-                const cpu_col: u32 = if (pct < 10.0) col_cpu_good else if (pct < 45.0) col_cpu_warn else col_cpu_bad;
-                self.setColor(self.cpu_el, cpu_col);
-                const cpu_str = std.fmt.bufPrint(&buf, "{d:.1} % total  ·  {d:.1} % of 1 core", .{ pct / self.cpus, pct }) catch "0.0 %";
-                self.setOwned(ts, self.cpu_el, cpu_str);
-                self.showRam(ts);
-
+                var buf: [32]u8 = undefined;
+                self.setOwned(ts, self.fps_el, std.fmt.bufPrint(&buf, "{d:.0} FPS", .{fps}) catch "0 FPS");
+                self.setOwned(ts, self.ms_el, std.fmt.bufPrint(&buf, "{d:.2} ms", .{1000.0 / fps}) catch "0 ms");
                 self.frames = 0;
                 self.since_ns = now_ns;
             }
@@ -293,52 +216,6 @@ pub const Hud = if (!build_options.devtools) struct {
         const resized = !element.rectEql(cur_box, self.prev_box);
         self.prev_box = cur_box;
         return resized;
-    }
-
-    fn showRam(self: *Hud, ts: *text.Typesetter) void {
-        const bytes = w.privateWorkingSetBytes() orelse {
-            self.setStatic(ts, self.ram_el, "unavailable");
-            return;
-        };
-        var buf: [48]u8 = undefined;
-        const mb = @as(f64, @floatFromInt(bytes)) / (1024.0 * 1024.0);
-        const str = std.fmt.bufPrint(&buf, "{d:.1} MB", .{mb}) catch return;
-        self.setOwned(ts, self.ram_el, str);
-    }
-
-    /// First frame time and, once it happens, when the window switched from CPU to Direct3D 11,
-    /// both counted from the process start.
-    fn showStart(self: *Hud, ts: *text.Typesetter, rr: *const gpu.Renderer) void {
-        self.shown_first_ns = rr.first_present_ns;
-        self.shown_gpu_ns = rr.gpu_since_ns;
-        self.shown_settled = rr.backend_settled;
-        var buf: [96]u8 = undefined;
-        var n: usize = 0;
-        if (rr.first_present_ns > 0) {
-            const ms = @as(f64, @floatFromInt(rr.first_present_ns - self.process_start_ns)) / 1_000_000.0;
-            n += (std.fmt.bufPrint(buf[n..], "1st frame {d:.0} ms", .{ms}) catch return).len;
-        } else {
-            n += (std.fmt.bufPrint(buf[n..], "1st frame …", .{}) catch return).len;
-        }
-        if (rr.gpu_since_ns > 0) {
-            const ms = @as(f64, @floatFromInt(rr.gpu_since_ns - self.process_start_ns)) / 1_000_000.0;
-            n += (std.fmt.bufPrint(buf[n..], "  ·  CPU → DX11 at {d:.0} ms", .{ms}) catch return).len;
-        } else if (rr.backend_settled) {
-            n += (std.fmt.bufPrint(buf[n..], "  ·  no DX11, staying on CPU", .{}) catch return).len;
-        } else {
-            n += (std.fmt.bufPrint(buf[n..], "  ·  on CPU, waiting for DX11…", .{}) catch return).len;
-        }
-        self.setOwned(ts, self.start_el, buf[0..n]);
-    }
-
-    fn setColor(self: *Hud, leaf: *element.Element, hex: u32) void {
-        _ = self;
-        const c = element.hexColor(hex);
-        if (!color.eql(leaf.used_color, c)) {
-            leaf.user_color = c;
-            leaf.used_color = c;
-            leaf.invalidatePaint();
-        }
     }
 
     fn setStatic(self: *Hud, ts: *text.Typesetter, leaf: *element.Element, txt: []const u8) void {

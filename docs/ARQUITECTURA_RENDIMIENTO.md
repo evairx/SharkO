@@ -76,5 +76,5 @@ shaders/dx11/
 - Para pruebas automatizadas de ventana:
   - Lanza el `.exe`, localiza su `HWND` visible por PID (`EnumWindows` + `GetWindowThreadProcessId` + `IsWindowVisible`).
   - Captura su contenido cliente con `PrintWindow(hwnd, hdc, PW_CLIENTONLY | PW_RENDERFULLCONTENT)` (`flags = 3`).
-  - Envía teclas/cierre únicamente con `PostMessage` (F1/F2/F3, `WM_CLOSE = 0x0010`).
+  - Envía teclas/cierre únicamente con `PostMessage` (F1/F2, `WM_CLOSE = 0x0010`).
 - Para pruebas deterministas de arrastre, colisiones, z-index o repintado parcial: usa tests unitarios en `src/tests/ui_test.zig` conduciendo `interact.Interaction` + `raster.Raster` sobre buffers `[]u32` y comparando bit a bit contra el frame de referencia.

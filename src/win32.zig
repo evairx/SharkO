@@ -256,6 +256,7 @@ pub extern "user32" fn GetActiveWindow() callconv(.winapi) ?HWND;
 pub extern "user32" fn GetForegroundWindow() callconv(.winapi) ?HWND;
 pub extern "user32" fn GetWindowThreadProcessId(HWND, ?*u32) callconv(.winapi) u32;
 pub extern "user32" fn IsWindowVisible(HWND) callconv(.winapi) i32;
+pub extern "user32" fn IsWindow(?HWND) callconv(.winapi) i32;
 pub extern "user32" fn EnumThreadWindows(u32, *const fn (HWND, LPARAM) callconv(.winapi) i32, LPARAM) callconv(.winapi) i32;
 pub extern "user32" fn GetDC(HWND) callconv(.winapi) ?HDC;
 pub extern "user32" fn ReleaseDC(HWND, HDC) callconv(.winapi) i32;

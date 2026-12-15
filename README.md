@@ -97,9 +97,9 @@ Cómo arranca:
 
 ## Teclas y variables en modo `dev`
 
-- **F1**: HUD en pantalla (FPS, uso de CPU, backend).
+- **F1**: HUD en pantalla con tres líneas: FPS, ms por cuadro y API de render.
+- **VSync** siempre activo: los FPS siguen el refresco del monitor (60 Hz → 60, 75 Hz → 75), con tope de 120.
 - **F2**: Ventana independiente de componentes estilo DevTools (layout/paint por elemento).
-- **F3**: Alternar VSync.
 - **Consola de registro** (`app-html`): se abre detrás de la app y muestra cada envío del input: primero los archivos adjuntos como `[nombre.extensión](ruta completa)` y luego el mensaje.
 - `GOLAYOUT_LOG`: ruta del archivo de log de rendimiento (por defecto junto al `.exe`).
 - `GOLAYOUT_PROFILE_CSV`: escribe una fila CSV por frame con tiempos por fase en ms.

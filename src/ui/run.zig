@@ -1,6 +1,6 @@
 //! The run loop: map the system font, resolve inherited text styles, lay the
 //! tree out incrementally, paint only damaged clips, drive F1 HUD / F2
-//! DevTools / F3 VSync, and log performance metrics.
+//! DevTools, and log performance metrics.
 const std = @import("std");
 const build_options = @import("build_options");
 const layout = @import("../layout.zig");
@@ -209,9 +209,6 @@ pub const App = struct {
                     app.toggleInspectorWindow();
                     app.hud.markActive(now);
                 }
-            },
-            .f3 => {
-                app.hud.markActive(now);
             },
             else => {},
         }

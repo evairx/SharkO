@@ -115,11 +115,16 @@ pub fn main() void {
     if (window != null) {
         var msg: w.MSG = undefined;
         while (w.GetMessageW(&msg, null, 0, 0) > 0) {
+            // The app starts on the start message itself, taken by this loop: never inside one of
+            // Windows' own loops (a drag of the window, its system menu), and with no start message
+            // left in the queue for the app to find once the window is its own. One that such a
+            // loop takes instead is dropped (splash.zig), and the watcher posts it again.
+            if (msg.message == splash.WM_START) {
+                if (start_pending.swap(false, .acq_rel)) startApp();
+                continue;
+            }
             _ = w.TranslateMessage(&msg);
             _ = w.DispatchMessageW(&msg);
-            // Checked here and not in the window procedure, so the app never starts inside one of
-            // Windows' own loops (a drag of the window, its system menu); those return here first.
-            if (start_pending.swap(false, .acq_rel)) startApp();
         }
         w.ExitProcess(0);
     }
@@ -272,8 +277,14 @@ fn watchMain(_: ?*anyopaque) callconv(.winapi) u32 {
         if (prepare(now)) {
             start_pending.store(true, .release);
             if (window) |h| _ = w.PostMessageW(h, splash.WM_START, 0, 0) else _ = w.SetEvent(start_event.?);
-            // The app runs on the main thread; this returns only if it refused to start.
-            _ = w.WaitForSingleObject(refused_event.?, w.INFINITE);
+            // The app runs on the main thread; this returns only if it refused to start. While
+            // the start is still pending (a drag of the window took the start message), post it
+            // again every 2 s.
+            while (w.WaitForSingleObject(refused_event.?, poll_ms) != 0) {
+                if (window) |h| {
+                    if (start_pending.load(.acquire)) _ = w.PostMessageW(h, splash.WM_START, 0, 0);
+                }
+            }
             _ = w.FreeLibrary(ready.module);
         }
         console.print("[launcher] Sigo en \"Actualizando\". Reviso cada {d} s si cambian {s} o {s}.", .{ poll_ms / 1000, dll_name, pak_name });

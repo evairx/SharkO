@@ -59,7 +59,7 @@ The user designs static UI visually in HTML + Tailwind (`app-html/index.html`, `
    - No hidden global state, no lazily-initialized singletons that allocate behind the caller's back.
 5. **Do not move the real mouse or steal focus.** The user is using the machine.
    - Forbidden: `SendInput`, `mouse_event`, `keybd_event`, `SetCursorPos`, `SetForegroundWindow`.
-   - To test, use `PostMessage` (F1/F2/F3, `WM_CLOSE`) and captures with `PrintWindow(hwnd, hdc, PW_CLIENTONLY | PW_RENDERFULLCONTENT)`.
+   - To test, use `PostMessage` (F1/F2, `WM_CLOSE`) and captures with `PrintWindow(hwnd, hdc, PW_CLIENTONLY | PW_RENDERFULLCONTENT)`.
    - Hover cannot be simulated with messages: Windows sends `WM_MOUSELEAVE` immediately.
 6. **Risky work goes in a copy.** Never leave half-finished code in the user's tree — they may run the app at any moment. Verify in a copy, then integrate only what compiles, passes tests and measures no worse.
 7. **No commits** unless the user asks for them.
@@ -186,7 +186,7 @@ Environment variables:
 | `GOLAYOUT_LOG` | Path of the performance log (default: next to the executable). |
 | `GOLAYOUT_PROFILE_CSV` | Writes one CSV row per frame with each phase in ms. |
 
-Keys: **F1** HUD (FPS, CPU, API/device), **F2** Components panel (React DevTools style), **F3** VSync.
+Keys: **F1** HUD (FPS, ms per frame, render API), **F2** Components panel (React DevTools style). VSync is always on (monitor refresh, capped at 120 FPS).
 
 ## Rendering architecture
 

@@ -176,4 +176,4 @@ pub const Style = union(enum) {
 A fecha actual, `motor.ui` **no** implementa todavía:
 - Scroll nativo / `overflow: hidden` / clipping por contenedor (las cajas no recortan hijos salientes).
 - Sombras CSS distintas de la aproximación `shadow-2xl`, gradientes, transiciones animadas (`transition-*`) ni pesos de fuente (`font-bold`, cursiva).
-- Eventos de teclado globales personalizados fuera de `ui.inputText` y F1/F2/F3.
+- Eventos de teclado globales personalizados fuera de `ui.inputText` y F1/F2.

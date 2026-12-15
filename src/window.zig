@@ -17,7 +17,6 @@ const d3d11 = @import("d3d11_backend.zig");
 pub const Key = enum(u32) {
     f1 = 0x70,
     f2 = 0x71,
-    f3 = 0x72,
     _,
 };
 
@@ -78,10 +77,14 @@ pub fn launchedFromSplash() bool {
 }
 
 const WM_APP: u32 = 0x8000;
-const WM_CURSOR = WM_APP + 2;
-const WM_RENDER_DONE = WM_APP + 1;
-const WM_SHOW_WINDOW = WM_APP + 3;
+// Far from WM_APP + 1, the launcher exe's start message (src/launcher/splash.zig): the window may
+// be the launcher's, and one of its messages may still be queued when the app takes it over.
+const WM_CURSOR = WM_APP + 0x102;
+const WM_RENDER_DONE = WM_APP + 0x101;
+const WM_SHOW_WINDOW = WM_APP + 0x103;
 
+/// Vsync is always on: each frame waits for the monitor, so a 60 Hz screen gets 60 FPS and a
+/// 75 Hz one 75. This cap only matters on faster screens: 144 Hz or 240 Hz still get 120 FPS.
 const max_fps = 120;
 /// Frame cap while another program has the foreground: the app keeps animating with a quarter of
 /// the frames.
@@ -441,9 +444,9 @@ fn wndProc(hwnd: w.HWND, msg: u32, wparam: w.WPARAM, lparam: w.LPARAM) callconv(
         w.WM_KEYDOWN => {
             const vk: u32 = @intCast(wparam);
             const repeat = (lparam & (1 << 30)) != 0;
-            if (!repeat and (vk == @intFromEnum(Key.f1) or vk == @intFromEnum(Key.f2) or vk == @intFromEnum(Key.f3))) {
+            if (!repeat and (vk == @intFromEnum(Key.f1) or vk == @intFromEnum(Key.f2))) {
                 const k: Key = @enumFromInt(vk);
-                if (win.on_key != null or k == .f3) {
+                if (win.on_key != null) {
                     win.mutex.lock();
                     win.keys.append(win.a, k) catch {};
                     win.mutex.unlock();
@@ -576,7 +579,8 @@ fn wndProc(hwnd: w.HWND, msg: u32, wparam: w.WPARAM, lparam: w.LPARAM) callconv(
             return 0;
         },
         WM_RENDER_DONE => {
-            _ = w.DestroyWindow(hwnd);
+            // Only once the render thread has really stopped.
+            if (win.render_done.load(.acquire)) _ = w.DestroyWindow(hwnd);
             return 0;
         },
         w.WM_DESTROY => {
@@ -785,22 +789,6 @@ fn canPartialThunk(ctx: ?*anyopaque) bool {
     return false;
 }
 
-fn toggleVSyncThunk(ctx: ?*anyopaque) bool {
-    const win: *Window = @ptrCast(@alignCast(ctx.?));
-    if (win.gpu_active) {
-        if (win.gpu_backend) |*be| {
-            const next = !be.isVSync();
-            be.setVSync(next);
-            return next;
-        }
-    } else if (win.backend) |*be| {
-        const next = !be.vsync();
-        be.setVSync(next);
-        return next;
-    }
-    return true;
-}
-
 fn renderLoop(win: *Window) void {
     var gpu_init = GpuInitState{ .a = win.a, .win = win };
     var gpu_init_thread: ?std.Thread = null;
@@ -839,8 +827,6 @@ fn renderLoop(win: *Window) void {
     renderer.wake_ctx = win;
     renderer.can_partial_fn = canPartialThunk;
     renderer.can_partial_ctx = win;
-    renderer.on_toggle_vsync = toggleVSyncThunk;
-    renderer.toggle_vsync_ctx = win;
 
     var pacer = FramePacer.init();
     defer pacer.deinit();
@@ -855,7 +841,8 @@ fn renderLoop(win: *Window) void {
     var gpu_init_handled = false;
     while (!win.quit.load(.monotonic)) {
         // Cap the frame rate with high-resolution waitable timer (120 FPS, 30 FPS
-        // while another program has the foreground), then drain key/text input
+        // while another program has the foreground; vsync holds it to the monitor's
+        // refresh below that), then drain key/text input
         // right before painting for minimum input latency. A live resize that has
         // not been presented yet skips the cap: WM_SIZE is blocked until this size
         // reaches the screen.
@@ -873,7 +860,6 @@ fn renderLoop(win: *Window) void {
         std.mem.swap(std.ArrayListUnmanaged(InputEvent), &win.inputs, &tmp_inputs);
         win.mutex.unlock();
         for (tmp_keys.items) |k| {
-            if (k == .f3) renderer.toggleVSync();
             if (win.on_key) |f| f(k, win.key_ctx);
         }
         for (tmp_inputs.items) |ev| {
@@ -942,8 +928,10 @@ fn renderLoop(win: *Window) void {
         if (drawn) {
             if (renderer.first_present_ns == 0) renderer.first_present_ns = w.clockNow();
             if (!win.shown.swap(true, .acq_rel) and w.PostMessageW(win.hwnd, WM_SHOW_WINDOW, 0, 0) == 0) {
-                win.err = error.PostShowWindow;
-                return;
+                // The window is gone (it is closing): stop drawing. Otherwise the post failed for
+                // a moment (a full message queue): try again with the next frame.
+                if (w.IsWindow(win.hwnd) == 0) break;
+                win.shown.store(false, .release);
             }
             if (!win.gpu_active) {
                 cpu_frame_shown = true;
