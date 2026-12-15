@@ -16,9 +16,14 @@ pub fn build(b: *std.Build) void {
     // Single app target selected by path (directory or .zig entry file).
     const app_path = b.option([]const u8, "app", "App directory or .zig entry file (default: app-zig/main.zig)") orelse "app-zig/main.zig";
     const app_name_opt = b.option([]const u8, "name", "Optional output executable name override");
-    // Launcher mode: the app becomes `<name>.dll` and `<name>.exe` is a small launcher that carries
-    // it, writes it next to itself when missing and loads it (src/launcher/main.zig).
-    const launcher = b.option(bool, "launcher", "Build the app as <name>.dll plus a launcher <name>.exe") orelse false;
+    // Launcher mode: `<name>.exe` is only the app's first frame (its window, the still ocean and
+    // "Actualizando", drawn on the CPU); the app is `<name>.dll` and its models `<name>.pak`, which
+    // the exe loads from its folder (src/launcher/main.zig).
+    const launcher = b.option(bool, "launcher", "Build the app as <name>.exe (first frame) + <name>.dll + <name>.pak") orelse false;
+    // The launcher's window copies the app's: same title and client size (app-html's by default).
+    const launcher_title = b.option([]const u8, "launcher_title", "Window title of the launcher exe (the app's)") orelse "Crear un documento";
+    const launcher_width = b.option(i32, "launcher_width", "Client width of the launcher window in logical px") orelse 1240;
+    const launcher_height = b.option(i32, "launcher_height", "Client height of the launcher window in logical px") orelse 680;
     const app_version = b.option(u32, "app_version", "Build number of the app (CI run number; 0 = local build)") orelse 0;
 
     // HTML -> Zig UI translator options (`zig build html-to-zig` / `zig build emit-html`).
@@ -88,7 +93,26 @@ pub fn build(b: *std.Build) void {
         .target = b.graph.host,
         .optimize = .ReleaseSafe,
     });
+    glbpack_host.root_module.addImport("pak", b.createModule(.{ .root_source_file = b.path("src/launcher/pak.zig") }));
     configureOptimize(glbpack_host, .ReleaseSafe);
+
+    // Internal host tool (`src/tools/loadertext.zig`): draws the launcher's "Actualizando" label
+    // into src/launcher/loader_text.bin, which the exe embeds. Run `zig build loader-text` after
+    // changing the label's font, size or text. WOFF2 needs a Windows host; elsewhere pass a TTF
+    // with -Dloader_font.
+    const loader_font = b.option([]const u8, "loader_font", "Font for zig build loader-text") orelse "app-html/fonts/Lato-Bold.woff2";
+    const loadertext_host = b.addExecutable(.{
+        .name = "loadertext",
+        .root_source_file = b.path("src/tools/loadertext.zig"),
+        .target = b.graph.host,
+        .optimize = .ReleaseSafe,
+    });
+    loadertext_host.root_module.addImport("font", b.createModule(.{ .root_source_file = b.path("src/font.zig") }));
+    const draw_label = b.addRunArtifact(loadertext_host);
+    draw_label.addArg(b.pathFromRoot("src/launcher/loader_text.bin"));
+    draw_label.addFileArg(resolvePath(b, loader_font));
+    draw_label.addArgs(&.{ "13", "Actualizando" });
+    b.step("loader-text", "Redraw the launcher's \"Actualizando\" label (src/launcher/loader_text.bin)").dependOn(&draw_label.step);
 
     // 3. Selected application executable (ONE app per build).
     const app_step = b.step("app", "Build the selected -Dapp executable");
@@ -96,15 +120,22 @@ pub fn build(b: *std.Build) void {
 
     switch (resolveAppTarget(b, app_path, app_name_opt)) {
         .ok => |resolved| if (launcher) {
-            const parts = addLauncherApp(b, resolved.name, resolved.entry, resolved.dir, target, optimize, motor_mod, build_opts_mod, glbpack_host, gui, devtools, app_version);
+            const parts = addLauncherApp(b, resolved.name, resolved.entry, resolved.dir, target, optimize, motor_mod, build_opts_mod, glbpack_host, gui, devtools, app_version, .{
+                .title = launcher_title,
+                .width = launcher_width,
+                .height = launcher_height,
+            });
             const install_exe = b.addInstallArtifact(parts.exe, .{});
             const install_dll = b.addInstallArtifact(parts.dll, .{ .implib_dir = .disabled, .pdb_dir = .disabled, .h_dir = .disabled });
+            const install_pak = b.addInstallFileWithDir(parts.pak, .bin, b.fmt("{s}.pak", .{resolved.name}));
             for ([_]*std.Build.Step{ b.getInstallStep(), app_step }) |step| {
                 step.dependOn(&install_exe.step);
                 step.dependOn(&install_dll.step);
+                step.dependOn(&install_pak.step);
             }
             const run_app = b.addRunArtifact(parts.exe);
             run_app.step.dependOn(&install_dll.step);
+            run_app.step.dependOn(&install_pak.step);
             run_step.dependOn(&run_app.step);
         } else {
             const app_exe = addMotorApp(b, resolved.name, resolved.entry, target, optimize, motor_mod, build_opts_mod, gui);
@@ -283,10 +314,22 @@ fn addMotorApp(
 const LauncherApp = struct {
     exe: *std.Build.Step.Compile,
     dll: *std.Build.Step.Compile,
+    pak: std.Build.LazyPath,
 };
 
-/// The app as `<name>.dll` (src/launcher/app_dll.zig around the app's own entry file) and the
-/// launcher `<name>.exe` that carries it (src/launcher/main.zig).
+const LauncherWindow = struct {
+    title: []const u8,
+    width: i32,
+    height: i32,
+};
+
+/// The app in three files (src/launcher/abi.zig has the contract between them):
+///   - `<name>.exe` (src/launcher/main.zig): the app's window and first frame, drawn on the CPU,
+///     which loads the other two from its folder; it carries no part of the app;
+///   - `<name>.dll` (src/launcher/app_dll.zig around the app's own entry file): Direct3D 11 and
+///     the whole app;
+///   - `<name>.pak`: the app's models, packed by glbpack, which the DLL reads at startup.
+/// The DLL and the pak are version `<abi.major>.<abi.app_minor>.<app_version>`.
 fn addLauncherApp(
     b: *std.Build,
     name: []const u8,
@@ -300,17 +343,24 @@ fn addLauncherApp(
     gui: bool,
     devtools: bool,
     app_version: u32,
+    window: LauncherWindow,
 ) LauncherApp {
     const launcher_opts = b.addOptions();
     launcher_opts.addOption([]const u8, "app_name", name);
     launcher_opts.addOption(u32, "version", app_version);
     launcher_opts.addOption(bool, "devtools", devtools);
+    launcher_opts.addOption([]const u8, "window_title", window.title);
+    launcher_opts.addOption(i32, "window_width", window.width);
+    launcher_opts.addOption(i32, "window_height", window.height);
     const launcher_opts_mod = launcher_opts.createModule();
 
+    // One models module for the app and the DLL entry, so the pak the entry installs is the one
+    // the app finds.
+    const models_mod = b.createModule(.{ .root_source_file = b.path("src/launcher/pak_models.zig"), .target = target, .optimize = optimize });
     const app_mod = b.createModule(.{ .root_source_file = entry, .target = target, .optimize = optimize });
     app_mod.addImport("motor", motor_mod);
     app_mod.addImport("build_options", build_opts_mod);
-    addAppModels(b, app_mod, glbpack, app_dir);
+    app_mod.addImport("models", models_mod);
 
     const dll = b.addSharedLibrary(.{
         .name = name,
@@ -319,21 +369,17 @@ fn addLauncherApp(
         .optimize = optimize,
     });
     dll.root_module.addImport("app", app_mod);
+    dll.root_module.addImport("motor", motor_mod);
+    dll.root_module.addImport("models", models_mod);
     dll.root_module.addImport("launcher_options", launcher_opts_mod);
     linkWin(dll);
     configureOptimize(dll, optimize);
 
-    // The launcher embeds the DLL as it is: the DLL is mostly already-compressed fonts and
-    // models, and deflating it saved less than the inflater added to the exe.
-    const payload_files = b.addWriteFiles();
-    _ = payload_files.addCopyFile(dll.getEmittedBin(), "app.dll");
-    const payload_src = payload_files.add("payload.zig",
-        \\//! Generated by build.zig: the app DLL the launcher carries.
-        \\pub const data = @embedFile("app.dll");
-        \\
-    );
+    const version = b.fmt("{d}.{d}.{d}", .{ launcher_abi_major, launcher_app_minor, app_version });
+    const pak = addAppPak(b, glbpack, app_dir, name, version);
 
     const win32_mod = b.createModule(.{ .root_source_file = b.path("src/win32.zig"), .target = target, .optimize = optimize });
+    const ocean_mod = b.createModule(.{ .root_source_file = b.path("src/ocean_backdrop.zig"), .target = target, .optimize = optimize });
     const exe = b.addExecutable(.{
         .name = name,
         .root_source_file = b.path("src/launcher/main.zig"),
@@ -341,23 +387,51 @@ fn addLauncherApp(
         .optimize = optimize,
     });
     exe.root_module.addImport("win32", win32_mod);
+    exe.root_module.addImport("ocean_backdrop", ocean_mod);
     exe.root_module.addImport("launcher_options", launcher_opts_mod);
-    exe.root_module.addAnonymousImport("payload", .{ .root_source_file = payload_src });
     exe.linkSystemLibrary("kernel32");
     exe.linkSystemLibrary("user32");
+    exe.linkSystemLibrary("gdi32");
+    exe.linkSystemLibrary("dwmapi");
+    exe.linkSystemLibrary("advapi32");
     if (gui) exe.subsystem = .Windows;
     configureOptimize(exe, optimize);
-    return .{ .exe = exe, .dll = dll };
+    return .{ .exe = exe, .dll = dll, .pak = pak };
 }
 
-/// When `<app_dir>/models` holds .glb files, packs them with `glbpack` and adds the generated
-/// `@import("models")` to `module`. Apps without models are left as they are.
-fn addAppModels(b: *std.Build, module: *std.Build.Module, glbpack: *std.Build.Step.Compile, app_dir: []const u8) void {
+/// Must match `major` and `app_minor` in src/launcher/abi.zig.
+const launcher_abi_major = 1;
+const launcher_app_minor = 0;
+
+/// The app's `<name>.pak`: its models/*.glb, packed by glbpack. An app without models gets a pak
+/// with no models, so the three files always ship together.
+fn addAppPak(b: *std.Build, glbpack: *std.Build.Step.Compile, app_dir: []const u8, name: []const u8, version: []const u8) std.Build.LazyPath {
+    const found = appModels(b, app_dir);
+    const run = b.addRunArtifact(glbpack);
+    _ = run.addOutputDirectoryArg("models");
+    if (found.clips) |c| {
+        run.addArg("--clips");
+        run.addFileArg(c);
+    }
+    run.addArg("--pak");
+    const pak = run.addOutputFileArg(b.fmt("{s}.pak", .{name}));
+    run.addArg(version);
+    for (found.files) |f| run.addFileArg(f);
+    return pak;
+}
+
+const AppModels = struct {
+    files: []const std.Build.LazyPath = &.{},
+    clips: ?std.Build.LazyPath = null,
+};
+
+/// The .glb files of `<app_dir>/models`, sorted, and its clips.txt if there is one.
+fn appModels(b: *std.Build, app_dir: []const u8) AppModels {
     const models_dir = std.fs.path.join(b.allocator, &.{ app_dir, "models" }) catch @panic("OOM");
     var dir = (if (std.fs.path.isAbsolute(models_dir))
         std.fs.openDirAbsolute(models_dir, .{ .iterate = true })
     else
-        b.build_root.handle.openDir(models_dir, .{ .iterate = true })) catch return;
+        b.build_root.handle.openDir(models_dir, .{ .iterate = true })) catch return .{};
     defer dir.close();
 
     var names = std.ArrayList([]const u8).init(b.allocator);
@@ -367,21 +441,33 @@ fn addAppModels(b: *std.Build, module: *std.Build.Module, glbpack: *std.Build.St
             names.append(b.allocator.dupe(u8, ent.name) catch @panic("OOM")) catch @panic("OOM");
         }
     }
-    if (names.items.len == 0) return;
     // A fixed order keeps the packed output, and the build cache, stable.
     std.mem.sort([]const u8, names.items, {}, struct {
         fn lessThan(_: void, x: []const u8, y: []const u8) bool {
             return std.mem.lessThan(u8, x, y);
         }
     }.lessThan);
+    const files = b.allocator.alloc(std.Build.LazyPath, names.items.len) catch @panic("OOM");
+    for (names.items, files) |n, *f| f.* = resolvePath(b, b.pathJoin(&.{ models_dir, n }));
+    const clips: ?std.Build.LazyPath = if (dir.access("clips.txt", .{})) |_|
+        resolvePath(b, b.pathJoin(&.{ models_dir, "clips.txt" }))
+    else |_|
+        null;
+    return .{ .files = files, .clips = clips };
+}
 
+/// When `<app_dir>/models` holds .glb files, packs them with `glbpack` and adds the generated
+/// `@import("models")` to `module`. Apps without models are left as they are.
+fn addAppModels(b: *std.Build, module: *std.Build.Module, glbpack: *std.Build.Step.Compile, app_dir: []const u8) void {
+    const found = appModels(b, app_dir);
+    if (found.files.len == 0) return;
     const run = b.addRunArtifact(glbpack);
     const out_dir = run.addOutputDirectoryArg("models");
-    if (dir.access("clips.txt", .{})) |_| {
+    if (found.clips) |c| {
         run.addArg("--clips");
-        run.addFileArg(resolvePath(b, b.pathJoin(&.{ models_dir, "clips.txt" })));
-    } else |_| {}
-    for (names.items) |name| run.addFileArg(resolvePath(b, b.pathJoin(&.{ models_dir, name })));
+        run.addFileArg(c);
+    }
+    for (found.files) |f| run.addFileArg(f);
     module.addAnonymousImport("models", .{ .root_source_file = out_dir.path(b, "models.zig") });
 }
 

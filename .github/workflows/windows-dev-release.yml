@@ -15,6 +15,9 @@ concurrency:
 jobs:
   build:
     runs-on: windows-latest
+    outputs:
+      release_tag: ${{ steps.publish.outputs.release_tag }}
+      version: ${{ steps.publish.outputs.version }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -28,9 +31,10 @@ jobs:
         shell: cmd
         run: call build.bat dev "./app-zig"
 
-      # app-html ships as a launcher: app-html-dev.exe carries app-html-dev.dll, and the DLL is
-      # also published on its own so it can be dropped next to an older exe.
-      - name: Build app-html (dev, launcher + DLL)
+      # app-html ships as three files: app-html-dev.exe (only the first frame and "Actualizando"),
+      # app-html-dev.dll (the app) and app-html-dev.pak (its models). The DLL and the pak are
+      # version 1.0.<run number>; the exe is 1.0.0.
+      - name: Build app-html (dev, exe + DLL + pak)
         shell: cmd
         env:
           APP_VERSION: ${{ github.run_number }}
@@ -43,17 +47,57 @@ jobs:
           path: |
             bin/*.exe
             bin/*.dll
+            bin/*.pak
 
       - name: Publish release
+        id: publish
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           SHORT_SHA="${GITHUB_SHA::7}"
           TAG="dev-${GITHUB_RUN_NUMBER}"
+          VERSION="1.0.${GITHUB_RUN_NUMBER}"
           MSG="$(git log -1 --pretty=%s)"
-          gh release create "$TAG" bin/*.exe bin/*.dll \
+          gh release create "$TAG" bin/*.exe bin/*.dll bin/*.pak \
             --target "$GITHUB_SHA" \
             --title "Windows dev #${GITHUB_RUN_NUMBER} (${SHORT_SHA})" \
-            --notes "Build dev de Windows (F1 HUD, F2 DevTools, perflog) del commit ${SHORT_SHA}: ${MSG}. app-html-dev.exe trae su DLL adentro; para probar solo la DLL nueva, pon app-html-dev.dll junto a un exe anterior." \
+            --notes "Build dev de Windows (F1 HUD, F2 DevTools, perflog) del commit ${SHORT_SHA}: ${MSG}. app-html va en tres archivos que van juntos en la misma carpeta: app-html-dev.exe (1.0.0, solo el primer cuadro y \"Actualizando\"), app-html-dev.dll (la app, ${VERSION}) y app-html-dev.pak (los modelos, ${VERSION}). Sin la DLL o el pak, el exe se queda en \"Actualizando\"." \
             --prerelease
+          echo "release_tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+  # Records the release in the versions database (Turso): the version, one artifact per released
+  # app-html file, and a deployment to dev. Prod deployments are not made here.
+  record:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: TURSO
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download released files
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release download "${{ needs.build.outputs.release_tag }}" -R "$GITHUB_REPOSITORY" \
+            -p 'app-html-dev.exe' -p 'app-html-dev.dll' -p 'app-html-dev.pak' -D release
+          ls -l release
+
+      - name: Record version in Turso (dev)
+        env:
+          TURSO_URL: ${{ secrets.URL }}
+          TURSO_TOKEN: ${{ secrets.TOKEN }}
+          VERSION_TAG: ${{ needs.build.outputs.version }}
+          RELEASE_TAG: ${{ needs.build.outputs.release_tag }}
+          COMMIT_SHA: ${{ github.sha }}
+          BRANCH: ${{ github.ref_name }}
+          CI_RUN_ID: ${{ github.run_id }}
+          DEPLOY_ENV: dev
+          PUSHER: ${{ github.actor }}
+        run: |
+          export REASON="Push a ${BRANCH} por ${PUSHER}: $(git log -1 --pretty=%s)"
+          python3 .github/scripts/turso_record.py release/app-html-dev.exe release/app-html-dev.dll release/app-html-dev.pak

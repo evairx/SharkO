@@ -1,11 +1,13 @@
-//! Launcher exe. The app lives in a DLL (`<app>.dll`) that sits next to this exe:
-//!   - if that DLL is there and is at least as new as the one this exe carries, it is loaded;
-//!     so dropping a newer DLL from a release next to an older exe updates the app;
-//!   - if it is missing, older, or does not load, the exe writes the DLL it carries next to
-//!     itself (or to %TEMP% when that folder can't be written) and loads that one.
-//! Local builds (version 0) always run the DLL they carry.
-//! Dev builds open the dev console first and report every step there; the app keeps writing
-//! to the same console.
+//! Launcher exe: the app's first frame and nothing else. It opens the app's window, draws the
+//! still ocean and "Actualizando" on the CPU (splash.zig), and starts the app from the two files
+//! that sit next to it:
+//!   - `<app>.dll`: Direct3D 11 and the whole app;
+//!   - `<app>.pak`: the app's 3D models and their textures, which the DLL loads.
+//! All three carry a semantic version and work together only with the same major (abi.zig).
+//! While either file is missing, of another major or does not load, the exe stays on
+//! "Actualizando" and looks again every 2 s, trying again as soon as one of the files changes.
+//! Dev builds open the dev console first and report every step and every error there; the app
+//! keeps writing to the same console.
 //!
 //! Files are handled with Win32 calls on UTF-16 paths: std.fs on Windows returns 64 KB path
 //! buffers by value, which put ~200 KB of zeros into the exe.
@@ -13,13 +15,17 @@ const std = @import("std");
 const builtin = @import("builtin");
 const w = @import("win32");
 const opts = @import("launcher_options");
-const payload = @import("payload");
 const abi = @import("abi.zig");
+const pak = @import("pak.zig");
+const console = @import("console.zig");
+const splash = @import("splash.zig");
 
 pub const panic = if (builtin.mode == .ReleaseSmall) std.debug.no_panic else std.debug.FullPanic(std.debug.defaultPanic);
 
 const dll_name = opts.app_name ++ ".dll";
+const pak_name = opts.app_name ++ ".pak";
 const max_path = 32768;
+const poll_ms: u32 = 2000;
 
 /// A UTF-16 path with room to append to it.
 const Path = struct {
@@ -57,157 +63,153 @@ const Path = struct {
 
 // Globals, so the 64 KB path buffers live in .bss and not on the stack or in the file.
 var exe_dir: Path = .{};
-var beside: Path = .{};
-var temp_path: Path = .{};
-var tmp_path: Path = .{};
+var dll_path: Path = .{};
+var pak_path: Path = .{};
 var show_buf: [4096]u8 = undefined;
+
+const v = abi.launcher_version;
 
 pub fn main() void {
     console.open();
-    const code = run() catch |err| fail(err);
+    console.print("[launcher] {s} {d}.{d}.{d}: abro la ventana con el primer cuadro dibujado por CPU.", .{ opts.app_name, v.major, v.minor, v.patch });
+    // Per-monitor v2 DPI awareness, as the app's window uses.
+    _ = w.SetProcessDpiAwarenessContext(@as(isize, -4));
+    const window = splash.start();
+    if (window == null) console.print("[launcher] Sigo sin mi ventana: la app abrirá la suya al cargar.", .{});
+    const code = run(window) catch |err| fail(err);
     w.ExitProcess(@bitCast(code));
 }
 
-const Loaded = struct {
-    module: w.HINSTANCE,
-    version: u32,
-    run: abi.RunFn,
+/// Size and write time of a file, to notice when it changes. All zero when it is missing.
+const Stamp = struct {
+    exists: bool = false,
+    size: u64 = 0,
+    time: u64 = 0,
+
+    fn of(path: *const Path) Stamp {
+        var data: w.WIN32_FILE_ATTRIBUTE_DATA = undefined;
+        if (w.GetFileAttributesExW(path.z(), 0, &data) == 0) return .{};
+        return .{
+            .exists = true,
+            .size = (@as(u64, data.nFileSizeHigh) << 32) | data.nFileSizeLow,
+            .time = (@as(u64, data.ftLastWriteTime.dwHighDateTime) << 32) | data.ftLastWriteTime.dwLowDateTime,
+        };
+    }
 };
 
-fn run() !i32 {
-    console.print("[launcher] {s} versión {d} (trae su DLL adentro, {d} KB)", .{ opts.app_name, opts.version, payload.data.len / 1024 });
-
+fn run(window: ?w.HWND) !i32 {
     const n = w.GetModuleFileNameW(null, &exe_dir.buf, max_path);
     if (n == 0 or n >= max_path) return error.ExeFolderUnknown;
     exe_dir.len = std.mem.lastIndexOfScalar(u16, exe_dir.buf[0..n], '\\') orelse return error.ExeFolderUnknown;
     exe_dir.buf[exe_dir.len] = 0;
-    try beside.appendUtf16(exe_dir.buf[0..exe_dir.len]);
-    try beside.append("\\" ++ dll_name);
-    console.print("[launcher] Buscando {s} en {s}", .{ dll_name, exe_dir.show(&show_buf) });
+    try dll_path.appendUtf16(exe_dir.buf[0..exe_dir.len]);
+    try dll_path.append("\\" ++ dll_name);
+    try pak_path.appendUtf16(exe_dir.buf[0..exe_dir.len]);
+    try pak_path.append("\\" ++ pak_name);
+    console.print("[launcher] Busco {s} y {s} en {s}", .{ dll_name, pak_name, exe_dir.show(&show_buf) });
 
-    var loaded: ?Loaded = null;
-    if (w.GetFileAttributesW(beside.z()) != 0xFFFFFFFF) {
-        console.print("[launcher] Encontré {s} junto al exe.", .{dll_name});
-        if (opts.version == 0 and !sameAsEmbedded(&beside)) {
-            console.print("[launcher] Build local: uso la DLL que trae este exe en vez de esa.", .{});
-        } else if (load(&beside)) |l| {
-            if (l.version < opts.version) {
-                console.print("[launcher] Esa DLL es la versión {d}, más vieja que la que trae el exe ({d}): uso la del exe.", .{ l.version, opts.version });
-                _ = w.FreeLibrary(l.module);
-            } else {
-                loaded = l;
+    var last: ?[2]Stamp = null;
+    while (true) {
+        const now = [2]Stamp{ Stamp.of(&dll_path), Stamp.of(&pak_path) };
+        if (last) |l| {
+            if (std.meta.eql(l, now)) {
+                w.Sleep(poll_ms);
+                continue;
             }
-        } else |err| {
-            console.print("[launcher] ERROR: no pude cargar {s}: {s}", .{ beside.show(&show_buf), describe(err) });
+            console.print("[launcher] Cambiaron los archivos de la app: pruebo de nuevo.", .{});
         }
-    } else {
-        console.print("[launcher] No hay {s} junto al exe.", .{dll_name});
+        last = now;
+        if (tryStart(window, now)) |code| return code;
+        console.print("[launcher] Sigo en \"Actualizando\". Reviso cada {d} s si cambian {s} o {s}.", .{ poll_ms / 1000, dll_name, pak_name });
+        w.Sleep(poll_ms);
+    }
+}
+
+/// Starts the app when its files are there and match this exe. Returns its exit code once its
+/// window closes, or null when the exe should stay on "Actualizando".
+fn tryStart(window: ?w.HWND, stamps: [2]Stamp) ?i32 {
+    if (!stamps[0].exists) console.print("[launcher] No encuentro {s} junto al exe.", .{dll_name});
+    if (!stamps[1].exists) console.print("[launcher] No encuentro {s} junto al exe.", .{pak_name});
+    if (!stamps[0].exists or !stamps[1].exists) return null;
+
+    const pak_version = readPakVersion() catch |err| {
+        console.print("[launcher] ERROR: no pude leer {s}: {s}", .{ pak_name, describe(err) });
+        return null;
+    };
+    console.print("[launcher] {s} es la versión {d}.{d}.{d} ({d} KB).", .{ pak_name, pak_version.major, pak_version.minor, pak_version.patch, stamps[1].size / 1024 });
+    if (pak_version.major != abi.major) {
+        console.print("[launcher] Ese pak es de la versión mayor {d} y este exe de la {d}: hace falta el exe de esa versión.", .{ pak_version.major, abi.major });
+        return null;
     }
 
-    var path: *const Path = &beside;
-    if (loaded == null) {
-        console.print("[launcher] Extraigo la DLL que trae el exe (versión {d}) a {s}", .{ opts.version, beside.show(&show_buf) });
-        writeEmbedded(&beside) catch |err| {
-            console.print("[launcher] ERROR: no pude escribir {s}: {s}", .{ beside.show(&show_buf), describe(err) });
-            try tempDllPath(&temp_path);
-            path = &temp_path;
-            console.print("[launcher] La extraigo en su lugar a {s}", .{temp_path.show(&show_buf)});
-            writeEmbedded(&temp_path) catch |err2| {
-                console.print("[launcher] ERROR: tampoco pude escribir {s}: {s}", .{ temp_path.show(&show_buf), describe(err2) });
-                return err2;
-            };
-        };
-        loaded = load(path) catch |err| {
-            console.print("[launcher] ERROR: no pude cargar la DLL que trae el exe: {s}", .{describe(err)});
-            return err;
-        };
+    console.print("[launcher] Cargo {s} ({d} KB)...", .{ dll_name, stamps[0].size / 1024 });
+    const module = load() catch |err| {
+        console.print("[launcher] ERROR: no pude cargar {s}: {s}", .{ dll_path.show(&show_buf), describe(err) });
+        return null;
+    };
+    const version_fn: abi.VersionFn = @ptrCast(w.GetProcAddress(module, abi.version_symbol) orelse return unload(module, error.NotAnApp));
+    const run_fn: abi.RunFn = @ptrCast(w.GetProcAddress(module, abi.run_symbol) orelse return unload(module, error.NotAnApp));
+    var app_version: abi.SemVer = .{ .major = 0, .minor = 0, .patch = 0 };
+    version_fn(&app_version);
+    console.print("[launcher] {s} es la versión {d}.{d}.{d}.", .{ dll_name, app_version.major, app_version.minor, app_version.patch });
+    if (app_version.major != abi.major) {
+        console.print("[launcher] Esa DLL es de la versión mayor {d} y este exe de la {d}: hace falta el exe de esa versión.", .{ app_version.major, abi.major });
+        _ = w.FreeLibrary(module);
+        return null;
     }
 
-    const app = loaded.?;
-    console.print("[launcher] Cargué la versión {d} desde {s}. Abriendo la app...", .{ app.version, path.show(&show_buf) });
-    const host: abi.Host = .{ .app_version = app.version, .launcher_version = opts.version };
-    const code = app.run(&host);
+    console.print("[launcher] Abro la app: su ventana toma el lugar de la mía cuando tenga su primer cuadro.", .{});
+    const host: abi.Host = .{
+        .app_version = app_version,
+        .pak_version = .{ .major = pak_version.major, .minor = pak_version.minor, .patch = pak_version.patch },
+        .pak_path = pak_path.z(),
+        .splash = window,
+        .splash_done = if (window != null) splash.handOff else null,
+    };
+    const code = run_fn(&host);
+    switch (code) {
+        abi.exit_bad_pak => {
+            console.print("[launcher] ERROR: la app no pudo leer {s} (dañado o de otra versión).", .{pak_name});
+            _ = w.FreeLibrary(module);
+            return null;
+        },
+        abi.exit_bad_host => {
+            console.print("[launcher] ERROR: la DLL no acepta este exe (contrato distinto): hace falta el exe de su versión.", .{});
+            _ = w.FreeLibrary(module);
+            return null;
+        },
+        else => {},
+    }
     console.print("[launcher] La app se cerró (código {d}).", .{code});
     return code;
 }
 
-fn load(path: *const Path) !Loaded {
+fn unload(module: w.HINSTANCE, err: anyerror) ?i32 {
+    console.print("[launcher] ERROR: {s}: {s}", .{ dll_name, describe(err) });
+    _ = w.FreeLibrary(module);
+    return null;
+}
+
+fn readPakVersion() !pak.Version {
+    const raw = w.CreateFileW(pak_path.z(), w.GENERIC_READ, w.FILE_SHARE_READ, null, w.OPEN_EXISTING, 0, null);
+    if (raw == w.INVALID_HANDLE_VALUE) return lastError();
+    const h: w.HANDLE = @ptrFromInt(@as(usize, @bitCast(raw)));
+    defer _ = w.CloseHandle(h);
+    var head: [pak.header_len]u8 = undefined;
+    var got: u32 = 0;
+    if (w.ReadFile(h, &head, head.len, &got, null) == 0) return lastError();
+    const header = try pak.readHeader(head[0..got]);
+    return header.version;
+}
+
+fn load() !w.HINSTANCE {
     // A file that isn't a valid DLL makes Windows show a "Bad Image" box and block until someone
     // closes it. Turn those boxes off while loading so the failure comes back as an error we log.
     var old_mode: u32 = 0;
     _ = w.SetThreadErrorMode(0x0001 | 0x8000, &old_mode); // SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX
     defer _ = w.SetThreadErrorMode(old_mode, null);
     // LOAD_WITH_ALTERED_SEARCH_PATH: the DLL's own dependencies resolve from its folder, then System32.
-    const module = w.LoadLibraryExW(path.z(), null, 0x00000008) orelse return lastError();
-    errdefer _ = w.FreeLibrary(module);
-    const abi_fn: abi.AbiFn = @ptrCast(w.GetProcAddress(module, abi.abi_symbol) orelse return error.NotAnApp);
-    const dll_abi = abi_fn();
-    if (dll_abi != abi.version) {
-        console.print("[launcher] Esa DLL usa el contrato {d} y este exe el {d}: hace falta el exe de la misma release.", .{ dll_abi, abi.version });
-        return error.WrongAbi;
-    }
-    const version_fn: abi.VersionFn = @ptrCast(w.GetProcAddress(module, abi.version_symbol) orelse return error.NotAnApp);
-    const run_fn: abi.RunFn = @ptrCast(w.GetProcAddress(module, abi.run_symbol) orelse return error.NotAnApp);
-    return .{ .module = module, .version = version_fn(), .run = run_fn };
-}
-
-/// Writes the DLL this exe carries to `path`, through `<path>.tmp`, so a failed write never
-/// leaves half a DLL behind.
-fn writeEmbedded(path: *const Path) !void {
-    tmp_path = path.*;
-    try tmp_path.append(".tmp");
-    const raw = w.CreateFileW(tmp_path.z(), w.GENERIC_WRITE, 0, null, w.CREATE_ALWAYS, 0, null);
-    if (raw == w.INVALID_HANDLE_VALUE) return lastError();
-    const h: w.HANDLE = @ptrFromInt(@as(usize, @bitCast(raw)));
-    var off: usize = 0;
-    while (off < payload.data.len) {
-        const chunk: u32 = @intCast(@min(payload.data.len - off, 1 << 20));
-        var written: u32 = 0;
-        if (w.WriteFile(h, payload.data.ptr + off, chunk, &written, null) == 0 or written == 0) {
-            const err = lastError();
-            _ = w.CloseHandle(h);
-            _ = w.DeleteFileW(tmp_path.z());
-            return err;
-        }
-        off += written;
-    }
-    _ = w.CloseHandle(h);
-    // MOVEFILE_REPLACE_EXISTING
-    if (w.MoveFileExW(tmp_path.z(), path.z(), 0x1) == 0) {
-        const err = lastError();
-        _ = w.DeleteFileW(tmp_path.z());
-        return err;
-    }
-}
-
-fn sameAsEmbedded(path: *const Path) bool {
-    const raw = w.CreateFileW(path.z(), w.GENERIC_READ, w.FILE_SHARE_READ, null, w.OPEN_EXISTING, 0, null);
-    if (raw == w.INVALID_HANDLE_VALUE) return false;
-    const h: w.HANDLE = @ptrFromInt(@as(usize, @bitCast(raw)));
-    defer _ = w.CloseHandle(h);
-    var size: w.LARGE_INTEGER = undefined;
-    if (w.GetFileSizeEx(h, &size) == 0 or size.QuadPart != payload.data.len) return false;
-    var buf: [16 * 1024]u8 = undefined;
-    var off: usize = 0;
-    while (off < payload.data.len) {
-        var got: u32 = 0;
-        const want: u32 = @intCast(@min(buf.len, payload.data.len - off));
-        if (w.ReadFile(h, &buf, want, &got, null) == 0 or got == 0) return false;
-        if (!std.mem.eql(u8, buf[0..got], payload.data[off..][0..got])) return false;
-        off += got;
-    }
-    return true;
-}
-
-fn tempDllPath(path: *Path) !void {
-    const n = w.GetEnvironmentVariableW(w.utf16z("TEMP"), &path.buf, max_path);
-    if (n == 0 or n >= max_path) return error.NoTempFolder;
-    path.len = n;
-    try path.append("\\" ++ opts.app_name ++ "-");
-    var num: [16]u8 = undefined;
-    const digits = std.fmt.bufPrint(&num, "{d}", .{opts.version}) catch unreachable;
-    for (digits) |c| try path.appendUtf16(&.{c});
-    try path.append(".dll");
+    return w.LoadLibraryExW(dll_path.z(), null, 0x00000008) orelse lastError();
 }
 
 fn lastError() anyerror {
@@ -215,7 +217,6 @@ fn lastError() anyerror {
         2, 3 => error.FileNotFound,
         5 => error.AccessDenied,
         32, 33 => error.FileBusy,
-        112 => error.DiskFull,
         126 => error.MissingDependency,
         193 => error.NotADll,
         else => error.Unexpected,
@@ -227,11 +228,14 @@ fn describe(err: anyerror) []const u8 {
         error.NotADll => "no es una DLL de Windows de 64 bits válida (¿descarga incompleta?)",
         error.MissingDependency => "le falta un archivo que necesita para cargar",
         error.NotAnApp => "no es una DLL de esta app",
-        error.WrongAbi => "es de un contrato distinto al de este exe",
-        error.AccessDenied => "acceso denegado (¿la carpeta es de solo lectura?)",
-        error.FileBusy => "el archivo está en uso por otra instancia de la app",
-        error.DiskFull => "no queda espacio en el disco",
-        error.FileNotFound => "no existe la carpeta",
+        error.NotAPak => "no es un pak de esta app",
+        error.WrongFormat => "es un pak de un formato que este exe no conoce",
+        error.Truncated => "está incompleto (¿descarga a medias?)",
+        error.AccessDenied => "acceso denegado",
+        error.FileBusy => "el archivo está en uso (¿se está copiando?)",
+        error.FileNotFound => "no existe",
+        error.ExeFolderUnknown => "no sé en qué carpeta está el exe",
+        error.PathTooLong => "la ruta de la carpeta es demasiado larga",
         else => @errorName(err),
     };
 }
@@ -250,45 +254,3 @@ fn fail(err: anyerror) noreturn {
     }
     w.ExitProcess(1);
 }
-
-/// Dev builds: the console the app's dev console then keeps using (the app finds it open and
-/// writes to it). Release builds compile this out.
-const console = struct {
-    var out: ?w.HANDLE = null;
-
-    fn open() void {
-        if (!opts.devtools) return;
-        const allocated = w.AllocConsole() != 0;
-        const raw = w.CreateFileW(w.utf16z("CONOUT$"), w.GENERIC_READ | w.GENERIC_WRITE, w.FILE_SHARE_READ | w.FILE_SHARE_WRITE, null, w.OPEN_EXISTING, 0, null);
-        if (raw != w.INVALID_HANDLE_VALUE) out = @ptrFromInt(@as(usize, @bitCast(raw)));
-        if (!allocated) return;
-        _ = w.SetConsoleTitleW(w.utf16z(opts.app_name ++ " · consola dev"));
-        // Ctrl+C or the close button of a console end its process, and this console is the app's.
-        _ = w.SetConsoleCtrlHandler(null, 1);
-        const hwnd = w.GetConsoleWindow() orelse return;
-        if (w.GetSystemMenu(hwnd, 0)) |menu| _ = w.DeleteMenu(menu, w.SC_CLOSE, w.MF_BYCOMMAND);
-        // Behind every other window, without taking the focus: the app opens in front of it.
-        _ = w.SetWindowPos(hwnd, w.HWND_BOTTOM, 0, 0, 0, 0, w.SWP_NOMOVE | w.SWP_NOSIZE | w.SWP_NOACTIVATE);
-    }
-
-    fn print(comptime fmt: []const u8, args: anytype) void {
-        if (!opts.devtools) return;
-        const h = out orelse return;
-        var buf: [2048]u8 = undefined;
-        const text = std.fmt.bufPrint(&buf, fmt ++ "\n", args) catch return;
-        var wbuf: [2048]u16 = undefined;
-        const n = std.unicode.wtf8ToWtf16Le(&wbuf, text) catch return;
-        _ = w.WriteConsoleW(h, &wbuf, @intCast(n), null, null);
-    }
-
-    fn waitForEnter() void {
-        print("Presiona Enter para cerrar esta ventana.", .{});
-        const raw = w.CreateFileW(w.utf16z("CONIN$"), w.GENERIC_READ | w.GENERIC_WRITE, w.FILE_SHARE_READ | w.FILE_SHARE_WRITE, null, w.OPEN_EXISTING, 0, null);
-        if (raw == w.INVALID_HANDLE_VALUE) return;
-        const in: w.HANDLE = @ptrFromInt(@as(usize, @bitCast(raw)));
-        defer _ = w.CloseHandle(in);
-        var buf: [64]u16 = undefined;
-        var got: u32 = 0;
-        _ = w.ReadConsoleW(in, &buf, buf.len, &got, null);
-    }
-};

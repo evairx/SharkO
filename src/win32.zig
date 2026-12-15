@@ -286,6 +286,35 @@ pub extern "user32" fn GetClipboardData(u32) callconv(.winapi) ?HANDLE;
 pub extern "user32" fn SetClipboardData(u32, HANDLE) callconv(.winapi) ?HANDLE;
 pub extern "user32" fn GetSystemMenu(HWND, i32) callconv(.winapi) ?HMENU;
 pub extern "user32" fn DeleteMenu(HMENU, u32, u32) callconv(.winapi) i32;
+pub const WINDOWPLACEMENT = extern struct {
+    length: u32 = @sizeOf(WINDOWPLACEMENT),
+    flags: u32 = 0,
+    showCmd: u32 = 0,
+    ptMinPosition: POINT = .{ .x = 0, .y = 0 },
+    ptMaxPosition: POINT = .{ .x = 0, .y = 0 },
+    rcNormalPosition: RECT = .{ .left = 0, .top = 0, .right = 0, .bottom = 0 },
+};
+pub const SW_HIDE: i32 = 0;
+pub const SW_SHOWMAXIMIZED: i32 = 3;
+pub const SW_SHOWMINNOACTIVE: i32 = 7;
+pub const SWP_SHOWWINDOW: u32 = 0x0040;
+pub const WPF_RESTORETOMAXIMIZED: u32 = 0x0002;
+pub const GWL_EXSTYLE: i32 = -20;
+pub const WS_EX_LAYERED: u32 = 0x00080000;
+pub const LWA_ALPHA: u32 = 0x00000002;
+pub const WM_TIMER: u32 = 0x0113;
+pub const WM_APP: u32 = 0x8000;
+pub extern "user32" fn GetWindowPlacement(HWND, *WINDOWPLACEMENT) callconv(.winapi) i32;
+pub extern "user32" fn SetWindowPlacement(HWND, *const WINDOWPLACEMENT) callconv(.winapi) i32;
+pub extern "user32" fn IsZoomed(HWND) callconv(.winapi) i32;
+pub extern "user32" fn IsIconic(HWND) callconv(.winapi) i32;
+pub extern "user32" fn SetTimer(?HWND, usize, u32, ?*const anyopaque) callconv(.winapi) usize;
+pub extern "user32" fn KillTimer(?HWND, usize) callconv(.winapi) i32;
+pub extern "user32" fn SetLayeredWindowAttributes(HWND, u32, u8, u32) callconv(.winapi) i32;
+pub extern "user32" fn AttachThreadInput(u32, u32, i32) callconv(.winapi) i32;
+pub const ThreadProc = *const fn (?*anyopaque) callconv(.winapi) u32;
+pub extern "kernel32" fn CreateThread(?*anyopaque, usize, ThreadProc, ?*anyopaque, u32, ?*u32) callconv(.winapi) ?HANDLE;
+pub extern "kernel32" fn Sleep(u32) callconv(.winapi) void;
 
 // gdi32
 pub extern "gdi32" fn CreateCompatibleDC(?HDC) callconv(.winapi) ?HDC;
@@ -313,6 +342,16 @@ pub extern "kernel32" fn OutputDebugStringW([*:0]const u16) callconv(.winapi) vo
 pub extern "kernel32" fn GetModuleFileNameW(?HINSTANCE, [*]u16, u32) callconv(.winapi) u32;
 pub extern "kernel32" fn SetThreadErrorMode(u32, ?*u32) callconv(.winapi) i32;
 pub extern "kernel32" fn GetFileAttributesW([*:0]const u16) callconv(.winapi) u32;
+pub const WIN32_FILE_ATTRIBUTE_DATA = extern struct {
+    dwFileAttributes: u32,
+    ftCreationTime: FILETIME,
+    ftLastAccessTime: FILETIME,
+    ftLastWriteTime: FILETIME,
+    nFileSizeHigh: u32,
+    nFileSizeLow: u32,
+};
+/// GetFileExInfoStandard
+pub extern "kernel32" fn GetFileAttributesExW([*:0]const u16, i32, *WIN32_FILE_ATTRIBUTE_DATA) callconv(.winapi) i32;
 pub extern "kernel32" fn MoveFileExW([*:0]const u16, [*:0]const u16, u32) callconv(.winapi) i32;
 pub extern "kernel32" fn DeleteFileW([*:0]const u16) callconv(.winapi) i32;
 pub extern "kernel32" fn GetLastError() callconv(.winapi) u32;

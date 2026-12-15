@@ -1,24 +1,36 @@
 //! Root of the app DLL. The app itself (`@import("app")`, its `ui.zig` or `main.zig`) is
-//! unchanged: this file exports the entry points the launcher looks up and runs its `main`.
+//! unchanged: this file exports the entry points the launcher looks up, reads the app's .pak
+//! (its models) and runs the app's `main`, which opens its window over the launcher's.
 const std = @import("std");
 const app = @import("app");
+const motor = @import("motor");
+const models = @import("models");
 const abi = @import("abi.zig");
 const build = @import("launcher_options");
+const w = motor.win32;
 
 /// The app's own panic handler and std options apply in the DLL as they do in a plain exe.
 pub const panic = if (@hasDecl(app, "panic")) app.panic else std.debug.FullPanic(std.debug.defaultPanic);
 pub const std_options: std.Options = if (@hasDecl(app, "std_options")) app.std_options else .{};
 
-fn appAbi() callconv(.c) u32 {
-    return abi.version;
-}
+const version: abi.SemVer = .{ .major = abi.major, .minor = abi.app_minor, .patch = build.version };
 
-fn appVersion() callconv(.c) u32 {
-    return build.version;
+fn appSemver(out: *abi.SemVer) callconv(.c) void {
+    out.* = version;
 }
 
 fn appRun(host: *const abi.Host) callconv(.c) i32 {
-    if (host.abi != abi.version) return 2;
+    if (host.size != @sizeOf(abi.Host) or host.launcher_version.major != abi.major) return abi.exit_bad_host;
+    const pak_bytes = readWhole(host.pak_path) catch return abi.exit_bad_pak;
+    const header = models.pak.readHeader(pak_bytes) catch return abi.exit_bad_pak;
+    if (header.version.major != abi.major) return abi.exit_bad_pak;
+    models.install(pak_bytes);
+
+    motor.window.from_launcher = host.splash != null;
+    motor.window.splash = .{
+        .hwnd = @ptrCast(host.splash),
+        .on_shown = host.splash_done,
+    };
     const ret = @typeInfo(@TypeOf(app.main)).@"fn".return_type.?;
     if (@typeInfo(ret) == .error_union) {
         app.main() catch return 1;
@@ -28,8 +40,28 @@ fn appRun(host: *const abi.Host) callconv(.c) i32 {
     return 0;
 }
 
+/// Reads a whole file into memory that stays for the life of the process: the models point into it.
+fn readWhole(path: [*:0]const u16) ![]const u8 {
+    const raw = w.CreateFileW(path, w.GENERIC_READ, w.FILE_SHARE_READ, null, w.OPEN_EXISTING, 0, null);
+    if (raw == w.INVALID_HANDLE_VALUE) return error.CantOpen;
+    const h: w.HANDLE = @ptrFromInt(@as(usize, @bitCast(raw)));
+    defer _ = w.CloseHandle(h);
+    var size: w.LARGE_INTEGER = undefined;
+    if (w.GetFileSizeEx(h, &size) == 0 or size.QuadPart <= 0 or size.QuadPart > 1 << 30) return error.BadSize;
+    const len: usize = @intCast(size.QuadPart);
+    const buf = try w.heap_allocator.alloc(u8, len);
+    errdefer w.heap_allocator.free(buf);
+    var off: usize = 0;
+    while (off < len) {
+        var got: u32 = 0;
+        const want: u32 = @intCast(@min(len - off, 1 << 20));
+        if (w.ReadFile(h, buf.ptr + off, want, &got, null) == 0 or got == 0) return error.CantRead;
+        off += got;
+    }
+    return buf;
+}
+
 comptime {
-    @export(&appAbi, .{ .name = abi.abi_symbol });
-    @export(&appVersion, .{ .name = abi.version_symbol });
+    @export(&appSemver, .{ .name = abi.version_symbol });
     @export(&appRun, .{ .name = abi.run_symbol });
 }

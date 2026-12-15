@@ -11,13 +11,9 @@ const gpu = motor.renderer;
 const model3d = motor.model3d;
 
 /// The shark GLBs of `models/`, packed by the build (only the clips in `models/clips.txt`,
-/// deflated) and embedded in both dev and release executables.
+/// deflated). A plain build embeds them; a launcher build reads them from the app's .pak file
+/// (src/launcher/pak_models.zig). `models.find` gives null for a model that isn't there.
 const models = @import("models");
-const shark_cute_glb = models.@"shark-cute";
-const shark_hammer_glb = models.@"shark-martillo";
-const shark_tiger_glb = models.@"shark-tigre";
-const shark_basking_glb = models.@"shark-peregrino";
-const shark_whale_glb = models.@"shark-ballena";
 
 pub const shark_count = 9;
 pub const fish_school_count = 2;
@@ -311,6 +307,15 @@ fn jawRigOf(m: *const model3d.Model3D) ?JawRig {
         };
     }
     return null;
+}
+
+/// Loads the packed model called `name` (its file name in `models/` without `.glb`).
+fn loadSharkModelNamed(a: std.mem.Allocator, name: []const u8, out: *SharkModel) void {
+    const packed_model = models.find(name) orelse {
+        out.loaded = false;
+        return;
+    };
+    loadSharkModelPacked(a, packed_model, out);
 }
 
 /// Inflates a packed model, loads it and frees the inflated bytes: the model keeps its own copies.
@@ -884,13 +889,13 @@ pub const Ocean = struct {
         self.height = height;
         self.seedRng();
         try self.water.init(a);
-        loadSharkModelPacked(a, shark_cute_glb, &self.shark_model);
-        loadSharkModelPacked(a, shark_hammer_glb, &self.hammer_model);
-        loadSharkModelPacked(a, shark_tiger_glb, &self.tiger_model);
-        loadSharkModelPacked(a, shark_basking_glb, &self.basking_model);
+        loadSharkModelNamed(a, "shark-cute", &self.shark_model);
+        loadSharkModelNamed(a, "shark-martillo", &self.hammer_model);
+        loadSharkModelNamed(a, "shark-tigre", &self.tiger_model);
+        loadSharkModelNamed(a, "shark-peregrino", &self.basking_model);
         // Only the basking shark poses its mouth in code; the other models keep their clips.
         if (self.basking_model.loaded) self.basking_model.jaw = jawRigOf(&self.basking_model.model);
-        loadSharkModelPacked(a, shark_whale_glb, &self.whale_model);
+        loadSharkModelNamed(a, "shark-ballena", &self.whale_model);
 
         // Ordered strictly back-to-front across 9 depth slots (from abyssal giant
         // whale shark & distant silhouettes to the crisp foreground mouse hero).

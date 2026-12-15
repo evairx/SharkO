@@ -130,7 +130,7 @@ if errorlevel 1 exit /b %errorlevel%
 for %%F in ("bin\%OUT_NAME%.exe") do echo %%~F: %%~zF bytes
 exit /b 0
 
-rem Launcher: bin\<name>.dll is the app, bin\<name>.exe the launcher that carries it.
+rem Launcher: bin\<name>.exe is the first frame, bin\<name>.dll the app, bin\<name>.pak its models.
 :build_launcher
 "%ZIG%" build -Dapp="%ZIG_APP%" -Dname="%OUT_NAME%" -Dlauncher=true %VERSION_FLAG% -Doptimize=ReleaseSmall -Dgui %DEV_FLAGS% --prefix .zig-out
 if errorlevel 1 exit /b %errorlevel%
@@ -138,7 +138,9 @@ copy /y ".zig-out\bin\%OUT_NAME%.exe" "bin\%OUT_NAME%.exe" >nul
 if errorlevel 1 exit /b %errorlevel%
 copy /y ".zig-out\bin\%OUT_NAME%.dll" "bin\%OUT_NAME%.dll" >nul
 if errorlevel 1 exit /b %errorlevel%
-for %%F in ("bin\%OUT_NAME%.exe" "bin\%OUT_NAME%.dll") do echo %%~F: %%~zF bytes
+copy /y ".zig-out\bin\%OUT_NAME%.pak" "bin\%OUT_NAME%.pak" >nul
+if errorlevel 1 exit /b %errorlevel%
+for %%F in ("bin\%OUT_NAME%.exe" "bin\%OUT_NAME%.dll" "bin\%OUT_NAME%.pak") do echo %%~F: %%~zF bytes
 exit /b 0
 
 :translate
@@ -217,7 +219,7 @@ exit /b 1
 echo Uso:
 echo   build.bat ^<ruta^> [dev]                         Compila una app a bin\^<nombre^>.exe (o -dev.exe)
 echo   build.bat dev ^<ruta^>                           Compila una app dev sin consola (F1/F2 + log)
-echo   build.bat ^<ruta^> [dev] launcher                La app como bin\^<nombre^>.dll + launcher bin\^<nombre^>.exe
+echo   build.bat ^<ruta^> [dev] launcher                bin\^<nombre^>.exe (primer cuadro) + .dll (la app) + .pak (modelos)
 echo   build.bat translate [ruta^|entrada.html] [salida.zig]
 echo                                                  Traduce HTML a .zig editable (sin compilar .exe)
 echo.
@@ -226,7 +228,7 @@ echo   build.bat "./app-html"                         app-html\ui.zig -^> bin\ap
 echo   build.bat "./app-zig"                          app-zig\main.zig -^> bin\app-zig.exe
 echo   build.bat "./app-html" dev                     app-html\ui.zig -^> bin\app-html-dev.exe
 echo   build.bat app-html\ui.zig                      archivo .zig directo -^> bin\app-html.exe
-echo   build.bat dev "./app-html" launcher            bin\app-html-dev.exe + bin\app-html-dev.dll
+echo   build.bat dev "./app-html" launcher            bin\app-html-dev.exe + .dll + .pak
 echo   build.bat translate                            app-html\index.html -^> app-html\ui.zig
 echo   build.bat translate "./app-html"               app-html\index.html -^> app-html\ui.zig
 exit /b 0

@@ -55,6 +55,22 @@ pub const Options = struct {
     input_ctx: ?*anyopaque = null,
 };
 
+/// The launcher exe's window, when the app runs from its DLL (src/launcher/app_dll.zig sets this
+/// before the app starts). The app's window then opens at the launcher window's place and size,
+/// behind it, and `on_shown` lets the launcher fade its window out once the app's is on screen.
+pub const Splash = struct {
+    hwnd: ?w.HWND = null,
+    on_shown: ?*const fn (app_window: ?*anyopaque) callconv(.c) void = null,
+};
+pub var splash: Splash = .{};
+/// Set with `splash` and kept after the launcher's window is gone.
+pub var from_launcher = false;
+
+/// True when the app was opened by the launcher exe, whose window already shows the loader.
+pub fn launchedFromSplash() bool {
+    return from_launcher;
+}
+
 const WM_APP: u32 = 0x8000;
 const WM_CURSOR = WM_APP + 2;
 const WM_RENDER_DONE = WM_APP + 1;
@@ -312,6 +328,39 @@ fn fitToWorkArea(hwnd: w.HWND, os: OuterSize) void {
     _ = w.SetWindowPos(hwnd, null, x, y, nw, nh, w.SWP_NOZORDER | w.SWP_NOACTIVATE);
 }
 
+/// Gives the (still hidden) window the launcher window's place and size, so the app takes over
+/// where the user sees the launcher, even if they moved or resized it. False without a launcher.
+fn placeLikeSplash(hwnd: w.HWND) bool {
+    const sp = splash.hwnd orelse return false;
+    var wp = w.WINDOWPLACEMENT{};
+    if (w.GetWindowPlacement(sp, &wp) == 0) return false;
+    wp.flags = if (w.IsZoomed(sp) != 0) w.WPF_RESTORETOMAXIMIZED else 0;
+    wp.showCmd = @intCast(w.SW_HIDE);
+    return w.SetWindowPlacement(hwnd, &wp) != 0;
+}
+
+/// Shows the window once its first frame is ready. Under the launcher it goes in right behind
+/// the launcher window, which then fades out over it and closes.
+fn showFirstTime(hwnd: w.HWND) void {
+    const sp = splash.hwnd orelse {
+        _ = w.ShowWindow(hwnd, w.SW_SHOW);
+        return;
+    };
+    if (w.IsIconic(sp) != 0) {
+        _ = w.ShowWindow(hwnd, w.SW_SHOWMINNOACTIVE);
+    } else if (w.IsZoomed(sp) != 0) {
+        _ = w.ShowWindow(hwnd, w.SW_SHOWMAXIMIZED);
+    } else {
+        _ = w.SetWindowPos(hwnd, sp, 0, 0, 0, 0, w.SWP_NOMOVE | w.SWP_NOSIZE | w.SWP_NOACTIVATE | w.SWP_SHOWWINDOW);
+    }
+    // The launcher's window closes now: windows opened later (DevTools) open on their own.
+    splash.hwnd = null;
+    if (splash.on_shown) |done| {
+        splash.on_shown = null;
+        done(hwnd);
+    }
+}
+
 fn applyCursor(win: *Window) void {
     if (win.arrow == null) {
         win.arrow = w.LoadCursorW(null, w.IDC_ARROW);
@@ -339,7 +388,7 @@ fn wndProc(hwnd: w.HWND, msg: u32, wparam: w.WPARAM, lparam: w.LPARAM) callconv(
     switch (msg) {
         WM_SHOW_WINDOW => {
             win.visible.store(true, .release);
-            _ = w.ShowWindow(hwnd, w.SW_SHOW);
+            showFirstTime(hwnd);
             _ = w.InvalidateRect(hwnd, null, 0);
             return 0;
         },
@@ -670,11 +719,13 @@ pub fn run(a: std.mem.Allocator, opts: Options, paint: *const fn (*r.Renderer, ?
     applyTheme(hwnd);
     if (win.on_created) |f| f(hwnd, win.created_ctx);
 
-    if (windowDPI(hwnd) != dpi) {
-        const os2 = outerSize(opts.width, opts.height, windowDPI(hwnd));
-        _ = w.SetWindowPos(hwnd, null, 0, 0, os2.w, os2.h, w.SWP_NOMOVE | w.SWP_NOZORDER | w.SWP_NOACTIVATE);
+    if (!placeLikeSplash(hwnd)) {
+        if (windowDPI(hwnd) != dpi) {
+            const os2 = outerSize(opts.width, opts.height, windowDPI(hwnd));
+            _ = w.SetWindowPos(hwnd, null, 0, 0, os2.w, os2.h, w.SWP_NOMOVE | w.SWP_NOZORDER | w.SWP_NOACTIVATE);
+        }
+        fitToWorkArea(hwnd, outerSize(opts.width, opts.height, windowDPI(hwnd)));
     }
-    fitToWorkArea(hwnd, outerSize(opts.width, opts.height, windowDPI(hwnd)));
 
     win.render_thread = try std.Thread.spawn(.{}, renderLoop, .{&win});
     win.signal();

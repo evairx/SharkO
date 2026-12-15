@@ -112,13 +112,22 @@ src/                  Zig UI and rendering engine (imported as `@import("motor")
     tailwind.zig      Tailwind utility class parser mapped to motor UI styles
     codegen.zig       Zig source generator targeting @import("motor").ui (preserves HTML ids)
   launcher/
-    main.zig          Launcher exe (`-Dlauncher`): carries the app DLL, writes it next to itself when
-                      missing/older/unloadable, loads the newest one; dev builds log each step to the console
-    app_dll.zig       DLL root: wraps the app's own entry file and exports app_abi/app_version/app_run
-    abi.zig           Launcher <-> DLL contract; bump `version` on any breaking change
+    main.zig          Launcher exe (`-Dlauncher`): only the app's first frame; loads <app>.dll and
+                      <app>.pak from its folder, stays on "Actualizando" while they are missing or of
+                      another major (re-checks every 2 s); dev builds log each step to the console
+    splash.zig        The exe's window: app title/size, ocean + spinner + label drawn on the CPU,
+                      fades out once the app's window is behind it
+    console.zig       Dev console the exe and then the app write to
+    app_dll.zig       DLL root: wraps the app's own entry file, reads the pak, exports app_semver/app_run
+    abi.zig           exe <-> DLL <-> pak contract (semver); raise `major` on any breaking change
+    pak.zig           <app>.pak format (models with their textures, deflated)
+    pak_models.zig    @import("models") of launcher builds: models found in the pak
+    loader_text.bin   "Actualizando" masks the exe embeds (zig build loader-text)
   tools/
     glbpack.zig       Build-time host tool: packs an app's models/*.glb (only the clips in
                       models/clips.txt, unused data dropped, deflated) into @import("models")
+                      or, with --pak, into <app>.pak
+    loadertext.zig    Build-time host tool: draws the launcher's label into launcher/loader_text.bin
   packed_asset.zig    Inflates those packed models once at startup (std.compress.flate)
   tests/              Unit tests (layout, font, raster, ui, translator)
 shaders/
@@ -150,7 +159,7 @@ zig build emit-html                           :: print translated Zig to stdout 
 .\build.bat "./app-html" dev                  :: dev:     log console + F1/F2 -> bin\app-html-dev.exe
 .\build.bat dev "./app-zig"                   :: dev:     no console + F1/F2 -> bin\app-zig-dev.exe
 .\build.bat "app-html/ui.zig"                 :: direct .zig file          -> bin\app-html.exe
-.\build.bat dev "./app-html" launcher         :: app as DLL + launcher     -> bin\app-html-dev.exe + .dll
+.\build.bat dev "./app-html" launcher         :: exe (first frame) + DLL + pak -> bin\app-html-dev.exe/.dll/.pak
 
 :: Run & test
 zig build run -Dapp=app-zig                   :: build and run selected app

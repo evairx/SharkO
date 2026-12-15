@@ -451,6 +451,12 @@ const loader_turn_seconds: f32 = 0.9;
 const loader_hidden_pose: ui.Motion = .{ .opacity = 0, .scale = 0.94 };
 const loader_shown_pose: ui.Motion = .{ .opacity = 1, .scale = 1 };
 
+/// Under the launcher, whose window already shows "Actualizando" where the app draws it, the
+/// loader starts shown, so the app's window opens behind the launcher's on the same picture.
+fn loaderStartPose() ui.Motion {
+    return if (motor.window.launchedFromSplash()) loader_shown_pose else loader_hidden_pose;
+}
+
 /// The spinner: a faint ring with a bright arc running round it, its tail fading out. Drawn with
 /// dots and a ring, which both the CPU path and Direct3D 11 draw.
 fn paintLoaderSpinner(rr: *gpu.Renderer, x: f32, y: f32, width: f32, height: f32, scale: f32, raw: ?*anyopaque) void {
@@ -1726,7 +1732,7 @@ fn runApp(console: DevConsole) !void {
         .composer_visible = ui.stores(bool, a, false),
         .intro_active = ui.stores(bool, a, true),
         .loader_visible = ui.stores(bool, a, true),
-        .loader_motion = ui.stores(ui.Motion, a, loader_hidden_pose),
+        .loader_motion = ui.stores(ui.Motion, a, loaderStartPose()),
         .ppt_placeholder = ui.stores([]const u8, a, ""),
         .docx_placeholder = ui.stores([]const u8, a, ""),
         .view_workspace = ui.stores(bool, a, false),
@@ -1959,6 +1965,12 @@ const Motions = struct {
 fn nativeEffectsAnimation(state: *AppState) void {
     var previous_ns = w.clockNow();
     var motions: Motions = .{};
+    if (motor.window.launchedFromSplash()) {
+        // The launcher's window already shows the loader, so it starts on screen.
+        motions.loader_opacity = motion.Tween.init(loader_shown_pose.opacity);
+        motions.loader_scale = motion.Tween.init(loader_shown_pose.scale);
+        motions.loader_shown = true;
+    }
     var glow = state.composer_glow.get();
     var light_speed: f32 = 0;
     var card_light_angle: f32 = 0;
