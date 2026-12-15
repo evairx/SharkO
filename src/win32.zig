@@ -311,6 +311,7 @@ pub extern "kernel32" fn GetModuleHandleW(?[*:0]const u16) callconv(.winapi) ?HI
 pub extern "kernel32" fn GetModuleHandleExW(u32, ?*const anyopaque, *?HINSTANCE) callconv(.winapi) i32;
 pub extern "kernel32" fn OutputDebugStringW([*:0]const u16) callconv(.winapi) void;
 pub extern "kernel32" fn GetModuleFileNameW(?HINSTANCE, [*]u16, u32) callconv(.winapi) u32;
+pub extern "kernel32" fn SetThreadErrorMode(u32, ?*u32) callconv(.winapi) i32;
 pub extern "kernel32" fn GetFileAttributesW([*:0]const u16) callconv(.winapi) u32;
 pub extern "kernel32" fn MoveFileExW([*:0]const u16, [*:0]const u16, u32) callconv(.winapi) i32;
 pub extern "kernel32" fn DeleteFileW([*:0]const u16) callconv(.winapi) i32;

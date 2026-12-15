@@ -132,6 +132,11 @@ fn run() !i32 {
 }
 
 fn load(path: *const Path) !Loaded {
+    // A file that isn't a valid DLL makes Windows show a "Bad Image" box and block until someone
+    // closes it. Turn those boxes off while loading so the failure comes back as an error we log.
+    var old_mode: u32 = 0;
+    _ = w.SetThreadErrorMode(0x0001 | 0x8000, &old_mode); // SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX
+    defer _ = w.SetThreadErrorMode(old_mode, null);
     // LOAD_WITH_ALTERED_SEARCH_PATH: the DLL's own dependencies resolve from its folder, then System32.
     const module = w.LoadLibraryExW(path.z(), null, 0x00000008) orelse return lastError();
     errdefer _ = w.FreeLibrary(module);
