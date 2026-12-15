@@ -30,10 +30,15 @@ CREATE TABLE IF NOT EXISTS note_categories (
   code TEXT NOT NULL UNIQUE
 );
 
+-- A version belongs to one environment: dev and prod count on their own, so both can have a 0.0.1,
+-- each with its own artifacts.
 CREATE TABLE IF NOT EXISTS versions (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  tag TEXT NOT NULL UNIQUE,
-  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  tag TEXT NOT NULL,
+  environment_id INTEGER NOT NULL,
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE (tag, environment_id),
+  FOREIGN KEY (environment_id) REFERENCES environments(id) ON DELETE RESTRICT
 );
 
 CREATE TABLE IF NOT EXISTS version_notes (
@@ -100,6 +105,7 @@ CREATE TABLE IF NOT EXISTS environment_current_deployments (
   FOREIGN KEY (deployment_id) REFERENCES deployments(id) ON DELETE RESTRICT
 );
 
+CREATE INDEX IF NOT EXISTS idx_versions_environment_id ON versions (environment_id);
 CREATE INDEX IF NOT EXISTS idx_version_notes_version_id ON version_notes (version_id);
 CREATE INDEX IF NOT EXISTS idx_version_notes_category_id ON version_notes (category_id);
 CREATE INDEX IF NOT EXISTS idx_artifacts_version_id ON artifacts (version_id);

@@ -9,12 +9,18 @@ Used by .github/workflows/windows-dev-release.yml after each push to main. One t
     an "active" status entry, a "superseded" entry for the deployment it replaces, and the
     environment's current deployment.
 A rerun of the same CI run adds no second deployment. Nothing is printed of the URL or the token.
+Each environment has its own versions: dev's 0.0.1 and prod's 0.0.1 are two rows, each with its
+own artifacts.
 
 `--next` instead prints the version the next build of DEPLOY_ENV gets, read from the database: one
 more than the highest version deployed to that environment, 0.0.1 when it has none. Each
 environment counts on its own. Minor and patch go 0 to 9 and then carry, so 0.0.9 is followed by
 0.1.0, 0.9.9 by 1.0.0, and the major has no limit. A rerun of a CI run that already has a deployment
 gets that deployment's version back.
+
+`--reset` empties the database and creates the tables again from turso_schema.sql: it drops every
+table of that schema (children first) and prints how many rows each had. It runs only with
+RESET_CONFIRM="BORRAR TODO". Tables that are not part of the schema are listed and left alone.
 
 Environment:
   TURSO_URL, TURSO_TOKEN   the database (libsql://... or https://...) and its token
@@ -23,7 +29,7 @@ Environment:
   VERSION_TAG              e.g. 0.0.7 (the one --next printed)
   RELEASE_TAG              e.g. dev-0.0.7 (the GitHub release the files are attached to)
   GITHUB_REPOSITORY, COMMIT_SHA, BRANCH, REASON
-Arguments: the released files, or `--next`. `--sqlite <db>` first uses a local SQLite file instead
+Arguments: the released files, `--next` or `--reset`. `--sqlite <db>` first uses a local SQLite file instead
 (dry run).
 """
 import re
@@ -165,6 +171,14 @@ class Local:
 
 # --- The record.
 
+# The schema's tables, children before the tables they point to (the order --reset drops them in).
+SCHEMA_TABLES = [
+    "environment_current_deployments", "deployment_status_logs", "deployment_git_refs", "deployments",
+    "artifacts", "version_notes", "versions", "note_categories", "platforms", "statuses", "actors",
+    "sources", "environments",
+]
+
+
 def schema_statements():
     with open(os.path.join(HERE, "turso_schema.sql"), encoding="utf-8") as f:
         text = f.read()
@@ -220,7 +234,7 @@ def deployed_tags(db, deploy_env):
     try:
         rows = db.query(
             "SELECT DISTINCT v.tag FROM deployments d JOIN versions v ON v.id = d.version_id "
-            "JOIN environments e ON e.id = d.environment_id WHERE e.code = ?", (deploy_env,))
+            "JOIN environments e ON e.id = d.environment_id WHERE e.code = ? AND v.environment_id = e.id", (deploy_env,))
     except QueryError:
         return []
     return [r["tag"] for r in rows]
@@ -241,6 +255,46 @@ def next_version(db, run_id, deploy_env):
     return version_tag(last + 1)
 
 
+def check_schema(db):
+    """Fails when versions is still the old table without environment_id."""
+    cols = [r["name"] for r in db.query("SELECT name FROM pragma_table_info('versions')")]
+    if cols and "environment_id" not in cols:
+        fail("la tabla versions es del esquema viejo (sin environment_id): vacía la base con --reset")
+
+
+def table_names(db):
+    rows = db.query(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' "
+        "AND name NOT LIKE 'libsql_%' AND name NOT LIKE '_litestream%' ORDER BY name")
+    return [r["name"] for r in rows]
+
+
+def reset(db):
+    if os.environ.get("RESET_CONFIRM") != "BORRAR TODO":
+        fail('--reset borra toda la base: corre solo con RESET_CONFIRM="BORRAR TODO"')
+    before = table_names(db)
+    total = 0
+    for t in before:
+        n = db.query(f'SELECT COUNT(*) AS n FROM "{t}"')[0]["n"]
+        total += n
+        mark = "" if t in SCHEMA_TABLES else "  (no es del esquema: no la toco)"
+        print(f"antes: {t}: {n} filas{mark}")
+    stmts = [(f'DROP TABLE IF EXISTS "{t}"', ()) for t in SCHEMA_TABLES] + schema_statements()
+    db.transaction(stmts)
+    print(f"Borré {sum(1 for t in before if t in SCHEMA_TABLES)} tablas ({total} filas en total) y las creé de nuevo vacías.")
+    after = table_names(db)
+    for t in after:
+        n = db.query(f'SELECT COUNT(*) AS n FROM "{t}"')[0]["n"]
+        print(f"después: {t}: {n} filas")
+        if t in SCHEMA_TABLES and n != 0:
+            fail(f"{t} quedó con {n} filas")
+    missing = [t for t in SCHEMA_TABLES if t not in after]
+    if missing:
+        fail("faltan tablas después de crearlas: " + ", ".join(missing))
+    check_schema(db)
+    print("OK: la base está vacía; el próximo push a main será 0.0.1.")
+
+
 def open_db(sqlite_path):
     if sqlite_path:
         return Local(sqlite_path)
@@ -259,6 +313,9 @@ def main():
         fail("faltan los archivos del release")
 
     env = os.environ
+    if args == ["--reset"]:
+        reset(open_db(sqlite_path))
+        return
     if args == ["--next"]:
         if not env.get("CI_RUN_ID"):
             fail("falta la variable CI_RUN_ID")
@@ -276,6 +333,7 @@ def main():
     commit, branch, run_id, reason = env["COMMIT_SHA"], env["BRANCH"], env["CI_RUN_ID"], env["REASON"]
 
     db = open_db(sqlite_path)
+    check_schema(db)
 
     # A version goes to an environment once. Two runs never get the same one (the workflow runs one
     # at a time and each asks --next after the last was recorded), so this only stops a mistake.
@@ -293,13 +351,17 @@ def main():
     for table, col, values in LOOKUPS:
         for v in values:
             stmts.append((f"INSERT INTO {table} ({col}) SELECT ? WHERE NOT EXISTS (SELECT 1 FROM {table} WHERE {col} = ?)", (v, v)))
-    stmts.append(("INSERT INTO versions (tag) SELECT ? WHERE NOT EXISTS (SELECT 1 FROM versions WHERE tag = ?)", (tag, tag)))
+    stmts.append((
+        "INSERT INTO versions (tag, environment_id) SELECT ?, e.id FROM environments e WHERE e.code = ? "
+        "AND NOT EXISTS (SELECT 1 FROM versions v WHERE v.tag = ? AND v.environment_id = e.id)",
+        (tag, deploy_env, tag)))
     for f in files:
         stmts.append((
             "INSERT INTO artifacts (version_id, platform_id, url, checksum_sha256, size_bytes) "
-            "SELECT v.id, p.id, ?, ?, ? FROM versions v, platforms p WHERE v.tag = ? AND p.code = ? "
+            "SELECT v.id, p.id, ?, ?, ? FROM versions v, environments e, platforms p "
+            "WHERE v.tag = ? AND v.environment_id = e.id AND e.code = ? AND p.code = ? "
             "AND NOT EXISTS (SELECT 1 FROM artifacts x WHERE x.version_id = v.id AND x.platform_id = p.id AND x.checksum_sha256 = ?)",
-            (f["url"], f["sha256"], f["size"], tag, PLATFORM, f["sha256"])))
+            (f["url"], f["sha256"], f["size"], tag, deploy_env, PLATFORM, f["sha256"])))
 
     # One deployment per CI run: a rerun of the same run only fills in what is missing above.
     if again:
@@ -310,7 +372,7 @@ def main():
         stmts += [
             ("INSERT INTO deployments (version_id, environment_id, source_id, actor_id, reason) "
              "SELECT v.id, e.id, s.id, a.id, ? FROM versions v, environments e, sources s, actors a "
-             "WHERE v.tag = ? AND e.code = ? AND s.code = ? AND a.identifier = ?",
+             "WHERE v.tag = ? AND v.environment_id = e.id AND e.code = ? AND s.code = ? AND a.identifier = ?",
              (reason, tag, deploy_env, SOURCE, ACTOR)),
             (f"INSERT INTO deployment_git_refs (deployment_id, commit_sha, branch, ci_run_id) VALUES ({new_dep}, ?, ?, ?)",
              (commit, branch, run_id)),
@@ -344,7 +406,8 @@ def main():
     print(f"Despliegue actual en {deploy_env}: " + json.dumps(row, ensure_ascii=False))
     arts = db.query(
         "SELECT a.url, a.checksum_sha256, a.size_bytes, p.code AS platform FROM artifacts a "
-        "JOIN versions v ON v.id = a.version_id JOIN platforms p ON p.id = a.platform_id WHERE v.tag = ? ORDER BY a.id", (tag,))
+        "JOIN versions v ON v.id = a.version_id JOIN platforms p ON p.id = a.platform_id "
+        "JOIN environments e ON e.id = v.environment_id WHERE v.tag = ? AND e.code = ? ORDER BY a.id", (tag, deploy_env))
     for a in arts:
         print("  artefacto: " + json.dumps(a, ensure_ascii=False))
     logs = db.query(

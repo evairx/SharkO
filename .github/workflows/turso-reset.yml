@@ -1,0 +1,33 @@
+# Empties the versions database (Turso) and creates its tables again from
+# .github/scripts/turso_schema.sql. Run by hand from the Actions tab: type BORRAR TODO to confirm.
+# The next push to main then starts again at 0.0.1.
+name: Turso reset
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: 'Escribe BORRAR TODO para vaciar la base de versiones'
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-dev-release-refs/heads/main
+  cancel-in-progress: false
+
+jobs:
+  reset:
+    runs-on: ubuntu-latest
+    environment: TURSO
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Empty the database
+        env:
+          TURSO_URL: ${{ secrets.URL }}
+          TURSO_TOKEN: ${{ secrets.TOKEN }}
+          RESET_CONFIRM: ${{ inputs.confirm }}
+        run: python3 .github/scripts/turso_record.py --reset
