@@ -5,8 +5,9 @@ on:
     branches: [main]
   workflow_dispatch:
 
+# Read-only by default; only the build job, which publishes the release, can write.
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: windows-dev-release-${{ github.ref }}
@@ -43,6 +44,8 @@ jobs:
   build:
     needs: version
     runs-on: windows-latest
+    permissions:
+      contents: write
     outputs:
       release_tag: ${{ steps.publish.outputs.release_tag }}
       version: ${{ steps.publish.outputs.version }}

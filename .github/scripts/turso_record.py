@@ -59,8 +59,21 @@ class QueryError(Exception):
     pass
 
 
+# The database's address and token in every form the script uses them. Anything printed through
+# fail() has them replaced, because GitHub masks only the secret exactly as stored: the https://
+# form of the URL or its bare host (which an error from Turso or the network can repeat) would
+# show in the log.
+SECRETS = []
+
+
+def redact(text):
+    for s in sorted(SECRETS, key=len, reverse=True):
+        text = text.replace(s, "***")
+    return text
+
+
 def fail(msg):
-    print(f"ERROR: {msg}", file=sys.stderr)
+    print(f"ERROR: {redact(str(msg))}", file=sys.stderr)
     sys.exit(1)
 
 
@@ -87,12 +100,18 @@ def from_value(v):
 
 class Turso:
     def __init__(self, url, token):
+        SECRETS.extend(v for v in (url, url.strip(), token, token.strip()) if v)
         url = url.strip().rstrip("/")
+        SECRETS.append(url)
+        host = url.split("://", 1)[-1].split("/", 1)[0]
+        if host:
+            SECRETS.append(host)
         if url.startswith("libsql://"):
             url = "https://" + url[len("libsql://"):]
         if not url.startswith("https://"):
             fail("TURSO_URL debe empezar con libsql:// o https://")
         self.endpoint = url + "/v2/pipeline"
+        SECRETS.extend([url, self.endpoint])
         self.token = token.strip()
 
     def _post(self, requests):
