@@ -128,7 +128,7 @@ fn startApp() void {
     };
     const code = ready.run_fn(&host);
     switch (code) {
-        abi.exit_bad_pak => console.print("[launcher] La DLL no acepta {s} (dañado o de otra versión de la app).", .{pak_name}),
+        abi.exit_bad_pak => console.print("[launcher] La DLL no acepta {s}: es de otra versión, está incompleto o dañado.", .{pak_name}),
         abi.exit_bad_host => console.print("[launcher] La DLL no corre en este exe (contrato de host {d}): hace falta un exe nuevo.", .{abi.host_contract}),
         else => {
             console.print("[launcher] La app se cerró (código {d}).", .{code});
@@ -170,7 +170,9 @@ fn findFiles() !void {
 /// The watcher thread: looks at the two files every 2 s and, when they changed, checks them and
 /// loads the DLL; when they fit, hands them to the main thread and waits for its answer.
 fn watchMain(_: ?*anyopaque) callconv(.winapi) u32 {
+    // The files as they were at the last try, and at the last look.
     var last: ?[2]Stamp = null;
+    var seen: [2]Stamp = undefined;
     while (true) {
         const now = [2]Stamp{ Stamp.of(&dll_path), Stamp.of(&pak_path) };
         if (last) |l| {
@@ -178,9 +180,18 @@ fn watchMain(_: ?*anyopaque) callconv(.winapi) u32 {
                 w.Sleep(poll_ms);
                 continue;
             }
+            // A file that is still being copied changes between two looks: wait until it holds
+            // still, so the app never starts from half a file.
+            if (!std.meta.eql(seen, now)) {
+                console.print("[launcher] Cambian los archivos de la app: espero a que terminen de copiarse.", .{});
+                seen = now;
+                w.Sleep(poll_ms);
+                continue;
+            }
             console.print("[launcher] Cambiaron los archivos de la app: pruebo de nuevo.", .{});
         }
         last = now;
+        seen = now;
         if (prepare(now)) {
             start_pending.store(true, .release);
             if (window) |h| _ = w.PostMessageW(h, splash.WM_START, 0, 0) else _ = w.SetEvent(start_event.?);

@@ -26,8 +26,10 @@ fn appRun(host: *const abi.Host) callconv(.c) i32 {
     if (host.host_contract < abi.min_host_contract or host.host_contract > abi.host_contract or
         host.size < @sizeOf(abi.Host)) return abi.exit_bad_host;
     const pak_bytes = readWhole(host.pak_path) catch return abi.exit_bad_pak;
-    const header = models.pak.readHeader(pak_bytes) catch return abi.exit_bad_pak;
-    if (header.contract != abi.pak_contract) return abi.exit_bad_pak;
+    if (!pakFits(pak_bytes)) {
+        w.heap_allocator.free(pak_bytes);
+        return abi.exit_bad_pak;
+    }
     models.install(pak_bytes);
 
     // From here on the app owns the launcher's window.
@@ -43,6 +45,19 @@ fn appRun(host: *const abi.Host) callconv(.c) i32 {
         app.main();
     }
     return 0;
+}
+
+/// A pak this DLL can run with: its own pak contract, the same version as the DLL (the two are
+/// built together), and every entry inside the file. Anything else stays with the launcher on
+/// "Actualizando" instead of starting the app with models it can't load.
+fn pakFits(bytes: []const u8) bool {
+    const header = models.pak.readHeader(bytes) catch return false;
+    if (header.contract != abi.pak_contract) return false;
+    const v = header.version;
+    if (v.major != version.major or v.minor != version.minor or v.patch != version.patch) return false;
+    var it = models.pak.Iterator.init(bytes) catch return false;
+    while (it.next() catch return false) |_| {}
+    return true;
 }
 
 /// Reads a whole file into memory that stays for the life of the process: the models point into it.
