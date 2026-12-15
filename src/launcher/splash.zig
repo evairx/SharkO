@@ -1,25 +1,27 @@
-//! The launcher's own window: the app's first frame, drawn on the CPU before the app DLL exists.
-//! It has the app window's title, size and dark title bar, the app's still ocean
-//! (src/ocean_backdrop.zig, the same code the app's CPU path draws) and the "Actualizando"
+//! The app's window, opened by the launcher exe before the app DLL exists, with the app's first
+//! frame drawn on the CPU. It has the app window's title, size and dark title bar, the app's still
+//! ocean (src/ocean_backdrop.zig, the same code the app's CPU path draws) and the "Actualizando"
 //! spinner and label in the bottom-right corner, where the app draws its own loader
-//! (app-html/ui.zig, `buildLoader`). The spinner runs on the same clock as the app's, so when the
-//! app's window opens behind this one at its place and size, this one fades out over a matching
-//! picture and closes.
+//! (app-html/ui.zig, `buildLoader`).
 //!
-//! It runs on its own thread with its own message loop, so it keeps spinning while the main
-//! thread looks for, loads and starts the app.
+//! It is the only window: when the app starts, it takes this window over (src/window.zig,
+//! `Launcher`) and draws into it, so the user never sees a window close and another open.
+//!
+//! The window belongs to the main thread, which also starts the app. The spinner is drawn by a
+//! thread of its own, paced by a high-resolution timer, straight into the window: it keeps turning
+//! smoothly while the main thread is held in Windows' own loops (dragging or resizing the window by
+//! its title bar or edges, its system menu) or busy starting the app. It runs on the same clock as
+//! the app's spinner, so the app's first frame picks the turn up where this one left it.
 const std = @import("std");
 const w = @import("win32");
 const opts = @import("launcher_options");
 const ocean = @import("ocean_backdrop");
 const console = @import("console.zig");
 
-/// Posted by `handOff` once the app's window is on screen behind this one.
-const WM_HAND_OFF = w.WM_APP + 1;
-const frame_timer: usize = 1;
-const frame_ms: u32 = 16;
-/// How long this window takes to fade out over the app's.
-const fade_ns: i64 = 220 * std.time.ns_per_ms;
+/// Posted to the window to wake the main thread's message loop (src/launcher/main.zig): the app's
+/// files are ready to start. The window does nothing with it.
+pub const WM_START = w.WM_APP + 1;
+const frame_ns: i64 = @divTrunc(std.time.ns_per_s, 60);
 
 // The loader, as app-html/ui.zig lays it out (logical px). Keep these in step with `buildLoader`.
 const loader_right: f32 = 28;
@@ -44,14 +46,12 @@ const Mask = struct { pct: u16, w: i32, h: i32, left: i32, top: i32, px: []const
 
 var label: Label = undefined;
 
-// Window state. Only the splash thread touches these, apart from `hwnd`, `thread_id` and
-// `handed_off`, which are set before the main thread reads them.
 var hwnd: ?w.HWND = null;
-var thread_id: u32 = 0;
-var ready: ?w.HANDLE = null;
-var handed_off = std.atomic.Value(bool).init(false);
-/// The app's window, behind this one once the app hands off.
-var app_window: ?w.HWND = null;
+/// Guards the pictures below: the main thread rebuilds and paints them, the spinner thread draws
+/// the spinner into them and onto the window.
+var lock: std.Thread.Mutex = .{};
+var spinning = std.atomic.Value(bool).init(false);
+var spin_thread: ?w.HANDLE = null;
 
 var mem_dc: ?w.HDC = null;
 var dib: ?w.HBITMAP = null;
@@ -64,40 +64,42 @@ var width: i32 = 0;
 var height: i32 = 0;
 var scale: f32 = 1;
 var spin_box: Box = .{};
-var fade_start: i64 = 0;
 
 const Box = struct { x0: i32 = 0, y0: i32 = 0, x1: i32 = 0, y1: i32 = 0 };
 
-/// Opens the window on its own thread and waits until it is on screen. Null when it could not
-/// open; the launcher then goes on without it and the app opens its window as usual.
-pub fn start() ?w.HWND {
+/// Opens the window on the calling thread (its messages are that thread's to pump) and starts
+/// the spinner. Null when it could not open; the app then opens its own window when it starts.
+pub fn open() ?w.HWND {
     parseLabel() catch {
         console.print("[launcher] ERROR: loader_text.bin está dañado; abro la ventana sin el texto.", .{});
         label = .{ .width = 0, .ascent = 0, .line_h = 0 };
     };
-    ready = w.CreateEventW(null, 1, 0, null) orelse return null;
-    const t = w.CreateThread(null, 0, threadMain, null, 0, &thread_id) orelse {
-        console.print("[launcher] ERROR: no pude crear el hilo de la ventana (código {d}).", .{w.GetLastError()});
-        return null;
-    };
-    _ = w.CloseHandle(t);
-    if (w.WaitForSingleObject(ready.?, 10_000) != 0) {
-        console.print("[launcher] ERROR: la ventana no respondió en 10 s.", .{});
-        return null;
+    const t0 = w.clockNow();
+    if (!create()) return null;
+    console.print("[launcher] Ventana \"{s}\" abierta: primer cuadro dibujado por CPU en {d} ms ({d}x{d} px, escala {d}%).", .{ opts.window_title, @divTrunc(w.clockNow() - t0, std.time.ns_per_ms), width, height, @as(i32, @intFromFloat(@round(scale * 100))) });
+    spinning.store(true, .release);
+    spin_thread = w.CreateThread(null, 0, spinMain, null, 0, null);
+    if (spin_thread == null) {
+        spinning.store(false, .release);
+        console.print("[launcher] ERROR: no pude crear el hilo del spinner (código {d}); queda quieto.", .{w.GetLastError()});
     }
     return hwnd;
 }
 
-/// `Host.splash_done`: the app's window is on screen behind this one. Runs on the app's UI thread.
-/// That thread shares input with this window's thread, so when this window closes Windows hands
-/// the focus to the app's window right behind it.
-pub fn handOff(app: ?*anyopaque) callconv(.c) void {
-    const h = hwnd orelse return;
-    if (handed_off.load(.acquire)) return;
-    app_window = @ptrCast(app);
-    handed_off.store(true, .release);
-    _ = w.AttachThreadInput(w.GetCurrentThreadId(), thread_id, 1);
-    _ = w.PostMessageW(h, WM_HAND_OFF, 0, 0);
+/// `Host.release_window`: the app's first frame is about to go on screen in this window. Stops the
+/// spinner and frees the pictures; from here on the window is the app's. Runs on the app's render
+/// thread.
+pub fn release() callconv(.c) void {
+    spinning.store(false, .release);
+    if (spin_thread) |t| {
+        _ = w.WaitForSingleObject(t, w.INFINITE);
+        _ = w.CloseHandle(t);
+        spin_thread = null;
+    }
+    lock.lock();
+    freeBuffers();
+    lock.unlock();
+    console.print("[launcher] La app dibuja ahora en la misma ventana.", .{});
 }
 
 fn parseLabel() !void {
@@ -134,27 +136,10 @@ fn rd(comptime T: type, f: []const u8, at: usize) T {
     return std.mem.readInt(T, f[at..][0..@sizeOf(T)], .little);
 }
 
-fn threadMain(_: ?*anyopaque) callconv(.winapi) u32 {
-    const t0 = w.clockNow();
-    const ok = create();
-    if (ok) {
-        console.print("[launcher] Ventana \"{s}\" abierta: primer cuadro dibujado por CPU en {d} ms ({d}x{d} px, escala {d}%).", .{ opts.window_title, @divTrunc(w.clockNow() - t0, std.time.ns_per_ms), width, height, @as(i32, @intFromFloat(@round(scale * 100))) });
-    }
-    _ = w.SetEvent(ready.?);
-    if (!ok) return 1;
-
-    var msg: w.MSG = undefined;
-    while (w.GetMessageW(&msg, null, 0, 0) > 0) {
-        _ = w.TranslateMessage(&msg);
-        _ = w.DispatchMessageW(&msg);
-    }
-    freeBuffers();
-    return 0;
-}
-
 fn create() bool {
     const hinst = w.GetModuleHandleW(null);
     const class_name = w.utf16z("appLauncherWindow");
+    // Like the app's own window class (src/window.zig), which takes this window over.
     const wc = w.WNDCLASSEXW{
         .cbSize = @sizeOf(w.WNDCLASSEXW),
         .style = 0,
@@ -188,7 +173,10 @@ fn create() bool {
         _ = w.SetWindowPos(h, null, 0, 0, os2.w, os2.h, w.SWP_NOMOVE | w.SWP_NOZORDER | w.SWP_NOACTIVATE);
     }
     fitToWorkArea(h, outerSize(wdpi));
-    if (!rebuild(h)) {
+    lock.lock();
+    const built = rebuild(h);
+    lock.unlock();
+    if (!built) {
         console.print("[launcher] ERROR: no pude crear la imagen de la ventana.", .{});
         _ = w.DestroyWindow(h);
         hwnd = null;
@@ -196,27 +184,32 @@ fn create() bool {
     }
     _ = w.ShowWindow(h, w.SW_SHOW);
     _ = w.UpdateWindow(h);
-    _ = w.SetTimer(h, frame_timer, frame_ms, null);
     return true;
 }
 
+/// The launcher's handling of the window, until the app takes it over with its own.
 fn wndProc(h: w.HWND, msg: u32, wparam: w.WPARAM, lparam: w.LPARAM) callconv(.winapi) w.LRESULT {
     switch (msg) {
         w.WM_ERASEBKGND => return 1,
         w.WM_PAINT => {
             var ps: w.PAINTSTRUCT = undefined;
             const dc = w.BeginPaint(h, &ps) orelse return 0;
+            lock.lock();
             if (mem_dc) |src| {
                 const rc = ps.rcPaint;
                 _ = w.BitBlt(dc, rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top, src, rc.left, rc.top, w.SRCCOPY);
             }
+            lock.unlock();
             _ = w.EndPaint(h, &ps);
             return 0;
         },
         w.WM_SIZE => {
             // SIZE_MINIMIZED: keep the picture for when it comes back.
             if (wparam != 1 and w.loword(lparam) > 0 and w.hiword(lparam) > 0) {
-                if (rebuild(h)) _ = w.InvalidateRect(h, null, 0);
+                lock.lock();
+                const ok = rebuild(h);
+                lock.unlock();
+                if (ok) _ = w.InvalidateRect(h, null, 0);
             }
             return 0;
         },
@@ -226,55 +219,57 @@ fn wndProc(h: w.HWND, msg: u32, wparam: w.WPARAM, lparam: w.LPARAM) callconv(.wi
             _ = w.SetWindowPos(h, null, rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top, w.SWP_NOZORDER | w.SWP_NOACTIVATE);
             return 0;
         },
-        w.WM_TIMER => {
-            if (wparam == frame_timer) tick(h);
-            return 0;
-        },
-        WM_HAND_OFF => {
-            console.print("[launcher] La ventana de la app ya está detrás: desvanezco la mía y la cierro.", .{});
-            const ex = w.GetWindowLongPtrW(h, w.GWL_EXSTYLE);
-            _ = w.SetWindowLongPtrW(h, w.GWL_EXSTYLE, ex | @as(isize, w.WS_EX_LAYERED));
-            _ = w.SetLayeredWindowAttributes(h, 0, 255, w.LWA_ALPHA);
-            fade_start = w.clockNow();
-            return 0;
-        },
+        WM_START => return 0,
         w.WM_CLOSE => {
-            if (!handed_off.load(.acquire)) {
-                console.print("[launcher] Cerraste la ventana antes de que abriera la app: salgo.", .{});
-                w.ExitProcess(0);
-            }
-            return 0;
-        },
-        w.WM_DESTROY => {
-            _ = w.KillTimer(h, frame_timer);
-            w.PostQuitMessage(0);
-            return 0;
+            console.print("[launcher] Cerraste la ventana antes de que abriera la app: salgo.", .{});
+            w.ExitProcess(0);
         },
         else => {},
     }
     return w.DefWindowProcW(h, msg, wparam, lparam);
 }
 
-fn tick(h: w.HWND) void {
-    if (fade_start != 0) {
-        const t = @as(f32, @floatFromInt(w.clockNow() - fade_start)) / @as(f32, @floatFromInt(fade_ns));
-        if (t >= 1) {
-            // When this window has the focus, it goes to the app's window, which is right behind
-            // it, so the app comes up in front and the user can type into it straight away.
-            if (app_window) |app| {
-                if (w.GetForegroundWindow() == h) _ = w.SetWindowPos(app, null, 0, 0, 0, 0, w.SWP_NOMOVE | w.SWP_NOSIZE);
+/// The spinner thread: a frame every 1/60 s, drawn into the picture and copied onto the window
+/// (only the spinner's box), whatever the main thread is doing.
+fn spinMain(_: ?*anyopaque) callconv(.winapi) u32 {
+    const h = hwnd orelse return 1;
+    const timer = w.CreateWaitableTimerExW(null, null, w.CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, w.TIMER_ALL_ACCESS);
+    defer if (timer) |t| {
+        _ = w.CloseHandle(t);
+    };
+    var next = w.clockNow();
+    while (spinning.load(.acquire)) {
+        if (w.IsIconic(h) == 0) {
+            lock.lock();
+            if (frame.len != 0) {
+                drawSpinner();
+                if (w.GetDC(h)) |dc| {
+                    const b = spin_box;
+                    _ = w.BitBlt(dc, b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0, mem_dc.?, b.x0, b.y0, w.SRCCOPY);
+                    _ = w.ReleaseDC(h, dc);
+                }
             }
-            console.print("[launcher] Ventana del launcher cerrada.", .{});
-            _ = w.DestroyWindow(h);
+            lock.unlock();
+        }
+        // Next frame on the 1/60 s grid; after a stall, start the grid again from now.
+        next += frame_ns;
+        const now = w.clockNow();
+        if (next <= now) next = now + frame_ns;
+        sleepNs(timer, next - now);
+    }
+    return 0;
+}
+
+fn sleepNs(timer: ?w.HANDLE, d: i64) void {
+    if (timer) |t| {
+        var due: i64 = -@divTrunc(d, 100);
+        if (due == 0) due = -1;
+        if (w.SetWaitableTimer(t, &due, 0, null, null, 0) != 0) {
+            _ = w.WaitForSingleObject(t, w.INFINITE);
             return;
         }
-        const a = 1 - t;
-        _ = w.SetLayeredWindowAttributes(h, 0, @intFromFloat(@round(255 * a * a)), w.LWA_ALPHA);
     }
-    if (w.IsIconic(h) != 0 or frame.len == 0) return;
-    drawSpinner();
-    const rc = w.RECT{ .left = spin_box.x0, .top = spin_box.y0, .right = spin_box.x1, .bottom = spin_box.y1 };
-    _ = w.InvalidateRect(h, &rc, 0);
+    w.Sleep(@intCast(@max(1, @divTrunc(d, std.time.ns_per_ms))));
 }
 
 /// Makes the pictures for the window's current size and DPI: the backdrop with the label, and the

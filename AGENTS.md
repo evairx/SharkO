@@ -112,14 +112,17 @@ src/                  Zig UI and rendering engine (imported as `@import("motor")
     tailwind.zig      Tailwind utility class parser mapped to motor UI styles
     codegen.zig       Zig source generator targeting @import("motor").ui (preserves HTML ids)
   launcher/
-    main.zig          Launcher exe (`-Dlauncher`): only the app's first frame; loads <app>.dll and
-                      <app>.pak from its folder, stays on "Actualizando" while they are missing or of
-                      another major (re-checks every 2 s); dev builds log each step to the console
-    splash.zig        The exe's window: app title/size, ocean + spinner + label drawn on the CPU,
-                      fades out once the app's window is behind it
+    main.zig          Launcher exe (`-Dlauncher`): only the app's first frame; a watcher thread looks
+                      for <app>.dll and <app>.pak (every 2 s), the main thread starts the app in the
+                      exe's own window once both carry the exe's contract; dev builds log each step
+    splash.zig        The exe's window: app title/size, ocean + label drawn on the CPU, spinner on its
+                      own thread (smooth during drags); the app takes this window over (window.zig
+                      `Launcher`), so there is only ever one window
     console.zig       Dev console the exe and then the app write to
-    app_dll.zig       DLL root: wraps the app's own entry file, reads the pak, exports app_semver/app_run
-    abi.zig           exe <-> DLL <-> pak contract (semver); raise `major` on any breaking change
+    app_dll.zig       DLL root: wraps the app's own entry file, reads the pak, exports
+                      app_semver/app_contract/app_run
+    abi.zig           exe <-> DLL <-> pak contract; raise `contract` on any breaking change. The
+                      version (from Turso in CI) only names the release
     pak.zig           <app>.pak format (models with their textures, deflated)
     pak_models.zig    @import("models") of launcher builds: models found in the pak
     loader_text.bin   "Actualizando" masks the exe embeds (zig build loader-text)

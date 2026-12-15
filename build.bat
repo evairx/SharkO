@@ -118,7 +118,7 @@ set "OUT_NAME=%APP_NAME%"
 if /i "%BUILD_MODE%"=="dev" set "OUT_NAME=%APP_NAME%-dev"
 set "DEV_FLAGS=-Ddevtools=false -Dperflog=false"
 if /i "%BUILD_MODE%"=="dev" set "DEV_FLAGS=-Ddevtools=true -Dperflog=true"
-rem APP_VERSION (CI sets it to the run number) is the build number launcher builds carry.
+rem APP_VERSION (major.minor.patch; CI reads it from the versions database) is the version launcher builds carry.
 set "VERSION_FLAG="
 if defined APP_VERSION set "VERSION_FLAG=-Dapp_version=%APP_VERSION%"
 if "%LAUNCHER%"=="1" goto build_launcher

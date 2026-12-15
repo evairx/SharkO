@@ -10,14 +10,23 @@ Used by .github/workflows/windows-dev-release.yml after each push to main. One t
     environment's current deployment.
 A rerun of the same CI run adds no second deployment. Nothing is printed of the URL or the token.
 
+`--next` instead prints the version the next build of DEPLOY_ENV gets, read from the database: one
+more than the highest version deployed to that environment, 0.0.1 when it has none. Each
+environment counts on its own. Minor and patch go 0 to 9 and then carry, so 0.0.9 is followed by
+0.1.0, 0.9.9 by 1.0.0, and the major has no limit. A rerun of a CI run that already has a deployment
+gets that deployment's version back.
+
 Environment:
   TURSO_URL, TURSO_TOKEN   the database (libsql://... or https://...) and its token
-  VERSION_TAG              e.g. 1.0.42
-  RELEASE_TAG              e.g. dev-42 (the GitHub release the files are attached to)
-  GITHUB_REPOSITORY, COMMIT_SHA, BRANCH, CI_RUN_ID, REASON
   DEPLOY_ENV               environment code, default "dev"
-Arguments: the released files. `--sqlite <db>` writes to a local SQLite file instead (dry run).
+  CI_RUN_ID                the GitHub Actions run (both modes)
+  VERSION_TAG              e.g. 0.0.7 (the one --next printed)
+  RELEASE_TAG              e.g. dev-0.0.7 (the GitHub release the files are attached to)
+  GITHUB_REPOSITORY, COMMIT_SHA, BRANCH, REASON
+Arguments: the released files, or `--next`. `--sqlite <db>` first uses a local SQLite file instead
+(dry run).
 """
+import re
 import hashlib
 import json
 import os
@@ -177,6 +186,70 @@ def file_info(path, repo, release_tag):
     }
 
 
+# --- Versions: major.minor.patch, minor and patch from 0 to 9.
+
+VERSION_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
+
+
+def version_number(tag):
+    """0.0.1 -> 1, 0.1.0 -> 10, 1.0.0 -> 100; None for a tag that is not major.minor.patch."""
+    m = VERSION_RE.match(tag or "")
+    if not m:
+        return None
+    major, minor, patch = (int(x) for x in m.groups())
+    return major * 100 + minor * 10 + patch
+
+
+def version_tag(n):
+    return f"{n // 100}.{n // 10 % 10}.{n % 10}"
+
+
+def run_version(db, run_id, deploy_env):
+    """The version this CI run already deployed to the environment, if it did."""
+    try:
+        rows = db.query(
+            "SELECT v.tag FROM deployment_git_refs g JOIN deployments d ON d.id = g.deployment_id "
+            "JOIN versions v ON v.id = d.version_id JOIN environments e ON e.id = d.environment_id "
+            "WHERE g.ci_run_id = ? AND e.code = ? ORDER BY d.id DESC LIMIT 1", (run_id, deploy_env))
+    except QueryError:
+        return None  # the tables don't exist yet
+    return rows[0]["tag"] if rows else None
+
+
+def deployed_tags(db, deploy_env):
+    try:
+        rows = db.query(
+            "SELECT DISTINCT v.tag FROM deployments d JOIN versions v ON v.id = d.version_id "
+            "JOIN environments e ON e.id = d.environment_id WHERE e.code = ?", (deploy_env,))
+    except QueryError:
+        return []
+    return [r["tag"] for r in rows]
+
+
+def next_version(db, run_id, deploy_env):
+    again = run_version(db, run_id, deploy_env)
+    if again:
+        print(f"La corrida {run_id} ya desplegó {again} en {deploy_env}: la repito con esa versión.", file=sys.stderr)
+        return again
+    tags = deployed_tags(db, deploy_env)
+    nums = [n for n in (version_number(t) for t in tags) if n is not None]
+    if not nums:
+        print(f"{deploy_env} no tiene versiones: empiezo en 0.0.1.", file=sys.stderr)
+        return version_tag(1)
+    last = max(nums)
+    print(f"La última versión de {deploy_env} es {version_tag(last)}.", file=sys.stderr)
+    return version_tag(last + 1)
+
+
+def open_db(sqlite_path):
+    if sqlite_path:
+        return Local(sqlite_path)
+    env = os.environ
+    if not env.get("TURSO_URL") or not env.get("TURSO_TOKEN"):
+        fail("faltan los secrets URL y TOKEN del environment TURSO")
+    return Turso(env["TURSO_URL"], env["TURSO_TOKEN"])
+
+
 def main():
     args = sys.argv[1:]
     sqlite_path = None
@@ -186,20 +259,31 @@ def main():
         fail("faltan los archivos del release")
 
     env = os.environ
+    if args == ["--next"]:
+        if not env.get("CI_RUN_ID"):
+            fail("falta la variable CI_RUN_ID")
+        print(next_version(open_db(sqlite_path), env["CI_RUN_ID"], env.get("DEPLOY_ENV", "dev")))
+        return
+
     need = ["VERSION_TAG", "RELEASE_TAG", "GITHUB_REPOSITORY", "COMMIT_SHA", "BRANCH", "CI_RUN_ID", "REASON"]
     missing = [k for k in need if not env.get(k)]
     if missing:
         fail("faltan variables: " + ", ".join(missing))
     tag = env["VERSION_TAG"]
+    if version_number(tag) is None or version_tag(version_number(tag)) != tag:
+        fail(f"la versión {tag} no es major.minor.patch con minor y patch de 0 a 9")
     deploy_env = env.get("DEPLOY_ENV", "dev")
     commit, branch, run_id, reason = env["COMMIT_SHA"], env["BRANCH"], env["CI_RUN_ID"], env["REASON"]
 
-    if sqlite_path:
-        db = Local(sqlite_path)
-    else:
-        if not env.get("TURSO_URL") or not env.get("TURSO_TOKEN"):
-            fail("faltan los secrets URL y TOKEN del environment TURSO")
-        db = Turso(env["TURSO_URL"], env["TURSO_TOKEN"])
+    db = open_db(sqlite_path)
+
+    # A version goes to an environment once. Two runs never get the same one (the workflow runs one
+    # at a time and each asks --next after the last was recorded), so this only stops a mistake.
+    again = run_version(db, run_id, deploy_env)
+    if again and again != tag:
+        fail(f"la corrida {run_id} ya desplegó {again} en {deploy_env}, no {tag}")
+    if not again and tag in deployed_tags(db, deploy_env):
+        fail(f"{tag} ya está desplegada en {deploy_env} por otra corrida: pide la versión con --next")
 
     files = [file_info(p, env["GITHUB_REPOSITORY"], env["RELEASE_TAG"]) for p in args]
     for f in files:
@@ -218,16 +302,8 @@ def main():
             (f["url"], f["sha256"], f["size"], tag, PLATFORM, f["sha256"])))
 
     # One deployment per CI run: a rerun of the same run only fills in what is missing above.
-    try:
-        already = db.query(
-            "SELECT g.deployment_id FROM deployment_git_refs g JOIN deployments d ON d.id = g.deployment_id "
-            "JOIN environments e ON e.id = d.environment_id WHERE g.ci_run_id = ? AND e.code = ?",
-            (run_id, deploy_env))
-    except QueryError:
-        already = []  # the tables don't exist yet
-
-    if already:
-        print(f"La corrida {run_id} ya tiene el despliegue {already[0]['deployment_id']} en {deploy_env}: no agrego otro.")
+    if again:
+        print(f"La corrida {run_id} ya tiene su despliegue de {tag} en {deploy_env}: no agrego otro.")
     else:
         new_dep = "(SELECT MAX(id) FROM deployments)"
         env_id = "(SELECT id FROM environments WHERE code = ?)"
@@ -277,12 +353,16 @@ def main():
     for l in logs:
         print("  estado: " + json.dumps(l, ensure_ascii=False))
 
-    if row["tag"] != tag or row["commit_sha"] != commit:
-        fail(f"el despliegue actual es {row['tag']} ({row['commit_sha']}), no {tag} ({commit})")
     have = {(a["checksum_sha256"], a["size_bytes"]) for a in arts}
     for f in files:
         if (f["sha256"], f["size"]) not in have:
             fail(f"falta el artefacto {f['name']} en la base de datos")
+    if again and row["tag"] != tag:
+        # A rerun of an older run: its deployment is there, a newer one is current.
+        print(f"OK: {tag} ya estaba desplegada en {deploy_env} por esta corrida; la actual es {row['tag']}.")
+        return
+    if row["tag"] != tag or row["commit_sha"] != commit:
+        fail(f"el despliegue actual es {row['tag']} ({row['commit_sha']}), no {tag} ({commit})")
     print(f"OK: {tag} es el despliegue actual de {deploy_env}, con {len(files)} artefactos.")
 
 

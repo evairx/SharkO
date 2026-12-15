@@ -452,7 +452,7 @@ const loader_hidden_pose: ui.Motion = .{ .opacity = 0, .scale = 0.94 };
 const loader_shown_pose: ui.Motion = .{ .opacity = 1, .scale = 1 };
 
 /// Under the launcher, whose window already shows "Actualizando" where the app draws it, the
-/// loader starts shown, so the app's window opens behind the launcher's on the same picture.
+/// loader starts shown, so the app's first frame in that same window keeps the same picture.
 fn loaderStartPose() ui.Motion {
     return if (motor.window.launchedFromSplash()) loader_shown_pose else loader_hidden_pose;
 }

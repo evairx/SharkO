@@ -1,11 +1,13 @@
 //! Root of the app DLL. The app itself (`@import("app")`, its `ui.zig` or `main.zig`) is
 //! unchanged: this file exports the entry points the launcher looks up, reads the app's .pak
-//! (its models) and runs the app's `main`, which opens its window over the launcher's.
+//! (its models) and runs the app's `main`, which takes over the launcher's window and draws the
+//! app in it.
 const std = @import("std");
 const app = @import("app");
 const motor = @import("motor");
 const models = @import("models");
-const abi = @import("abi.zig");
+/// abi.zig through the models module, which reaches it through pak.zig: one file, one module.
+const abi = models.pak.abi;
 const build = @import("launcher_options");
 const w = motor.win32;
 
@@ -13,23 +15,28 @@ const w = motor.win32;
 pub const panic = if (@hasDecl(app, "panic")) app.panic else std.debug.FullPanic(std.debug.defaultPanic);
 pub const std_options: std.Options = if (@hasDecl(app, "std_options")) app.std_options else .{};
 
-const version: abi.SemVer = .{ .major = abi.major, .minor = abi.app_minor, .patch = build.version };
+const version = abi.parse(build.version);
 
 fn appSemver(out: *abi.SemVer) callconv(.c) void {
     out.* = version;
 }
 
+fn appContract() callconv(.c) u16 {
+    return abi.contract;
+}
+
 fn appRun(host: *const abi.Host) callconv(.c) i32 {
-    if (host.size != @sizeOf(abi.Host) or host.launcher_version.major != abi.major) return abi.exit_bad_host;
+    if (host.size != @sizeOf(abi.Host) or host.contract != abi.contract) return abi.exit_bad_host;
     const pak_bytes = readWhole(host.pak_path) catch return abi.exit_bad_pak;
     const header = models.pak.readHeader(pak_bytes) catch return abi.exit_bad_pak;
-    if (header.version.major != abi.major) return abi.exit_bad_pak;
+    if (header.contract != abi.contract) return abi.exit_bad_pak;
     models.install(pak_bytes);
 
-    motor.window.from_launcher = host.splash != null;
-    motor.window.splash = .{
-        .hwnd = @ptrCast(host.splash),
-        .on_shown = host.splash_done,
+    // From here on the app owns the launcher's window.
+    motor.window.from_launcher = host.window != null;
+    motor.window.launcher = .{
+        .hwnd = @ptrCast(host.window),
+        .release = host.release_window,
     };
     const ret = @typeInfo(@TypeOf(app.main)).@"fn".return_type.?;
     if (@typeInfo(ret) == .error_union) {
@@ -63,5 +70,6 @@ fn readWhole(path: [*:0]const u16) ![]const u8 {
 
 comptime {
     @export(&appSemver, .{ .name = abi.version_symbol });
+    @export(&appContract, .{ .name = abi.contract_symbol });
     @export(&appRun, .{ .name = abi.run_symbol });
 }

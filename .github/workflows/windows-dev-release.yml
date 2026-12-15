@@ -13,7 +13,35 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # The release's version comes from the versions database (Turso), not from the run number:
+  # one more than the last version deployed to dev (0.0.1 when there is none), counting
+  # 0.0.1 ... 0.0.9, 0.1.0 ... 0.9.9, 1.0.0 and on. Runs never overlap (concurrency above), so two
+  # pushes can't get the same version. A rerun of this run gets the version it already recorded.
+  version:
+    runs-on: ubuntu-latest
+    environment: TURSO
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.next.outputs.version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Next dev version
+        id: next
+        env:
+          TURSO_URL: ${{ secrets.URL }}
+          TURSO_TOKEN: ${{ secrets.TOKEN }}
+          CI_RUN_ID: ${{ github.run_id }}
+          DEPLOY_ENV: dev
+        run: |
+          VERSION="$(python3 .github/scripts/turso_record.py --next)"
+          echo "Versión de este build: $VERSION"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
   build:
+    needs: version
     runs-on: windows-latest
     outputs:
       release_tag: ${{ steps.publish.outputs.release_tag }}
@@ -31,19 +59,19 @@ jobs:
         shell: cmd
         run: call build.bat dev "./app-zig"
 
-      # app-html ships as three files: app-html-dev.exe (only the first frame and "Actualizando"),
-      # app-html-dev.dll (the app) and app-html-dev.pak (its models). The DLL and the pak are
-      # version 1.0.<run number>; the exe is 1.0.0.
+      # app-html ships as three files: app-html-dev.exe (the window, its first frame and
+      # "Actualizando"), app-html-dev.dll (the app) and app-html-dev.pak (its models), all three
+      # with this build's version.
       - name: Build app-html (dev, exe + DLL + pak)
         shell: cmd
         env:
-          APP_VERSION: ${{ github.run_number }}
+          APP_VERSION: ${{ needs.version.outputs.version }}
         run: call build.bat dev "./app-html" launcher
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: windows-dev-${{ github.run_number }}
+          name: windows-dev-${{ needs.version.outputs.version }}
           path: |
             bin/*.exe
             bin/*.dll
@@ -54,23 +82,28 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
           SHORT_SHA="${GITHUB_SHA::7}"
-          TAG="dev-${GITHUB_RUN_NUMBER}"
-          VERSION="1.0.${GITHUB_RUN_NUMBER}"
+          TAG="dev-${VERSION}"
           MSG="$(git log -1 --pretty=%s)"
-          gh release create "$TAG" bin/*.exe bin/*.dll bin/*.pak \
-            --target "$GITHUB_SHA" \
-            --title "Windows dev #${GITHUB_RUN_NUMBER} (${SHORT_SHA})" \
-            --notes "Build dev de Windows (F1 HUD, F2 DevTools, perflog) del commit ${SHORT_SHA}: ${MSG}. app-html va en tres archivos que van juntos en la misma carpeta: app-html-dev.exe (1.0.0, solo el primer cuadro y \"Actualizando\"), app-html-dev.dll (la app, ${VERSION}) y app-html-dev.pak (los modelos, ${VERSION}). Sin la DLL o el pak, el exe se queda en \"Actualizando\"." \
-            --prerelease
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            # A rerun of this run: same version, so replace the files of its release.
+            gh release upload "$TAG" bin/*.exe bin/*.dll bin/*.pak --clobber
+          else
+            gh release create "$TAG" bin/*.exe bin/*.dll bin/*.pak \
+              --target "$GITHUB_SHA" \
+              --title "Windows dev ${VERSION} (${SHORT_SHA})" \
+              --notes "Build dev ${VERSION} de Windows (F1 HUD, F2 DevTools, perflog) del commit ${SHORT_SHA}: ${MSG}. app-html va en tres archivos que van juntos en la misma carpeta: app-html-dev.exe (la ventana, el primer cuadro y \"Actualizando\"), app-html-dev.dll (la app) y app-html-dev.pak (los modelos), los tres versión ${VERSION}. Sin la DLL o el pak, el exe se queda en \"Actualizando\"." \
+              --prerelease
+          fi
           echo "release_tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
   # Records the release in the versions database (Turso): the version, one artifact per released
   # app-html file, and a deployment to dev. Prod deployments are not made here.
   record:
-    needs: build
+    needs: [version, build]
     runs-on: ubuntu-latest
     environment: TURSO
     permissions:

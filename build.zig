@@ -24,7 +24,8 @@ pub fn build(b: *std.Build) void {
     const launcher_title = b.option([]const u8, "launcher_title", "Window title of the launcher exe (the app's)") orelse "Crear un documento";
     const launcher_width = b.option(i32, "launcher_width", "Client width of the launcher window in logical px") orelse 1240;
     const launcher_height = b.option(i32, "launcher_height", "Client height of the launcher window in logical px") orelse 680;
-    const app_version = b.option(u32, "app_version", "Build number of the app (CI run number; 0 = local build)") orelse 0;
+    const app_version = b.option([]const u8, "app_version", "Version of a launcher build's exe, DLL and pak, major.minor.patch (CI reads it from the versions database; 0.0.0 = local build)") orelse "0.0.0";
+    if (!isVersion(app_version)) std.debug.panic("-Dapp_version must be major.minor.patch, got \"{s}\"", .{app_version});
 
     // HTML -> Zig UI translator options (`zig build html-to-zig` / `zig build emit-html`).
     const html_path = b.option([]const u8, "html", "HTML input file for html-to-zig / emit-html") orelse "app-html/index.html";
@@ -329,7 +330,7 @@ const LauncherWindow = struct {
 ///   - `<name>.dll` (src/launcher/app_dll.zig around the app's own entry file): Direct3D 11 and
 ///     the whole app;
 ///   - `<name>.pak`: the app's models, packed by glbpack, which the DLL reads at startup.
-/// The DLL and the pak are version `<abi.major>.<abi.app_minor>.<app_version>`.
+/// The three carry the same version, `app_version`.
 fn addLauncherApp(
     b: *std.Build,
     name: []const u8,
@@ -342,12 +343,12 @@ fn addLauncherApp(
     glbpack: *std.Build.Step.Compile,
     gui: bool,
     devtools: bool,
-    app_version: u32,
+    app_version: []const u8,
     window: LauncherWindow,
 ) LauncherApp {
     const launcher_opts = b.addOptions();
     launcher_opts.addOption([]const u8, "app_name", name);
-    launcher_opts.addOption(u32, "version", app_version);
+    launcher_opts.addOption([]const u8, "version", app_version);
     launcher_opts.addOption(bool, "devtools", devtools);
     launcher_opts.addOption([]const u8, "window_title", window.title);
     launcher_opts.addOption(i32, "window_width", window.width);
@@ -375,8 +376,7 @@ fn addLauncherApp(
     linkWin(dll);
     configureOptimize(dll, optimize);
 
-    const version = b.fmt("{d}.{d}.{d}", .{ launcher_abi_major, launcher_app_minor, app_version });
-    const pak = addAppPak(b, glbpack, app_dir, name, version);
+    const pak = addAppPak(b, glbpack, app_dir, name, app_version);
 
     const win32_mod = b.createModule(.{ .root_source_file = b.path("src/win32.zig"), .target = target, .optimize = optimize });
     const ocean_mod = b.createModule(.{ .root_source_file = b.path("src/ocean_backdrop.zig"), .target = target, .optimize = optimize });
@@ -399,9 +399,22 @@ fn addLauncherApp(
     return .{ .exe = exe, .dll = dll, .pak = pak };
 }
 
-/// Must match `major` and `app_minor` in src/launcher/abi.zig.
-const launcher_abi_major = 1;
-const launcher_app_minor = 0;
+/// "major.minor.patch", digits only.
+fn isVersion(text: []const u8) bool {
+    var dots: usize = 0;
+    var digits: usize = 0;
+    for (text) |c| {
+        if (c == '.') {
+            if (digits == 0) return false;
+            dots += 1;
+            digits = 0;
+        } else if (c >= '0' and c <= '9') {
+            digits += 1;
+            if (digits > 5) return false;
+        } else return false;
+    }
+    return dots == 2 and digits > 0;
+}
 
 /// The app's `<name>.pak`: its models/*.glb, packed by glbpack. An app without models gets a pak
 /// with no models, so the three files always ship together.

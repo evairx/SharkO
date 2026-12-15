@@ -56,14 +56,16 @@ pub const Options = struct {
 };
 
 /// The launcher exe's window, when the app runs from its DLL (src/launcher/app_dll.zig sets this
-/// before the app starts). The app's window then opens at the launcher window's place and size,
-/// behind it, and `on_shown` lets the launcher fade its window out once the app's is on screen.
-pub const Splash = struct {
+/// before the app starts). The first `run` takes that window over instead of opening one, so the
+/// user sees one window from the launcher's first frame to the app: same place, size, title and
+/// taskbar button. `release` stops the launcher drawing into it, right before the app's first
+/// frame goes on screen. Windows opened later (DevTools) are the app's own.
+pub const Launcher = struct {
     hwnd: ?w.HWND = null,
-    on_shown: ?*const fn (app_window: ?*anyopaque) callconv(.c) void = null,
+    release: ?*const fn () callconv(.c) void = null,
 };
-pub var splash: Splash = .{};
-/// Set with `splash` and kept after the launcher's window is gone.
+pub var launcher: Launcher = .{};
+/// Set with `launcher` and kept after `run` has taken its window.
 pub var from_launcher = false;
 
 /// True when the app was opened by the launcher exe, whose window already shows the loader.
@@ -191,6 +193,11 @@ pub const Window = struct {
 
     has_expose: bool = false,
     expose: w.RECT = .{ .left = 0, .top = 0, .right = 0, .bottom = 0 },
+
+    /// The window is the launcher's (see `Launcher`), not one this `run` opened.
+    adopted: bool = false,
+    /// `Launcher.release`, until the first frame is presented.
+    release_launcher: ?*const fn () callconv(.c) void = null,
 
     render_thread: ?std.Thread = null,
     render_done: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
@@ -328,39 +335,6 @@ fn fitToWorkArea(hwnd: w.HWND, os: OuterSize) void {
     _ = w.SetWindowPos(hwnd, null, x, y, nw, nh, w.SWP_NOZORDER | w.SWP_NOACTIVATE);
 }
 
-/// Gives the (still hidden) window the launcher window's place and size, so the app takes over
-/// where the user sees the launcher, even if they moved or resized it. False without a launcher.
-fn placeLikeSplash(hwnd: w.HWND) bool {
-    const sp = splash.hwnd orelse return false;
-    var wp = w.WINDOWPLACEMENT{};
-    if (w.GetWindowPlacement(sp, &wp) == 0) return false;
-    wp.flags = if (w.IsZoomed(sp) != 0) w.WPF_RESTORETOMAXIMIZED else 0;
-    wp.showCmd = @intCast(w.SW_HIDE);
-    return w.SetWindowPlacement(hwnd, &wp) != 0;
-}
-
-/// Shows the window once its first frame is ready. Under the launcher it goes in right behind
-/// the launcher window, which then fades out over it and closes.
-fn showFirstTime(hwnd: w.HWND) void {
-    const sp = splash.hwnd orelse {
-        _ = w.ShowWindow(hwnd, w.SW_SHOW);
-        return;
-    };
-    if (w.IsIconic(sp) != 0) {
-        _ = w.ShowWindow(hwnd, w.SW_SHOWMINNOACTIVE);
-    } else if (w.IsZoomed(sp) != 0) {
-        _ = w.ShowWindow(hwnd, w.SW_SHOWMAXIMIZED);
-    } else {
-        _ = w.SetWindowPos(hwnd, sp, 0, 0, 0, 0, w.SWP_NOMOVE | w.SWP_NOSIZE | w.SWP_NOACTIVATE | w.SWP_SHOWWINDOW);
-    }
-    // The launcher's window closes now: windows opened later (DevTools) open on their own.
-    splash.hwnd = null;
-    if (splash.on_shown) |done| {
-        splash.on_shown = null;
-        done(hwnd);
-    }
-}
-
 fn applyCursor(win: *Window) void {
     if (win.arrow == null) {
         win.arrow = w.LoadCursorW(null, w.IDC_ARROW);
@@ -388,7 +362,8 @@ fn wndProc(hwnd: w.HWND, msg: u32, wparam: w.WPARAM, lparam: w.LPARAM) callconv(
     switch (msg) {
         WM_SHOW_WINDOW => {
             win.visible.store(true, .release);
-            showFirstTime(hwnd);
+            // The launcher's window is on screen already.
+            if (!win.adopted) _ = w.ShowWindow(hwnd, w.SW_SHOW);
             _ = w.InvalidateRect(hwnd, null, 0);
             return 0;
         },
@@ -678,48 +653,65 @@ pub fn run(a: std.mem.Allocator, opts: Options, paint: *const fn (*r.Renderer, ?
 
     const hinst = w.GetModuleHandleW(null);
     const class_name = w.utf16z("golayoutZigWindow");
-    const cursor = w.LoadCursorW(null, w.IDC_ARROW);
-    const black = w.GetStockObject(w.BLACK_BRUSH);
-    class_mutex.lock();
-    if (class_users == 0) {
-        const wc = w.WNDCLASSEXW{
-            .cbSize = @sizeOf(w.WNDCLASSEXW),
-            .style = 0,
-            .lpfnWndProc = wndProc,
-            .cbClsExtra = 0,
-            .cbWndExtra = 0,
-            .hInstance = hinst,
-            .hIcon = null,
-            .hCursor = cursor,
-            .hbrBackground = @ptrCast(black),
-            .lpszMenuName = null,
-            .lpszClassName = class_name,
-            .hIconSm = null,
-        };
-        if (w.RegisterClassExW(&wc) == 0) {
-            class_mutex.unlock();
-            return error.RegisterClass;
-        }
-    }
-    class_users += 1;
-    class_mutex.unlock();
-    defer releaseWindowClass(class_name, hinst);
-
-    const dpi = w.GetDpiForSystem();
-    const os = outerSize(opts.width, opts.height, dpi);
 
     var title_buf: [512]u16 = undefined;
     const title_len = std.unicode.utf8ToUtf16Le(title_buf[0 .. title_buf.len - 1], opts.title) catch return error.BadTitle;
     title_buf[title_len] = 0;
     const title_z: [*:0]const u16 = @ptrCast(&title_buf[0]);
 
-    const hwnd = w.CreateWindowExW(0, class_name, title_z, w.WS_OVERLAPPEDWINDOW, w.CW_USEDEFAULT, w.CW_USEDEFAULT, os.w, os.h, null, null, hinst, null) orelse return error.CreateWindow;
-    win.hwnd = hwnd;
-    win.has_hwnd.store(true, .release);
-    applyTheme(hwnd);
-    if (win.on_created) |f| f(hwnd, win.created_ctx);
+    const adopt = launcher.hwnd;
+    launcher.hwnd = null;
+    var registered = false;
+    defer if (registered) releaseWindowClass(class_name, hinst);
 
-    if (!placeLikeSplash(hwnd)) {
+    if (adopt) |hwnd| {
+        // The launcher's window, with its first frame on screen: take its messages from here on
+        // (it belongs to this thread) and draw the app into it.
+        win.hwnd = hwnd;
+        win.adopted = true;
+        win.release_launcher = launcher.release;
+        launcher.release = null;
+        win.has_hwnd.store(true, .release);
+        _ = w.SetWindowLongPtrW(hwnd, w.GWLP_WNDPROC, @bitCast(@intFromPtr(&wndProc)));
+        _ = w.SetWindowTextW(hwnd, title_z);
+        applyTheme(hwnd);
+        if (win.on_created) |f| f(hwnd, win.created_ctx);
+    } else {
+        const cursor = w.LoadCursorW(null, w.IDC_ARROW);
+        const black = w.GetStockObject(w.BLACK_BRUSH);
+        class_mutex.lock();
+        if (class_users == 0) {
+            const wc = w.WNDCLASSEXW{
+                .cbSize = @sizeOf(w.WNDCLASSEXW),
+                .style = 0,
+                .lpfnWndProc = wndProc,
+                .cbClsExtra = 0,
+                .cbWndExtra = 0,
+                .hInstance = hinst,
+                .hIcon = null,
+                .hCursor = cursor,
+                .hbrBackground = @ptrCast(black),
+                .lpszMenuName = null,
+                .lpszClassName = class_name,
+                .hIconSm = null,
+            };
+            if (w.RegisterClassExW(&wc) == 0) {
+                class_mutex.unlock();
+                return error.RegisterClass;
+            }
+        }
+        class_users += 1;
+        class_mutex.unlock();
+        registered = true;
+
+        const dpi = w.GetDpiForSystem();
+        const os = outerSize(opts.width, opts.height, dpi);
+        const hwnd = w.CreateWindowExW(0, class_name, title_z, w.WS_OVERLAPPEDWINDOW, w.CW_USEDEFAULT, w.CW_USEDEFAULT, os.w, os.h, null, null, hinst, null) orelse return error.CreateWindow;
+        win.hwnd = hwnd;
+        win.has_hwnd.store(true, .release);
+        applyTheme(hwnd);
+        if (win.on_created) |f| f(hwnd, win.created_ctx);
+
         if (windowDPI(hwnd) != dpi) {
             const os2 = outerSize(opts.width, opts.height, windowDPI(hwnd));
             _ = w.SetWindowPos(hwnd, null, 0, 0, os2.w, os2.h, w.SWP_NOMOVE | w.SWP_NOZORDER | w.SWP_NOACTIVATE);
@@ -1013,6 +1005,11 @@ fn frame(win: *Window, renderer: *r.Renderer, cpu: *cpubackend.Backend, gpu: ?*d
     const counts = renderer.getCounts();
     const submit_start = w.clockNow();
     renderer.wait_ns = 0;
+    if (win.release_launcher) |release| {
+        // The launcher draws its spinner into this window until now.
+        win.release_launcher = null;
+        release();
+    }
     if (gpu) |be| {
         try be.present(renderer);
     } else {
