@@ -1,27 +1,33 @@
 //! The app's window, opened by the launcher exe before the app DLL exists, with the app's first
 //! frame drawn on the CPU. It has the app window's title, size and dark title bar, the app's still
-//! ocean (src/ocean_backdrop.zig, the same code the app's CPU path draws) and the "Actualizando"
-//! spinner and label in the bottom-right corner, where the app draws its own loader
-//! (app-html/ui.zig, `buildLoader`).
+//! ocean (src/ocean_backdrop.zig, the same code the app's CPU path draws) brought to life with
+//! light 2D motion (sea.zig: the surface's light rippling, kelp swaying, far sharks swimming by
+//! with their shadows on the seafloor), and the "Actualizando" spinner and label in the
+//! bottom-right corner, where the app draws its own loader (app-html/ui.zig, `buildLoader`).
 //!
 //! It is the only window: when the app starts, it takes this window over (src/window.zig,
 //! `Launcher`) and draws into it, so the user never sees a window close and another open.
 //!
-//! The window belongs to the main thread, which also starts the app. The spinner is drawn by a
-//! thread of its own, paced by a high-resolution timer, straight into the window: it keeps turning
-//! smoothly while the main thread is held in Windows' own loops (dragging or resizing the window by
-//! its title bar or edges, its system menu) or busy starting the app. It runs on the same clock as
-//! the app's spinner, so the app's first frame picks the turn up where this one left it.
+//! The window belongs to the main thread, which also starts the app. The frames are drawn by a
+//! thread of their own, paced by a high-resolution timer at the monitor's refresh rate (capped at
+//! 120 Hz), straight into the window: they keep flowing while the main thread is held in Windows'
+//! own loops (dragging or resizing the window by its title bar or edges, its system menu) or busy
+//! starting the app. The spinner runs on the same clock as the app's spinner, so the app's first
+//! frame picks the turn up where this one left it.
 const std = @import("std");
 const w = @import("win32");
 const opts = @import("launcher_options");
 const ocean = @import("ocean_backdrop");
 const console = @import("console.zig");
+const sea = @import("sea.zig");
 
 /// Posted to the window to wake the main thread's message loop (src/launcher/main.zig): the app's
 /// files are ready to start. The window does nothing with it.
 pub const WM_START = w.WM_APP + 1;
-const frame_ns: i64 = @divTrunc(std.time.ns_per_s, 60);
+/// Highest frame rate, as the app's (src/window.zig, `max_fps`).
+const max_fps: u32 = 120;
+/// Frames after which the console reports what a frame costs.
+const cost_report_after: u32 = 180;
 
 // The loader, as app-html/ui.zig lays it out (logical px). Keep these in step with `buildLoader`.
 const loader_right: f32 = 28;
@@ -47,8 +53,8 @@ const Mask = struct { pct: u16, w: i32, h: i32, left: i32, top: i32, px: []const
 var label: Label = undefined;
 
 var hwnd: ?w.HWND = null;
-/// Guards the pictures below: the main thread rebuilds and paints them, the spinner thread draws
-/// the spinner into them and onto the window.
+/// Guards the pictures below: the main thread rebuilds and paints them, the frame thread draws
+/// each frame into them and onto the window.
 var lock: std.Thread.Mutex = .{};
 var spinning = std.atomic.Value(bool).init(false);
 var spin_thread: ?w.HANDLE = null;
@@ -56,14 +62,20 @@ var spin_thread: ?w.HANDLE = null;
 var mem_dc: ?w.HDC = null;
 var dib: ?w.HBITMAP = null;
 var old_bmp: ?w.HGDIOBJ = null;
-/// What is on screen: the backdrop with the spinner drawn over it.
+/// What is on screen: the backdrop with the sea's motion, the label and the spinner drawn over it.
 var frame: []u32 = &.{};
-/// The backdrop and the label, without the spinner.
+/// The still ocean, painted once per size.
 var backdrop: []u32 = &.{};
 var width: i32 = 0;
 var height: i32 = 0;
 var scale: f32 = 1;
 var spin_box: Box = .{};
+/// Where the label's mask goes in the frame (null: no label).
+var label_mask: ?*const Mask = null;
+var label_x: i32 = 0;
+var label_y: i32 = 0;
+/// When the window opened: the sea's clock.
+var opened_at: i64 = 0;
 
 const Box = struct { x0: i32 = 0, y0: i32 = 0, x1: i32 = 0, y1: i32 = 0 };
 
@@ -75,13 +87,14 @@ pub fn open() ?w.HWND {
         label = .{ .width = 0, .ascent = 0, .line_h = 0 };
     };
     const t0 = w.clockNow();
+    opened_at = t0;
     if (!create()) return null;
     console.print("[launcher] Ventana \"{s}\" abierta: primer cuadro dibujado por CPU en {d} ms ({d}x{d} px, escala {d}%).", .{ opts.window_title, @divTrunc(w.clockNow() - t0, std.time.ns_per_ms), width, height, @as(i32, @intFromFloat(@round(scale * 100))) });
     spinning.store(true, .release);
     spin_thread = w.CreateThread(null, 0, spinMain, null, 0, null);
     if (spin_thread == null) {
         spinning.store(false, .release);
-        console.print("[launcher] ERROR: no pude crear el hilo del spinner (código {d}); queda quieto.", .{w.GetLastError()});
+        console.print("[launcher] ERROR: no pude crear el hilo de la animación (código {d}); queda quieta.", .{w.GetLastError()});
     }
     return hwnd;
 }
@@ -231,29 +244,53 @@ fn wndProc(h: w.HWND, msg: u32, wparam: w.WPARAM, lparam: w.LPARAM) callconv(.wi
     return w.DefWindowProcW(h, msg, wparam, lparam);
 }
 
-/// The spinner thread: a frame every 1/60 s, drawn into the picture and copied onto the window
-/// (only the spinner's box), whatever the main thread is doing.
+/// The frame thread: one frame per refresh of the window's monitor (at most `max_fps`), drawn
+/// into the picture and copied onto the window, whatever the main thread is doing.
 fn spinMain(_: ?*anyopaque) callconv(.winapi) u32 {
     const h = hwnd orelse return 1;
     const timer = w.CreateWaitableTimerExW(null, null, w.CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, w.TIMER_ALL_ACCESS);
     defer if (timer) |t| {
         _ = w.CloseHandle(t);
     };
+    var hz = @min(w.monitorRefreshHz(h), max_fps);
+    var hz_read_at = w.clockNow();
+    var frame_ns: i64 = @divTrunc(std.time.ns_per_s, @as(i64, hz));
+    var frames: u32 = 0;
+    var cost_ns: i64 = 0;
     var next = w.clockNow();
     while (spinning.load(.acquire)) {
         if (w.IsIconic(h) == 0) {
             lock.lock();
             if (frame.len != 0) {
-                drawSpinner();
+                const t0 = w.clockNow();
+                drawFrame();
                 if (w.GetDC(h)) |dc| {
-                    const b = spin_box;
-                    _ = w.BitBlt(dc, b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0, mem_dc.?, b.x0, b.y0, w.SRCCOPY);
+                    _ = w.BitBlt(dc, 0, 0, width, height, mem_dc.?, 0, 0, w.SRCCOPY);
                     _ = w.ReleaseDC(h, dc);
+                }
+                if (frames < cost_report_after) {
+                    cost_ns += w.clockNow() - t0;
+                    frames += 1;
+                    if (frames == cost_report_after) {
+                        const us: u64 = @intCast(@max(0, @divTrunc(cost_ns, cost_report_after * std.time.ns_per_us)));
+                        console.print("[launcher] Primer cuadro animado por CPU: {d}.{d:0>2} ms por cuadro ({d}x{d} px), a {d} Hz.", .{ us / 1000, (us % 1000) / 10, width, height, hz });
+                    }
                 }
             }
             lock.unlock();
         }
-        // Next frame on the 1/60 s grid; after a stall, start the grid again from now.
+        // The window may have moved to another monitor: look again once a second.
+        const now0 = w.clockNow();
+        if (now0 - hz_read_at >= std.time.ns_per_s) {
+            hz_read_at = now0;
+            const hz2 = @min(w.monitorRefreshHz(h), max_fps);
+            if (hz2 != hz) {
+                hz = hz2;
+                frame_ns = @divTrunc(std.time.ns_per_s, @as(i64, hz));
+                console.print("[launcher] La ventana está ahora en una pantalla de {d} Hz.", .{hz});
+            }
+        }
+        // Next frame on the grid; after a stall, start the grid again from now.
         next += frame_ns;
         const now = w.clockNow();
         if (next <= now) next = now + frame_ns;
@@ -274,8 +311,8 @@ fn sleepNs(timer: ?w.HANDLE, d: i64) void {
     w.Sleep(@intCast(@max(1, @divTrunc(d, std.time.ns_per_ms))));
 }
 
-/// Makes the pictures for the window's current size and DPI: the backdrop with the label, and the
-/// frame with the spinner over it. Runs when the window opens and on every resize, never per frame.
+/// Makes the pictures for the window's current size and DPI: the still ocean, the label's place,
+/// and a first frame. Runs when the window opens and on every resize, never per frame.
 fn rebuild(h: w.HWND) bool {
     var rc: w.RECT = undefined;
     if (w.GetClientRect(h, &rc) == 0) return false;
@@ -323,10 +360,19 @@ fn rebuild(h: w.HWND) bool {
     }
 
     ocean.paint(backdrop, width, 0, 0, @floatFromInt(width), @floatFromInt(height), 0, 0, width, height);
-    layoutAndDrawLabel();
-    @memcpy(frame, backdrop);
-    drawSpinner();
+    layoutLoader();
+    drawFrame();
     return true;
+}
+
+/// One frame: the still ocean, the sea's motion over it, the label and the spinner. Allocates
+/// nothing.
+fn drawFrame() void {
+    @memcpy(frame, backdrop);
+    const t: f32 = @floatCast(@as(f64, @floatFromInt(w.clockNow() - opened_at)) / std.time.ns_per_s);
+    sea.draw(.{ .px = frame, .width = width, .height = height, .scale = scale }, t);
+    drawLabel();
+    drawSpinner();
 }
 
 fn freeBuffers() void {
@@ -346,8 +392,8 @@ fn freeBuffers() void {
 }
 
 /// Places the loader as the app's layout does (a row at the bottom-right corner: spinner, gap,
-/// label, centred on one line) and draws the label into the backdrop.
-fn layoutAndDrawLabel() void {
+/// label, centred on one line).
+fn layoutLoader() void {
     const lw = @as(f32, @floatFromInt(width)) / scale;
     const lh = @as(f32, @floatFromInt(height)) / scale;
     const row_h = @max(spinner_size, label.line_h);
@@ -363,15 +409,22 @@ fn layoutAndDrawLabel() void {
     };
     clampBox(&spin_box);
 
-    const m = pickMask() orelse return;
+    label_mask = pickMask();
+    const m = label_mask orelse return;
     const k = @as(f32, @floatFromInt(m.pct)) / 100.0;
     const text_x = left + spinner_size + loader_gap;
     const text_y = top + (row_h - label.line_h) * 0.5;
     // The masks were drawn at their own scale; place them as the app places a line at that size.
     const pen: i32 = @intFromFloat(@round(text_x * scale));
     const baseline: i32 = @intFromFloat(@round(text_y * scale + label.ascent * k));
-    const ox = pen + m.left;
-    const oy = baseline + m.top;
+    label_x = pen + m.left;
+    label_y = baseline + m.top;
+}
+
+fn drawLabel() void {
+    const m = label_mask orelse return;
+    const ox = label_x;
+    const oy = label_y;
     var row: i32 = 0;
     while (row < m.h) : (row += 1) {
         const y = oy + row;
@@ -384,7 +437,7 @@ fn layoutAndDrawLabel() void {
             if (cov == 0) continue;
             const i: usize = @intCast(y * width + x);
             const a = @as(f32, @floatFromInt(cov)) / 255.0;
-            backdrop[i] = blend(backdrop[i], label_rgb, a);
+            frame[i] = blend(frame[i], label_rgb, a);
         }
     }
 }
@@ -416,10 +469,6 @@ fn drawSpinner() void {
     const b = spin_box;
     if (b.x1 <= b.x0 or b.y1 <= b.y0) return;
     var y = b.y0;
-    while (y < b.y1) : (y += 1) {
-        const at: usize = @intCast(y * width);
-        @memcpy(frame[at + @as(usize, @intCast(b.x0)) .. at + @as(usize, @intCast(b.x1))], backdrop[at + @as(usize, @intCast(b.x0)) .. at + @as(usize, @intCast(b.x1))]);
-    }
 
     const size = spinner_size * scale;
     const thick = 2.0 * scale;
@@ -434,7 +483,6 @@ fn drawSpinner() void {
     const cy = top + size * 0.5;
 
     // The ring.
-    y = b.y0;
     while (y < b.y1) : (y += 1) {
         var x = b.x0;
         while (x < b.x1) : (x += 1) {

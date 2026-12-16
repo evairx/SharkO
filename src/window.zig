@@ -85,6 +85,8 @@ const WM_SHOW_WINDOW = WM_APP + 0x103;
 
 /// Vsync is always on: each frame waits for the monitor, so a 60 Hz screen gets 60 FPS and a
 /// 75 Hz one 75. This cap only matters on faster screens: 144 Hz or 240 Hz still get 120 FPS.
+/// While Windows moves or resizes the window, frames go out without vsync (see `present` in
+/// d3d11_backend.zig and cpubackend.zig), so then the cap is the monitor's own rate.
 const max_fps = 120;
 /// Frame cap while another program has the foreground: the app keeps animating with a quarter of
 /// the frames.
@@ -94,13 +96,31 @@ const background_frame_period_ns: i64 = @divTrunc(std.time.ns_per_s, background_
 const resize_present_timeout_ns: i64 = 50 * std.time.ns_per_ms;
 
 /// Time between frames: the full rate while the user works in this program (its windows, file
-/// dialogs and message boxes included), the background rate otherwise.
-fn framePeriod() i64 {
+/// dialogs and message boxes included), the background rate otherwise. During a move or resize of
+/// the window, when frames go out without vsync, the monitor's own rate (`hz`), up to 120.
+fn framePeriod(hz: u32, size_move: bool) i64 {
     const fg = w.GetForegroundWindow() orelse return background_frame_period_ns;
     var pid: u32 = 0;
     _ = w.GetWindowThreadProcessId(fg, &pid);
-    return if (pid == w.GetCurrentProcessId()) frame_period_ns else background_frame_period_ns;
+    if (pid != w.GetCurrentProcessId()) return background_frame_period_ns;
+    if (size_move) return @divTrunc(std.time.ns_per_s, @as(i64, @min(@max(hz, 30), max_fps)));
+    return frame_period_ns;
 }
+
+/// The monitor's refresh rate, read again once a second: the window may move to another monitor.
+const RefreshRate = struct {
+    hz: u32 = 60,
+    read_at: i64 = 0,
+
+    fn get(self: *RefreshRate, hwnd: w.HWND) u32 {
+        const now = w.clockNow();
+        if (self.read_at == 0 or now - self.read_at >= std.time.ns_per_s) {
+            self.hz = w.monitorRefreshHz(hwnd);
+            self.read_at = now;
+        }
+        return self.hz;
+    }
+};
 
 const FramePacer = struct {
     timer: ?w.HANDLE = null,
@@ -830,6 +850,7 @@ fn renderLoop(win: *Window) void {
 
     var pacer = FramePacer.init();
     defer pacer.deinit();
+    var refresh = RefreshRate{};
 
     var tmp_keys = std.ArrayListUnmanaged(Key){};
     defer tmp_keys.deinit(win.a);
@@ -842,13 +863,14 @@ fn renderLoop(win: *Window) void {
     while (!win.quit.load(.monotonic)) {
         // Cap the frame rate with high-resolution waitable timer (120 FPS, 30 FPS
         // while another program has the foreground; vsync holds it to the monitor's
-        // refresh below that), then drain key/text input
+        // refresh below that, and while the window is moved or resized the cap is the
+        // monitor's rate itself), then drain key/text input
         // right before painting for minimum input latency. A live resize that has
         // not been presented yet skips the cap: WM_SIZE is blocked until this size
         // reaches the screen.
         const size_now = clientSize(win);
         const size_pending = win.size_move.load(.monotonic) and size_now.w > 0 and size_now.h > 0 and !win.presentedMatches(size_now.w, size_now.h);
-        if (!size_pending) pacer.wait(framePeriod());
+        if (!size_pending) pacer.wait(framePeriod(refresh.get(win.hwnd), win.size_move.load(.monotonic)));
 
         if (win.quit.load(.monotonic)) break;
 

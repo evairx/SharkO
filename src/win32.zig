@@ -269,6 +269,30 @@ pub const MONITOR_DEFAULTTONEAREST: u32 = 2;
 pub const MONITORINFO = extern struct { cbSize: u32 = @sizeOf(MONITORINFO), rcMonitor: RECT = std.mem.zeroes(RECT), rcWork: RECT = std.mem.zeroes(RECT), dwFlags: u32 = 0 };
 pub extern "user32" fn MonitorFromWindow(HWND, u32) callconv(.winapi) ?HMONITOR;
 pub extern "user32" fn GetMonitorInfoW(HMONITOR, *MONITORINFO) callconv(.winapi) i32;
+pub const MONITORINFOEXW = extern struct { info: MONITORINFO = .{ .cbSize = @sizeOf(MONITORINFOEXW) }, szDevice: [32]u16 = [_]u16{0} ** 32 };
+pub extern "user32" fn EnumDisplaySettingsW(?[*:0]const u16, u32, *[220]u8) callconv(.winapi) i32;
+
+/// The refresh rate (Hz) of the monitor that shows most of `hwnd`, as its current display mode
+/// gives it; 60 when it can't be read. A rate Windows rounds down (59 for 59.94 Hz, 143 for
+/// 143.9 Hz) comes back as the rate it stands for, so a frame period built on it never runs slower
+/// than the screen.
+pub fn monitorRefreshHz(hwnd: HWND) u32 {
+    const mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) orelse return 60;
+    var mi = MONITORINFOEXW{};
+    // The extended record starts with MONITORINFO; its cbSize asks for the device name too.
+    if (GetMonitorInfoW(mon, @ptrCast(&mi)) == 0) return 60;
+    mi.szDevice[31] = 0;
+    // DEVMODEW: dmSize at byte 68, dmDisplayFrequency at byte 184.
+    var dm = [_]u8{0} ** 220;
+    std.mem.writeInt(u16, dm[68..70], 220, .little);
+    if (EnumDisplaySettingsW(@ptrCast(&mi.szDevice), 0xFFFFFFFF, &dm) == 0) return 60; // ENUM_CURRENT_SETTINGS
+    const hz = std.mem.readInt(u32, dm[184..188], .little);
+    if (hz <= 1) return 60; // 0 and 1 mean the hardware's default
+    return switch (hz) {
+        23, 29, 47, 59, 71, 74, 89, 99, 119, 143, 164, 179, 239 => hz + 1,
+        else => hz,
+    };
+}
 pub extern "user32" fn SetWindowLongPtrW(HWND, i32, isize) callconv(.winapi) isize;
 pub extern "user32" fn GetWindowLongPtrW(HWND, i32) callconv(.winapi) isize;
 pub extern "user32" fn SetWindowTextW(HWND, [*:0]const u16) callconv(.winapi) i32;

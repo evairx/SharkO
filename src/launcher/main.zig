@@ -1,5 +1,5 @@
 //! Launcher exe: the app's first frame and nothing else. It opens the app's window, draws the
-//! still ocean and "Actualizando" on the CPU (splash.zig), and starts the app from its files in
+//! animated ocean and "Actualizando" on the CPU (splash.zig), and starts the app from its files in
 //! %LOCALAPPDATA%\<app>\ (not next to the exe, which may sit on the Desktop), in that same window:
 //!   - `core.dll`: Direct3D 11 and the whole app;
 //!   - `assets.pak`: the app's 3D models and their textures, which the DLL loads.
