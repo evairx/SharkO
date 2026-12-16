@@ -62,9 +62,9 @@ jobs:
         shell: cmd
         run: call build.bat dev "./app-zig"
 
-      # app-html ships as three files, all with this build's version: app-html-dev.exe (the window,
-      # its first frame and "Actualizando"), app-html-dev.dll (the app) and app-html-dev.pak (its
-      # models). Any exe works with any newer DLL and pak (the DLL accepts every host contract from
+      # app-html ships as four files, all with this build's version: app-html-dev.exe (the window,
+      # its first frame and "Actualizando", carrying a copy of the engine), app-html-dev.dll (the
+      # app), app-html-dev.pak (its models) and app-html-dev.engine.dll (the local database). Any exe works with any newer DLL and pak (the DLL accepts every host contract from
       # abi.min_host_contract up); only the exe's own first frame needs a newer exe to change.
       - name: Build app-html (dev, exe + DLL + pak)
         shell: cmd
@@ -98,15 +98,15 @@ jobs:
             gh release create "$TAG" bin/*.exe bin/*.dll bin/*.pak \
               --target "$GITHUB_SHA" \
               --title "Windows dev ${VERSION} (${SHORT_SHA})" \
-              --notes "Build dev ${VERSION} de Windows (F1 HUD, F2 DevTools, perflog) del commit ${SHORT_SHA}: ${MSG}. app-html va en tres archivos que van juntos en la misma carpeta: app-html-dev.exe (la ventana, el primer cuadro y \"Actualizando\"), app-html-dev.dll (la app) y app-html-dev.pak (los modelos), los tres en la versión ${VERSION}. Un exe anterior sigue funcionando con esta DLL y este pak; solo el primer cuadro del exe cambia al usar este exe. Sin la DLL o el pak, el exe se queda en \"Actualizando\"." \
+              --notes "Build dev ${VERSION} de Windows (F1 HUD, F2 DevTools, perflog) del commit ${SHORT_SHA}: ${MSG}. Basta con app-html-dev.exe: trae su engine y descarga el resto en %LOCALAPPDATA%\\app-html-dev\\latest. app-html-dev.dll (la app), app-html-dev.pak (los modelos) y app-html-dev.engine.dll (la base local) van en la versión ${VERSION} y la app los actualiza sola." \
               --prerelease
           fi
           echo "release_tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
-  # Puts app-html's three files in the R2 bucket "storage", under versions/dev/<version>/ as
-  # app.exe, core.dll and assets.pak, where the Worker "versiones" (worker/versiones/) serves them.
-  # Only adds or replaces this version's three objects: nothing else in the bucket is touched.
+  # Puts app-html's four files in the R2 bucket "storage", under versions/dev/<version>/ as
+  # app.exe, core.dll, assets.pak and engine.dll, where the Worker "versiones" (worker/versiones/)
+  # serves them. Only adds or replaces this version's objects: nothing else in the bucket is touched.
   # Runs before the record, so Turso never names a version whose files aren't in R2 yet.
   # Needs the GitHub environment R2 with the secrets R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY
   # (an R2 API token limited to the bucket storage, Object Read & Write). Without them it only
@@ -128,7 +128,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           gh release download "${{ needs.build.outputs.release_tag }}" -R "$GITHUB_REPOSITORY" \
-            -p 'app-html-dev.exe' -p 'app-html-dev.dll' -p 'app-html-dev.pak' -D release
+            -p 'app-html-dev.exe' -p 'app-html-dev.dll' -p 'app-html-dev.pak' -p 'app-html-dev.engine.dll' -D release
           ls -l release
 
       - name: Upload to R2 (versions/dev/<version>/)
@@ -148,7 +148,7 @@ jobs:
             exit 0
           fi
           PREFIX="versions/dev/${VERSION}"
-          for pair in "app-html-dev.exe app.exe" "app-html-dev.dll core.dll" "app-html-dev.pak assets.pak"; do
+          for pair in "app-html-dev.exe app.exe" "app-html-dev.dll core.dll" "app-html-dev.pak assets.pak" "app-html-dev.engine.dll engine.dll"; do
             set -- $pair
             SRC="release/$1"; KEY="$PREFIX/$2"
             SHA="$(sha256sum "$SRC" | cut -d' ' -f1)"
@@ -181,7 +181,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           gh release download "${{ needs.build.outputs.release_tag }}" -R "$GITHUB_REPOSITORY" \
-            -p 'app-html-dev.exe' -p 'app-html-dev.dll' -p 'app-html-dev.pak' -D release
+            -p 'app-html-dev.exe' -p 'app-html-dev.dll' -p 'app-html-dev.pak' -p 'app-html-dev.engine.dll' -D release
           ls -l release
 
       - name: Record version in Turso (dev)
@@ -198,7 +198,7 @@ jobs:
           PUSHER: ${{ github.actor }}
         run: |
           export REASON="Push a ${BRANCH} por ${PUSHER}: $(git log -1 --pretty=%s)"
-          python3 .github/scripts/turso_record.py release/app-html-dev.exe release/app-html-dev.dll release/app-html-dev.pak
+          python3 .github/scripts/turso_record.py release/app-html-dev.exe release/app-html-dev.dll release/app-html-dev.pak release/app-html-dev.engine.dll
 
       # Asks the Worker for the latest dev version, as the exe does, and downloads core.dll through
       # it. Only a warning when it fails (for example while the Worker has no Turso secrets yet):

@@ -36,8 +36,17 @@ fn appSemver(out: *abi.SemVer) callconv(.c) void {
 
 /// The DLL decides whether it runs on this exe and this pak; the exe only reports what it says.
 fn appRun(host: *const abi.Host) callconv(.c) i32 {
-    if (host.host_contract < abi.min_host_contract or host.host_contract > abi.host_contract or
+    // build.host_contract is abi.host_contract unless a test build raised the exe's.
+    if (host.host_contract < abi.min_host_contract or host.host_contract > build.host_contract or
         host.size < abi.Host.v1_size) return abi.exit_bad_host;
+    // A host that hands an engine must hand one this DLL can use: an older engine means the new
+    // one is waiting in update\ for a restart. Exes before host contract 2 hand none, and the
+    // app doesn't need one yet.
+    if (host.hasEngine()) {
+        if (host.engine) |e| {
+            if (e.contract < build.min_engine_contract) return abi.exit_needs_restart;
+        }
+    }
     const pak_bytes = readWhole(host.pak_path) catch return abi.exit_bad_pak;
     if (!pakFits(pak_bytes)) {
         w.heap_allocator.free(pak_bytes);

@@ -132,7 +132,8 @@ if errorlevel 1 exit /b %errorlevel%
 for %%F in ("bin\%OUT_NAME%.exe") do echo %%~F: %%~zF bytes
 exit /b 0
 
-rem Launcher: bin\<name>.exe is the first frame, bin\<name>.dll the app, bin\<name>.pak its models.
+rem Launcher: bin\<name>.exe is the first frame, bin\<name>.dll the app, bin\<name>.pak its models,
+rem bin\<name>.engine.dll the local database.
 :build_launcher
 "%ZIG%" build -Dapp="%ZIG_APP%" -Dname="%OUT_NAME%" -Dlauncher=true %VERSION_FLAG% -Doptimize=ReleaseSmall -Dgui %DEV_FLAGS% --prefix .zig-out
 if errorlevel 1 exit /b %errorlevel%
@@ -142,7 +143,10 @@ copy /y ".zig-out\bin\%OUT_NAME%.dll" "bin\%OUT_NAME%.dll" >nul
 if errorlevel 1 exit /b %errorlevel%
 copy /y ".zig-out\bin\%OUT_NAME%.pak" "bin\%OUT_NAME%.pak" >nul
 if errorlevel 1 exit /b %errorlevel%
-for %%F in ("bin\%OUT_NAME%.exe" "bin\%OUT_NAME%.dll" "bin\%OUT_NAME%.pak") do echo %%~F: %%~zF bytes
+rem The exe carries its own engine.dll; this copy is the one releases upload.
+copy /y ".zig-out\bin\%OUT_NAME%.engine.dll" "bin\%OUT_NAME%.engine.dll" >nul
+if errorlevel 1 exit /b %errorlevel%
+for %%F in ("bin\%OUT_NAME%.exe" "bin\%OUT_NAME%.dll" "bin\%OUT_NAME%.pak" "bin\%OUT_NAME%.engine.dll") do echo %%~F: %%~zF bytes
 exit /b 0
 
 :translate

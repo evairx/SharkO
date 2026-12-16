@@ -5,6 +5,7 @@ Used by .github/workflows/windows-dev-release.yml after each push to main. One t
   - creates the tables if they are missing (turso_schema.sql, all IF NOT EXISTS);
   - adds the lookup rows it uses (environments, sources, statuses, platforms, the actor) if missing;
   - the version (its tag) and one artifact per released file (URL, sha256, size, platform);
+  - the version's contracts (version_contracts), read from src/launcher/abi.zig;
   - a deployment of that version to the environment, with its git ref (commit, branch, CI run),
     an "active" status entry, a "superseded" entry for the deployment it replaces, and the
     environment's current deployment.
@@ -29,7 +30,8 @@ Environment:
   VERSION_TAG              e.g. 0.0.7 (the one --next printed)
   RELEASE_TAG              e.g. dev-0.0.7 (the GitHub release the files are attached to)
   R2_BUCKET                when set, the files are in that R2 bucket under versions/<env>/<version>/
-                           (app.exe, core.dll, assets.pak) and each artifact's url says so
+                           (app.exe, core.dll, assets.pak, engine.dll) and each artifact's url
+                           says so
   GITHUB_REPOSITORY, COMMIT_SHA, BRANCH, REASON
 Arguments: the released files, `--next` or `--reset`. `--sqlite <db>` first uses a local SQLite file instead
 (dry run).
@@ -194,7 +196,7 @@ class Local:
 
 # The schema's tables, children before the tables they point to (the order --reset drops them in).
 SCHEMA_TABLES = [
-    "environment_current_deployments", "deployment_status_logs", "deployment_git_refs", "deployments",
+    "version_contracts", "environment_current_deployments", "deployment_status_logs", "deployment_git_refs", "deployments",
     "artifacts", "version_notes", "versions", "note_categories", "platforms", "statuses", "actors",
     "sources", "environments",
 ]
@@ -207,9 +209,34 @@ def schema_statements():
     return [(s.strip(), ()) for s in "\n".join(lines).split(";") if s.strip()]
 
 
-# Names of the released files in R2 (versions/<env>/<version>/<name>), by their extension. The
-# release workflow uploads them under these names and the Worker "versiones" serves them.
-R2_NAMES = {".exe": "app.exe", ".dll": "core.dll", ".pak": "assets.pak"}
+# Names of the released files in R2 (versions/<env>/<version>/<name>), by the end of their name in
+# the release. The release workflow uploads them under these names and the Worker "versiones"
+# serves them. The first match wins, so engine.dll comes before core.dll.
+R2_NAMES = [(".engine.dll", "engine.dll"), (".exe", "app.exe"), (".dll", "core.dll"), (".pak", "assets.pak")]
+
+
+def r2_name(name):
+    low = name.lower()
+    for end, r2 in R2_NAMES:
+        if low.endswith(end):
+            return r2
+    return None
+
+
+ABI = os.path.join(HERE, "..", "..", "src", "launcher", "abi.zig")
+
+
+def contracts():
+    """The contracts this commit's files were built with (src/launcher/abi.zig)."""
+    with open(ABI, encoding="utf-8") as f:
+        text = f.read()
+    found = dict(re.findall(r"^pub const (\w+_contract): u16 = (\d+);", text, re.M))
+    keys = {"exe_contract": "host_contract", "min_exe": "min_host_contract",
+            "engine_contract": "engine_contract", "min_engine": "min_engine_contract"}
+    missing = [v for v in keys.values() if v not in found]
+    if missing:
+        fail("no encuentro en abi.zig: " + ", ".join(missing))
+    return {k: int(found[v]) for k, v in keys.items()}
 
 
 def file_info(path, repo, release_tag, r2_base=None):
@@ -219,10 +246,10 @@ def file_info(path, repo, release_tag, r2_base=None):
             h.update(chunk)
     name = os.path.basename(path)
     if r2_base:
-        ext = os.path.splitext(name)[1].lower()
-        if ext not in R2_NAMES:
-            fail(f"{name} no es un .exe, .dll ni .pak: no sé su nombre en R2")
-        url = f"{r2_base}/{R2_NAMES[ext]}"
+        r2 = r2_name(name)
+        if not r2:
+            fail(f"{name} no es un .exe, .dll, .engine.dll ni .pak: no sé su nombre en R2")
+        url = f"{r2_base}/{r2}"
     else:
         url = f"https://github.com/{repo}/releases/download/{release_tag}/{name}"
     return {
@@ -401,6 +428,15 @@ def main():
             "AND NOT EXISTS (SELECT 1 FROM artifacts x WHERE x.version_id = v.id AND x.platform_id = p.id AND x.checksum_sha256 = ?)",
             (f["url"], f["sha256"], f["size"], tag, deploy_env, PLATFORM, f["sha256"])))
 
+    con = contracts()
+    print("contratos: " + json.dumps(con))
+    stmts.append((
+        "INSERT INTO version_contracts (version_id, exe_contract, min_exe, engine_contract, min_engine) "
+        "SELECT v.id, ?, ?, ?, ? FROM versions v, environments e WHERE v.tag = ? AND v.environment_id = e.id AND e.code = ? "
+        "ON CONFLICT (version_id) DO UPDATE SET exe_contract = excluded.exe_contract, min_exe = excluded.min_exe, "
+        "engine_contract = excluded.engine_contract, min_engine = excluded.min_engine",
+        (con["exe_contract"], con["min_exe"], con["engine_contract"], con["min_engine"], tag, deploy_env)))
+
     # One deployment per CI run: a rerun of the same run only fills in what is missing above.
     if again:
         print(f"La corrida {run_id} ya tiene su despliegue de {tag} en {deploy_env}: no agrego otro.")
@@ -454,6 +490,13 @@ def main():
     for l in logs:
         print("  estado: " + json.dumps(l, ensure_ascii=False))
 
+    got_con = db.query(
+        "SELECT c.exe_contract, c.min_exe, c.engine_contract, c.min_engine FROM version_contracts c "
+        "JOIN versions v ON v.id = c.version_id JOIN environments e ON e.id = v.environment_id "
+        "WHERE v.tag = ? AND e.code = ?", (tag, deploy_env))
+    print("  contratos guardados: " + json.dumps(got_con[0] if got_con else None))
+    if not got_con or {k: int(got_con[0][k]) for k in con} != con:
+        fail("los contratos guardados no son los de este commit")
     have = {(a["checksum_sha256"], a["size_bytes"]) for a in arts}
     for f in files:
         if (f["sha256"], f["size"]) not in have:

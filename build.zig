@@ -1,4 +1,5 @@
 const std = @import("std");
+const abi = @import("src/launcher/abi.zig");
 
 pub fn build(b: *std.Build) void {
     // Executables run on other machines than the one that builds them (CI runners have newer
@@ -35,6 +36,16 @@ pub fn build(b: *std.Build) void {
     // .github/workflows/windows-dev-release.yml); a local build takes the app's.
     const launcher_version = b.option([]const u8, "launcher_version", "Version of the launcher exe, major.minor.patch (default: -Dapp_version)") orelse app_version;
     if (!isVersion(launcher_version)) std.debug.panic("-Dlauncher_version must be major.minor.patch, got \"{s}\"", .{launcher_version});
+    // Contracts (src/launcher/abi.zig; 0 = that file's number). Tests build exes and engines with
+    // other numbers to try the update paths; releases keep the defaults.
+    const exe_contract = b.option(u16, "exe_contract", "Host contract the exe runs (0 = abi.zig's)") orelse 0;
+    const engine_contract = b.option(u16, "engine_contract", "Contract engine.dll reports (0 = abi.zig's)") orelse 0;
+    const min_engine_contract = b.option(u16, "min_engine_contract", "Oldest engine contract the core runs with (0 = abi.zig's)") orelse 0;
+    // Makes engine.dll's bytes different without changing its code (update tests).
+    const engine_salt = b.option([]const u8, "engine_salt", "Extra text exported by engine.dll (tests)") orelse "";
+    // How long the engine trusts its cached version before asking the Worker again.
+    const cache_ttl_s = b.option(u32, "cache_ttl", "Seconds the cached latest version stays fresh") orelse 3 * 60 * 60;
+    const retry_s = b.option(u32, "retry", "Seconds between tries when a check or download fails") orelse 30;
 
     // HTML -> Zig UI translator options (`zig build html-to-zig` / `zig build emit-html`).
     const html_path = b.option([]const u8, "html", "HTML input file for html-to-zig / emit-html") orelse "app-html/index.html";
@@ -122,7 +133,19 @@ pub fn build(b: *std.Build) void {
     draw_label.addArg(b.pathFromRoot("src/launcher/loader_text.bin"));
     draw_label.addFileArg(resolvePath(b, loader_font));
     draw_label.addArgs(&.{ "13", "Actualizando" });
-    b.step("loader-text", "Redraw the launcher's \"Actualizando\" label (src/launcher/loader_text.bin)").dependOn(&draw_label.step);
+    const loader_text_step = b.step("loader-text", "Redraw the launcher's labels (src/launcher/*_text.bin)");
+    loader_text_step.dependOn(&draw_label.step);
+    for ([_][2][]const u8{
+        .{ "offline_text.bin", "Sin conexión para actualizar" },
+        .{ "restart_text.bin", "Reinicia para terminar de actualizar" },
+        .{ "button_text.bin", "Reiniciar" },
+    }) |label| {
+        const draw = b.addRunArtifact(loadertext_host);
+        draw.addArg(b.pathFromRoot(b.fmt("src/launcher/{s}", .{label[0]})));
+        draw.addFileArg(resolvePath(b, loader_font));
+        draw.addArgs(&.{ "13", label[1] });
+        loader_text_step.dependOn(&draw.step);
+    }
 
     // 3. Selected application executable (ONE app per build).
     const app_step = b.step("app", "Build the selected -Dapp executable");
@@ -134,11 +157,23 @@ pub fn build(b: *std.Build) void {
                 .title = launcher_title,
                 .width = launcher_width,
                 .height = launcher_height,
-            }, .{ .host = update_host, .env = update_env });
+            }, .{
+                .host = update_host,
+                .env = update_env,
+                .exe_contract = if (exe_contract != 0) exe_contract else abi.host_contract,
+                .engine_contract = if (engine_contract != 0) engine_contract else abi.engine_contract,
+                .min_engine_contract = if (min_engine_contract != 0) min_engine_contract else abi.min_engine_contract,
+                .engine_salt = engine_salt,
+                .cache_ttl_s = cache_ttl_s,
+                .retry_s = retry_s,
+            });
             const install_exe = b.addInstallArtifact(parts.exe, .{});
             const install_dll = b.addInstallArtifact(parts.dll, .{ .implib_dir = .disabled, .pdb_dir = .disabled, .h_dir = .disabled });
             const install_pak = b.addInstallFileWithDir(parts.pak, .bin, b.fmt("{s}.pak", .{resolved.name}));
+            // The exe carries its own copy; this one is what the release uploads.
+            const install_engine = b.addInstallFileWithDir(parts.engine.getEmittedBin(), .bin, b.fmt("{s}.engine.dll", .{resolved.name}));
             for ([_]*std.Build.Step{ b.getInstallStep(), app_step }) |step| {
+                step.dependOn(&install_engine.step);
                 step.dependOn(&install_exe.step);
                 step.dependOn(&install_dll.step);
                 step.dependOn(&install_pak.step);
@@ -324,6 +359,7 @@ fn addMotorApp(
 const LauncherApp = struct {
     exe: *std.Build.Step.Compile,
     dll: *std.Build.Step.Compile,
+    engine: *std.Build.Step.Compile,
     pak: std.Build.LazyPath,
 };
 
@@ -333,10 +369,16 @@ const LauncherWindow = struct {
     height: i32,
 };
 
-/// Where the launcher exe updates from (src/launcher/update.zig).
+/// Where the launcher updates from and the contracts it builds with (src/engine/).
 const LauncherUpdate = struct {
     host: []const u8,
     env: []const u8,
+    exe_contract: u16,
+    engine_contract: u16,
+    min_engine_contract: u16,
+    engine_salt: []const u8,
+    cache_ttl_s: u32,
+    retry_s: u32,
 };
 
 /// The app in three files (src/launcher/abi.zig has the contract between them):
@@ -367,6 +409,8 @@ fn addLauncherApp(
     // The DLL's options and the exe's are apart, so changing the exe's version rebuilds the exe only.
     const dll_opts = b.addOptions();
     dll_opts.addOption([]const u8, "version", app_version);
+    dll_opts.addOption(u16, "min_engine_contract", update.min_engine_contract);
+    dll_opts.addOption(u16, "host_contract", update.exe_contract);
     const dll_opts_mod = dll_opts.createModule();
 
     const launcher_opts = b.addOptions();
@@ -380,6 +424,8 @@ fn addLauncherApp(
     launcher_opts.addOption(i32, "window_height", window.height);
     launcher_opts.addOption([]const u8, "update_host", update.host);
     launcher_opts.addOption([]const u8, "update_env", update.env);
+    launcher_opts.addOption(u16, "exe_contract", update.exe_contract);
+    launcher_opts.addOption(u32, "cache_ttl_s", update.cache_ttl_s);
     const launcher_opts_mod = launcher_opts.createModule();
 
     // One models module for the app and the DLL entry, so the pak the entry installs is the one
@@ -406,6 +452,35 @@ fn addLauncherApp(
     const pak = addAppPak(b, glbpack, app_dir, name, app_version);
 
     const win32_mod = b.createModule(.{ .root_source_file = b.path("src/win32.zig"), .target = target, .optimize = optimize });
+    const api_mod = b.createModule(.{ .root_source_file = b.path("src/engine/api.zig"), .target = target, .optimize = optimize });
+    const files_mod = b.createModule(.{ .root_source_file = b.path("src/engine/files.zig"), .target = target, .optimize = optimize });
+    files_mod.addImport("win32", win32_mod);
+    files_mod.addImport("engine_api", api_mod);
+    const engine = addEngine(b, target, optimize, win32_mod, api_mod, files_mod, update);
+    // The engine's own tests (Worker answers, manifests, the SQLite cache): `zig build test-engine`
+    // with -Dlauncher=true, on Windows.
+    const engine_tests = b.addTest(.{ .root_source_file = b.path("src/engine/engine.zig"), .target = target, .optimize = optimize });
+    addEngineDeps(b, engine_tests, win32_mod, api_mod, files_mod, update);
+    b.step("test-engine", "Run engine.dll's tests (needs -Dlauncher=true)").dependOn(&b.addRunArtifact(engine_tests).step);
+
+    // Files the exe carries deflated: its copy of engine.dll and the labels shown only when an
+    // update needs the user (src/launcher/blob.zig).
+    const blobpack = b.addExecutable(.{
+        .name = "blobpack",
+        .root_source_file = b.path("src/tools/blobpack.zig"),
+        .target = b.graph.host,
+        .optimize = .ReleaseSafe,
+    });
+    const pack = b.addRunArtifact(blobpack);
+    const blob_dir = pack.addOutputDirectoryArg("launcher_blobs");
+    pack.addArg("engine");
+    pack.addFileArg(engine.getEmittedBin());
+    inline for (.{ "offline_text", "restart_text", "button_text" }) |label| {
+        pack.addArg(label);
+        pack.addFileArg(b.path("src/launcher/" ++ label ++ ".bin"));
+    }
+    const blobs_mod = b.createModule(.{ .root_source_file = blob_dir.path(b, "blobs.zig") });
+
     const ocean_mod = b.createModule(.{ .root_source_file = b.path("src/ocean_backdrop.zig"), .target = target, .optimize = optimize });
     const outline_mod = b.createModule(.{ .root_source_file = b.path("src/shark_outline.zig"), .target = target, .optimize = optimize });
     const exe = b.addExecutable(.{
@@ -418,6 +493,9 @@ fn addLauncherApp(
     exe.root_module.addImport("ocean_backdrop", ocean_mod);
     exe.root_module.addImport("shark_outline", outline_mod);
     exe.root_module.addImport("launcher_options", launcher_opts_mod);
+    exe.root_module.addImport("engine_api", api_mod);
+    exe.root_module.addImport("files", files_mod);
+    exe.root_module.addImport("launcher_blobs", blobs_mod);
     exe.linkSystemLibrary("kernel32");
     exe.linkSystemLibrary("user32");
     exe.linkSystemLibrary("gdi32");
@@ -425,8 +503,82 @@ fn addLauncherApp(
     exe.linkSystemLibrary("advapi32");
     if (gui) exe.subsystem = .Windows;
     configureOptimize(exe, optimize);
-    return .{ .exe = exe, .dll = dll, .pak = pak };
+    return .{ .exe = exe, .dll = dll, .engine = engine, .pak = pak };
 }
+
+/// engine.dll (src/engine/engine.zig): the app's local database, built on the official SQLite
+/// amalgamation in third_party/sqlite (the one third-party library, and only in this DLL).
+fn addEngine(
+    b: *std.Build,
+    target: std.Build.ResolvedTarget,
+    optimize: std.builtin.OptimizeMode,
+    win32_mod: *std.Build.Module,
+    api_mod: *std.Build.Module,
+    files_mod: *std.Build.Module,
+    update: LauncherUpdate,
+) *std.Build.Step.Compile {
+    const engine = b.addSharedLibrary(.{
+        .name = "engine",
+        .root_source_file = b.path("src/engine/engine.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    addEngineDeps(b, engine, win32_mod, api_mod, files_mod, update);
+    configureOptimize(engine, optimize);
+    return engine;
+}
+
+fn addEngineDeps(
+    b: *std.Build,
+    step: *std.Build.Step.Compile,
+    win32_mod: *std.Build.Module,
+    api_mod: *std.Build.Module,
+    files_mod: *std.Build.Module,
+    update: LauncherUpdate,
+) void {
+    const engine_opts = b.addOptions();
+    engine_opts.addOption(u16, "contract", update.engine_contract);
+    engine_opts.addOption([]const u8, "salt", update.engine_salt);
+    engine_opts.addOption(u32, "retry_s", update.retry_s);
+    step.root_module.addImport("win32", win32_mod);
+    step.root_module.addImport("engine_api", api_mod);
+    step.root_module.addImport("files", files_mod);
+    step.root_module.addImport("engine_options", engine_opts.createModule());
+    step.addIncludePath(b.path("third_party/sqlite"));
+    step.addCSourceFile(.{ .file = b.path("third_party/sqlite/sqlite3.c"), .flags = &sqlite_flags });
+    step.linkLibC();
+    step.linkSystemLibrary("kernel32");
+}
+
+/// SQLite's compile options: only what the engine uses (third_party/sqlite/README.md).
+const sqlite_flags = [_][]const u8{
+    "-DSQLITE_DQS=0",
+    "-DSQLITE_THREADSAFE=1",
+    "-DSQLITE_DEFAULT_MEMSTATUS=0",
+    "-DSQLITE_DEFAULT_WAL_SYNCHRONOUS=1",
+    "-DSQLITE_LIKE_DOESNT_MATCH_BLOBS",
+    "-DSQLITE_MAX_EXPR_DEPTH=0",
+    "-DSQLITE_OMIT_DECLTYPE",
+    "-DSQLITE_OMIT_DEPRECATED",
+    "-DSQLITE_OMIT_PROGRESS_CALLBACK",
+    "-DSQLITE_OMIT_SHARED_CACHE",
+    "-DSQLITE_USE_ALLOCA",
+    "-DSQLITE_OMIT_AUTOINIT",
+    "-DSQLITE_STRICT_SUBTYPE=1",
+    "-DSQLITE_OMIT_LOAD_EXTENSION",
+    "-DSQLITE_OMIT_JSON",
+    "-DSQLITE_OMIT_UTF16",
+    "-DSQLITE_OMIT_COMPLETE",
+    "-DSQLITE_OMIT_GET_TABLE",
+    "-DSQLITE_OMIT_TRACE",
+    "-DSQLITE_WIN32_MALLOC",
+    "-DSQLITE_OMIT_SEH",
+    "-Os",
+    "-ffunction-sections",
+    "-fdata-sections",
+    "-fno-asynchronous-unwind-tables",
+    "-fno-unwind-tables",
+};
 
 /// "major.minor.patch", digits only.
 fn isVersion(text: []const u8) bool {

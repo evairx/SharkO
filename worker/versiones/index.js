@@ -4,21 +4,29 @@
 //
 // One endpoint, GET /, driven by headers:
 //   v: latest | lastest | <x.y.z>   which version (default latest)
-//   f: core.dll | assets.pak | app.exe   a file of that version to download (none = describe it)
+//   f: core.dll | assets.pak | app.exe | engine.dll   a file of that version to download (none =
+//                                   describe it)
 //   env: dev | prod                 environment (default dev). Each one counts its own versions.
 //   Accept: text/plain              the description as key=value lines (what the exe reads);
 //                                   JSON otherwise.
+// The description also carries the version's contracts (src/launcher/abi.zig), which the engine
+// uses to tell whether this exe and engine can run it: exe_contract, min_exe, engine_contract,
+// min_engine. Older clients ignore lines they don't know.
 // Only the latest version can be downloaded. Older versions answer 410 with the latest one's
 // number: their files stay in R2 and their rows in Turso as history.
 //
 // Secrets: TURSO_URL (libsql:// or https://), TURSO_TOKEN (a read-only token is enough).
 // Bindings: BUCKET (R2 bucket `storage`). Vars: ENVS (comma list of allowed environments).
 
+// Each file by its name in R2 and, for artifacts recorded with their GitHub download, the end of
+// that file's name in the release.
 const FILES = {
-  "core.dll": { ext: ".dll", type: "application/octet-stream" },
-  "assets.pak": { ext: ".pak", type: "application/octet-stream" },
-  "app.exe": { ext: ".exe", type: "application/vnd.microsoft.portable-executable" },
+  "core.dll": { release: /^(?!.*\.engine\.dll$).*\.dll$/, type: "application/octet-stream" },
+  "assets.pak": { release: /\.pak$/, type: "application/octet-stream" },
+  "app.exe": { release: /\.exe$/, type: "application/vnd.microsoft.portable-executable" },
+  "engine.dll": { release: /\.engine\.dll$/, type: "application/octet-stream" },
 };
+const CONTRACTS = ["exe_contract", "min_exe", "engine_contract", "min_engine"];
 const VERSION_RE = /^\d+\.\d+\.\d+$/;
 const CACHE_MS = 15_000;
 
@@ -97,6 +105,7 @@ function describe(request, latest) {
   if (accept.includes("text/plain")) {
     const lines = [`version=${latest.version}`, `env=${latest.env}`];
     for (const [name, a] of Object.entries(latest.files)) lines.push(`${name}=${a.size} ${a.sha256}`);
+    for (const k of CONTRACTS) if (latest.contracts[k] != null) lines.push(`${k}=${latest.contracts[k]}`);
     return new Response(lines.join("\n") + "\n", {
       headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" },
     });
@@ -106,6 +115,7 @@ function describe(request, latest) {
     env: latest.env,
     publicada: latest.deployedAt,
     archivos: Object.fromEntries(Object.entries(latest.files).map(([n, a]) => [n, { bytes: a.size, sha256: a.sha256 }])),
+    contratos: latest.contracts,
   });
 }
 
@@ -114,7 +124,7 @@ async function latestVersion(env, deployEnv) {
   const hit = cache.get(deployEnv);
   if (hit && Date.now() - hit.at < CACHE_MS) return hit.value;
   const rows = await turso(env,
-    "SELECT v.tag, d.deployed_at, a.id, a.url, a.checksum_sha256, a.size_bytes " +
+    "SELECT v.id AS version_id, v.tag, d.deployed_at, a.id, a.url, a.checksum_sha256, a.size_bytes " +
     "FROM environment_current_deployments c " +
     "JOIN environments e ON e.id = c.environment_id " +
     "JOIN deployments d ON d.id = c.deployment_id " +
@@ -123,18 +133,35 @@ async function latestVersion(env, deployEnv) {
     "WHERE e.code = ? ORDER BY a.id", [deployEnv]);
   let value = null;
   if (rows.length) {
-    value = { version: rows[0].tag, env: deployEnv, deployedAt: rows[0].deployed_at, files: {} };
+    value = { version: rows[0].tag, env: deployEnv, deployedAt: rows[0].deployed_at, files: {}, contracts: {} };
     for (const r of rows) {
       if (!r.url) continue;
-      const path = String(r.url).split("?")[0].toLowerCase();
+      const url = String(r.url).split("?")[0].toLowerCase();
+      const base = url.slice(url.lastIndexOf("/") + 1);
+      // In R2 the file has its own name; a GitHub download ends like the release's file.
       // A rerun can add a newer artifact of the same kind: the later row wins.
-      for (const [name, f] of Object.entries(FILES)) {
-        if (path.endsWith(f.ext)) value.files[name] = { sha256: r.checksum_sha256, size: Number(r.size_bytes) };
-      }
+      const name = FILES[base] && url.startsWith("r2://") ? base
+        : Object.keys(FILES).find((n) => FILES[n].release.test(base));
+      if (name) value.files[name] = { sha256: r.checksum_sha256, size: Number(r.size_bytes) };
     }
+    value.contracts = await versionContracts(env, rows[0].version_id);
   }
   cache.set(deployEnv, { at: Date.now(), value });
   return value;
+}
+
+/** The version's contracts, from version_contracts. Empty for versions recorded before it existed. */
+async function versionContracts(env, versionId) {
+  let rows;
+  try {
+    rows = await turso(env, "SELECT exe_contract, min_exe, engine_contract, min_engine FROM version_contracts WHERE version_id = ?", [versionId]);
+  } catch (err) {
+    // The table comes with the first release that records it.
+    if (String(err && err.message).includes("no such table")) return {};
+    throw err;
+  }
+  if (!rows.length) return {};
+  return Object.fromEntries(CONTRACTS.map((k) => [k, rows[0][k] == null ? null : Number(rows[0][k])]));
 }
 
 /** One read query on Turso's HTTP API (Hrana over HTTP, /v2/pipeline). */

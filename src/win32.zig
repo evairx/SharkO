@@ -383,6 +383,60 @@ pub extern "kernel32" fn MoveFileExW([*:0]const u16, [*:0]const u16, u32) callco
 pub extern "kernel32" fn DeleteFileW([*:0]const u16) callconv(.winapi) i32;
 pub extern "kernel32" fn CopyFileW([*:0]const u16, [*:0]const u16, i32) callconv(.winapi) i32;
 pub extern "kernel32" fn CreateDirectoryW([*:0]const u16, ?*anyopaque) callconv(.winapi) i32;
+pub extern "kernel32" fn RemoveDirectoryW([*:0]const u16) callconv(.winapi) i32;
+pub extern "kernel32" fn SetFileAttributesW([*:0]const u16, u32) callconv(.winapi) i32;
+pub extern "kernel32" fn FlushFileBuffers(HANDLE) callconv(.winapi) i32;
+pub const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
+pub const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x10;
+pub const INVALID_FILE_ATTRIBUTES: u32 = 0xFFFFFFFF;
+pub const WIN32_FIND_DATAW = extern struct {
+    dwFileAttributes: u32,
+    ftCreationTime: FILETIME,
+    ftLastAccessTime: FILETIME,
+    ftLastWriteTime: FILETIME,
+    nFileSizeHigh: u32,
+    nFileSizeLow: u32,
+    dwReserved0: u32,
+    dwReserved1: u32,
+    cFileName: [260]u16,
+    cAlternateFileName: [14]u16,
+};
+pub extern "kernel32" fn FindFirstFileW([*:0]const u16, *WIN32_FIND_DATAW) callconv(.winapi) isize;
+pub extern "kernel32" fn FindNextFileW(isize, *WIN32_FIND_DATAW) callconv(.winapi) i32;
+pub extern "kernel32" fn FindClose(isize) callconv(.winapi) i32;
+pub extern "kernel32" fn CreateMutexW(?*anyopaque, i32, [*:0]const u16) callconv(.winapi) ?HANDLE;
+pub extern "kernel32" fn ReleaseMutex(HANDLE) callconv(.winapi) i32;
+pub extern "kernel32" fn GetTickCount64() callconv(.winapi) u64;
+pub extern "kernel32" fn GetCommandLineW() callconv(.winapi) [*:0]const u16;
+pub extern "kernel32" fn OpenProcess(u32, i32, u32) callconv(.winapi) ?HANDLE;
+pub const SYNCHRONIZE: u32 = 0x00100000;
+pub const STARTUPINFOW = extern struct {
+    cb: u32 = @sizeOf(STARTUPINFOW),
+    lpReserved: ?[*:0]u16 = null,
+    lpDesktop: ?[*:0]u16 = null,
+    lpTitle: ?[*:0]u16 = null,
+    dwX: u32 = 0,
+    dwY: u32 = 0,
+    dwXSize: u32 = 0,
+    dwYSize: u32 = 0,
+    dwXCountChars: u32 = 0,
+    dwYCountChars: u32 = 0,
+    dwFillAttribute: u32 = 0,
+    dwFlags: u32 = 0,
+    wShowWindow: u16 = 0,
+    cbReserved2: u16 = 0,
+    lpReserved2: ?*u8 = null,
+    hStdInput: ?HANDLE = null,
+    hStdOutput: ?HANDLE = null,
+    hStdError: ?HANDLE = null,
+};
+pub const PROCESS_INFORMATION = extern struct {
+    hProcess: ?HANDLE = null,
+    hThread: ?HANDLE = null,
+    dwProcessId: u32 = 0,
+    dwThreadId: u32 = 0,
+};
+pub extern "kernel32" fn CreateProcessW(?[*:0]const u16, ?[*:0]u16, ?*anyopaque, ?*anyopaque, i32, u32, ?*anyopaque, ?[*:0]const u16, *STARTUPINFOW, *PROCESS_INFORMATION) callconv(.winapi) i32;
 pub extern "kernel32" fn GetLastError() callconv(.winapi) u32;
 pub extern "kernel32" fn GetCurrentProcess() callconv(.winapi) HANDLE;
 pub extern "kernel32" fn GetCurrentProcessId() callconv(.winapi) u32;

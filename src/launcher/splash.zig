@@ -27,6 +27,19 @@ const shark_outline = @import("shark_outline");
 /// Posted to the window to wake the main thread's message loop (src/launcher/main.zig): the app's
 /// files are ready to start. The window does nothing with it.
 pub const WM_START = w.WM_APP + 1;
+/// Posted by the window when the "Reiniciar" button is pressed (or Enter, while it shows): the
+/// main loop relaunches the exe.
+pub const WM_RESTART = w.WM_APP + 2;
+
+/// What the bottom-right corner says.
+pub const Mode = enum(u8) {
+    /// Spinner and "Actualizando".
+    updating,
+    /// "Sin conexión para actualizar": the app can't open until the update downloads.
+    offline,
+    /// "Reinicia para terminar de actualizar" and the "Reiniciar" button.
+    restart,
+};
 /// Highest frame rate, as the app's (src/window.zig, `max_fps`).
 const max_fps: u32 = 120;
 /// Frames after which the console reports what a frame costs.
@@ -43,6 +56,15 @@ const label_rgb = [3]f32{ 0xDC, 0xEF, 0xFB };
 /// "Actualizando" in Lato Bold 13 px, drawn at build time the way the app draws text
 /// (src/tools/loadertext.zig; regenerate with `zig build loader-text`).
 const label_file = @embedFile("loader_text.bin");
+/// The other labels, which only show when an update needs the user: embedded deflated
+/// (build.zig, `launcher_blobs`) and unpacked when the window opens.
+const blobs = @import("launcher_blobs");
+const blob = @import("blob.zig");
+const button_rgb = [3]f32{ 0x0B, 0x2A, 0x3D };
+const button_pad_x: f32 = 14;
+const button_pad_y: f32 = 7;
+const button_gap: f32 = 14;
+const button_radius: f32 = 7;
 
 const Label = struct {
     width: f32,
@@ -54,6 +76,17 @@ const Label = struct {
 const Mask = struct { pct: u16, w: i32, h: i32, left: i32, top: i32, px: []const u8 };
 
 var label: Label = undefined;
+var offline_label: Label = .{ .width = 0, .ascent = 0, .line_h = 0 };
+var restart_label: Label = .{ .width = 0, .ascent = 0, .line_h = 0 };
+var button_label: Label = .{ .width = 0, .ascent = 0, .line_h = 0 };
+var mode = std.atomic.Value(u8).init(@intFromEnum(Mode.updating));
+
+/// A label's mask for this window's scale and where it goes in the frame.
+const Placed = struct { mask: ?*const Mask = null, x: i32 = 0, y: i32 = 0 };
+var text2: Placed = .{};
+var button_text: Placed = .{};
+/// The button in device px, for drawing and for clicks.
+var button_box: Box = .{};
 
 var hwnd: ?w.HWND = null;
 /// Guards the pictures below: the main thread rebuilds and paints them, the frame thread draws
@@ -85,10 +118,13 @@ const Box = struct { x0: i32 = 0, y0: i32 = 0, x1: i32 = 0, y1: i32 = 0 };
 /// Opens the window on the calling thread (its messages are that thread's to pump) and starts
 /// the spinner. Null when it could not open; the app then opens its own window when it starts.
 pub fn open() ?w.HWND {
-    parseLabel() catch {
+    label = parseLabel(label_file) catch blk: {
         console.print("[launcher] ERROR: loader_text.bin está dañado; abro la ventana sin el texto.", .{});
-        label = .{ .width = 0, .ascent = 0, .line_h = 0 };
+        break :blk .{ .width = 0, .ascent = 0, .line_h = 0 };
     };
+    offline_label = unpackLabel(blobs.offline_text);
+    restart_label = unpackLabel(blobs.restart_text);
+    button_label = unpackLabel(blobs.button_text);
     const t0 = w.clockNow();
     opened_at = t0;
     if (!create()) return null;
@@ -118,10 +154,35 @@ pub fn release() callconv(.c) void {
     console.print("[launcher] La app dibuja ahora en la misma ventana.", .{});
 }
 
-fn parseLabel() !void {
-    const f = label_file;
+/// Unpacks one of the deflated labels; an empty label when it fails (the window still shows).
+fn unpackLabel(comptime b: anytype) Label {
+    const bytes = blob.unpack(b) catch {
+        console.print("[launcher] ERROR: no pude desempacar un texto de la ventana.", .{});
+        return .{ .width = 0, .ascent = 0, .line_h = 0 };
+    };
+    return parseLabel(bytes) catch .{ .width = 0, .ascent = 0, .line_h = 0 };
+}
+
+/// Switches what the corner says. Any thread.
+pub fn setMode(m: Mode) void {
+    if (mode.swap(@intFromEnum(m), .acq_rel) == @intFromEnum(m)) return;
+    const h = hwnd orelse return;
+    lock.lock();
+    if (frame.len != 0) {
+        layoutLoader();
+        drawFrame();
+    }
+    lock.unlock();
+    _ = w.InvalidateRect(h, null, 0);
+}
+
+pub fn currentMode() Mode {
+    return @enumFromInt(mode.load(.acquire));
+}
+
+fn parseLabel(f: []const u8) !Label {
     if (f.len < 24 or !std.mem.eql(u8, f[0..4], "LTXT") or rd(u32, f, 4) != 1) return error.BadLabel;
-    label = .{
+    var label_out: Label = .{
         .width = @bitCast(rd(u32, f, 8)),
         .ascent = @bitCast(rd(u32, f, 12)),
         .line_h = @bitCast(rd(u32, f, 16)),
@@ -129,13 +190,13 @@ fn parseLabel() !void {
     const count = rd(u32, f, 20);
     var at: usize = 24;
     var i: usize = 0;
-    while (i < count and i < label.masks.len) : (i += 1) {
+    while (i < count and i < label_out.masks.len) : (i += 1) {
         if (at + 12 > f.len) return error.BadLabel;
         const mw: i32 = rd(u16, f, at + 2);
         const mh: i32 = rd(u16, f, at + 4);
         const len: usize = @intCast(mw * mh);
         if (at + 12 + len > f.len) return error.BadLabel;
-        label.masks[i] = .{
+        label_out.masks[i] = .{
             .pct = rd(u16, f, at),
             .w = mw,
             .h = mh,
@@ -145,7 +206,8 @@ fn parseLabel() !void {
         };
         at += 12 + len;
     }
-    label.count = i;
+    label_out.count = i;
+    return label_out;
 }
 
 fn rd(comptime T: type, f: []const u8, at: usize) T {
@@ -238,6 +300,20 @@ fn wndProc(h: w.HWND, msg: u32, wparam: w.WPARAM, lparam: w.LPARAM) callconv(.wi
         // Only a loop of Windows' own (a drag, the system menu) hands the start message here; the
         // main loop takes it itself. Dropped: the watcher posts it again.
         WM_START => return 0,
+        w.WM_LBUTTONUP => {
+            if (currentMode() == .restart) {
+                const x = w.loword(lparam);
+                const y = w.hiword(lparam);
+                const b = button_box;
+                if (x >= b.x0 and x < b.x1 and y >= b.y0 and y < b.y1) _ = w.PostMessageW(h, WM_RESTART, 0, 0);
+            }
+            return 0;
+        },
+        w.WM_KEYDOWN => {
+            if (wparam == 0x0D and currentMode() == .restart) _ = w.PostMessageW(h, WM_RESTART, 0, 0); // VK_RETURN
+            return 0;
+        },
+        WM_RESTART => return 0,
         w.WM_CLOSE => {
             console.print("[launcher] Cerraste la ventana antes de que abriera la app: salgo.", .{});
             w.ExitProcess(0);
@@ -400,8 +476,18 @@ fn drawFrame() void {
     const t = secondsAt(now);
     sea.draw(.{ .px = frame, .width = width, .height = height, .scale = scale }, t);
     sharks.draw(.{ .px = frame, .width = width, .height = height }, t);
-    drawLabel();
-    drawSpinner();
+    switch (currentMode()) {
+        .updating => {
+            drawLabel();
+            drawSpinner();
+        },
+        .offline => drawMask(text2, label_rgb),
+        .restart => {
+            drawMask(text2, label_rgb);
+            drawButton();
+            drawMask(button_text, button_rgb);
+        },
+    }
 }
 
 fn freeBuffers() void {
@@ -421,10 +507,37 @@ fn freeBuffers() void {
 }
 
 /// Places the loader as the app's layout does (a row at the bottom-right corner: spinner, gap,
-/// label, centred on one line).
+/// label, centred on one line), or the message and button of the other modes in the same corner.
 fn layoutLoader() void {
     const lw = @as(f32, @floatFromInt(width)) / scale;
     const lh = @as(f32, @floatFromInt(height)) / scale;
+    switch (currentMode()) {
+        .updating => {},
+        .offline => {
+            const l = &offline_label;
+            const row_h = l.line_h;
+            text2 = place(l, lw - loader_right - l.width, lh - loader_bottom - row_h);
+            return;
+        },
+        .restart => {
+            const t = &restart_label;
+            const bl = &button_label;
+            const bw = bl.width + button_pad_x * 2;
+            const bh = bl.line_h + button_pad_y * 2;
+            const bx = lw - loader_right - bw;
+            const by = lh - loader_bottom - bh;
+            button_box = .{
+                .x0 = @intFromFloat(@round(bx * scale)),
+                .y0 = @intFromFloat(@round(by * scale)),
+                .x1 = @intFromFloat(@round((bx + bw) * scale)),
+                .y1 = @intFromFloat(@round((by + bh) * scale)),
+            };
+            clampBox(&button_box);
+            button_text = place(bl, bx + button_pad_x, by + button_pad_y);
+            text2 = place(t, bx - button_gap - t.width, by + (bh - t.line_h) * 0.5);
+            return;
+        },
+    }
     const row_h = @max(spinner_size, label.line_h);
     const row_w = spinner_size + loader_gap + label.width;
     const left = lw - loader_right - row_w;
@@ -450,10 +563,23 @@ fn layoutLoader() void {
     label_y = baseline + m.top;
 }
 
+/// Where `l`'s mask for this scale goes when its line box starts at (x, y), logical px.
+fn place(l: *const Label, x: f32, y: f32) Placed {
+    const m = pickMaskOf(l) orelse return .{};
+    const k = @as(f32, @floatFromInt(m.pct)) / 100.0;
+    const pen: i32 = @intFromFloat(@round(x * scale));
+    const baseline: i32 = @intFromFloat(@round(y * scale + l.ascent * k));
+    return .{ .mask = m, .x = pen + m.left, .y = baseline + m.top };
+}
+
 fn drawLabel() void {
-    const m = label_mask orelse return;
-    const ox = label_x;
-    const oy = label_y;
+    drawMask(.{ .mask = label_mask, .x = label_x, .y = label_y }, label_rgb);
+}
+
+fn drawMask(p: Placed, rgb: [3]f32) void {
+    const m = p.mask orelse return;
+    const ox = p.x;
+    const oy = p.y;
     var row: i32 = 0;
     while (row < m.h) : (row += 1) {
         const y = oy + row;
@@ -466,16 +592,20 @@ fn drawLabel() void {
             if (cov == 0) continue;
             const i: usize = @intCast(y * width + x);
             const a = @as(f32, @floatFromInt(cov)) / 255.0;
-            frame[i] = blend(frame[i], label_rgb, a);
+            frame[i] = blend(frame[i], rgb, a);
         }
     }
 }
 
 /// The label mask drawn for the scale nearest to the window's.
 fn pickMask() ?*const Mask {
+    return pickMaskOf(&label);
+}
+
+fn pickMaskOf(l: *const Label) ?*const Mask {
     var best: ?*const Mask = null;
     var best_d: f32 = std.math.inf(f32);
-    for (label.masks[0..label.count]) |*m| {
+    for (l.masks[0..l.count]) |*m| {
         const d = @abs(@as(f32, @floatFromInt(m.pct)) / 100.0 - scale);
         if (d < best_d) {
             best_d = d;
@@ -550,6 +680,34 @@ fn drawSpinner() void {
                 const ddy = @as(f32, @floatFromInt(yy)) + 0.5 - py;
                 const cov = clamp01(dot + 0.5 - @sqrt(ddx * ddx + ddy * ddy));
                 if (cov > 0) put(xx, yy, alpha * cov);
+            }
+        }
+    }
+}
+
+/// The "Reiniciar" button: a light pill with rounded corners, antialiased.
+fn drawButton() void {
+    const b = button_box;
+    if (b.x1 <= b.x0 or b.y1 <= b.y0) return;
+    const r = button_radius * scale;
+    const x0: f32 = @floatFromInt(b.x0);
+    const y0: f32 = @floatFromInt(b.y0);
+    const x1: f32 = @floatFromInt(b.x1);
+    const y1: f32 = @floatFromInt(b.y1);
+    var y = b.y0;
+    while (y < b.y1) : (y += 1) {
+        var x = b.x0;
+        while (x < b.x1) : (x += 1) {
+            const px = @as(f32, @floatFromInt(x)) + 0.5;
+            const py = @as(f32, @floatFromInt(y)) + 0.5;
+            // Distance outside the rounded rectangle (negative inside).
+            const qx = @max(@max(x0 + r - px, px - (x1 - r)), 0);
+            const qy = @max(@max(y0 + r - py, py - (y1 - r)), 0);
+            const d = @sqrt(qx * qx + qy * qy) - r;
+            const cov = clamp01(0.5 - d);
+            if (cov > 0) {
+                const i: usize = @intCast(y * width + x);
+                frame[i] = blend(frame[i], label_rgb, 0.94 * cov);
             }
         }
     }

@@ -117,3 +117,15 @@ CREATE INDEX IF NOT EXISTS idx_deployments_actor_id ON deployments (actor_id);
 CREATE INDEX IF NOT EXISTS idx_deployment_status_logs_deployment_date ON deployment_status_logs (deployment_id, changed_at DESC);
 CREATE INDEX IF NOT EXISTS idx_deployment_status_logs_status_id ON deployment_status_logs (status_id);
 CREATE INDEX IF NOT EXISTS idx_deployment_status_logs_actor_id ON deployment_status_logs (actor_id);
+
+-- The contracts of a version (src/launcher/abi.zig), which the Worker publishes with it: the exe's
+-- host contract it was built with, the oldest exe its core runs on, the engine's contract and the
+-- oldest engine its core runs with.
+CREATE TABLE IF NOT EXISTS version_contracts (
+  version_id INTEGER PRIMARY KEY,
+  exe_contract INTEGER NOT NULL,
+  min_exe INTEGER NOT NULL,
+  engine_contract INTEGER NOT NULL,
+  min_engine INTEGER NOT NULL,
+  FOREIGN KEY (version_id) REFERENCES versions(id) ON DELETE CASCADE
+);
