@@ -45,6 +45,8 @@ pub const App = struct {
     height: i32,
     enable_profiler: bool = build_options.devtools,
     enable_perflog: bool = true,
+    /// The app's main window: closing it ends the process (src/window.zig, `ends_process`).
+    ends_process: bool = false,
     external_copy_fn: ?CopyCallback = null,
     external_copy_ctx: ?*anyopaque = null,
     window_created_fn: ?*const fn (w.HWND, ?*anyopaque) void = null,
@@ -197,6 +199,7 @@ pub const App = struct {
             .key_ctx = self,
             .on_input = onInput,
             .input_ctx = self,
+            .ends_process = self.ends_process,
         }, frameThunk, self);
         self.main_renderer.store(0, .release);
         try run_result;

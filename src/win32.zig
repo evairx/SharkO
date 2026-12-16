@@ -467,6 +467,7 @@ pub extern "kernel32" fn HeapAlloc(HANDLE, u32, usize) callconv(.winapi) ?*anyop
 pub extern "kernel32" fn HeapReAlloc(HANDLE, u32, *anyopaque, usize) callconv(.winapi) ?*anyopaque;
 pub extern "kernel32" fn HeapFree(HANDLE, u32, *anyopaque) callconv(.winapi) i32;
 pub extern "kernel32" fn ExitProcess(u32) callconv(.winapi) noreturn;
+pub extern "kernel32" fn TerminateProcess(HANDLE, u32) callconv(.winapi) i32;
 pub extern "kernel32" fn GlobalAlloc(u32, usize) callconv(.winapi) ?HANDLE;
 pub extern "kernel32" fn GlobalFree(HANDLE) callconv(.winapi) ?HANDLE;
 pub extern "kernel32" fn GlobalLock(HANDLE) callconv(.winapi) ?*anyopaque;

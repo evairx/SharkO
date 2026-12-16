@@ -168,6 +168,10 @@ fn startApp() void {
         abi.exit_needs_restart => console.print("[launcher] El core necesita un engine más nuevo que el cargado: hace falta reiniciar.", .{}),
         else => {
             console.print("[launcher] La app se cerró (código {d}).", .{code});
+            // Ends here, without the DLLs' own goodbyes: a driver's or WinHTTP's that waits on a
+            // thread ExitProcess already stopped would leave the process, and the dev console,
+            // open with no window.
+            _ = w.TerminateProcess(w.GetCurrentProcess(), @bitCast(code));
             w.ExitProcess(@bitCast(code));
         },
     }

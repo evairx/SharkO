@@ -168,6 +168,7 @@ pub const Window = struct {
     pub fn run(self: *Window, a: std.mem.Allocator, root: *Element) !void {
         var app = try run_mod.App.initWithFont(a, root, self.title, self.width, self.height, self.font_bytes);
         defer app.deinit();
+        app.ends_process = true;
         if (self.bold_font_bytes) |b| app.addFace(.bold, b);
         if (self.black_font_bytes) |b| app.addFace(.black, b);
         try app.run();

@@ -54,6 +54,8 @@ pub const Options = struct {
     key_ctx: ?*anyopaque = null,
     on_input: ?*const fn (InputEvent, ?*anyopaque) void = null,
     input_ctx: ?*anyopaque = null,
+    /// The app's main window: once it is gone the whole process must end (see `exitWatchdog`).
+    ends_process: bool = false,
 };
 
 /// The launcher exe's window, when the app runs from its DLL (src/launcher/app_dll.zig sets this
@@ -201,6 +203,7 @@ pub const Window = struct {
     created_ctx: ?*anyopaque = null,
     on_input: ?*const fn (InputEvent, ?*anyopaque) void = null,
     input_ctx: ?*anyopaque = null,
+    ends_process: bool = false,
 
     quit: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
     invalid: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
@@ -627,6 +630,7 @@ fn wndProc(hwnd: w.HWND, msg: u32, wparam: w.WPARAM, lparam: w.LPARAM) callconv(
             return 0;
         },
         w.WM_DESTROY => {
+            if (win.ends_process) armExitWatchdog();
             win.quit.store(true, .monotonic);
             win.has_hwnd.store(false, .release);
             win.signal();
@@ -678,6 +682,24 @@ fn takeExpose(win: *Window) ?w.RECT {
 
 /// Opens the window and blocks until it is closed. paint runs on the render
 /// thread; it must redraw() to ask for the next frame.
+/// Ms the process has, once the app's main window is gone, to end by itself.
+const exit_grace_ms = 3000;
+
+/// Ends the process if it is still alive `exit_grace_ms` after the main window closed: a thread
+/// or a DLL that does not let go must never leave the process (and the dev console) behind.
+fn armExitWatchdog() void {
+    devtrace.mark("ventana cerrada: cierro la app.", .{});
+    const t = w.CreateThread(null, 64 * 1024, exitWatchdog, null, 0, null) orelse return;
+    _ = w.CloseHandle(t);
+}
+
+fn exitWatchdog(_: ?*anyopaque) callconv(.winapi) u32 {
+    w.Sleep(exit_grace_ms);
+    devtrace.mark("ERROR: la app sigue abierta {d} s después de cerrar la ventana; la termino.", .{exit_grace_ms / 1000});
+    _ = w.TerminateProcess(w.GetCurrentProcess(), 0);
+    return 0;
+}
+
 pub fn run(a: std.mem.Allocator, opts: Options, paint: *const fn (*r.Renderer, ?*anyopaque) void, ctx: ?*anyopaque) !void {
     var win = Window{
         .a = a,
@@ -689,6 +711,7 @@ pub fn run(a: std.mem.Allocator, opts: Options, paint: *const fn (*r.Renderer, ?
         .created_ctx = opts.created_ctx,
         .on_input = opts.on_input,
         .input_ctx = opts.input_ctx,
+        .ends_process = opts.ends_process,
     };
     cur_win = &win;
     win.present_event = w.CreateEventW(null, 0, 0, null);
