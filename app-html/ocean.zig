@@ -899,6 +899,7 @@ pub const Ocean = struct {
         self.a = a;
         self.width = width;
         self.height = height;
+        self.silhouettes = [_]SilhouetteImage{.{}} ** shark_count;
         self.seedRng();
         try self.water.init(a);
         loadSharkModelNamed(a, "shark-cute", &self.shark_model);
