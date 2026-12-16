@@ -80,7 +80,7 @@ zig build test                                    :: corre todos los tests unita
 
 Con `launcher` (así compila CI cada release dev), la app queda en tres archivos:
 
-- `<nombre>.exe`: solo el primer cuadro. Abre la ventana de la app (mismo título y tamaño), dibuja por CPU el océano con un poco de movimiento en 2D (luz bajo la superficie, algas que se mecen, tiburones lejanos nadando con su sombra en el fondo) y el spinner abajo a la derecha, al refresco de la pantalla hasta 120 Hz, y no trae nada de la app. "Actualizando" aparece junto al spinner solo mientras de verdad busca o baja una versión.
+- `<nombre>.exe`: solo el primer cuadro. Abre la ventana de la app (mismo título y tamaño), dibuja por CPU el océano con un poco de movimiento en 2D (luz bajo la superficie, algas que se mecen, tiburones lejanos nadando con su sombra en el fondo, con la silueta medida de sus modelos 3D) y el spinner abajo a la derecha, al refresco de la pantalla hasta 120 Hz, y no trae nada de la app. "Actualizando" aparece junto al spinner solo mientras de verdad busca o baja una versión.
 - `<nombre>.dll`: Direct3D 11 y toda la app.
 - `<nombre>.pak`: los modelos 3D con sus texturas, que la DLL carga al iniciar.
 

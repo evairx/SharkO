@@ -819,6 +819,8 @@ pub const Ocean = struct {
     /// Set once the sharks of the launcher's first frame have been taken over (or there were none).
     took_launcher_sharks: bool = false,
     intro_particles: [intro_particle_count]IntroParticle = [_]IntroParticle{.{}} ** intro_particle_count,
+    /// Each slot's far silhouette while the intro shows them (`paintSharkSilhouette`).
+    silhouettes: [shark_count]SilhouetteImage = [_]SilhouetteImage{.{}} ** shark_count,
 
     fn rand(self: *Ocean) f32 {
         self.rng ^= self.rng << 13;
@@ -1145,6 +1147,7 @@ pub const Ocean = struct {
         freeSharkModel(&self.tiger_model, self.a);
         freeSharkModel(&self.basking_model, self.a);
         freeSharkModel(&self.whale_model, self.a);
+        for (&self.silhouettes) |*si| si.deinit(self.a);
     }
 
     /// Follows a new window size. The water is drawn about the middle of the view at a scale
@@ -2742,12 +2745,13 @@ fn meshFogBlend(fog: f32) f32 {
 
 /// A far shark as the water shows it. The haze hides all its shading, so the mesh shader paints
 /// it in the colour of the water behind it and it reads as a shadow against the light. This is
-/// that shape, made of ellipsoids posed with the mesh transform: body, fins and tail
-/// (shark_outline.zig, which the launcher's first frame draws its sharks with too).
-fn paintSharkSilhouette(rr: *gpu.Renderer, view: View, s: *const Shark, alpha: f32) void {
+/// that shape: the silhouette of the mesh, posed with the mesh transform (shark_outline.zig,
+/// which the launcher's first frame draws its sharks with too). It is drawn as an image of the
+/// pixels it covers, so the CPU frames and the first GPU frames show exactly the same shark.
+fn paintSharkSilhouette(rr: *gpu.Renderer, view: View, ocean: *Ocean, slot: usize, s: *const Shark, alpha: f32) void {
     if (alpha < 0.004) return;
     const lean: f32 = if (isGiant(s.model_kind)) 0.08 else mix(0.12, chase_lean, s.follow_mix);
-    const o = shark_outline.outline(.{
+    const sil = shark_outline.silhouette(.{
         .kind = @enumFromInt(@intFromEnum(s.model_kind)),
         .x = s.x,
         .y = s.y,
@@ -2759,10 +2763,89 @@ fn paintSharkSilhouette(rr: *gpu.Renderer, view: View, s: *const Shark, alpha: f
         .follows_mouse = s.follows_mouse,
         .lean = lean,
     }, view.w, view.h, view.pull) orelse return;
+    // Whole pixels of the window, inside the view.
+    const clip = shark_outline.Clip{
+        .x0 = @intFromFloat(@floor(view.x)),
+        .y0 = @intFromFloat(@floor(view.y)),
+        .x1 = @intFromFloat(@ceil(view.x + view.w)),
+        .y1 = @intFromFloat(@ceil(view.y + view.h)),
+    };
+    const box = shark_outline.bounds(&sil, view.x, view.y, clip) orelse return;
+    const si = &ocean.silhouettes[slot];
+    if (!si.reserve(ocean.a, box.x1 - box.x0, box.y1 - box.y0)) return;
+    @memset(si.buf, 0);
     // The shader takes the water colour at each pixel's row; a far shark spans few rows.
-    const water = shark_outline.waterColorAt(o.mid_v);
-    const col = premul(.{ .r = water[0], .g = water[1], .b = water[2], .a = alpha });
-    for (o.parts[0..o.n]) |e| rr.ellipse(view.x + e.cx - e.rx, view.y + e.cy - e.ry, e.rx * 2, e.ry * 2, e.rx, e.ry, e.angle, col);
+    const water = shark_outline.waterColorAt(sil.mid_v);
+    const sink = SilhouetteSink{ .si = si, .x0 = box.x0, .y0 = box.y0, .color = .{ water[0] * alpha, water[1] * alpha, water[2] * alpha, alpha } };
+    var scratch: [1024]f32 = undefined;
+    shark_outline.cover(&sil, view.x, view.y, box, &scratch, &sink);
+    si.serial +%= 1;
+    si.img.id = silhouette_image_id | (@as(u64, slot) << 32) | si.serial;
+    rr.drawImage(@floatFromInt(box.x0), @floatFromInt(box.y0), @floatFromInt(si.img.w), @floatFromInt(si.img.h), &si.img);
+}
+
+/// Image ids of the silhouettes ("SH" in the top bytes), apart from every other image's.
+const silhouette_image_id: u64 = 0x5348 << 48;
+
+/// A slot's silhouette as an image, rewritten every frame it shows, in a buffer that only grows
+/// (with room to spare, so a shark coming closer does not reallocate it every frame). The
+/// renderer keys the GPU texture on this image, so its size changes only when the buffer grows.
+const SilhouetteImage = struct {
+    img: gpu.Image = .{},
+    buf: []u8 = &.{},
+    serial: u32 = 0,
+
+    fn reserve(si: *SilhouetteImage, a: std.mem.Allocator, w: i32, h: i32) bool {
+        if (w <= 0 or h <= 0) return false;
+        if (w <= si.img.w and h <= si.img.h) return true;
+        const nw = roomFor(@max(w, si.img.w));
+        const nh = roomFor(@max(h, si.img.h));
+        const buf = a.alloc(u8, @as(usize, @intCast(nw)) * @as(usize, @intCast(nh)) * 4) catch return false;
+        if (si.buf.len != 0) a.free(si.buf);
+        si.buf = buf;
+        si.img = .{ .w = nw, .h = nh, .bgra = buf };
+        return true;
+    }
+
+    fn roomFor(n: i32) i32 {
+        return (n + @divTrunc(n, 4) + 31) & ~@as(i32, 31);
+    }
+
+    fn deinit(si: *SilhouetteImage, a: std.mem.Allocator) void {
+        if (si.buf.len != 0) a.free(si.buf);
+        si.* = .{};
+    }
+};
+
+/// Writes a silhouette's coverage into its image as premultiplied BGRA, the pixels the
+/// launcher blends into its own frame (shark_outline.shade).
+const SilhouetteSink = struct {
+    si: *SilhouetteImage,
+    x0: i32,
+    y0: i32,
+    /// Premultiplied.
+    color: [4]f32,
+
+    pub fn row(self: *const SilhouetteSink, y: i32, x0: i32, cov: []const f32) void {
+        const stride: usize = @intCast(self.si.img.w);
+        const at = @as(usize, @intCast(y - self.y0)) * stride + @as(usize, @intCast(x0 - self.x0));
+        const px = self.si.buf[at * 4 ..][0 .. cov.len * 4];
+        for (cov, 0..) |c, i| {
+            if (c <= 0) continue;
+            const p = shark_outline.shade(self.color, c);
+            px[i * 4 + 0] = p[2];
+            px[i * 4 + 1] = p[1];
+            px[i * 4 + 2] = p[0];
+            px[i * 4 + 3] = p[3];
+        }
+    }
+};
+
+/// Frees the silhouettes once the meshes have taken over from them.
+fn releaseSilhouettes(ocean: *Ocean) void {
+    for (&ocean.silhouettes) |*si| {
+        if (si.buf.len != 0) si.deinit(ocean.a);
+    }
 }
 
 /// Where the camera `cam` shows scene point `p` in `view`: pixel position, distance ahead of
@@ -2820,8 +2903,8 @@ fn paintSharksRange(
     const outline_k = @min(1.0, 2.0 * still);
     const mesh_k = @min(1.0, 2.0 * (1.0 - still));
     if (!rr.gpu_active and ocean.intro.phase == .loading) {
-        for (ocean.sharks[start_idx..end]) |*s| {
-            if (sharkVisible(s, width, height, pull)) paintSharkSilhouette(rr, view, s, s.depth_alpha);
+        for (ocean.sharks[start_idx..end], start_idx..) |*s, slot| {
+            if (sharkVisible(s, width, height, pull)) paintSharkSilhouette(rr, view, ocean, slot, s, s.depth_alpha);
         }
         return false;
     }
@@ -2844,8 +2927,10 @@ fn paintSharksRange(
         if (outline_k > 0) {
             for (ocean.sharks[start_idx..end], 0..) |*s, idx| {
                 if ((vis_mask & (@as(u16, 1) << @intCast(idx))) == 0) continue;
-                paintSharkSilhouette(rr, view, s, s.depth_alpha * outline_k);
+                paintSharkSilhouette(rr, view, ocean, start_idx + idx, s, s.depth_alpha * outline_k);
             }
+        } else {
+            releaseSilhouettes(ocean);
         }
         if (mesh_k <= 0) return false;
 
@@ -3966,10 +4051,11 @@ test "the launcher's silhouettes are posed as the meshes" {
     const a = sharkModelMatrix(&s, &cam, view.w, view.h);
     const b = shark_outline.modelMatrix(.{ .kind = .tiger, .x = 300, .y = 420, .depth_z = 0.6, .yaw = -1.9, .pitch = 0.2, .size = 0.53 }, view.w, view.h);
     for (a.m, b.m) |x, y| try std.testing.expectApproxEqAbs(x, y, 1e-5);
-    // And the outline lands where the camera shows the shark's body.
-    const o = shark_outline.outline(.{ .kind = .tiger, .x = 300, .y = 420, .depth_z = 0.6, .yaw = -1.9, .pitch = 0.2, .size = 0.53 }, view.w, view.h, view.pull) orelse return error.TestUnexpectedResult;
-    const at = projectPoint(view, &cam, a.transformPoint(.{ .y = 0.055 })) orelse return error.TestUnexpectedResult;
+    // And the silhouette lands where the camera shows the shark's body.
+    const o = shark_outline.silhouette(.{ .kind = .tiger, .x = 300, .y = 420, .depth_z = 0.6, .yaw = -1.9, .pitch = 0.2, .size = 0.53 }, view.w, view.h, view.pull) orelse return error.TestUnexpectedResult;
+    const at = projectPoint(view, &cam, a.transformPoint(.{ .y = shark_outline.midY(.tiger) })) orelse return error.TestUnexpectedResult;
     try std.testing.expectApproxEqAbs(at.y / view.h, o.mid_v, 1e-4);
+    try std.testing.expect(at.x > o.x0 and at.x < o.x1 and at.y > o.y0 and at.y < o.y1);
 }
 
 test "without the GPU the view starts at rest" {

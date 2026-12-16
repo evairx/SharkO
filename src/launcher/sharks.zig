@@ -1,7 +1,7 @@
 //! The far sharks of the launcher's first frame. They are laid out the way the app lays out its
 //! own (app-html/ocean.zig, `Ocean.init`): the same nine depth slots, kinds, sizes, speeds and
 //! starting spread, seen from where the app's camera waits while it loads, and drawn with the
-//! app's own outline (shark_outline.zig). When the app takes the window over it asks where they
+//! app's own silhouettes (shark_outline.zig). When the app takes the window over it asks where they
 //! are (`snapshot`) and its sharks carry on from there, so nothing jumps.
 //!
 //! Each shark swims straight along its heading at its cruising speed, so where it is is a pure
@@ -231,19 +231,20 @@ pub const View = struct {
     height: i32,
 };
 
-/// Paints the sharks at time `t` as the app paints its far sharks while it loads: the outline
-/// in the colour of the water at its height, `alpha` see-through.
+/// Paints the sharks at time `t` as the app paints its far sharks while it loads: the
+/// silhouette in the colour of the water at its height, `alpha` see-through.
 pub fn draw(v: View, t: f32) void {
     if (!isReady() or v.width <= 0 or v.height <= 0) return;
     const w: f32 = @floatFromInt(v.width);
     const h: f32 = @floatFromInt(v.height);
     const pull = outline.loading_pull;
+    var scratch: [1024]f32 = undefined;
     for (&sharks) |*s| {
         const at = placeIn(s, t, w, h);
         const x = at.x;
         const y = at.y;
         if (!visible(s, x, y, w, h, pull)) continue;
-        const o = outline.outline(.{
+        const sil = outline.silhouette(.{
             .kind = s.kind,
             .x = x,
             .y = y,
@@ -253,11 +254,28 @@ pub fn draw(v: View, t: f32) void {
             .size = s.size,
             .follows_mouse = s.follow,
         }, w, h, pull) orelse continue;
-        const water = outline.waterColorAt(o.mid_v);
-        const premul = [4]f32{ water[0] * s.alpha, water[1] * s.alpha, water[2] * s.alpha, s.alpha };
-        for (o.parts[0..o.n]) |e| fillEllipse(v, e, premul);
+        const water = outline.waterColorAt(sil.mid_v);
+        const painter = Painter{ .v = v, .color = .{ water[0] * s.alpha, water[1] * s.alpha, water[2] * s.alpha, s.alpha } };
+        outline.cover(&sil, 0, 0, .{ .x0 = 0, .y0 = 0, .x1 = v.width, .y1 = v.height }, &scratch, &painter);
     }
 }
+
+/// Blends a silhouette's coverage into the frame, pixel by pixel as the app's CPU raster blits
+/// the same pixels (raster.zig), so the two frames match.
+const Painter = struct {
+    v: View,
+    /// Premultiplied.
+    color: [4]f32,
+
+    pub fn row(self: *const Painter, y: i32, x0: i32, cov: []const f32) void {
+        const line = self.v.px[@intCast(y * self.v.width + x0)..][0..cov.len];
+        for (line, cov) |*px, c| {
+            if (c <= 0) continue;
+            const p = outline.shade(self.color, c);
+            px.* = blend(px.*, p[0], p[1], p[2], p[3]);
+        }
+    }
+};
 
 /// The app's `sharkVisible`: inside the view or its margins, as the camera `pull` back sees it.
 fn visible(s: *const Shark, x: f32, y: f32, w: f32, h: f32, pull: f32) bool {
@@ -269,51 +287,6 @@ fn visible(s: *const Shark, x: f32, y: f32, w: f32, h: f32, pull: f32) bool {
     const px = w * 0.5 + (x - w * 0.5) * k;
     const py = h * 0.5 + (y - h * 0.5) * k;
     return px >= -mx * k and px <= w + mx * k and py >= -my * k and py <= h + my * k;
-}
-
-/// A filled, anti-aliased ellipse with premultiplied colour `c`, the way the app's CPU raster
-/// fills one (raster.zig, `ellipse`), so the two frames match pixel for pixel.
-fn fillEllipse(v: View, e: outline.Ellipse, c: [4]f32) void {
-    const ca = @cos(e.angle);
-    const sa = @sin(e.angle);
-    const ex = @sqrt(e.rx * e.rx * ca * ca + e.ry * e.ry * sa * sa) + 1.0;
-    const ey = @sqrt(e.rx * e.rx * sa * sa + e.ry * e.ry * ca * ca) + 1.0;
-    const x0: i32 = @max(0, @as(i32, @intFromFloat(@floor(e.cx - ex))));
-    const x1: i32 = @min(v.width, @as(i32, @intFromFloat(@ceil(e.cx + ex))));
-    const y0: i32 = @max(0, @as(i32, @intFromFloat(@floor(e.cy - ey))));
-    const y1: i32 = @min(v.height, @as(i32, @intFromFloat(@ceil(e.cy + ey))));
-    if (x0 >= x1 or y0 >= y1) return;
-    const aa = 1.0 / @max(e.rx, 0.0001);
-    const ab = 1.0 / @max(e.ry, 0.0001);
-    var y = y0;
-    while (y < y1) : (y += 1) {
-        const py = @as(f32, @floatFromInt(y)) + 0.5 - e.cy;
-        const row = v.px[@intCast(y * v.width)..][0..@intCast(v.width)];
-        var x = x0;
-        while (x < x1) : (x += 1) {
-            const px = @as(f32, @floatFromInt(x)) + 0.5 - e.cx;
-            const lx = ca * px + sa * py;
-            const ly = -sa * px + ca * py;
-            const nx = lx * aa;
-            const ny = ly * ab;
-            const d = @sqrt(nx * nx + ny * ny);
-            const opacity = if (d < 0.001) @as(f32, 1.0) else blk: {
-                const gx = lx * aa * aa;
-                const gy = ly * ab * ab;
-                const grad = @max(@sqrt(gx * gx + gy * gy), 1e-6);
-                break :blk std.math.clamp(0.5 - (d - 1.0) * d / grad, 0.0, 1.0);
-            };
-            if (opacity <= 0) continue;
-            const i: usize = @intCast(x);
-            row[i] = blend(row[i], u8v(c[0] * opacity), u8v(c[1] * opacity), u8v(c[2] * opacity), u8v(c[3] * opacity));
-        }
-    }
-}
-
-fn u8v(f: f32) u32 {
-    if (!(f > 0)) return 0;
-    if (f >= 1) return 255;
-    return @intFromFloat(f * 255 + 0.5);
 }
 
 fn mul255(a: u32, b: u32) u32 {
