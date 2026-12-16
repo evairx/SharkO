@@ -253,9 +253,80 @@ fn rasterizeFill(dst: []u8, w: i32, h: i32, sh: *const Shape, scale: f32, ox: f3
     }
 }
 
+/// Most points a stroked shape can have and still be fitted to the pixel grid; larger shapes are
+/// drawn unfitted. 2048 points live on the stack (16 KB), so fitting never allocates.
+const max_fitted_points = 2048;
+
+/// How close a stroke must come to a whole number of pixels to be drawn as exactly that many.
+const stroke_fit_tolerance: f32 = 0.34;
+
+/// Pixel-grid fitting of a stroke: a stroke close to a whole number of pixels wide is drawn that
+/// wide, and the straight horizontal and vertical runs are moved onto the pixel grid, so a 1 px
+/// line covers one row of pixels fully instead of two rows at half strength. This is what keeps
+/// small icons sharp; curves and diagonals keep their antialiasing.
+const StrokeFit = struct {
+    half_w: f32,
+    /// Odd widths centre on pixel centres (x.5), even widths on pixel edges.
+    odd: bool,
+
+    fn of(half_w: f32) ?StrokeFit {
+        const width = half_w * 2;
+        const whole = @round(width);
+        if (whole < 1 or whole > 4 or @abs(width - whole) > stroke_fit_tolerance) return null;
+        return .{ .half_w = whole * 0.5, .odd = @mod(whole, 2) == 1 };
+    }
+
+    fn snap(self: StrokeFit, v: f32) f32 {
+        return if (self.odd) @round(v - 0.5) + 0.5 else @round(v);
+    }
+};
+
+/// Writes the device-space points of `sh` into `out`, fitted to the pixel grid when `fit` is set.
+/// Returns false when the shape has more points than `out` holds.
+fn devicePoints(sh: *const Shape, scale: f32, ox: f32, oy: f32, fit: ?StrokeFit, out: []Point) bool {
+    var base: usize = 0;
+    for (sh.subpaths.items) |sp| {
+        const pts = sp.points.items;
+        if (base + pts.len > out.len) return false;
+        for (pts, 0..) |pt, i| {
+            var x = pt.x * scale + ox;
+            var y = pt.y * scale + oy;
+            if (fit) |f| {
+                var vertical = false;
+                var horizontal = false;
+                const n = pts.len;
+                const neighbours = [2]?usize{
+                    if (i > 0) i - 1 else if (sp.closed and n > 2) n - 1 else null,
+                    if (i + 1 < n) i + 1 else if (sp.closed and n > 2) 0 else null,
+                };
+                for (neighbours) |maybe| {
+                    const j = maybe orelse continue;
+                    const dx = @abs(pts[j].x - pt.x) * scale;
+                    const dy = @abs(pts[j].y - pt.y) * scale;
+                    // A run of at least a pixel that is straight within a few percent.
+                    if (dy >= 1 and dx <= dy * 0.08) vertical = true;
+                    if (dx >= 1 and dy <= dx * 0.08) horizontal = true;
+                }
+                if (vertical) x = f.snap(x);
+                if (horizontal) y = f.snap(y);
+            }
+            out[base + i] = .{ .x = x, .y = y };
+        }
+        base += pts.len;
+    }
+    return true;
+}
+
 fn rasterizeStroke(dst: []u8, w: i32, h: i32, sh: *const Shape, scale: f32, ox: f32, oy: f32, col: Rgba) void {
-    const half_w = (sh.stroke_width * scale) * 0.5;
-    if (half_w <= 0) return;
+    const raw_half_w = (sh.stroke_width * scale) * 0.5;
+    if (raw_half_w <= 0) return;
+
+    var device_buf: [max_fitted_points]Point = undefined;
+    var fit = StrokeFit.of(raw_half_w);
+    const fitted = devicePoints(sh, scale, ox, oy, fit, &device_buf);
+    // Too many points to keep on the stack: drawn at their exact width, unfitted.
+    if (!fitted) fit = null;
+    const half_w = if (fit) |f| f.half_w else raw_half_w;
 
     var min_x: f32 = @floatFromInt(w);
     var min_y: f32 = @floatFromInt(h);
@@ -276,7 +347,8 @@ fn rasterizeStroke(dst: []u8, w: i32, h: i32, sh: *const Shape, scale: f32, ox: 
     }
     if (!has_pts) return;
 
-    const pad = half_w + 1.5;
+    // Fitting moves points by up to half a pixel.
+    const pad = half_w + 2;
     const ix0 = @max(@as(i32, @intFromFloat(@floor(min_x - pad))), 0);
     const iy0 = @max(@as(i32, @intFromFloat(@floor(min_y - pad))), 0);
     const ix1 = @min(@as(i32, @intFromFloat(@ceil(max_x + pad))), w);
@@ -297,13 +369,16 @@ fn rasterizeStroke(dst: []u8, w: i32, h: i32, sh: *const Shape, scale: f32, ox: 
             const cx = @as(f32, @floatFromInt(px)) + 0.5;
             var min_d: f32 = 1e9;
 
+            var base: usize = 0;
             for (sh.subpaths.items) |sp| {
                 const pts = sp.points.items;
+                defer base += pts.len;
                 if (pts.len == 0) continue;
                 if (pts.len == 1) {
                     if (sh.line_cap == .round) {
-                        const dx = cx - (pts[0].x * scale + ox);
-                        const dy = cy - (pts[0].y * scale + oy);
+                        const p = devicePoint(pts, 0, &device_buf, base, fitted, scale, ox, oy);
+                        const dx = cx - p.x;
+                        const dy = cy - p.y;
                         min_d = @min(min_d, @sqrt(dx * dx + dy * dy));
                     }
                     continue;
@@ -311,12 +386,12 @@ fn rasterizeStroke(dst: []u8, w: i32, h: i32, sh: *const Shape, scale: f32, ox: 
                 const seg_count = if (sp.closed) pts.len else pts.len - 1;
                 var k: usize = 0;
                 while (k < seg_count) : (k += 1) {
-                    const p0 = pts[k];
-                    const p1 = pts[(k + 1) % pts.len];
-                    const ax = p0.x * scale + ox;
-                    const ay = p0.y * scale + oy;
-                    const bx = p1.x * scale + ox;
-                    const by = p1.y * scale + oy;
+                    const p0 = devicePoint(pts, k, &device_buf, base, fitted, scale, ox, oy);
+                    const p1 = devicePoint(pts, (k + 1) % pts.len, &device_buf, base, fitted, scale, ox, oy);
+                    const ax = p0.x;
+                    const ay = p0.y;
+                    const bx = p1.x;
+                    const by = p1.y;
                     // Quick AABB reject before sqrt.
                     if (cx < @min(ax, bx) - max_reach or cx > @max(ax, bx) + max_reach or
                         cy < @min(ay, by) - max_reach or cy > @max(ay, by) + max_reach)
@@ -337,6 +412,11 @@ fn rasterizeStroke(dst: []u8, w: i32, h: i32, sh: *const Shape, scale: f32, ox: 
             }
         }
     }
+}
+
+inline fn devicePoint(pts: []const Point, k: usize, buf: []const Point, base: usize, fitted: bool, scale: f32, ox: f32, oy: f32) Point {
+    if (fitted) return buf[base + k];
+    return .{ .x = pts[k].x * scale + ox, .y = pts[k].y * scale + oy };
 }
 
 fn distToSegment(px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32, half_w: f32, cap: LineCap, is_start: bool, is_end: bool) f32 {

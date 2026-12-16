@@ -405,6 +405,7 @@ pub extern "kernel32" fn SetWaitableTimer(HANDLE, *const i64, i32, ?*anyopaque, 
 pub extern "kernel32" fn CreateEventW(?*anyopaque, i32, i32, ?[*:0]const u16) callconv(.winapi) ?HANDLE;
 pub extern "kernel32" fn SetEvent(HANDLE) callconv(.winapi) i32;
 pub extern "kernel32" fn WaitForSingleObject(HANDLE, u32) callconv(.winapi) u32;
+pub extern "kernel32" fn WaitForMultipleObjects(u32, [*]const HANDLE, i32, u32) callconv(.winapi) u32;
 pub extern "kernel32" fn GetEnvironmentVariableW([*:0]const u16, ?[*]u16, u32) callconv(.winapi) u32;
 pub extern "kernel32" fn SetEnvironmentVariableW([*:0]const u16, ?[*:0]const u16) callconv(.winapi) i32;
 pub extern "kernel32" fn GetProcessHeap() callconv(.winapi) ?HANDLE;

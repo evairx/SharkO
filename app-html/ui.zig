@@ -130,6 +130,19 @@ const AppState = struct {
     chat_file_paths: [attachment_count]?[]u8 = .{null} ** attachment_count,
     chat_files_any: ui.Store(bool),
     chat_file_context: [attachment_count]AttachmentContext = undefined,
+    /// What was attached to the prompt that opened the workspace, shown above the first message
+    /// of the chat. Pictures move here from the input cards without being decoded again.
+    first_media_visible: [attachment_count]ui.Store(bool) = undefined,
+    first_media_is_image: [attachment_count]ui.Store(bool) = undefined,
+    first_media_names: [attachment_count]ui.Store([]const u8) = undefined,
+    first_media_owned_names: [attachment_count]?[]u8 = .{null} ** attachment_count,
+    first_media_images: [attachment_count]*ui.Element = undefined,
+    first_media_any: ui.Store(bool),
+    /// The first message's bubble hides when its prompt had files and no text.
+    first_text_shown: ui.Store(bool),
+    /// Wakes the effects thread as soon as a control is pressed, so the animation starts on the
+    /// next frame instead of after the thread's sleep.
+    effects_wake: ?w.HANDLE = null,
     /// The space between the sidebar header and its input that the messages must fit in.
     chat_area: ?*ui.Element = null,
     sidebar_input: ?*ui.Element = null,
@@ -181,6 +194,14 @@ const AppState = struct {
             if (path.*) |owned| self.a.free(owned);
         }
         self.chat_files_any.deinit();
+        for (&self.first_media_visible) |*visible| visible.deinit();
+        for (&self.first_media_is_image) |*is_image| is_image.deinit();
+        for (&self.first_media_names) |*name| name.deinit();
+        for (&self.first_media_owned_names) |*name| {
+            if (name.*) |owned| self.a.free(owned);
+        }
+        self.first_media_any.deinit();
+        self.first_text_shown.deinit();
         self.workspace_shown.deinit();
         self.composer_layer_shown.deinit();
         self.workspace_offset.deinit();
@@ -212,6 +233,7 @@ const AppState = struct {
         const self: *AppState = @ptrCast(@alignCast(ctx.?));
         _ = self.trigger_presses.fetchAdd(1, .acq_rel);
         self.menu_open.set(!self.menu_open.get());
+        wakeEffects(self);
     }
 
     /// Any click inside the type selector or its menu.
@@ -223,11 +245,13 @@ const AppState = struct {
     fn onTriggerHover(hovered: bool, ctx: ?*anyopaque) void {
         const self: *AppState = @ptrCast(@alignCast(ctx.?));
         self.trigger_hovered.store(hovered, .release);
+        wakeEffects(self);
     }
 
     fn onAttachHover(hovered: bool, ctx: ?*anyopaque) void {
         const self: *AppState = @ptrCast(@alignCast(ctx.?));
         self.attach_hovered.store(hovered, .release);
+        wakeEffects(self);
     }
 
     fn onSelectPpt(ctx: ?*anyopaque) void {
@@ -235,6 +259,7 @@ const AppState = struct {
         self.is_docx.set(false);
         self.type_label.set("Presentación");
         self.menu_open.set(false);
+        wakeEffects(self);
     }
 
     fn onSelectDocx(ctx: ?*anyopaque) void {
@@ -242,6 +267,7 @@ const AppState = struct {
         self.is_docx.set(true);
         self.type_label.set("Documento");
         self.menu_open.set(false);
+        wakeEffects(self);
     }
 
     fn onInputChange(value: []const u8, ctx: ?*anyopaque) void {
@@ -270,9 +296,12 @@ const AppState = struct {
             }
             self.console.message(trimmed);
         }
-        // A prompt from the input starts a new conversation in the workspace chat.
+        // A prompt from the input starts a new conversation in the workspace chat; its pictures
+        // and files go with it, above the message.
         clearChat(self);
-        if (trimmed.len > 0) appendChat(self, trimmed);
+        const has_media = moveAttachmentsToChat(self);
+        if (trimmed.len > 0 or has_media) appendChat(self, trimmed);
+        self.first_text_shown.set(trimmed.len > 0);
 
         self.menu_open.set(false);
         self.menu_visible.set(false);
@@ -306,11 +335,14 @@ const AppState = struct {
         sendChatMessage(self, input.getValue());
     }
 
-    /// Opens the file dialog on the picker thread, so the ocean keeps moving behind it.
+    /// Opens the file dialog on the picker thread, so the ocean keeps moving behind it. The type
+    /// menu closes, as on any click outside it.
     fn onAttachClick(ctx: ?*anyopaque) void {
         const self: *AppState = @ptrCast(@alignCast(ctx.?));
         self.controls_clicked.store(true, .release);
+        self.menu_open.set(false);
         _ = self.attach_presses.fetchAdd(1, .acq_rel);
+        wakeEffects(self);
         startPicker(self, false);
     }
 
@@ -376,13 +408,20 @@ const AppState = struct {
         const in_controls = self.controls_clicked.swap(false, .acq_rel);
         const in_composer = self.composer_clicked.swap(false, .acq_rel);
         if (self.view_workspace.get()) return;
-        if (!in_controls and self.menu_open.get()) self.menu_open.set(false);
+        if (!in_controls and self.menu_open.get()) {
+            self.menu_open.set(false);
+            wakeEffects(self);
+        }
         if (!in_controls) self.composer_expanded.store(in_composer, .release);
         self.ocean_mutex.lock();
         if (self.ocean.mouse_active) self.ocean.pointerDown(self.ocean.mouse_x, self.ocean.mouse_y);
         self.ocean_mutex.unlock();
     }
 };
+
+fn wakeEffects(state: *AppState) void {
+    if (state.effects_wake) |event| _ = w.SetEvent(event);
+}
 
 const AttachmentContext = struct {
     state: *AppState,
@@ -643,7 +682,7 @@ pub fn buildUi(a: std.mem.Allocator, state: *AppState) !*ui.Element {
     const ppt_option_label = try ui.textNode(a, "Presentación");
     _ = ppt_option_label.fontSize(13).colorHex(0xFFFFFF);
     const ppt_option = try ui.button(a, "");
-    _ = ppt_option.wFull().h(ui.px(36)).px(10).rounded(8).gap(9).hover_of(&.{.{ .bg = ui.rgb(0x1F5A8F) }})
+    _ = ppt_option.wFull().h(ui.px(36)).px(10).rounded(8).gap(9).with(.{ .justify = .start }).hover_of(&.{.{ .bg = ui.rgb(0x1F5A8F) }})
         .children(&.{ ppt_option_icon, ppt_option_label })
         .on_click_fn(AppState.onSelectPpt, state);
     try ui.motionStore(a, ppt_option, &state.option_motion[0]);
@@ -653,13 +692,13 @@ pub fn buildUi(a: std.mem.Allocator, state: *AppState) !*ui.Element {
     const docx_option_label = try ui.textNode(a, "Documento");
     _ = docx_option_label.fontSize(13).colorHex(0xFFFFFF);
     const docx_option = try ui.button(a, "");
-    _ = docx_option.wFull().h(ui.px(36)).px(10).rounded(8).gap(9).hover_of(&.{.{ .bg = ui.rgb(0x1F5A8F) }})
+    _ = docx_option.wFull().h(ui.px(36)).px(10).rounded(8).gap(9).with(.{ .justify = .start }).hover_of(&.{.{ .bg = ui.rgb(0x1F5A8F) }})
         .children(&.{ docx_option_icon, docx_option_label })
         .on_click_fn(AppState.onSelectDocx, state);
     try ui.motionStore(a, docx_option, &state.option_motion[1]);
 
     const dropdown_menu = try ui.div(a);
-    _ = dropdown_menu.absolute().top(42).left(0).z(20).w(ui.px(180)).p(5).rounded(13)
+    _ = dropdown_menu.absolute().top(menu_open_y).left(0).z(20).w(ui.px(menu_w)).p(5).rounded(13)
         .bgColor(ui.rgba(0xFA0D2C4B)).border(1, 0xFF3C76AC)
         .with(.{ .shadow = .{ .offset_x = 0, .offset_y = 12, .blur = 30, .spread = -2, .color = ui.rgba(0xA0010810) } })
         .flexCol().gap(2).children(&.{ ppt_option, docx_option });
@@ -806,7 +845,15 @@ fn buildWorkspaceView(a: std.mem.Allocator, state: *AppState) !*ui.Element {
             .fontSize(15).lineHeightMul(1.55).colorHex(chat_bubble_text)
             .children(&.{message});
         const row = try ui.div(a);
-        _ = row.wFull().flexShrink(0).flex().with(.{ .justify = .end }).children(&.{bubble});
+        if (i == 0) {
+            // The first message carries what was attached to the prompt, above its bubble.
+            try ui.displayStore(a, bubble, &state.first_text_shown, .block, .none);
+            const media = try buildFirstMessageMedia(a, state);
+            _ = row.wFull().flexShrink(0).flexCol().with(.{ .align_items = .end }).gap(8)
+                .children(&.{ media, bubble });
+        } else {
+            _ = row.wFull().flexShrink(0).flex().with(.{ .justify = .end }).children(&.{bubble});
+        }
         try ui.displayStore(a, row, &state.chat_visible[i], .flex, .none);
         rows[i] = row;
     }
@@ -895,6 +942,79 @@ fn buildWorkspaceView(a: std.mem.Allocator, state: *AppState) !*ui.Element {
     return view;
 }
 
+/// Side of a picture shown in the chat, in logical px: three fit across the sidebar.
+const chat_media_px: f32 = 96;
+
+/// Pictures and file names of the first message, right-aligned above its bubble.
+fn buildFirstMessageMedia(a: std.mem.Allocator, state: *AppState) !*ui.Element {
+    var items: [attachment_count]*ui.Element = undefined;
+    for (0..attachment_count) |i| {
+        const picture = try ui.image(a, "");
+        _ = picture.w(ui.px(chat_media_px)).h(ui.px(chat_media_px)).rounded(14)
+            .bgColor(ui.rgba(chat_box_bg)).border(1, chat_box_border)
+            .with(.{ .shadow = .{ .offset_x = 0, .offset_y = 6, .blur = 16, .spread = -6, .color = ui.rgba(0x80010810) } });
+        try ui.displayStore(a, picture, &state.first_media_is_image[i], .block, .none);
+        state.first_media_images[i] = picture;
+
+        const name = try ui.textStore([]const u8, a, &state.first_media_names[i], "", "");
+        _ = name.fontSize(13).colorHex(chat_attach_icon);
+        const chip = try ui.div(a);
+        _ = chip.h(ui.px(30)).px(12).flex().itemsCenter().rounded(999)
+            .bgColor(ui.rgba(chat_attach_bg)).border(1, chat_attach_border)
+            .children(&.{name});
+        try ui.displayStore(a, chip, &state.first_media_is_image[i], .none, .flex);
+
+        const item = try ui.div(a);
+        _ = item.flex().itemsCenter().children(&.{ picture, chip });
+        try ui.displayStore(a, item, &state.first_media_visible[i], .flex, .none);
+        items[i] = item;
+    }
+    const strip = try ui.div(a);
+    _ = strip.maxW(ui.pct(85)).flex().with(.{ .wrap = true }).with(.{ .justify = .end })
+        .itemsCenter().gap(8).children(&items);
+    try ui.displayStore(a, strip, &state.first_media_any, .flex, .none);
+    return strip;
+}
+
+/// Moves the files attached to the input into the first message of the chat: a picture hands
+/// its decoded thumbnail over, a document shows its name. Returns true when there was any.
+fn moveAttachmentsToChat(state: *AppState) bool {
+    var shown: usize = 0;
+    for (0..attachment_count) |i| {
+        if (!state.attachment_visible[i].get()) continue;
+        const is_image = state.attachment_is_image[i].get();
+        state.first_media_names[shown].set("");
+        if (state.first_media_owned_names[shown]) |old| state.a.free(old);
+        state.first_media_owned_names[shown] = null;
+        if (is_image) {
+            state.first_media_images[shown].moveImageFrom(state.attachment_images[i]) catch continue;
+        } else {
+            const path = state.attachment_paths[i] orelse continue;
+            const label = state.a.dupe(u8, baseName(path)) catch continue;
+            state.first_media_owned_names[shown] = label;
+            state.first_media_names[shown].set(label);
+        }
+        state.first_media_is_image[shown].set(is_image);
+        state.first_media_visible[shown].set(true);
+        shown += 1;
+    }
+    state.first_media_any.set(shown > 0);
+    return shown > 0;
+}
+
+/// Empties the pictures and names of the first message, when it leaves the chat.
+fn clearFirstMedia(state: *AppState) void {
+    for (0..attachment_count) |i| {
+        state.first_media_visible[i].set(false);
+        state.first_media_names[i].set("");
+        if (state.first_media_owned_names[i]) |owned| state.a.free(owned);
+        state.first_media_owned_names[i] = null;
+        state.first_media_images[i].setImageSource("") catch {};
+    }
+    state.first_media_any.set(false);
+    state.first_text_shown.set(true);
+}
+
 /// Sends the chat input: its files and text go to the dev console, the message joins the chat
 /// and the input is cleared. Nothing is sent with neither text nor files.
 fn sendChatMessage(state: *AppState, value: []const u8) void {
@@ -974,6 +1094,7 @@ fn appendChat(state: *AppState, text: []const u8) void {
         dropped = state.chat_owned[0];
         std.mem.copyForwards(?[]u8, state.chat_owned[0 .. chat_slots - 1], state.chat_owned[1..]);
         state.chat_count -= 1;
+        clearFirstMedia(state);
     }
     state.chat_owned[state.chat_count] = copy;
     state.chat_count += 1;
@@ -986,6 +1107,8 @@ fn dropOldestChat(state: *AppState) void {
     std.mem.copyForwards(?[]u8, state.chat_owned[0 .. chat_slots - 1], state.chat_owned[1..]);
     state.chat_owned[chat_slots - 1] = null;
     state.chat_count -= 1;
+    // Only the first message carries pictures, and it is the one that leaves.
+    clearFirstMedia(state);
     syncChat(state, dropped);
 }
 
@@ -997,6 +1120,7 @@ fn clearChat(state: *AppState) void {
     }
     state.chat_count = 0;
     for (&state.chat_visible) |*visible| visible.set(false);
+    clearFirstMedia(state);
 }
 
 /// Shows the messages in `chat_owned`, then frees `dropped`. Every slot is emptied first: a store
@@ -1757,6 +1881,8 @@ fn runApp(console: DevConsole) !void {
         .composer_layer_shown = ui.stores(bool, a, true),
         .workspace_shown = ui.stores(bool, a, false),
         .chat_files_any = ui.stores(bool, a, false),
+        .first_media_any = ui.stores(bool, a, false),
+        .first_text_shown = ui.stores(bool, a, true),
     };
     for (&state.attachment_names) |*name| name.* = ui.stores([]const u8, a, "");
     for (&state.attachment_visible) |*visible| visible.* = ui.stores(bool, a, false);
@@ -1769,6 +1895,13 @@ fn runApp(console: DevConsole) !void {
     for (&state.chat_visible) |*visible| visible.* = ui.stores(bool, a, false);
     for (&state.chat_file_names) |*name| name.* = ui.stores([]const u8, a, "");
     for (&state.chat_file_visible) |*visible| visible.* = ui.stores(bool, a, false);
+    for (&state.first_media_visible) |*visible| visible.* = ui.stores(bool, a, false);
+    for (&state.first_media_is_image) |*is_image| is_image.* = ui.stores(bool, a, false);
+    for (&state.first_media_names) |*name| name.* = ui.stores([]const u8, a, "");
+    state.effects_wake = w.CreateEventW(null, 0, 0, null);
+    defer if (state.effects_wake) |event| {
+        _ = w.CloseHandle(event);
+    };
     state.console = console;
     try state.ocean.init(a, 1000, 640);
     defer state.deinit();
@@ -1797,8 +1930,27 @@ fn runApp(console: DevConsole) !void {
 }
 
 /// Where the type menu rests open, below the selector, and where it starts from and goes back to.
-const menu_open_y: f32 = 40;
-const menu_closed_pose: ui.Motion = .{ .scale = 0.94, .opacity = 0, .x = 0, .y = 30, .move = true };
+const menu_open_y: f32 = 42;
+const menu_from_y: f32 = 34;
+const menu_from_scale: f32 = 0.9;
+/// Size of the type menu: two 36 px options, a 2 px gap, 5 px padding and a 1 px border.
+const menu_w: f32 = 180;
+const menu_h: f32 = 2 * 36 + 2 + 2 * 5 + 2;
+const menu_closed_pose: ui.Motion = menuPose(0, menu_from_scale, menu_from_y);
+
+/// The menu scales from its top-left corner, under the selector: the engine scales around the
+/// centre, so the corner is held in place by moving the menu by what the scale takes away.
+fn menuPose(opacity: f32, scale: f32, y: f32) ui.Motion {
+    return .{
+        .opacity = opacity,
+        .scale = scale,
+        .x = -(1 - scale) * menu_w * 0.5,
+        .y = y - (1 - scale) * menu_h * 0.5,
+        .move = true,
+    };
+}
+/// The options of the type menu grow in from this scale.
+const option_from_scale: f32 = 0.96;
 /// The input grows a little while it is in use.
 const composer_expanded_scale: f32 = 1.05;
 /// The type selector and the attach button lift this much under the pointer.
@@ -1807,10 +1959,10 @@ const control_hover_scale: f32 = 1.05;
 /// The tweens behind the motion stores; only the effects thread touches them.
 const Motions = struct {
     menu_opacity: motion.Tween = motion.Tween.init(0),
-    menu_scale: motion.Tween = motion.Tween.init(menu_closed_pose.scale),
-    menu_y: motion.Tween = motion.Tween.init(menu_closed_pose.y),
+    menu_scale: motion.Tween = motion.Tween.init(menu_from_scale),
+    menu_y: motion.Tween = motion.Tween.init(menu_from_y),
     option_opacity: [2]motion.Tween = .{ motion.Tween.init(0), motion.Tween.init(0) },
-    option_scale: [2]motion.Tween = .{ motion.Tween.init(0.92), motion.Tween.init(0.92) },
+    option_scale: [2]motion.Tween = .{ motion.Tween.init(option_from_scale), motion.Tween.init(option_from_scale) },
     trigger_scale: motion.Tween = motion.Tween.init(1),
     attach_scale: motion.Tween = motion.Tween.init(1),
     card_opacity: [attachment_count]motion.Tween = .{motion.Tween.init(1)} ** attachment_count,
@@ -1836,25 +1988,29 @@ const Motions = struct {
         if (wants_menu != m.menu_open) {
             m.menu_open = wants_menu;
             if (wants_menu) {
+                // Opens from the selector's corner: fades in at once and unfolds down with a long
+                // expo tail and no overshoot; the options follow one after the other.
+                if (!state.menu_visible.get()) {
+                    m.menu_y.set(menu_from_y);
+                    m.menu_scale.set(menu_from_scale);
+                }
                 state.menu_visible.set(true);
-                // Fades in quickly, glides down with a long expo tail and settles with a slight
-                // overshoot; the options follow one after the other.
-                m.menu_opacity.animate(1, 200, .power2_out, now);
-                m.menu_y.animate(menu_open_y, 460, .expo_out, now);
-                m.menu_scale.animate(1, 420, .back_out_soft, now);
+                m.menu_opacity.animate(1, 140, .power2_out, now);
+                m.menu_y.animate(menu_open_y, 360, .expo_out, now);
+                m.menu_scale.animate(1, 360, .expo_out, now);
                 for (&m.option_opacity, &m.option_scale, 0..) |*o, *sc, i| {
-                    const delay: f32 = 50 + 55 * @as(f32, @floatFromInt(i));
-                    o.animateDelayed(1, 260, delay, .power2_out, now);
-                    sc.animateDelayed(1, 380, delay, .back_out, now);
+                    const delay: f32 = 40 + 45 * @as(f32, @floatFromInt(i));
+                    o.animateDelayed(1, 200, delay, .power2_out, now);
+                    sc.animateDelayed(1, 320, delay, .expo_out, now);
                 }
             } else {
-                // Closing is shorter and accelerates out, as GSAP's power2.in.
-                m.menu_opacity.animate(0, 150, .power2_in, now);
-                m.menu_y.animate(menu_closed_pose.y + 4, 170, .power2_in, now);
-                m.menu_scale.animate(0.96, 170, .power2_in, now);
+                // Closing is short and folds back into the selector.
+                m.menu_opacity.animate(0, 130, .power2_in, now);
+                m.menu_y.animate(menu_from_y + 3, 150, .power2_in, now);
+                m.menu_scale.animate(0.95, 150, .power2_in, now);
                 for (&m.option_opacity, &m.option_scale) |*o, *sc| {
-                    o.animate(0, 110, .power2_in, now);
-                    sc.animate(0.92, 150, .power2_in, now);
+                    o.animate(0, 100, .power2_in, now);
+                    sc.animate(option_from_scale, 130, .power2_in, now);
                 }
             }
         }
@@ -1864,7 +2020,8 @@ const Motions = struct {
         const trigger_rest: f32 = if (trigger_hovered) control_hover_scale else 1;
         if (trigger_presses != m.trigger_presses) {
             m.trigger_presses = trigger_presses;
-            m.trigger_scale.play(0.93, trigger_rest, 560, .elastic_out, now);
+            // A short, firm press: a long elastic wobble made the click feel late.
+            m.trigger_scale.play(0.95, trigger_rest, 320, .back_out, now);
         } else if (trigger_hovered != m.trigger_hovered) {
             m.trigger_scale.animate(trigger_rest, if (trigger_hovered) 360 else 280, if (trigger_hovered) .back_out else .power3_out, now);
         }
@@ -1930,19 +2087,13 @@ const Motions = struct {
         const menu_moving = m.menu_y.update(now);
         const menu_scaling = m.menu_scale.update(now);
         if (menu_fading or menu_moving or menu_scaling) running = true;
-        state.menu_motion.set(.{
-            .opacity = m.menu_opacity.value,
-            .scale = m.menu_scale.value,
-            .x = 0,
-            .y = m.menu_y.value,
-            .move = true,
-        });
+        state.menu_motion.set(menuPose(m.menu_opacity.value, m.menu_scale.value, m.menu_y.value));
         if (!m.menu_open and !m.menu_opacity.active and !m.menu_y.active and !m.menu_scale.active and
             state.menu_visible.get())
         {
             state.menu_visible.set(false);
-            m.menu_y.set(menu_closed_pose.y);
-            m.menu_scale.set(menu_closed_pose.scale);
+            m.menu_y.set(menu_from_y);
+            m.menu_scale.set(menu_from_scale);
             state.menu_motion.set(menu_closed_pose);
         }
         for (&m.option_opacity, &m.option_scale, 0..) |*o, *sc, i| {
@@ -1993,6 +2144,10 @@ fn nativeEffectsAnimation(state: *AppState) void {
         motions.loader_scale = motion.Tween.init(loader_shown_pose.scale);
         motions.loader_shown = true;
     }
+    const timer = w.CreateWaitableTimerExW(null, null, w.CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, w.TIMER_ALL_ACCESS);
+    defer if (timer) |t| {
+        _ = w.CloseHandle(t);
+    };
     var glow = state.composer_glow.get();
     var light_speed: f32 = 0;
     var card_light_angle: f32 = 0;
@@ -2060,9 +2215,30 @@ fn nativeEffectsAnimation(state: *AppState) void {
             state.transition_active.set(false);
         }
 
-        const fast_anim = state.transition_active.get() or tweening;
-        const sleep_ms: u64 = if (fast_anim) 8 else 16;
-        std.Thread.sleep(sleep_ms * std.time.ns_per_ms);
+        // A tween is sampled every 4 ms, so each 60 to 120 Hz frame shows it at most 4 ms old.
+        const wait_ms: u32 = if (tweening) 4 else if (state.transition_active.get()) 8 else 16;
+        effectsWait(state, timer, wait_ms);
+    }
+}
+
+/// Waits `ms`, or less when a control wakes the thread. A high-resolution timer keeps the wait
+/// exact: a plain sleep on Windows rounds up to the 15.6 ms system tick, so 4 ms became 15.6 and
+/// 16 ms became 31, and the menu moved in uneven steps and started late.
+fn effectsWait(state: *AppState, timer: ?w.HANDLE, ms: u32) void {
+    const t = timer orelse {
+        std.Thread.sleep(@as(u64, ms) * std.time.ns_per_ms);
+        return;
+    };
+    const due: i64 = -@as(i64, ms) * 10_000;
+    if (w.SetWaitableTimer(t, &due, 0, null, null, 0) == 0) {
+        std.Thread.sleep(@as(u64, ms) * std.time.ns_per_ms);
+        return;
+    }
+    if (state.effects_wake) |event| {
+        const handles = [2]w.HANDLE{ t, event };
+        _ = w.WaitForMultipleObjects(2, &handles, 0, w.INFINITE);
+    } else {
+        _ = w.WaitForSingleObject(t, w.INFINITE);
     }
 }
 

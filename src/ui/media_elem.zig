@@ -215,6 +215,30 @@ pub const MediaState = struct {
         return size_changed;
     }
 
+    /// Shows what `other` shows and leaves `other` empty: the decoded pixels change hands
+    /// without a copy. Both states must share an allocator. Returns true when the natural size
+    /// changed.
+    pub fn takeFrom(self: *MediaState, other: *MediaState) bool {
+        var content: Decoded = .{};
+        if (other.svg_doc) |doc| {
+            content.svg_doc = doc;
+            // An SVG's pixels are only its raster cache, redrawn by the new owner.
+            if (other.owned_bgra.len > 0) other.a.free(other.owned_bgra);
+        } else if (other.owned_bgra.len > 0) {
+            content.bitmap = .{ .w = other.img.w, .h = other.img.h, .bgra = other.owned_bgra };
+        }
+        var prepared: Prepared = .{ .a = other.a, .source = other.source, .content = content };
+        other.source = &.{};
+        other.svg_doc = null;
+        other.owned_bgra = &.{};
+        other.img = .{};
+        other.nat_w = 0;
+        other.nat_h = 0;
+        other.cached_w = 0;
+        other.cached_h = 0;
+        return self.adopt(&prepared);
+    }
+
     /// Replaces what is shown by `content`, taking over its memory. Returns true when the
     /// natural size changed.
     fn show(self: *MediaState, content: Decoded) bool {

@@ -661,6 +661,17 @@ pub const Element = struct {
         if (state.adopt(prepared)) self.markLayoutDirty();
         self.invalidatePaint();
     }
+    /// Takes over the picture `src` shows, without copying it; `src` is left empty. Both must
+    /// be image or SVG elements. Call it on the UI thread, like every other element change.
+    pub fn moveImageFrom(self: *Element, src: *Element) !void {
+        const state = self.media_state orelse return error.NotMediaElement;
+        const from = src.media_state orelse return error.NotMediaElement;
+        if (state == from) return;
+        if (state.takeFrom(from)) self.markLayoutDirty();
+        self.invalidatePaint();
+        src.markLayoutDirty();
+        src.invalidatePaint();
+    }
     pub fn on_change_fn(self: *Element, f: text_input.TextCallback, ctx: ?*anyopaque) *Element {
         if (self.input_state) |is| {
             is.on_change = f;
