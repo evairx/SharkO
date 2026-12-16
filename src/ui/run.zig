@@ -17,6 +17,7 @@ const rt = @import("render_tree.zig");
 const hud_mod = @import("hud.zig");
 const profiler = @import("profiler.zig");
 const perflog = @import("perflog.zig");
+const devtrace = @import("../devtrace.zig");
 
 const window_color = gpu.Color{ .r = 1, .g = 1, .b = 1, .a = 1 };
 var frame_mutex: std.Thread.Mutex = .{};
@@ -78,10 +79,15 @@ pub const App = struct {
     }
 
     pub fn initWithFont(a: std.mem.Allocator, root: *element.Element, title: []const u8, width: i32, height: i32, font_bytes: ?[]const u8) !App {
-        const fm = if (font_bytes) |bytes|
-            loadCustomFont(a, bytes) catch try loadSystemFont(a)
-        else
-            try loadSystemFont(a);
+        const fm = if (font_bytes) |bytes| blk: {
+            if (loadCustomFont(a, bytes)) |m| {
+                devtrace.mark("fuente de la app (400) lista ({d} KB).", .{m.data.len / 1024});
+                break :blk m;
+            } else |err| {
+                devtrace.mark("ERROR: la fuente de la app (400) no carga ({s}): uso la del sistema.", .{@errorName(err)});
+                break :blk try loadSystemFont(a);
+            }
+        } else try loadSystemFont(a);
         const tsp = text.Typesetter.init(a, fm.fnt);
         return .{
             .a = a,
@@ -100,7 +106,12 @@ pub const App = struct {
     /// that fails to load is left out, and text in that weight falls back to the regular face.
     pub fn addFace(self: *App, face: text.Face, raw: []const u8) void {
         if (face == .regular) return;
-        const fm = loadCustomFont(self.a, raw) catch return;
+        const weight: u32 = if (face == .bold) 700 else 900;
+        const fm = loadCustomFont(self.a, raw) catch |err| {
+            devtrace.mark("ERROR: la fuente de la app ({d}) no carga ({s}): ese peso usa la 400.", .{ weight, @errorName(err) });
+            return;
+        };
+        devtrace.mark("fuente de la app ({d}) lista ({d} KB).", .{ weight, fm.data.len / 1024 });
         const slot = &self.weight_faces[@intFromEnum(face) - 1];
         if (slot.*) |old| {
             self.a.destroy(old.fnt);
