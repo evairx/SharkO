@@ -137,7 +137,7 @@ src/                  Zig UI and rendering engine (imported as `@import("motor")
                       models/clips.txt, unused data dropped, deflated) into @import("models")
                       or, with --pak, into <app>.pak
     loadertext.zig    Build-time host tool: draws the launcher's label into launcher/loader_text.bin
-    blobpack.zig      Build-time host tool: deflates the labels the launcher exe embeds
+    blobpack.zig      Build-time host tool: packs the labels the launcher exe embeds (16 levels, empty runs counted)
     hlslpack.zig      Build-time host tool: compiles shaders/dx11/d3d11.hlsl with the host's
                       d3dcompiler_47.dll into @import("d3d11_shaders") (bytecode the app embeds)
   packed_asset.zig    Inflates those packed models once at startup (std.compress.flate)

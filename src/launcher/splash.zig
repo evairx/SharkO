@@ -56,10 +56,9 @@ const spinner_size: f32 = 18;
 const spinner_turn_ns: f64 = 0.9 * std.time.ns_per_s;
 const label_rgb = [3]f32{ 0xDC, 0xEF, 0xFB };
 
-/// "Actualizando" in Lato Bold 13 px, drawn at build time the way the app draws text
-/// (src/tools/loadertext.zig; regenerate with `zig build loader-text`).
-const label_file = @embedFile("loader_text.bin");
-/// The other labels, which only show when an update needs the user: embedded deflated
+/// The labels, in Lato Bold 13 px drawn at build time the way the app draws text
+/// (src/tools/loadertext.zig; regenerate with `zig build loader-text`): "Actualizando"
+/// (loader_text.bin) and the ones that only show when an update needs the user. Embedded packed
 /// (build.zig, `launcher_blobs`) and unpacked when the window opens.
 const blobs = @import("launcher_blobs");
 const blob = @import("blob.zig");
@@ -124,10 +123,7 @@ const Box = struct { x0: i32 = 0, y0: i32 = 0, x1: i32 = 0, y1: i32 = 0 };
 /// Opens the window on the calling thread (its messages are that thread's to pump) and starts
 /// the spinner. Null when it could not open; the app then opens its own window when it starts.
 pub fn open() ?w.HWND {
-    label = parseLabel(label_file) catch blk: {
-        console.print("[launcher] ERROR: loader_text.bin está dañado; abro la ventana sin el texto.", .{});
-        break :blk .{ .width = 0, .ascent = 0, .line_h = 0 };
-    };
+    label = unpackLabel(blobs.loader_text);
     offline_label = unpackLabel(blobs.offline_text);
     restart_label = unpackLabel(blobs.restart_text);
     button_label = unpackLabel(blobs.button_text);
@@ -160,7 +156,7 @@ pub fn release() callconv(.c) void {
     console.print("[launcher] La app dibuja ahora en la misma ventana.", .{});
 }
 
-/// Unpacks one of the deflated labels; an empty label when it fails (the window still shows).
+/// Unpacks one of the packed labels; an empty label when it fails (the window still shows).
 fn unpackLabel(comptime b: anytype) Label {
     const bytes = blob.unpack(b) catch {
         console.print("[launcher] ERROR: no pude desempacar un texto de la ventana.", .{});

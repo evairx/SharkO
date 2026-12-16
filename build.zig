@@ -482,8 +482,8 @@ fn addLauncherApp(
     addEngineDeps(b, engine_tests, win32_mod, api_mod, files_mod, update);
     b.step("test-engine", "Run engine.dll's tests (needs -Dlauncher=true)").dependOn(&b.addRunArtifact(engine_tests).step);
 
-    // Files the exe carries deflated: the labels shown only when an update needs the user
-    // (src/launcher/blob.zig). It carries no engine.dll: the first run downloads it.
+    // The labels the exe draws, packed (src/launcher/blob.zig). It carries no engine.dll: the
+    // first run downloads it.
     const blobpack = b.addExecutable(.{
         .name = "blobpack",
         .root_source_file = b.path("src/tools/blobpack.zig"),
@@ -492,7 +492,7 @@ fn addLauncherApp(
     });
     const pack = b.addRunArtifact(blobpack);
     const blob_dir = pack.addOutputDirectoryArg("launcher_blobs");
-    inline for (.{ "offline_text", "restart_text", "button_text" }) |label| {
+    inline for (.{ "loader_text", "offline_text", "restart_text", "button_text" }) |label| {
         pack.addArg(label);
         pack.addFileArg(b.path("src/launcher/" ++ label ++ ".bin"));
     }
