@@ -1,9 +1,8 @@
-//! engine.dll: the app's local engine. The launcher exe loads it first (from `latest\`, or the
-//! copy embedded in the exe) and asks it what to do; for now it holds two things, both in its own
-//! SQLite database at `%LOCALAPPDATA%\<app>\data\cache.db`:
-//!   - the version cache: the Worker's last answer, fresh for a few hours, so a launch starts at
-//!     once from it and asks the network only when it expires (and again in the background while
-//!     the app is open);
+//! engine.dll: the app's local engine. The launcher exe loads it first from `latest\` (the first
+//! run downloads it there: the exe carries none) and asks it what to do; for now it holds two
+//! things, both in its own SQLite database at `%LOCALAPPDATA%\<app>\data\cache.db`:
+//!   - the version cache: the Worker's last answer. A launch with a whole set in latest\ opens at
+//!     once without it; the background check while the app is open refreshes it;
 //!   - the update block: the lowest exe contract the latest version needs. A launch whose exe is
 //!     below it knows at once, without the network, that it must not start the core.
 //! It also brings the app's set up to the latest version: files that changed are downloaded into
@@ -622,33 +621,46 @@ fn startup(plan: *api.Plan) callconv(.c) void {
     plan.action = if (needs.any()) .apply else .load;
 }
 
-/// `Api.peek`: what the exe does before its first frame, from the cache alone (no network, no
-/// download). `.load` only when nothing would change if the exe asked `startup`.
+/// `Api.peek`: what the exe does before its first frame, without the network or any download.
+/// `.load` when latest\ holds a whole set (its manifest, and every file it lists with its size
+/// and SHA-256) that is no older than the exe and that the cached block lets this exe run,
+/// however old the cached answer is: the app opens at once, and `watch` asks the Worker in the
+/// background and leaves a newer version in update\ for the next launch. Anything else (the first
+/// run, a set that isn't whole, a blocked exe) is `.wait`: the exe calls `startup`.
 fn peek(plan: *api.Plan) callconv(.c) void {
     plan.* = .{ .action = .wait, .retry_s = opts.retry_s };
     if (!enabled) {
         if (latestRunnable()) plan.action = .load;
         return;
     }
-    if (!db_ok) return;
-    var cached: db_mod.CachedVersion = .{};
-    if (!(db_mod.getVersion(&db, env(), &cached) catch false)) return;
-    const age = nowMs() - cached.fetched_at;
-    const ttl_ms = @as(i64, cfg.cache_ttl_s) * 1000;
-    if (age >= ttl_ms) return;
-    const l = Latest.parse(cached.text()) orelse return;
-    if (olderThanExe(l.m.ver())) return;
-    setVersion(plan, l.m.ver());
-    if (cfg.exe_contract < l.min_exe) {
-        plan.exe_required = 1;
-        return;
+    if (db_ok) {
+        if (db_mod.getBlock(&db, env()) catch null) |b| {
+            if (cfg.exe_contract < b.min_exe) {
+                setVersion(plan, std.mem.sliceTo(&b.version, 0));
+                plan.exe_required = 1;
+                return;
+            }
+        }
     }
-    if (computeNeeds(&l).any()) return;
-    log("La caché dice que latest\\ ya es la versión {s} (vence en {d} s): abro la app sin preguntar a la red.", .{ l.m.ver(), @divTrunc(ttl_ms - age, 1000) });
+    const m = files.readManifest(&latest, &scratch) orelse return;
+    if (olderThanExe(m.ver())) return;
+    // The core and the pak are what the app starts with.
+    if (!m.entries[i_core].present or !m.entries[i_pak].present) return;
+    inline for (.{ i_engine, i_core, i_pak }) |i| {
+        const e = m.entries[i];
+        if (e.present and !latestMatches(files.set_files[i], e)) return;
+    }
+    setVersion(plan, m.ver());
+    log("latest\\ tiene la versión {s} completa: abro la app sin esperar a la red (reviso versiones en segundo plano).", .{m.ver()});
     plan.action = .load;
 }
 
 // --- While the app runs.
+
+/// How long after the app opens the background check asks the Worker.
+const first_check_ms: i64 = 4000;
+/// An answer this young came from `startup` in this same launch: no need to ask again at once.
+const fresh_ms: i64 = 60_000;
 
 fn watch() callconv(.c) void {
     if (!enabled or watch_thread != null) return;
@@ -656,14 +668,19 @@ fn watch() callconv(.c) void {
     watch_thread = w.CreateThread(null, 0, watchMain, null, 0, null);
 }
 
-/// Checks again each time the cached answer expires and stages a new version into update\ for
-/// the next launch: latest\ is in use and is never touched while the app runs.
+/// Asks the Worker a few seconds after the app opens (unless `startup` just did), then each time
+/// the cached answer expires, and stages a new version into update\ for the next launch:
+/// latest\ is in use and is never touched while the app runs.
 fn watchMain(_: ?*anyopaque) callconv(.winapi) u32 {
     const ttl_ms = @as(i64, cfg.cache_ttl_s) * 1000;
-    var wait_ms: i64 = ttl_ms;
+    // Late enough not to take the network or the disk from the app's first seconds.
+    var wait_ms: i64 = first_check_ms;
     if (db_ok) {
         var cached: db_mod.CachedVersion = .{};
-        if (db_mod.getVersion(&db, env(), &cached) catch false) wait_ms = ttl_ms - (nowMs() - cached.fetched_at);
+        if (db_mod.getVersion(&db, env(), &cached) catch false) {
+            const age = nowMs() - cached.fetched_at;
+            if (age < fresh_ms) wait_ms = ttl_ms - age;
+        }
     }
     while (true) {
         const ms: u32 = @intCast(std.math.clamp(wait_ms, 1000, 24 * 3600 * 1000));

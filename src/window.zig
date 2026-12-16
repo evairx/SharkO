@@ -290,32 +290,50 @@ pub const Window = struct {
     }
 };
 
+/// Direct3D 11 comes up on its own thread in two steps: the device, shaders and pipeline start
+/// with the render loop, while the CPU draws the first frames; the swapchain waits for `attach`,
+/// set once the first CPU frame reached the visible window (a swapchain made earlier would cover
+/// it). The render loop switches to the GPU when `ready` is set.
 const GpuInitState = struct {
     a: std.mem.Allocator,
     win: *Window,
     backend: ?d3d11.Backend = null,
     failure: []const u8 = "",
     ready: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
+    attach: std.Thread.ResetEvent = .{},
+    /// The window closes: the thread drops what it made instead of attaching it.
+    cancel: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
 
     fn run(self: *GpuInitState) void {
-        var client: w.RECT = undefined;
-        if (w.GetClientRect(self.win.hwnd, &client) == 0) {
-            self.failure = "GetClientRectFailed";
-        } else {
-            const width = client.right - client.left;
-            const height = client.bottom - client.top;
-            if (width <= 0 or height <= 0) {
-                self.failure = "InvalidInitialClientSize";
-            } else {
-                if (d3d11.Backend.init(self.a, self.win.hwnd, width, height)) |backend| {
-                    self.backend = backend;
-                } else |err| {
-                    self.failure = @errorName(err);
-                }
-            }
+        defer {
+            self.ready.store(true, .release);
+            self.win.signal();
         }
-        self.ready.store(true, .release);
-        self.win.signal();
+        var backend = d3d11.Backend.initDevice(self.a) catch |err| {
+            self.failure = @errorName(err);
+            return;
+        };
+        self.attach.wait();
+        if (self.cancel.load(.acquire)) {
+            backend.deinit();
+            self.failure = "Cancelled";
+            return;
+        }
+        var client: w.RECT = undefined;
+        const failure: ?[]const u8 = if (w.GetClientRect(self.win.hwnd, &client) == 0)
+            "GetClientRectFailed"
+        else if (client.right - client.left <= 0 or client.bottom - client.top <= 0)
+            "InvalidInitialClientSize"
+        else if (backend.attach(self.win.hwnd, client.right - client.left, client.bottom - client.top)) |_|
+            null
+        else |err|
+            @errorName(err);
+        if (failure) |f| {
+            backend.deinit();
+            self.failure = f;
+            return;
+        }
+        self.backend = backend;
     }
 };
 
@@ -818,10 +836,14 @@ fn canPartialThunk(ctx: ?*anyopaque) bool {
 fn renderLoop(win: *Window) void {
     var gpu_init = GpuInitState{ .a = win.a, .win = win };
     var gpu_init_thread: ?std.Thread = null;
-    var gpu_init_started = false;
+    var gpu_attach_sent = false;
     var cpu_backend_active = false;
     defer {
-        if (gpu_init_thread) |thread| thread.join();
+        if (gpu_init_thread) |thread| {
+            gpu_init.cancel.store(true, .release);
+            gpu_init.attach.set();
+            thread.join();
+        }
         if (gpu_init.backend) |*be| be.deinit();
         gpu_init.backend = null;
         if (win.gpu_backend) |*be| be.deinit();
@@ -844,6 +866,13 @@ fn renderLoop(win: *Window) void {
     };
     cpu_backend_active = true;
     const be = &win.backend.?;
+    // The device and shaders get ready while the CPU draws the first frames.
+    devtrace.mark("empiezo a preparar DX11 en otro hilo.", .{});
+    gpu_init_thread = std.Thread.spawn(.{}, GpuInitState.run, .{&gpu_init}) catch |err| blk: {
+        gpu_init.failure = @errorName(err);
+        gpu_init.ready.store(true, .release);
+        break :blk null;
+    };
     const info = be.info();
     renderer.be_info = .{ .api = info.api, .device = info.device };
     renderer.vsync_on = be.vsync();
@@ -969,15 +998,11 @@ fn renderLoop(win: *Window) void {
             if (!win.gpu_active) {
                 cpu_frame_shown = true;
                 if (exposed_visible) visible_cpu_frame = true;
-                if (visible_cpu_frame and !gpu_init_started) {
-                    // Let the first exposed CPU frame reach the visible HWND before DXGI initialization.
-                    gpu_init_started = true;
-                    devtrace.mark("empiezo a preparar DX11 en otro hilo.", .{});
-                    gpu_init_thread = std.Thread.spawn(.{}, GpuInitState.run, .{&gpu_init}) catch |err| blk: {
-                        gpu_init.failure = @errorName(err);
-                        gpu_init.ready.store(true, .release);
-                        break :blk null;
-                    };
+                if (visible_cpu_frame and !gpu_attach_sent) {
+                    // Let the first exposed CPU frame reach the visible HWND before the swapchain.
+                    gpu_attach_sent = true;
+                    devtrace.mark("primer cuadro visible: DX11 ya puede crear la swapchain.", .{});
+                    gpu_init.attach.set();
                 }
             }
         } else if (inv) {

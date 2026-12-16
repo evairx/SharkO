@@ -69,6 +69,20 @@ pub fn build(b: *std.Build) void {
     opts.addOption([]const u8, "d3d11_shader_source", d3d11_shader_source);
     const build_opts_mod = opts.createModule();
 
+    // The DX11 shaders as bytecode (`@import("d3d11_shaders")`): compiled here once, with the
+    // build host's d3dcompiler_47.dll (src/tools/hlslpack.zig), so the app doesn't compile them at
+    // every start. A host without it leaves them for the app to compile, as before.
+    const hlslpack = b.addExecutable(.{
+        .name = "hlslpack",
+        .root_source_file = b.path("src/tools/hlslpack.zig"),
+        .target = b.graph.host,
+        .optimize = .ReleaseSafe,
+    });
+    const hlsl_run = b.addRunArtifact(hlslpack);
+    const hlsl_dir = hlsl_run.addOutputDirectoryArg("d3d11_shaders");
+    hlsl_run.addFileArg(b.path("shaders/dx11/d3d11.hlsl"));
+    const shaders_mod = b.createModule(.{ .root_source_file = hlsl_dir.path(b, "shaders.zig") });
+
     // 1. Shared engine module (`src/`, imported as `@import("motor")`).
     const motor_mod = b.createModule(.{
         .root_source_file = b.path("src/motor.zig"),
@@ -76,6 +90,7 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
     motor_mod.addImport("build_options", build_opts_mod);
+    motor_mod.addImport("d3d11_shaders", shaders_mod);
 
     // 2. Internal host translator tool (`src/translator/html2zig.zig`).
     // Never installed into bin/; only invoked by `html-to-zig` / `emit-html`
@@ -215,6 +230,7 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
     tests.root_module.addImport("build_options", build_opts_mod);
+    tests.root_module.addImport("d3d11_shaders", shaders_mod);
     linkWin(tests);
     const run_tests = b.addRunArtifact(tests);
     b.step("test", "Run unit tests").dependOn(&run_tests.step);
@@ -239,6 +255,7 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
     dx11_tests.root_module.addImport("build_options", build_opts_mod);
+    dx11_tests.root_module.addImport("d3d11_shaders", shaders_mod);
     linkWin(dx11_tests);
     const run_dx11_tests = b.addRunArtifact(dx11_tests);
     b.step("test-d3d11", "Run hidden-window Direct3D 11 smoke test").dependOn(&run_dx11_tests.step);
@@ -465,8 +482,8 @@ fn addLauncherApp(
     addEngineDeps(b, engine_tests, win32_mod, api_mod, files_mod, update);
     b.step("test-engine", "Run engine.dll's tests (needs -Dlauncher=true)").dependOn(&b.addRunArtifact(engine_tests).step);
 
-    // Files the exe carries deflated: its copy of engine.dll and the labels shown only when an
-    // update needs the user (src/launcher/blob.zig).
+    // Files the exe carries deflated: the labels shown only when an update needs the user
+    // (src/launcher/blob.zig). It carries no engine.dll: the first run downloads it.
     const blobpack = b.addExecutable(.{
         .name = "blobpack",
         .root_source_file = b.path("src/tools/blobpack.zig"),
@@ -475,8 +492,6 @@ fn addLauncherApp(
     });
     const pack = b.addRunArtifact(blobpack);
     const blob_dir = pack.addOutputDirectoryArg("launcher_blobs");
-    pack.addArg("engine");
-    pack.addFileArg(engine.getEmittedBin());
     inline for (.{ "offline_text", "restart_text", "button_text" }) |label| {
         pack.addArg(label);
         pack.addFileArg(b.path("src/launcher/" ++ label ++ ".bin"));
@@ -497,6 +512,7 @@ fn addLauncherApp(
     exe.root_module.addImport("launcher_options", launcher_opts_mod);
     exe.root_module.addImport("engine_api", api_mod);
     exe.root_module.addImport("files", files_mod);
+    exe.root_module.addImport("engine_net", b.createModule(.{ .root_source_file = b.path("src/engine/net.zig"), .target = target, .optimize = optimize }));
     exe.root_module.addImport("launcher_blobs", blobs_mod);
     exe.linkSystemLibrary("kernel32");
     exe.linkSystemLibrary("user32");

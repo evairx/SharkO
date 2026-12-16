@@ -328,6 +328,21 @@ fn loadSharkModelNamed(a: std.mem.Allocator, name: []const u8, out: *SharkModel)
     motor.devtrace.mark("modelo {s} cargado en {d} ms ({d} KB).", .{ name, motor.devtrace.msSince(t0), packed_model.size / 1024 });
 }
 
+const ModelJob = struct { name: []const u8, out: *SharkModel };
+
+/// Loads every model at once, one thread each (inflating and parsing are independent; GDI+ takes
+/// its own lock for the textures), and waits for all of them. A thread that can't start loads its
+/// model here instead.
+fn loadSharkModels(a: std.mem.Allocator, jobs: []const ModelJob) void {
+    var threads: [8]?std.Thread = [_]?std.Thread{null} ** 8;
+    for (jobs, 0..) |job, i| {
+        threads[i] = std.Thread.spawn(.{}, loadSharkModelNamed, .{ a, job.name, job.out }) catch null;
+    }
+    for (jobs, 0..) |job, i| {
+        if (threads[i]) |t| t.join() else loadSharkModelNamed(a, job.name, job.out);
+    }
+}
+
 /// Inflates a packed model, loads it and frees the inflated bytes: the model keeps its own copies.
 pub fn loadSharkModelPacked(a: std.mem.Allocator, packed_model: models.Packed, out: *SharkModel) void {
     const bytes = motor.packed_asset.inflate(a, packed_model.data, packed_model.size) catch {
@@ -904,13 +919,17 @@ pub const Ocean = struct {
         self.silhouettes = [_]SilhouetteImage{.{}} ** shark_count;
         self.seedRng();
         try self.water.init(a);
-        loadSharkModelNamed(a, "shark-cute", &self.shark_model);
-        loadSharkModelNamed(a, "shark-martillo", &self.hammer_model);
-        loadSharkModelNamed(a, "shark-tigre", &self.tiger_model);
-        loadSharkModelNamed(a, "shark-peregrino", &self.basking_model);
+        const t_models = motor.win32.clockNow();
+        loadSharkModels(a, &.{
+            .{ .name = "shark-cute", .out = &self.shark_model },
+            .{ .name = "shark-martillo", .out = &self.hammer_model },
+            .{ .name = "shark-tigre", .out = &self.tiger_model },
+            .{ .name = "shark-peregrino", .out = &self.basking_model },
+            .{ .name = "shark-ballena", .out = &self.whale_model },
+        });
+        motor.devtrace.mark("los 5 modelos, cargados a la vez, en {d} ms.", .{motor.devtrace.msSince(t_models)});
         // Only the basking shark poses its mouth in code; the other models keep their clips.
         if (self.basking_model.loaded) self.basking_model.jaw = jawRigOf(&self.basking_model.model);
-        loadSharkModelNamed(a, "shark-ballena", &self.whale_model);
 
         // Ordered strictly back-to-front across 9 depth slots (from abyssal giant
         // whale shark & distant silhouettes to the crisp foreground mouse hero).

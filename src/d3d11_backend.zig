@@ -4,6 +4,9 @@ const build_options = @import("build_options");
 const w = @import("win32.zig");
 const r = @import("renderer.zig");
 const devtrace = @import("devtrace.zig");
+/// The shaders as bytecode, compiled once by the build (src/tools/hlslpack.zig). `compiled` is
+/// false only on a build host without d3dcompiler: the source is then compiled at start.
+const shaders = @import("d3d11_shaders");
 
 const shader_source = build_options.d3d11_shader_source;
 const atlas_size = r.atlas_size;
@@ -320,7 +323,17 @@ pub const Backend = struct {
     vsync: bool = true,
 
     pub fn init(a: std.mem.Allocator, hwnd: w.HWND, width: i32, height: i32) !Backend {
-        var self = Backend{ .a = a, .hwnd = hwnd };
+        var self = try initDevice(a);
+        errdefer self.deinit();
+        try self.attach(hwnd, width, height);
+        return self;
+    }
+
+    /// Everything that doesn't touch the window: the device, the shaders, the pipeline and the
+    /// glyph atlas. Safe on a worker thread while the window still shows CPU frames; `attach`
+    /// then makes the swapchain.
+    pub fn initDevice(a: std.mem.Allocator) !Backend {
+        var self = Backend{ .a = a, .hwnd = undefined };
         errdefer self.deinit();
         const t0 = w.clockNow();
         devtrace.mark("DX11: creo el dispositivo...", .{});
@@ -335,22 +348,29 @@ pub const Backend = struct {
         self.device = device orelse return error.D3D11NoDevice;
         self.context = context orelse return error.D3D11NoContext;
         self.feature_level = feature_level;
-        self.width = width;
-        self.height = height;
         devtrace.mark("DX11: dispositivo listo en {d} ms.", .{devtrace.msSince(t0)});
-        try self.createSwapChain(width, height);
-        devtrace.mark("DX11: swapchain lista.", .{});
-
-        const t_compiler = w.clockNow();
-        const compiler_dll = w.LoadLibraryExW(w.utf16z("d3dcompiler_47.dll"), null, w.LOAD_LIBRARY_SEARCH_SYSTEM32) orelse return error.D3DCompilerUnavailable;
-        defer _ = w.FreeLibrary(compiler_dll);
-        devtrace.mark("DX11: d3dcompiler_47.dll cargado en {d} ms.", .{devtrace.msSince(t_compiler)});
-        try self.createSurface();
-        try self.createShaders(compiler_dll);
+        const t_shaders = w.clockNow();
+        if (comptime shaders.compiled) {
+            try self.createShaderObjects(shaders.vs_main, shaders.ps_main, shaders.vs_mesh, shaders.ps_mesh);
+            devtrace.mark("DX11: shaders ya compilados, creados en {d} ms.", .{devtrace.msSince(t_shaders)});
+        } else {
+            try self.compileShaders();
+        }
         try self.createPipelineResources();
         try self.createGlyphAtlas();
-        devtrace.mark("DX11: listo en {d} ms en total.", .{devtrace.msSince(t0)});
+        devtrace.mark("DX11: dispositivo, shaders y recursos listos en {d} ms.", .{devtrace.msSince(t0)});
         return self;
+    }
+
+    /// Makes the swapchain on `hwnd` and its render target. Call it once the window shows.
+    pub fn attach(self: *Backend, hwnd: w.HWND, width: i32, height: i32) !void {
+        const t0 = w.clockNow();
+        self.hwnd = hwnd;
+        self.width = width;
+        self.height = height;
+        try self.createSwapChain(width, height);
+        try self.createSurface();
+        devtrace.mark("DX11: swapchain lista en {d} ms.", .{devtrace.msSince(t0)});
     }
 
     pub fn deinit(self: *Backend) void {
@@ -594,7 +614,12 @@ pub const Backend = struct {
         self.render_target = target;
     }
 
-    fn createShaders(self: *Backend, compiler_dll: w.HINSTANCE) !void {
+    /// Builds without precompiled shaders (a host without d3dcompiler) compile them here.
+    fn compileShaders(self: *Backend) !void {
+        const t_compiler = w.clockNow();
+        const compiler_dll = w.LoadLibraryExW(w.utf16z("d3dcompiler_47.dll"), null, w.LOAD_LIBRARY_SEARCH_SYSTEM32) orelse return error.D3DCompilerUnavailable;
+        defer _ = w.FreeLibrary(compiler_dll);
+        devtrace.mark("DX11: d3dcompiler_47.dll cargado en {d} ms.", .{devtrace.msSince(t_compiler)});
         const compile = @as(CompileShader, @ptrCast(w.GetProcAddress(compiler_dll, "D3DCompile") orelse return error.D3DCompileUnavailable));
         const flags = d3d11_compile_enable_strictness | d3d11_compile_optimization_level3;
         const source: *const anyopaque = @ptrCast(shader_source.ptr);
@@ -602,32 +627,27 @@ pub const Backend = struct {
         defer release(vs_blob);
         const ps_blob = try compileShader(compile, source, shader_source.len, "psMain", "ps_5_0", flags);
         defer release(ps_blob);
-
-        const create_vs = method(self.device.?, 12, *const fn (*anyopaque, *const anyopaque, usize, ?*anyopaque, *?*anyopaque) callconv(.winapi) i32);
-        const vs_code = blobPointer(vs_blob);
-        var vertex_shader: ?*anyopaque = null;
-        if (create_vs(self.device.?, vs_code.ptr, vs_code.len, null, &vertex_shader) < 0) return error.D3D11VertexShaderFailed;
-        self.vertex_shader = vertex_shader;
-
-        const create_ps = method(self.device.?, 15, *const fn (*anyopaque, *const anyopaque, usize, ?*anyopaque, *?*anyopaque) callconv(.winapi) i32);
-        const ps_code = blobPointer(ps_blob);
-        var pixel_shader: ?*anyopaque = null;
-        if (create_ps(self.device.?, ps_code.ptr, ps_code.len, null, &pixel_shader) < 0) return error.D3D11PixelShaderFailed;
-        self.pixel_shader = pixel_shader;
-
         const mesh_vs_blob = try compileShader(compile, source, shader_source.len, "vsMesh", "vs_5_0", flags);
         defer release(mesh_vs_blob);
         const mesh_ps_blob = try compileShader(compile, source, shader_source.len, "psMesh", "ps_5_0", flags);
         defer release(mesh_ps_blob);
+        try self.createShaderObjects(blobBytes(vs_blob), blobBytes(ps_blob), blobBytes(mesh_vs_blob), blobBytes(mesh_ps_blob));
+    }
 
-        const mvs_code = blobPointer(mesh_vs_blob);
+    fn createShaderObjects(self: *Backend, vs: []const u8, ps: []const u8, mesh_vs_code: []const u8, mesh_ps_code: []const u8) !void {
+        const create_vs = method(self.device.?, 12, *const fn (*anyopaque, *const anyopaque, usize, ?*anyopaque, *?*anyopaque) callconv(.winapi) i32);
+        const create_ps = method(self.device.?, 15, *const fn (*anyopaque, *const anyopaque, usize, ?*anyopaque, *?*anyopaque) callconv(.winapi) i32);
+        var vertex_shader: ?*anyopaque = null;
+        if (create_vs(self.device.?, vs.ptr, vs.len, null, &vertex_shader) < 0) return error.D3D11VertexShaderFailed;
+        self.vertex_shader = vertex_shader;
+        var pixel_shader: ?*anyopaque = null;
+        if (create_ps(self.device.?, ps.ptr, ps.len, null, &pixel_shader) < 0) return error.D3D11PixelShaderFailed;
+        self.pixel_shader = pixel_shader;
         var mesh_vs: ?*anyopaque = null;
-        if (create_vs(self.device.?, mvs_code.ptr, mvs_code.len, null, &mesh_vs) < 0) return error.D3D11VertexShaderFailed;
+        if (create_vs(self.device.?, mesh_vs_code.ptr, mesh_vs_code.len, null, &mesh_vs) < 0) return error.D3D11VertexShaderFailed;
         self.mesh_vs = mesh_vs;
-
-        const mps_code = blobPointer(mesh_ps_blob);
         var mesh_ps: ?*anyopaque = null;
-        if (create_ps(self.device.?, mps_code.ptr, mps_code.len, null, &mesh_ps) < 0) return error.D3D11PixelShaderFailed;
+        if (create_ps(self.device.?, mesh_ps_code.ptr, mesh_ps_code.len, null, &mesh_ps) < 0) return error.D3D11PixelShaderFailed;
         self.mesh_ps = mesh_ps;
     }
 
@@ -1310,10 +1330,10 @@ fn compileShader(compile: CompileShader, source: *const anyopaque, source_len: u
     return code orelse error.D3DShaderCompilationFailed;
 }
 
-fn blobPointer(blob: *anyopaque) struct { ptr: *const anyopaque, len: usize } {
-    const get_pointer = method(blob, 3, *const fn (*anyopaque) callconv(.winapi) *const anyopaque);
+fn blobBytes(blob: *anyopaque) []const u8 {
+    const get_pointer = method(blob, 3, *const fn (*anyopaque) callconv(.winapi) [*]const u8);
     const get_size = method(blob, 4, *const fn (*anyopaque) callconv(.winapi) usize);
-    return .{ .ptr = get_pointer(blob), .len = get_size(blob) };
+    return get_pointer(blob)[0..get_size(blob)];
 }
 
 fn method(object: *anyopaque, index: usize, comptime Fn: type) Fn {
@@ -1352,6 +1372,13 @@ test "DX11 HLSL vertex and pixel shaders compile" {
     defer release(mesh_vertex);
     const mesh_pixel = try compileShader(compile, source, shader_source.len, "psMesh", "ps_5_0", flags);
     defer release(mesh_pixel);
+    // The bytecode the build embedded is exactly what the source compiles to now.
+    if (shaders.compiled) {
+        try std.testing.expectEqualSlices(u8, blobBytes(vertex), shaders.vs_main);
+        try std.testing.expectEqualSlices(u8, blobBytes(pixel), shaders.ps_main);
+        try std.testing.expectEqualSlices(u8, blobBytes(mesh_vertex), shaders.vs_mesh);
+        try std.testing.expectEqualSlices(u8, blobBytes(mesh_pixel), shaders.ps_mesh);
+    }
 }
 
 fn smokeWindowProc(hwnd: w.HWND, message: u32, wparam: w.WPARAM, lparam: w.LPARAM) callconv(.winapi) w.LRESULT {

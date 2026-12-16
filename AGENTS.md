@@ -91,7 +91,7 @@ src/                  Zig UI and rendering engine (imported as `@import("motor")
                       tail outline) and their exact-coverage fill, shared by the exe's first frame
                       and the app's loading ocean, so the handoff to the 3D sharks has no jump
   cpubackend.zig      Amortized DIB, damage diff, partial clip splitting, GDI blit
-  d3d11_backend.zig   CPU-first Direct3D 11 backend and runtime HLSL compiler
+  d3d11_backend.zig   CPU-first Direct3D 11 backend; shaders embedded as bytecode by the build
   svg.zig             Pure-Zig SVG parser (paths, arcs, shapes, currentColor) and AA CPU rasterizer
   media.zig           Inline/file/base64/HTTPS loader (winhttp.dll) and GDI+ image decoder (gdiplus.dll)
   ui/
@@ -115,10 +115,11 @@ src/                  Zig UI and rendering engine (imported as `@import("motor")
     tailwind.zig      Tailwind utility class parser mapped to motor UI styles
     codegen.zig       Zig source generator targeting @import("motor").ui (preserves HTML ids)
   launcher/
-    main.zig          Launcher exe (`-Dlauncher`): only the app's first frame; a watcher thread looks
-                      for <app>.dll and <app>.pak (every 2 s), the main thread starts the app in the
-                      exe's own window; the exe checks no versions (the DLL decides); dev builds
-                      log each step
+    main.zig          Launcher exe (`-Dlauncher`): only the app's first frame; it carries no
+                      engine.dll (the first run downloads it into latest\). With a whole set in
+                      latest\ the app opens at once and the engine checks versions in the
+                      background; the main thread starts the app in the exe's own window; dev
+                      builds log each step
     splash.zig        The exe's window: app title/size, ocean + label drawn on the CPU, spinner on its
                       own thread (smooth during drags); the app takes this window over (window.zig
                       `Launcher`), so there is only ever one window
@@ -136,6 +137,9 @@ src/                  Zig UI and rendering engine (imported as `@import("motor")
                       models/clips.txt, unused data dropped, deflated) into @import("models")
                       or, with --pak, into <app>.pak
     loadertext.zig    Build-time host tool: draws the launcher's label into launcher/loader_text.bin
+    blobpack.zig      Build-time host tool: deflates the labels the launcher exe embeds
+    hlslpack.zig      Build-time host tool: compiles shaders/dx11/d3d11.hlsl with the host's
+                      d3dcompiler_47.dll into @import("d3d11_shaders") (bytecode the app embeds)
   packed_asset.zig    Inflates those packed models once at startup (std.compress.flate)
   tests/              Unit tests (layout, font, raster, ui, translator)
 shaders/
@@ -198,7 +202,7 @@ The renderer produces an immutable frame description; a backend executes it. Kee
 1. **Frame recording (`renderer.zig`)** — emits quads (`24` floats each: rect, padded rect, size/mode, radii, fill, border), glyph atlas uploads and draw/image ops. No backend-specific code here.
 2. **CPU backend (`cpubackend.zig`)** — owns an amortized, preserved DIB and blits only damaged rectangles. Full-frame damage uses a hash-based multiset diff with a perimeter-strip delta; partial-frame mode uses `resolvePartialClips`, which splits overlaps into strictly disjoint rects and never invents pixels outside `paintClipped`.
 3. **Rasterizer (`raster.zig`)** — premultiplied source-over, rounded-box SDF coverage. Keep the existing fast paths: opaque occlusion culling, integer fill for axis-aligned solid rects, bulk fills compiled to vector stores, and horizontal-band parallelism only for large frames.
-4. **Hybrid CPU → DX11** — CPU presents the first frame while a worker creates the Direct3D 11 device/swapchain and compiles `shaders/dx11/d3d11.hlsl` from System32. Switch only at a frame boundary after CPU has presented and DX11 is ready; full-frame DX11 rendering disables partial repaint and releases the CPU DIB/backend, which is recreated on GPU failure. The HLSL compiler is unloaded after shader compilation. `zig build test-d3d11` runs a hidden-window pixel/readback test; the CPU rasterizer remains the reference path.
+4. **Hybrid CPU → DX11** — a worker creates the Direct3D 11 device, shaders and pipeline as soon as the render loop starts, while the CPU draws the first frames; the shaders are bytecode the build compiled (`src/tools/hlslpack.zig`), so nothing is compiled at start (a build host without `d3dcompiler_47.dll` falls back to compiling `shaders/dx11/d3d11.hlsl` at start). The swapchain is created only after the first CPU frame reached the visible window. Switch only at a frame boundary after CPU has presented and DX11 is ready; full-frame DX11 rendering disables partial repaint and releases the CPU DIB/backend, which is recreated on GPU failure. `zig build test-d3d11` runs a hidden-window pixel/readback test; the CPU rasterizer remains the reference path.
 
 Rules for rendering changes:
 

@@ -1,7 +1,7 @@
-//! What the launcher exe and engine.dll agree on. The exe carries a copy of engine.dll (embedded,
-//! deflated), loads `latest\engine.dll` first, opens it with a `Config`, and asks it what to do at
-//! startup (`Plan`). Only engine.dll reads and writes the local database (SQLite, `data\cache.db`);
-//! the exe and the app's core never open it.
+//! What the launcher exe and engine.dll agree on. The exe loads `latest\engine.dll` first (on the
+//! first run it downloads it from the Worker: the exe carries none), opens it with a `Config`, and
+//! asks it what to do at startup (`Plan`). Only engine.dll reads and writes the local database
+//! (SQLite, `data\cache.db`); the exe and the app's core never open it.
 //!
 //! The engine's contract (`Api.contract`) is a number, not a version: it rises only when the
 //! engine's functions change in a way older callers can't use. Its value lives in
@@ -80,15 +80,17 @@ pub const Api = extern struct {
     open: *const fn (cfg: *const Config) callconv(.c) i32,
     /// Decides what the exe does now. May ask the Worker and download into `update\`.
     startup: *const fn (plan: *Plan) callconv(.c) void,
-    /// Starts the background thread that keeps checking while the app runs (each time the
-    /// cached answer expires) and stages new versions into `update\` for the next launch.
+    /// Starts the background thread that checks while the app runs (a few seconds after it opens,
+    /// then each time the cached answer expires) and stages new versions into `update\` for the
+    /// next launch.
     watch: *const fn () callconv(.c) void,
     /// Stops the thread and closes the database, before the exe frees the DLL.
     close: *const fn () callconv(.c) void,
-    /// Added in engine contract 2. Decides from the cache alone, in a few milliseconds and
-    /// without the network or any download; the exe calls it before its first frame. `.load` when
-    /// the cached latest version is still fresh, isn't older than the exe, the exe may run it and
-    /// latest\ already holds it. Anything else is `.wait`: the exe calls `startup`.
+    /// Added in engine contract 2. Decides in a few milliseconds, without the network or any
+    /// download; the exe calls it before its first frame. `.load` when latest\ holds a whole set
+    /// (manifest and files intact), no older than the exe, that the cached block lets the exe
+    /// run, however old the cached answer is: `watch` then checks for a newer version in the
+    /// background. Anything else is `.wait`: the exe calls `startup`.
     peek: *const fn (plan: *Plan) callconv(.c) void,
 };
 

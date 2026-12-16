@@ -493,6 +493,7 @@ pub const CONSOLE_SCREEN_BUFFER_INFO = extern struct {
 };
 pub extern "kernel32" fn GetConsoleScreenBufferInfo(HANDLE, *CONSOLE_SCREEN_BUFFER_INFO) callconv(.winapi) i32;
 pub extern "kernel32" fn SetConsoleCursorPosition(HANDLE, COORD) callconv(.winapi) i32;
+pub extern "kernel32" fn SetConsoleScreenBufferSize(HANDLE, COORD) callconv(.winapi) i32;
 pub extern "kernel32" fn FillConsoleOutputCharacterW(HANDLE, u16, u32, COORD, *u32) callconv(.winapi) i32;
 
 pub const EXCEPTION_RECORD = extern struct {

@@ -1,6 +1,6 @@
 //! Files the exe carries deflated (build.zig packs them with src/tools/blobpack.zig into the
-//! `launcher_blobs` module): engine.dll and the labels that only show when an update needs the
-//! user. Unpacked on demand into memory from the process heap.
+//! `launcher_blobs` module): the labels that only show when an update needs the user. Unpacked on
+//! demand into memory from the process heap.
 const std = @import("std");
 const w = @import("win32");
 

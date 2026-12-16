@@ -6,21 +6,22 @@
 //!     (data\cache.db: version cache and update block) and brings the set up to date;
 //!   - `core.dll`: Direct3D 11 and the whole app;
 //!   - `assets.pak`: the app's 3D models and their textures, which the core loads.
-//! The exe carries a copy of engine.dll (deflated) and writes it into latest\ when it is missing
-//! there or doesn't load. Folders and updates: sets.zig.
+//! The exe carries none of them: on the first run (latest\ without engine.dll) its watcher thread
+//! downloads engine.dll from the Worker, checked against the size and SHA-256 the Worker gives, and
+//! the engine brings the rest. Folders and updates: sets.zig.
 //!
 //! At launch, before the window: a complete set waiting in update\ becomes latest\ (and the old
 //! one old\); when it brings a new exe, the new exe starts and this one ends. Then engine.dll
-//! loads and reads its cache (`peek`, no network): when the cache says latest\ already is the
-//! latest version, the first frame shows only the spinner (nothing is updating) and the watcher
-//! thread loads the core at once. Otherwise the first frame says "Actualizando" and the watcher
-//! asks the engine what to do (src/engine/api.zig, `Plan`): load the core, move a set it just
-//! downloaded into latest\ and ask again, wait (download failed, or this exe can't run the latest
-//! version and the new one isn't here yet), or ask for a restart with a "Reiniciar" button. While
-//! the app runs, the engine keeps checking in the background and leaves new versions in update\
-//! for the next launch.
-//! A build's `<app>.dll` and `<app>.pak` next to the exe are copied into latest\ when it has none
-//! (and, in local builds, which never update, whenever they change).
+//! loads and looks at latest\ (`peek`, no network): when latest\ holds a whole set this exe may
+//! run, the first frame shows only the spinner and the watcher thread loads the core at once,
+//! whatever the age of the engine's cache; the engine checks the Worker in the background once the
+//! app runs and leaves a new version in update\ for the next launch. Otherwise (the first run, or
+//! a set that isn't whole) the first frame says "Actualizando" and the watcher asks the engine what
+//! to do (src/engine/api.zig, `Plan`): load the core, move a set it just downloaded into latest\
+//! and ask again, wait (download failed, or this exe can't run the latest version and the new one
+//! isn't here yet), or ask for a restart with a "Reiniciar" button.
+//! A build's `<app>.dll`, `<app>.pak` and `<app>.engine.dll` next to the exe are copied into
+//! latest\ when it has none (and, in local builds, which never update, whenever they change).
 //! Dev builds open the dev console first and report every step there (no log file); the app keeps
 //! writing to the same console.
 //!
@@ -32,9 +33,8 @@ const w = @import("win32");
 const opts = @import("launcher_options");
 const api = @import("engine_api");
 const files = @import("files");
-const blobs = @import("launcher_blobs");
+const net = @import("engine_net");
 const abi = @import("abi.zig");
-const blob = @import("blob.zig");
 const console = @import("console.zig");
 const splash = @import("splash.zig");
 const sets = @import("sets.zig");
@@ -50,13 +50,17 @@ comptime {
 /// The same files as a build leaves them next to the exe.
 const beside_dll_name = opts.app_name ++ ".dll";
 const beside_pak_name = opts.app_name ++ ".pak";
+const beside_engine_name = opts.app_name ++ ".engine.dll";
 const poll_ms: u32 = 2000;
+/// Between tries to download engine.dll on the first run.
+const engine_retry_ms: u32 = 5000;
 
 const Path = files.Path;
 
 // Globals, so the 64 KB path buffers live in .bss and not on the stack or in the file.
 var beside_dll: Path = .{};
 var beside_pak: Path = .{};
+var beside_engine: Path = .{};
 var dll_path: Path = .{};
 var pak_path: Path = .{};
 var engine_path: Path = .{};
@@ -108,6 +112,7 @@ pub fn main() void {
     importBeside();
     cache_says_load = checkCache();
     splash.setMode(if (cache_says_load) .loading else .updating);
+    console.print("[launcher] Primer cuadro: {s}.", .{if (cache_says_load) "solo el spinner, latest\\ está completo" else "\"Actualizando\""});
 
     // Per-monitor v2 DPI awareness, as the app's window uses.
     _ = w.SetProcessDpiAwarenessContext(@as(isize, -4));
@@ -173,17 +178,19 @@ fn startApp() void {
 fn findFiles() !void {
     try beside_dll.join(&sets.exe_dir, beside_dll_name);
     try beside_pak.join(&sets.exe_dir, beside_pak_name);
+    try beside_engine.join(&sets.exe_dir, beside_engine_name);
     try sets.inLatest(&dll_path, api.core_file);
     try sets.inLatest(&pak_path, api.pak_file);
     try sets.inLatest(&engine_path, api.engine_file);
 }
 
-/// Copies a build's `<app>.dll` and `<app>.pak` from next to the exe into latest\: when it has
-/// none, and in local builds (which never update) whenever they differ. The copy keeps the file's
-/// write time, so an unchanged file isn't copied again.
+/// Copies a build's `<app>.dll`, `<app>.pak` and `<app>.engine.dll` from next to the exe into
+/// latest\: when it has none, and in local builds (which never update) whenever they differ. The
+/// copy keeps the file's write time, so an unchanged file isn't copied again.
 fn importBeside() void {
     importOne(&beside_dll, &dll_path, beside_dll_name, api.core_file);
     importOne(&beside_pak, &pak_path, beside_pak_name, api.pak_file);
+    importOne(&beside_engine, &engine_path, beside_engine_name, api.engine_file);
 }
 
 fn importOne(src: *const Path, dst: *const Path, comptime src_name: []const u8, comptime dst_name: []const u8) void {
@@ -205,39 +212,107 @@ fn importOne(src: *const Path, dst: *const Path, comptime src_name: []const u8, 
 
 // --- engine.dll.
 
-/// Writes the exe's own copy of engine.dll into latest\.
-fn extractEngine(why: []const u8) bool {
-    _ = files.makeDir(sets.latest.z());
-    const bytes = blob.unpack(blobs.engine) catch {
-        console.print("[launcher] ERROR: no pude desempacar el engine que trae el exe.", .{});
+/// Loads latest\engine.dll; on the first run (none there, or one that doesn't load) downloads the
+/// latest version's engine first. False when there is no engine yet: the caller shows
+/// "Actualizando" and tries again later.
+fn loadEngine() bool {
+    if (openEngine()) return true else |err| {
+        if (files.Stamp.of(engine_path.z()).exists) console.print("[launcher] latest\\engine.dll no sirve: {s}.", .{describe(err)});
+    }
+    if (!opts.update_enabled) {
+        console.print("[launcher] Build local: falta " ++ beside_engine_name ++ " junto al exe.", .{});
+        return false;
+    }
+    downloadEngine() catch |err| {
+        if (err == error.Offline) offline = true;
+        console.print("[launcher] No pude bajar engine.dll: {s}.", .{describe(err)});
         return false;
     };
-    defer blob.free(bytes);
-    if (!files.writeWhole(&engine_path, &part, bytes)) {
-        console.print("[launcher] ERROR: no pude escribir latest\\engine.dll (código {d}).", .{w.GetLastError()});
+    offline = false;
+    if (openEngine()) return true else |err| {
+        console.print("[launcher] ERROR: el engine.dll que bajé no sirve: {s}.", .{describe(err)});
         return false;
     }
-    console.print("[launcher] Escribí el engine que trae el exe en latest\\engine.dll ({d} KB): {s}.", .{ bytes.len / 1024, why });
-    return true;
 }
 
-fn loadEngine() !void {
-    const st = files.Stamp.of(engine_path.z());
-    if (!st.exists) {
-        _ = extractEngine("no había ninguno");
-    } else if (!opts.update_enabled) {
-        // Local builds never update: the engine is always the one this exe was built with.
-        const got = files.hash(engine_path.z());
-        if (got == null or !std.mem.eql(u8, &got.?.sha, &blobs.engine.sha256)) _ = extractEngine("build local");
+/// The last try to reach the Worker for engine.dll failed for lack of connection.
+var offline = false;
+
+/// Collects a short text answer (the Worker's description of a version).
+const TextSink = struct {
+    buf: [4096]u8 = undefined,
+    len: usize = 0,
+    pub const WriteError = error{TooLarge};
+
+    pub fn write(self: *TextSink, bytes: []const u8) WriteError!void {
+        if (self.len + bytes.len > self.buf.len) return error.TooLarge;
+        @memcpy(self.buf[self.len..][0..bytes.len], bytes);
+        self.len += bytes.len;
     }
-    var attempt: u32 = 0;
-    while (attempt < 2) : (attempt += 1) {
-        if (openEngine()) return else |err| {
-            console.print("[launcher] ERROR: latest\\engine.dll no sirve: {s}.", .{describe(err)});
-            if (attempt == 0 and !extractEngine("el que había no cargaba")) return err;
-            if (attempt == 1) return err;
-        }
+};
+
+/// Writes a download to its file and hashes it on the way.
+const FileSink = struct {
+    h: w.HANDLE,
+    hasher: std.crypto.hash.sha2.Sha256 = std.crypto.hash.sha2.Sha256.init(.{}),
+    total: u64 = 0,
+    limit: u64,
+    pub const WriteError = error{ SizeMismatch, WriteFailed };
+
+    pub fn write(self: *FileSink, bytes: []const u8) WriteError!void {
+        self.total += bytes.len;
+        if (self.total > self.limit) return error.SizeMismatch;
+        self.hasher.update(bytes);
+        if (!files.writeAll(self.h, bytes)) return error.WriteFailed;
     }
+};
+
+const agent = std.unicode.utf8ToUtf16LeStringLiteral(opts.app_name ++ "-exe");
+
+/// Asks the Worker for the latest version and downloads its engine.dll into latest\ through
+/// `.part`, checked against the size and SHA-256 the Worker gives.
+fn downloadEngine() !void {
+    const target = net.Target.parse(opts.update_host) orelse return error.BadHost;
+    console.print("[launcher] Primera vez: pido engine.dll al servidor de versiones ({s})...", .{opts.update_env});
+    var text: TextSink = .{};
+    try net.get(&target, agent, "v: latest\r\nenv: " ++ opts.update_env ++ "\r\nAccept: text/plain\r\n", &text);
+    const answer = text.buf[0..text.len];
+    const m = files.Manifest.parse(answer) orelse return error.BadAnswer;
+    const e = m.entries[0];
+    if (!e.present) return error.NoEngine;
+    if (contractIn(answer, "engine_contract")) |c| {
+        if (c < abi.engine_contract) return error.EngineTooOld;
+    }
+    _ = files.makeDir(sets.latest.z());
+    part.set(engine_path.slice()) catch return error.PathTooLong;
+    part.append(".part") catch return error.PathTooLong;
+    var hbuf: [160]u8 = undefined;
+    const headers = std.fmt.bufPrint(&hbuf, "v: {s}\r\nenv: " ++ opts.update_env ++ "\r\nf: " ++ api.engine_file ++ "\r\n", .{m.ver()}) catch return error.BadAnswer;
+    const h = files.createWrite(part.z()) orelse return error.WriteFailed;
+    var sink: FileSink = .{ .h = h, .limit = e.size };
+    const got = net.get(&target, agent, headers, &sink);
+    const flushed = w.FlushFileBuffers(h) != 0;
+    _ = w.CloseHandle(h);
+    errdefer _ = w.DeleteFileW(part.z());
+    try got;
+    if (!flushed) return error.WriteFailed;
+    if (sink.total != e.size) return error.SizeMismatch;
+    var sum: [32]u8 = undefined;
+    sink.hasher.final(&sum);
+    if (!std.mem.eql(u8, &sum, &e.sha)) return error.HashMismatch;
+    if (!files.moveReplace(part.z(), engine_path.z())) return error.WriteFailed;
+    console.print("[launcher] Bajé engine.dll de la versión {s} ({d} KB) a latest\\.", .{ m.ver(), e.size / 1024 });
+}
+
+/// The number after `<key>=` on a line of the Worker's answer.
+fn contractIn(text: []const u8, comptime key: []const u8) ?u16 {
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    while (lines.next()) |raw| {
+        const line = std.mem.trim(u8, raw, " \t\r");
+        if (!std.mem.startsWith(u8, line, key ++ "=")) continue;
+        return std.fmt.parseInt(u16, line[key.len + 1 ..], 10) catch null;
+    }
+    return null;
 }
 
 fn openEngine() !void {
@@ -263,10 +338,11 @@ fn openEngine() !void {
     engine = e;
 }
 
-/// Loads engine.dll and asks it, from its cache alone, whether the core can load now. False when
-/// the engine didn't load (the watcher tries again) or the cache can't tell.
+/// Loads latest\engine.dll and asks it, without the network, whether the core can load now.
+/// False when there is no engine yet (the first run: the watcher downloads it) or latest\ can't
+/// start the app as it is.
 fn checkCache() bool {
-    loadEngine() catch return false;
+    openEngine() catch return false;
     const e = engine orelse return false;
     var plan: api.Plan = .{};
     e.peek(&plan);
@@ -313,13 +389,11 @@ fn watchMain(_: ?*anyopaque) callconv(.winapi) u32 {
     var apply_failed = false;
     var from_cache = cache_says_load;
     while (true) {
-        if (engine == null) {
-            loadEngine() catch {
-                splash.setMode(.updating);
-                console.print("[launcher] Sigo en \"Actualizando\" sin engine. Pruebo de nuevo en {d} s.", .{poll_ms / 1000});
-                nap(poll_ms);
-                continue;
-            };
+        if (engine == null and !loadEngine()) {
+            splash.setMode(if (offline) .offline else .updating);
+            console.print("[launcher] Sigo en \"Actualizando\" sin engine. Pruebo de nuevo en {d} s.", .{engine_retry_ms / 1000});
+            nap(engine_retry_ms);
+            continue;
         }
         var plan: api.Plan = .{};
         // Only the first time round: anything after that asks the engine again.
@@ -448,6 +522,15 @@ fn describe(err: anyerror) []const u8 {
         error.ExeFolderUnknown => "no sé en qué carpeta está el exe",
         error.PathTooLong => "la ruta de la carpeta es demasiado larga",
         error.NoThread, error.NoEvent => "Windows no dejó crear el hilo que prepara los archivos",
+        error.Offline => "sin conexión con el servidor de versiones",
+        error.HttpUnavailable => "Windows no tiene WinHTTP",
+        error.NotFound, error.NoEngine => "el servidor no tiene engine.dll para esta versión",
+        error.Gone => "se publicó otra versión mientras descargaba",
+        error.HttpStatus => "el servidor de versiones respondió con un error",
+        error.BadAnswer, error.TooLarge, error.BadHost => "la respuesta del servidor no es válida",
+        error.SizeMismatch => "la descarga se cortó o llegó con otro tamaño",
+        error.HashMismatch => "el archivo llegó dañado (SHA-256 distinto)",
+        error.WriteFailed => "no pude escribir en latest",
         else => @errorName(err),
     };
 }

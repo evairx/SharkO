@@ -63,7 +63,7 @@ jobs:
         run: call build.bat dev "./app-zig"
 
       # app-html ships as four files, all with this build's version: app-html-dev.exe (the window,
-      # its first frame and "Actualizando", carrying a copy of the engine), app-html-dev.dll (the
+      # its first frame and "Actualizando"; the first run downloads the rest), app-html-dev.dll (the
       # app), app-html-dev.pak (its models) and app-html-dev.engine.dll (the local database). Any exe works with any newer DLL and pak (the DLL accepts every host contract from
       # abi.min_host_contract up); only the exe's own first frame needs a newer exe to change.
       - name: Build app-html (dev, exe + DLL + pak)
@@ -98,7 +98,7 @@ jobs:
             gh release create "$TAG" bin/*.exe bin/*.dll bin/*.pak \
               --target "$GITHUB_SHA" \
               --title "Windows dev ${VERSION} (${SHORT_SHA})" \
-              --notes "Build dev ${VERSION} de Windows (F1 HUD, F2 DevTools) del commit ${SHORT_SHA}: ${MSG}. Basta con app-html-dev.exe: trae su engine y descarga el resto en %LOCALAPPDATA%\\app-html-dev\\latest. app-html-dev.dll (la app), app-html-dev.pak (los modelos) y app-html-dev.engine.dll (la base local) van en la versión ${VERSION} y la app los actualiza sola." \
+              --notes "Build dev ${VERSION} de Windows (F1 HUD, F2 DevTools) del commit ${SHORT_SHA}: ${MSG}. Basta con app-html-dev.exe: la primera vez descarga engine, core y modelos en %LOCALAPPDATA%\\app-html-dev\\latest; después abre al instante y busca versiones nuevas en segundo plano. app-html-dev.dll (la app), app-html-dev.pak (los modelos) y app-html-dev.engine.dll (la base local) van en la versión ${VERSION} y la app los actualiza sola." \
               --prerelease
           fi
           echo "release_tag=$TAG" >> "$GITHUB_OUTPUT"

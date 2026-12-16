@@ -13,6 +13,12 @@ pub fn open() void {
     const raw = w.CreateFileW(w.utf16z("CONOUT$"), w.GENERIC_READ | w.GENERIC_WRITE, w.FILE_SHARE_READ | w.FILE_SHARE_WRITE, null, w.OPEN_EXISTING, 0, null);
     if (raw != w.INVALID_HANDLE_VALUE) out = @ptrFromInt(@as(usize, @bitCast(raw)));
     if (!allocated) return;
+    // Room for the whole startup: a new console may scroll after a screenful.
+    if (out) |h| {
+        var info: w.CONSOLE_SCREEN_BUFFER_INFO = undefined;
+        if (w.GetConsoleScreenBufferInfo(h, &info) != 0 and info.dwSize.Y < 3000)
+            _ = w.SetConsoleScreenBufferSize(h, .{ .X = info.dwSize.X, .Y = 3000 });
+    }
     _ = w.SetConsoleTitleW(w.utf16z(opts.app_name ++ " · consola dev"));
     // Ctrl+C or the close button of a console end its process, and this console is the app's.
     _ = w.SetConsoleCtrlHandler(null, 1);

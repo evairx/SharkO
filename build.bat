@@ -143,7 +143,7 @@ copy /y ".zig-out\bin\%OUT_NAME%.dll" "bin\%OUT_NAME%.dll" >nul
 if errorlevel 1 exit /b %errorlevel%
 copy /y ".zig-out\bin\%OUT_NAME%.pak" "bin\%OUT_NAME%.pak" >nul
 if errorlevel 1 exit /b %errorlevel%
-rem The exe carries its own engine.dll; this copy is the one releases upload.
+rem The exe carries no engine.dll: it copies this one into latest\ (releases download it instead).
 copy /y ".zig-out\bin\%OUT_NAME%.engine.dll" "bin\%OUT_NAME%.engine.dll" >nul
 if errorlevel 1 exit /b %errorlevel%
 for %%F in ("bin\%OUT_NAME%.exe" "bin\%OUT_NAME%.dll" "bin\%OUT_NAME%.pak" "bin\%OUT_NAME%.engine.dll") do echo %%~F: %%~zF bytes

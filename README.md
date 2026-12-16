@@ -78,16 +78,19 @@ zig build test                                    :: corre todos los tests unita
 
 ## Launcher: exe, DLL y pak
 
-Con `launcher` (así compila CI cada release dev), la app queda en tres archivos:
+Con `launcher` (así compila CI cada release dev), la app queda en cuatro archivos:
 
 - `<nombre>.exe`: solo el primer cuadro. Abre la ventana de la app (mismo título y tamaño), dibuja por CPU el océano con un poco de movimiento en 2D (luz bajo la superficie, algas que se mecen, tiburones lejanos nadando con su sombra en el fondo, con la silueta medida de sus modelos 3D) y el spinner abajo a la derecha, al refresco de la pantalla hasta 120 Hz, y no trae nada de la app. "Actualizando" aparece junto al spinner solo mientras de verdad busca o baja una versión.
 - `<nombre>.dll`: Direct3D 11 y toda la app.
 - `<nombre>.pak`: los modelos 3D con sus texturas, que la DLL carga al iniciar.
+- `<nombre>.engine.dll`: la base local (SQLite) y las actualizaciones. El exe no lo trae: lo baja la primera vez.
 
 Cómo arranca:
 
 - El exe busca la `.dll` y el `.pak` en su misma carpeta. Si falta alguno, la DLL no carga o la app dice que no, se queda en "Actualizando" y revisa cada 2 s; vuelve a intentar apenas cambia alguno de los dos archivos.
-- Antes del primer cuadro el exe carga `engine.dll` y lee su caché de versiones (`%LOCALAPPDATA%\<app>\data\cache.db`), sin red. Si la caché está vigente y `latest\` ya es esa versión, el primer cuadro muestra solo el spinner y el core carga enseguida. Si no, dice "Actualizando" mientras el engine pregunta al servidor y baja lo que falte.
+- El exe no trae `engine.dll`. La primera vez (sin nada en `%LOCALAPPDATA%\<app>\latest`) baja `engine.dll` del servidor de versiones, comprobado con su tamaño y SHA-256, y el engine baja el core y el pak; esa vez dice "Actualizando".
+- Las siguientes veces, antes del primer cuadro el exe carga `engine.dll` y mira `latest\`, sin red. Si `latest\` tiene una versión completa (manifiesto y archivos intactos), el primer cuadro muestra solo el spinner y el core carga enseguida, aunque la caché de versiones haya vencido. Unos segundos después de abrir, el engine pregunta al servidor en segundo plano; si hay una versión nueva la deja en `update\` y se aplica al abrir la próxima vez.
+- Los shaders de DX11 se compilan una sola vez, en el build (`src/tools/hlslpack.zig`), y la app los trae listos; DX11 prepara el dispositivo mientras la CPU dibuja los primeros cuadros.
 - Una versión más vieja que el propio exe nunca es la meta: si la caché la nombra, el engine pregunta al servidor; si el servidor la nombra, la app abre lo que ya tiene sin volver atrás.
 - Hay una sola ventana: la app toma la del exe y dibuja en ella, primero por CPU y después con DX11. No se cierra ni se abre otra.
 - El spinner lo dibuja un hilo propio, así que sigue fluido aunque arrastres o redimensiones la ventana.
