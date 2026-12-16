@@ -69,4 +69,32 @@ pub const Host = extern struct {
     /// Called once, on the app's render thread, right before the app's first frame reaches
     /// `window`: the launcher stops drawing its spinner there.
     release_window: ?*const fn () callconv(.c) void,
+    /// Added after host contract 1 shipped, so an older exe passes a smaller `size` without it:
+    /// read it only when `size` reaches past it (`hasSeaSharks`). Fills `out` with up to `max`
+    /// sharks the window's first frame shows right now, back to front in the app's nine slots,
+    /// and returns how many; the app carries on with them so nothing jumps. Null or 0: none.
+    sea_sharks: ?*const fn (out: [*]SeaShark, max: u32) callconv(.c) u32 = null,
+
+    /// `size` of the first Host, before `sea_sharks`: the least the app accepts.
+    pub const v1_size: u32 = @offsetOf(Host, "sea_sharks");
+
+    pub fn hasSeaSharks(self: *const Host) bool {
+        return self.size >= @offsetOf(Host, "sea_sharks") + @sizeOf(?*const fn ([*]SeaShark, u32) callconv(.c) u32);
+    }
+};
+
+/// A shark of the launcher's first frame: model kind (0 cute, 1 hammerhead, 2 tiger, 3 basking,
+/// 4 whale), where it is as a share of the window's width and height at rest, its heading and
+/// climb in radians, model size, and cruising speed in px/s. Same layout as
+/// `shark_outline.Snapshot`; both builds check it.
+pub const SeaShark = extern struct {
+    kind: u8 = 0,
+    active: u8 = 0,
+    _pad: [2]u8 = .{ 0, 0 },
+    x: f32 = 0,
+    y: f32 = 0,
+    yaw: f32 = 0,
+    pitch: f32 = 0,
+    size: f32 = 1,
+    speed: f32 = 0,
 };

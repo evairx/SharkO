@@ -1,8 +1,8 @@
 //! The app's window, opened by the launcher exe before the app DLL exists, with the app's first
 //! frame drawn on the CPU. It has the app window's title, size and dark title bar, the app's still
 //! ocean (src/ocean_backdrop.zig, the same code the app's CPU path draws) brought to life with
-//! light 2D motion (sea.zig: the surface's light rippling, kelp swaying, far sharks swimming by
-//! with their shadows on the seafloor), and the "Actualizando" spinner and label in the
+//! light 2D motion (sea.zig: the surface's light rippling, kelp swaying; sharks.zig: the app's own
+//! far sharks swimming by, which the app carries on with), and the "Actualizando" spinner and label in the
 //! bottom-right corner, where the app draws its own loader (app-html/ui.zig, `buildLoader`).
 //!
 //! It is the only window: when the app starts, it takes this window over (src/window.zig,
@@ -20,6 +20,9 @@ const opts = @import("launcher_options");
 const ocean = @import("ocean_backdrop");
 const console = @import("console.zig");
 const sea = @import("sea.zig");
+const sharks = @import("sharks.zig");
+const abi = @import("abi.zig");
+const shark_outline = @import("shark_outline");
 
 /// Posted to the window to wake the main thread's message loop (src/launcher/main.zig): the app's
 /// files are ready to start. The window does nothing with it.
@@ -244,6 +247,29 @@ fn wndProc(h: w.HWND, msg: u32, wparam: w.WPARAM, lparam: w.LPARAM) callconv(.wi
     return w.DefWindowProcW(h, msg, wparam, lparam);
 }
 
+comptime {
+    const A = abi.SeaShark;
+    const B = shark_outline.Snapshot;
+    if (@sizeOf(A) != @sizeOf(B)) @compileError("SeaShark and Snapshot differ in size");
+    for (@typeInfo(A).@"struct".fields) |f| {
+        if (@offsetOf(A, f.name) != @offsetOf(B, f.name)) @compileError("SeaShark and Snapshot differ at " ++ f.name);
+    }
+}
+
+/// Seconds the window had been open at clock time `now`: the clock of the sea's motion.
+fn secondsAt(now: i64) f32 {
+    return @floatCast(@as(f64, @floatFromInt(now - opened_at)) / std.time.ns_per_s);
+}
+
+/// `Host.sea_sharks`: where the sharks of this frame are right now. Runs on the app's thread;
+/// the sharks are a pure function of time once laid out, so it needs no lock.
+pub fn seaSharks(out: [*]abi.SeaShark, max: u32) callconv(.c) u32 {
+    const dst: [*]shark_outline.Snapshot = @ptrCast(out);
+    // The size is two words the frame thread writes on a resize; a torn read only misplaces a
+    // shark by one frame's resize.
+    return sharks.snapshot(secondsAt(w.clockNow()), @floatFromInt(@atomicLoad(i32, &width, .monotonic)), @floatFromInt(@atomicLoad(i32, &height, .monotonic)), dst[0..max]);
+}
+
 /// The frame thread: one frame per refresh of the window's monitor (at most `max_fps`), drawn
 /// into the picture and copied onto the window, whatever the main thread is doing.
 fn spinMain(_: ?*anyopaque) callconv(.winapi) u32 {
@@ -369,8 +395,11 @@ fn rebuild(h: w.HWND) bool {
 /// nothing.
 fn drawFrame() void {
     @memcpy(frame, backdrop);
-    const t: f32 = @floatCast(@as(f64, @floatFromInt(w.clockNow() - opened_at)) / std.time.ns_per_s);
+    const now = w.clockNow();
+    if (!sharks.isReady()) sharks.init(@bitCast(now), @floatFromInt(width), @floatFromInt(height));
+    const t = secondsAt(now);
     sea.draw(.{ .px = frame, .width = width, .height = height, .scale = scale }, t);
+    sharks.draw(.{ .px = frame, .width = width, .height = height }, t);
     drawLabel();
     drawSpinner();
 }

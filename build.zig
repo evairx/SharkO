@@ -31,6 +31,10 @@ pub fn build(b: *std.Build) void {
     const update_env = b.option([]const u8, "update_env", "Environment the launcher asks the Worker for (dev or prod; default dev for -Ddevtools builds, prod otherwise)") orelse (if (devtools) "dev" else "prod");
     const app_version = b.option([]const u8, "app_version", "Version of a launcher build's DLL and pak, major.minor.patch (CI reads it from the versions database; 0.0.0 = local build)") orelse "0.0.0";
     if (!isVersion(app_version)) std.debug.panic("-Dapp_version must be major.minor.patch, got \"{s}\"", .{app_version});
+    // CI gives the exe the release version in which its code last changed (see
+    // .github/workflows/windows-dev-release.yml); a local build takes the app's.
+    const launcher_version = b.option([]const u8, "launcher_version", "Version of the launcher exe, major.minor.patch (default: -Dapp_version)") orelse app_version;
+    if (!isVersion(launcher_version)) std.debug.panic("-Dlauncher_version must be major.minor.patch, got \"{s}\"", .{launcher_version});
 
     // HTML -> Zig UI translator options (`zig build html-to-zig` / `zig build emit-html`).
     const html_path = b.option([]const u8, "html", "HTML input file for html-to-zig / emit-html") orelse "app-html/index.html";
@@ -126,7 +130,7 @@ pub fn build(b: *std.Build) void {
 
     switch (resolveAppTarget(b, app_path, app_name_opt)) {
         .ok => |resolved| if (launcher) {
-            const parts = addLauncherApp(b, resolved.name, resolved.entry, resolved.dir, target, optimize, motor_mod, build_opts_mod, glbpack_host, gui, devtools, app_version, .{
+            const parts = addLauncherApp(b, resolved.name, resolved.entry, resolved.dir, target, optimize, motor_mod, build_opts_mod, glbpack_host, gui, devtools, app_version, launcher_version, .{
                 .title = launcher_title,
                 .width = launcher_width,
                 .height = launcher_height,
@@ -335,18 +339,14 @@ const LauncherUpdate = struct {
     env: []const u8,
 };
 
-/// The launcher exe's own version. The exe stays the same for many releases, so this changes by
-/// hand, only when a new exe ships; the DLL and the pak take theirs from the versions database
-/// (`-Dapp_version`).
-const launcher_version = "0.0.1";
-
 /// The app in three files (src/launcher/abi.zig has the contract between them):
 ///   - `<name>.exe` (src/launcher/main.zig): the app's window and first frame, drawn on the CPU,
 ///     which loads the other two from its folder; it carries no part of the app;
 ///   - `<name>.dll` (src/launcher/app_dll.zig around the app's own entry file): Direct3D 11 and
 ///     the whole app;
 ///   - `<name>.pak`: the app's models, packed by glbpack, which the DLL reads at startup.
-/// The DLL and the pak carry `app_version`; the exe carries `launcher_version`.
+/// The DLL and the pak carry `app_version`; the exe carries `launcher_version`, which is
+/// `app_version` unless set on its own. Any exe loads any newer DLL and pak (host contract).
 fn addLauncherApp(
     b: *std.Build,
     name: []const u8,
@@ -360,13 +360,20 @@ fn addLauncherApp(
     gui: bool,
     devtools: bool,
     app_version: []const u8,
+    launcher_version: []const u8,
     window: LauncherWindow,
     update: LauncherUpdate,
 ) LauncherApp {
+    // The DLL's options and the exe's are apart, so changing the exe's version rebuilds the exe only.
+    const dll_opts = b.addOptions();
+    dll_opts.addOption([]const u8, "version", app_version);
+    const dll_opts_mod = dll_opts.createModule();
+
     const launcher_opts = b.addOptions();
     launcher_opts.addOption([]const u8, "app_name", name);
-    launcher_opts.addOption([]const u8, "version", app_version);
     launcher_opts.addOption([]const u8, "launcher_version", launcher_version);
+    // Local builds (0.0.0) never update.
+    launcher_opts.addOption(bool, "update_enabled", update.host.len != 0 and !std.mem.eql(u8, app_version, "0.0.0"));
     launcher_opts.addOption(bool, "devtools", devtools);
     launcher_opts.addOption([]const u8, "window_title", window.title);
     launcher_opts.addOption(i32, "window_width", window.width);
@@ -392,7 +399,7 @@ fn addLauncherApp(
     dll.root_module.addImport("app", app_mod);
     dll.root_module.addImport("motor", motor_mod);
     dll.root_module.addImport("models", models_mod);
-    dll.root_module.addImport("launcher_options", launcher_opts_mod);
+    dll.root_module.addImport("launcher_options", dll_opts_mod);
     linkWin(dll);
     configureOptimize(dll, optimize);
 
@@ -400,6 +407,7 @@ fn addLauncherApp(
 
     const win32_mod = b.createModule(.{ .root_source_file = b.path("src/win32.zig"), .target = target, .optimize = optimize });
     const ocean_mod = b.createModule(.{ .root_source_file = b.path("src/ocean_backdrop.zig"), .target = target, .optimize = optimize });
+    const outline_mod = b.createModule(.{ .root_source_file = b.path("src/shark_outline.zig"), .target = target, .optimize = optimize });
     const exe = b.addExecutable(.{
         .name = name,
         .root_source_file = b.path("src/launcher/main.zig"),
@@ -408,6 +416,7 @@ fn addLauncherApp(
     });
     exe.root_module.addImport("win32", win32_mod);
     exe.root_module.addImport("ocean_backdrop", ocean_mod);
+    exe.root_module.addImport("shark_outline", outline_mod);
     exe.root_module.addImport("launcher_options", launcher_opts_mod);
     exe.linkSystemLibrary("kernel32");
     exe.linkSystemLibrary("user32");

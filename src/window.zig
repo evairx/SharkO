@@ -13,6 +13,7 @@ const w = @import("win32.zig");
 const r = @import("renderer.zig");
 const cpubackend = @import("cpubackend.zig");
 const d3d11 = @import("d3d11_backend.zig");
+const shark_outline = @import("shark_outline.zig");
 
 pub const Key = enum(u32) {
     f1 = 0x70,
@@ -62,6 +63,9 @@ pub const Options = struct {
 pub const Launcher = struct {
     hwnd: ?w.HWND = null,
     release: ?*const fn () callconv(.c) void = null,
+    /// Where the sharks of the launcher's first frame are right now (see `abi.Host.sea_sharks`);
+    /// the app's ocean carries on with them. Null from an exe too old to say.
+    sea_sharks: ?*const fn (out: [*]shark_outline.Snapshot, max: u32) callconv(.c) u32 = null,
 };
 pub var launcher: Launcher = .{};
 /// Set with `launcher` and kept after `run` has taken its window.

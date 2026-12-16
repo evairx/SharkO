@@ -121,6 +121,8 @@ if /i "%BUILD_MODE%"=="dev" set "DEV_FLAGS=-Ddevtools=true -Dperflog=true"
 rem APP_VERSION (major.minor.patch; CI reads it from the versions database) is the version launcher builds carry.
 set "VERSION_FLAG="
 if defined APP_VERSION set "VERSION_FLAG=-Dapp_version=%APP_VERSION%"
+rem LAUNCHER_VERSION sets the exe's version on its own (default: APP_VERSION, as CI releases do).
+if defined LAUNCHER_VERSION set "VERSION_FLAG=%VERSION_FLAG% -Dlauncher_version=%LAUNCHER_VERSION%"
 if "%LAUNCHER%"=="1" goto build_launcher
 
 "%ZIG%" build -Dapp="%ZIG_APP%" -Dname="%APP_NAME%" -Doptimize=ReleaseSmall -Dgui %DEV_FLAGS% --prefix .zig-out

@@ -9,6 +9,14 @@ const std = @import("std");
 const motor = @import("motor");
 const gpu = motor.renderer;
 const model3d = motor.model3d;
+const shark_outline = motor.shark_outline;
+
+comptime {
+    // The launcher's sharks name their kind by this enum's order.
+    for (@typeInfo(ModelKind).@"enum".fields, @typeInfo(shark_outline.Kind).@"enum".fields) |a, b| {
+        if (!std.mem.eql(u8, a.name, b.name) or a.value != b.value) @compileError("ModelKind and shark_outline.Kind differ");
+    }
+}
 
 /// The shark GLBs of `models/`, packed by the build (only the clips in `models/clips.txt`,
 /// deflated). A plain build embeds them; a launcher build reads them from the app's .pak file
@@ -808,6 +816,8 @@ pub const Ocean = struct {
     /// one in front of it when it appears dives gently out of the way.
     input_rows: ?Rows = null,
     intro: Intro = .{},
+    /// Set once the sharks of the launcher's first frame have been taken over (or there were none).
+    took_launcher_sharks: bool = false,
     intro_particles: [intro_particle_count]IntroParticle = [_]IntroParticle{.{}} ** intro_particle_count,
 
     fn rand(self: *Ocean) f32 {
@@ -1140,6 +1150,48 @@ pub const Ocean = struct {
     /// Follows a new window size. The water is drawn about the middle of the view at a scale
     /// set by its height (the camera keeps its vertical field of view), so everything swimming
     /// in it is moved the same way and stays where it was in the water.
+    /// Carries on with the sharks of the launcher's first frame, which already shows this ocean's
+    /// nine slots swimming (src/launcher/sharks.zig): each shark takes the place, heading, kind,
+    /// size and speed it has there right now and heads on the way it was going, so the first
+    /// frame here continues the last one there.
+    fn takeLauncherSharks(self: *Ocean, where: *const fn ([*]shark_outline.Snapshot, u32) callconv(.c) u32) void {
+        if (!(self.width > 0 and self.height > 0)) return;
+        var snap: [shark_count]shark_outline.Snapshot = undefined;
+        const n = @min(where(&snap, shark_count), shark_count);
+        for (snap[0..n], self.sharks[0..n]) |*o, *s| {
+            if (o.active == 0 or o.kind > @intFromEnum(ModelKind.whale)) continue;
+            if (!(std.math.isFinite(o.x) and std.math.isFinite(o.y) and std.math.isFinite(o.yaw) and
+                std.math.isFinite(o.pitch) and o.size > 0 and o.size < 4 and o.speed >= 0 and o.speed < 1000)) continue;
+            const kind: ModelKind = @enumFromInt(o.kind);
+            const giant = isGiant(kind);
+            s.model_kind = kind;
+            s.size = o.size;
+            s.speed = o.speed;
+            s.base_speed = o.speed / 160.0;
+            s.x = o.x * self.width;
+            s.y = o.y * self.height;
+            s.yaw = o.yaw;
+            s.pitch = o.pitch;
+            s.yaw_rate = 0;
+            s.pitch_rate = 0;
+            s.bank = 0;
+            s.turn_avg = 0;
+            s.life = .active;
+            s.offscreen_timer = 0;
+            s.style = .cruise;
+            s.arc_active = false;
+            // Its way out of the view along the heading it has, as `init` aims a new shark.
+            const dir_x = -@sin(o.yaw) * @cos(o.pitch);
+            const dir_y = -@sin(o.pitch);
+            const pad: f32 = if (giant) 440.0 else 280.0;
+            s.target_x = if (dir_x >= 0) self.width + pad else -pad;
+            const ahead = if (@abs(dir_x) > 0.05) (s.target_x - s.x) / dir_x else 0;
+            const band = sharkBand(self.height, s.lane_z, s.size);
+            s.target_y = std.math.clamp(s.y + dir_y * ahead, band.top, band.bottom);
+            s.target_timer = @max(s.target_timer, 3.5);
+        }
+    }
+
     pub fn resize(self: *Ocean, width: f32, height: f32) void {
         if (width <= 0 or height <= 0) return;
         if (width == self.width and height == self.height) return;
@@ -2245,6 +2297,10 @@ pub fn paint(self: *Ocean, rr: *gpu.Renderer, x: f32, y: f32, width: f32, height
     const dt = if (self.last_ns == 0) 0.016 else @min(@as(f32, @floatFromInt(now_ns - self.last_ns)) / @as(f32, std.time.ns_per_s), 0.05);
     self.last_ns = now_ns;
     self.resize(width, height);
+    if (!self.took_launcher_sharks) {
+        self.took_launcher_sharks = true;
+        if (motor.window.launcher.sea_sharks) |where| self.takeLauncherSharks(where);
+    }
     advanceIntro(self, dt, rr.backend_settled, rr.gpu_active);
     self.advancePan(dt, rr.gpu_active);
     self.update(dt);
@@ -2684,111 +2740,29 @@ fn meshFogBlend(fog: f32) f32 {
     return std.math.clamp(fog * 1.15 + 0.08, 0.0, 1.0);
 }
 
-/// Outline of a shark model in its own units, nose toward -z, measured on the meshes in their
-/// swim pose.
-const SharkOutline = struct {
-    nose_z: f32,
-    tail_z: f32,
-    body_half_w: f32,
-    body_top: f32,
-    body_bottom: f32,
-    /// Sideways reach of the pectoral fin tips.
-    fin_tip_x: f32,
-    dorsal_top: f32,
-    /// Tips of the upper and lower lobes of the tail.
-    tail_top: f32,
-    tail_bottom: f32,
-    /// Half the width of the hammerhead's head; 0 for the other sharks.
-    hammer_half_w: f32 = 0,
-};
-
-fn sharkOutline(kind: ModelKind) SharkOutline {
-    return switch (kind) {
-        .cute => .{ .nose_z = -1.40, .tail_z = 1.43, .body_half_w = 0.48, .body_top = 0.38, .body_bottom = -0.27, .fin_tip_x = 1.25, .dorsal_top = 0.70, .tail_top = 0.65, .tail_bottom = -0.37 },
-        .hammerhead => .{ .nose_z = -1.38, .tail_z = 1.47, .body_half_w = 0.45, .body_top = 0.36, .body_bottom = -0.27, .fin_tip_x = 1.26, .dorsal_top = 0.81, .tail_top = 0.77, .tail_bottom = -0.35, .hammer_half_w = 0.87 },
-        .tiger => .{ .nose_z = -1.59, .tail_z = 1.74, .body_half_w = 0.58, .body_top = 0.42, .body_bottom = -0.31, .fin_tip_x = 1.42, .dorsal_top = 0.74, .tail_top = 0.89, .tail_bottom = -0.40 },
-        .basking => .{ .nose_z = -2.11, .tail_z = 2.20, .body_half_w = 0.75, .body_top = 0.53, .body_bottom = -0.46, .fin_tip_x = 1.87, .dorsal_top = 1.08, .tail_top = 1.11, .tail_bottom = -0.74 },
-        .whale => .{ .nose_z = -2.01, .tail_z = 2.17, .body_half_w = 0.78, .body_top = 0.47, .body_bottom = -0.38, .fin_tip_x = 1.96, .dorsal_top = 0.84, .tail_top = 1.11, .tail_bottom = -0.65 },
-    };
-}
-
-/// An ellipsoid in model units: the image of the unit ball under its three semi-axes.
-const Ellipsoid = struct {
-    center: model3d.Vec3,
-    axes: [3]model3d.Vec3,
-};
-
-/// A thin fin from `root` to `tip`, `chord` wide across, lying flat across `normal`.
-fn finEllipsoid(root: model3d.Vec3, tip: model3d.Vec3, chord: f32, thickness: f32, normal: model3d.Vec3) Ellipsoid {
-    const along = model3d.Vec3{ .x = (tip.x - root.x) * 0.5, .y = (tip.y - root.y) * 0.5, .z = (tip.z - root.z) * 0.5 };
-    var across = model3d.Vec3{
-        .x = normal.y * along.z - normal.z * along.y,
-        .y = normal.z * along.x - normal.x * along.z,
-        .z = normal.x * along.y - normal.y * along.x,
-    };
-    const across_len = @sqrt(across.x * across.x + across.y * across.y + across.z * across.z);
-    if (across_len > 1e-6) {
-        const k = chord / across_len;
-        across = .{ .x = across.x * k, .y = across.y * k, .z = across.z * k };
-    }
-    return .{
-        .center = .{ .x = (root.x + tip.x) * 0.5, .y = (root.y + tip.y) * 0.5, .z = (root.z + tip.z) * 0.5 },
-        .axes = .{ along, across, .{ .x = normal.x * thickness, .y = normal.y * thickness, .z = normal.z * thickness } },
-    };
-}
-
 /// A far shark as the water shows it. The haze hides all its shading, so the mesh shader paints
 /// it in the colour of the water behind it and it reads as a shadow against the light. This is
-/// that shape, made of ellipsoids posed with the mesh transform: body, fins and tail.
-fn paintSharkSilhouette(rr: *gpu.Renderer, view: View, cam: *const PaintCamera, s: *const Shark, alpha: f32) void {
+/// that shape, made of ellipsoids posed with the mesh transform: body, fins and tail
+/// (shark_outline.zig, which the launcher's first frame draws its sharks with too).
+fn paintSharkSilhouette(rr: *gpu.Renderer, view: View, s: *const Shark, alpha: f32) void {
     if (alpha < 0.004) return;
-    const o = sharkOutline(s.model_kind);
-    const len = o.tail_z - o.nose_z;
-    // The body tapers into the tail stalk a quarter of the length from the tail tip.
-    const stalk_z = o.tail_z - 0.25 * len;
-    const body_y = (o.body_top + o.body_bottom) * 0.5;
-    const up = model3d.Vec3{ .y = 1 };
-    const side = model3d.Vec3{ .x = 1 };
-    const fin_thick = 0.02 * len;
-
-    var parts: [7]Ellipsoid = undefined;
-    var n: usize = 0;
-    parts[n] = .{
-        .center = .{ .y = body_y, .z = (o.nose_z + stalk_z) * 0.5 },
-        .axes = .{ .{ .x = o.body_half_w }, .{ .y = (o.body_top - o.body_bottom) * 0.5 }, .{ .z = (stalk_z - o.nose_z) * 0.5 } },
-    };
-    n += 1;
-    // Pectoral fins, swept back from behind the head.
-    for ([_]f32{ -1.0, 1.0 }) |sign| {
-        parts[n] = finEllipsoid(
-            .{ .x = sign * 0.8 * o.body_half_w, .y = o.body_bottom * 0.4, .z = o.nose_z + 0.33 * len },
-            .{ .x = sign * o.fin_tip_x, .y = o.body_bottom * 0.6, .z = o.nose_z + 0.58 * len },
-            0.09 * len,
-            fin_thick,
-            up,
-        );
-        n += 1;
-    }
-    parts[n] = finEllipsoid(.{ .y = o.body_top * 0.85, .z = o.nose_z + 0.50 * len }, .{ .y = o.dorsal_top, .z = o.nose_z + 0.66 * len }, 0.08 * len, fin_thick, side);
-    n += 1;
-    parts[n] = finEllipsoid(.{ .y = body_y, .z = stalk_z }, .{ .y = o.tail_top, .z = o.tail_z }, 0.05 * len, fin_thick, side);
-    n += 1;
-    parts[n] = finEllipsoid(.{ .y = body_y, .z = stalk_z }, .{ .y = o.tail_bottom, .z = o.tail_z - 0.06 * len }, 0.045 * len, fin_thick, side);
-    n += 1;
-    if (o.hammer_half_w > 0) {
-        parts[n] = .{
-            .center = .{ .y = body_y, .z = o.nose_z + 0.1 * len },
-            .axes = .{ .{ .x = o.hammer_half_w }, .{ .y = 0.08 }, .{ .z = 0.06 * len } },
-        };
-        n += 1;
-    }
-
-    const model_mat = sharkModelMatrix(s, cam, view.w, view.h);
-    const mid = projectPoint(view, cam, model_mat.transformPoint(.{ .y = body_y })) orelse return;
+    const lean: f32 = if (isGiant(s.model_kind)) 0.08 else mix(0.12, chase_lean, s.follow_mix);
+    const o = shark_outline.outline(.{
+        .kind = @enumFromInt(@intFromEnum(s.model_kind)),
+        .x = s.x,
+        .y = s.y,
+        .depth_z = s.depth_z,
+        .yaw = s.yaw,
+        .pitch = s.pitch,
+        .bank = s.bank,
+        .size = s.size,
+        .follows_mouse = s.follows_mouse,
+        .lean = lean,
+    }, view.w, view.h, view.pull) orelse return;
     // The shader takes the water colour at each pixel's row; a far shark spans few rows.
-    const water = waterColorAt((mid.y - view.y) / @max(view.h, 1.0));
-    const col = premul(.{ .r = water.r, .g = water.g, .b = water.b, .a = alpha });
-    for (parts[0..n]) |*part| paintEllipsoid(rr, view, cam, model_mat, part, col);
+    const water = shark_outline.waterColorAt(o.mid_v);
+    const col = premul(.{ .r = water[0], .g = water[1], .b = water[2], .a = alpha });
+    for (o.parts[0..o.n]) |e| rr.ellipse(view.x + e.cx - e.rx, view.y + e.cy - e.ry, e.rx * 2, e.ry * 2, e.rx, e.ry, e.angle, col);
 }
 
 /// Where the camera `cam` shows scene point `p` in `view`: pixel position, distance ahead of
@@ -2798,35 +2772,6 @@ fn projectPoint(view: View, cam: *const PaintCamera, p: model3d.Vec3) ?struct { 
     if (d < 0.5) return null;
     const k = view.focal() / d;
     return .{ .x = view.centerX() + p.x * k, .y = view.centerY() - p.y * k, .d = d, .k = k };
-}
-
-/// Paints the screen outline of ellipsoid `e` placed by `model_mat`. Near its centre the camera
-/// maps the model linearly, and the image of a ball under a linear map `A` is the ellipse whose
-/// shape matrix is A Aᵀ: its eigenvalues are the squared semi-axes.
-fn paintEllipsoid(rr: *gpu.Renderer, view: View, cam: *const PaintCamera, model_mat: model3d.Mat4, e: *const Ellipsoid, col: Color) void {
-    const c = model_mat.transformPoint(e.center);
-    const at = projectPoint(view, cam, c) orelse return;
-    var p: f32 = 0;
-    var q: f32 = 0;
-    var r: f32 = 0;
-    for (e.axes) |axis| {
-        // Derivative of the projection along the axis: depth moves the point toward the centre.
-        const a = model_mat.transformDir(axis);
-        const gx = (a.x + c.x * a.z / at.d) * at.k;
-        const gy = -(a.y + c.y * a.z / at.d) * at.k;
-        p += gx * gx;
-        q += gx * gy;
-        r += gy * gy;
-    }
-    const mean = (p + r) * 0.5;
-    const half_diff = (p - r) * 0.5;
-    const root = @sqrt(half_diff * half_diff + q * q);
-    const rx = @sqrt(mean + root);
-    if (rx < 0.5) return;
-    // A fin seen edge-on still covers a hairline.
-    const ry = @max(@sqrt(@max(mean - root, 0.0)), 0.5);
-    const angle = 0.5 * std.math.atan2(2.0 * q, p - r);
-    rr.ellipse(at.x - rx, at.y - ry, rx * 2, ry * 2, rx, ry, angle, col);
 }
 
 fn releaseUploadedCpuAssets(ocean: *Ocean) void {
@@ -2876,7 +2821,7 @@ fn paintSharksRange(
     const mesh_k = @min(1.0, 2.0 * (1.0 - still));
     if (!rr.gpu_active and ocean.intro.phase == .loading) {
         for (ocean.sharks[start_idx..end]) |*s| {
-            if (sharkVisible(s, width, height, pull)) paintSharkSilhouette(rr, view, cam, s, s.depth_alpha);
+            if (sharkVisible(s, width, height, pull)) paintSharkSilhouette(rr, view, s, s.depth_alpha);
         }
         return false;
     }
@@ -2899,7 +2844,7 @@ fn paintSharksRange(
         if (outline_k > 0) {
             for (ocean.sharks[start_idx..end], 0..) |*s, idx| {
                 if ((vis_mask & (@as(u16, 1) << @intCast(idx))) == 0) continue;
-                paintSharkSilhouette(rr, view, cam, s, s.depth_alpha * outline_k);
+                paintSharkSilhouette(rr, view, s, s.depth_alpha * outline_k);
             }
         }
         if (mesh_k <= 0) return false;
@@ -4012,6 +3957,19 @@ test "a silhouette is placed by the same camera as the meshes" {
         try std.testing.expectApproxEqAbs((clip.x * 0.5 + 0.5) * view.w, at.x, 0.05);
         try std.testing.expectApproxEqAbs((0.5 - clip.y * 0.5) * view.h, at.y, 0.05);
     }
+}
+
+test "the launcher's silhouettes are posed as the meshes" {
+    const view = View{ .x = 0, .y = 0, .w = 1366, .h = 680, .pull = shark_outline.loading_pull };
+    const cam = PaintCamera.init(view.w, view.h, view.pull);
+    const s = Shark{ .species = .near_mid, .model_kind = .tiger, .x = 300, .y = 420, .depth_z = 0.6, .yaw = -1.9, .pitch = 0.2, .size = 0.53 };
+    const a = sharkModelMatrix(&s, &cam, view.w, view.h);
+    const b = shark_outline.modelMatrix(.{ .kind = .tiger, .x = 300, .y = 420, .depth_z = 0.6, .yaw = -1.9, .pitch = 0.2, .size = 0.53 }, view.w, view.h);
+    for (a.m, b.m) |x, y| try std.testing.expectApproxEqAbs(x, y, 1e-5);
+    // And the outline lands where the camera shows the shark's body.
+    const o = shark_outline.outline(.{ .kind = .tiger, .x = 300, .y = 420, .depth_z = 0.6, .yaw = -1.9, .pitch = 0.2, .size = 0.53 }, view.w, view.h, view.pull) orelse return error.TestUnexpectedResult;
+    const at = projectPoint(view, &cam, a.transformPoint(.{ .y = 0.055 })) orelse return error.TestUnexpectedResult;
+    try std.testing.expectApproxEqAbs(at.y / view.h, o.mid_v, 1e-4);
 }
 
 test "without the GPU the view starts at rest" {

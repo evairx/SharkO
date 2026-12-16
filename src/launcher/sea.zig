@@ -1,9 +1,8 @@
 //! The light motion of the launcher's first frame, drawn on the CPU over the still ocean
-//! (ocean_backdrop.zig) every frame: the surface's light rippling, motes drifting up, kelp swaying
-//! at the sides and far sharks swimming across as dark silhouettes, each with its shadow on the
-//! seafloor. All of it is flat 2D and cheap: a table look-up per pixel in the lit band under the
-//! surface, and spans of a few pixels for the rest, so a frame costs a few milliseconds even on a
-//! low-end CPU (Ryzen 3 3200G class).
+//! (ocean_backdrop.zig) every frame: the surface's light rippling, motes drifting up and kelp
+//! swaying at the sides (the far sharks are sharks.zig). All of it is flat 2D and cheap: a table
+//! look-up per pixel in the lit band under the surface, and spans of a few pixels for the rest,
+//! so a frame costs a few milliseconds even on a low-end CPU (Ryzen 3 3200G class).
 //!
 //! Pixels are 0x00RRGGBB rows of `width` pixels; `t` is seconds since the window opened.
 const std = @import("std");
@@ -37,8 +36,6 @@ pub fn draw(v: View, t: f32) void {
     if (!wave_ready) buildWave();
     surfaceLight(v, t);
     motes(v, t);
-    for (sharks) |s| sharkShadow(v, s, t);
-    for (sharks) |s| shark(v, s, t);
     for (kelp) |k| kelpStalk(v, k, t);
 }
 
@@ -143,154 +140,9 @@ fn mix(dst: u32, rgb: [3]u32, a: u32) u32 {
     return (r << 16) | (g << 8) | b;
 }
 
-// ---- sharks --------------------------------------------------------------------------------
-
-const Shark = struct {
-    /// Length as a share of the view's width.
-    len: f32,
-    /// Height of its middle as a share of the view's height.
-    y: f32,
-    /// Speed in lengths per second; negative swims left.
-    speed: f32,
-    /// Where along its lap it starts (0..1).
-    start: f32,
-    /// Opacity: the farther, the fainter.
-    alpha: f32,
-    /// Tail beat, in beats per second.
-    beat: f32,
-};
-
-const sharks = [_]Shark{
-    .{ .len = 0.10, .y = 0.40, .speed = -0.16, .start = 0.15, .alpha = 0.20, .beat = 0.55 },
-    .{ .len = 0.14, .y = 0.53, .speed = 0.13, .start = 0.55, .alpha = 0.27, .beat = 0.48 },
-    .{ .len = 0.19, .y = 0.62, .speed = -0.11, .start = 0.80, .alpha = 0.34, .beat = 0.42 },
-};
-
-const silhouette_rgb = [3]u32{ 6, 22, 40 };
-
-const Place = struct { x0: f32, cy: f32, len: f32, left: bool };
-
-/// Where a shark is at `t`: it crosses the view and comes round again from the other side.
-fn place(v: View, s: Shark, t: f32) Place {
-    const wf: f32 = @floatFromInt(v.width);
-    const hf: f32 = @floatFromInt(v.height);
-    const len = s.len * wf;
-    const lap = wf + 2.0 * len;
-    const travel = @mod(s.start * lap + @abs(s.speed) * len * t, lap);
-    const x0 = if (s.speed < 0) wf + len - travel - len else travel - 2.0 * len + len;
-    // A slow rise and fall as it swims.
-    const cy = s.y * hf + 0.035 * len * @sin(t * 0.4 + s.start * tau);
-    return .{ .x0 = x0, .cy = cy, .len = len, .left = s.speed < 0 };
-}
-
 fn smooth(e0: f32, e1: f32, x: f32) f32 {
     const k = std.math.clamp((x - e0) / (e1 - e0), 0.0, 1.0);
     return k * k * (3.0 - 2.0 * k);
-}
-
-/// A shark's side view, one column at a time: `u` runs from the nose (0) to the tail tip (1).
-/// Gives the column's spans as offsets from the body's middle line, in lengths: the body with
-/// the dorsal and pectoral fins, and the lower lobe of the tail where it stands apart.
-fn column(u: f32, sway: f32) struct { top: f32, bottom: f32, top2: f32 = 0, bottom2: f32 = 0, two: bool = false } {
-    // The middle line, bent a little toward the tail as it beats.
-    const mid = sway * u * u;
-    var half: f32 = 0;
-    if (u < 0.08) {
-        half = 0.095 * @sqrt(u / 0.08);
-    } else if (u < 0.30) {
-        half = 0.095 + 0.015 * ((u - 0.08) / 0.22);
-    } else if (u < 0.82) {
-        half = 0.110 - 0.090 * smooth(0.30, 0.80, u);
-    }
-    var top = mid - half * 0.92;
-    var bottom = mid + half * 1.08;
-    // The dorsal fin: up steeply, back down along a swept edge.
-    if (u > 0.33 and u < 0.53) {
-        const fin = if (u < 0.45) 0.12 * smooth(0.33, 0.45, u) else 0.12 * (1.0 - smooth(0.45, 0.53, u));
-        top -= fin;
-    }
-    // A pectoral fin, swept back under the belly.
-    if (u > 0.25 and u < 0.45) {
-        const fin = if (u < 0.40) 0.09 * smooth(0.25, 0.40, u) else 0.09 * (1.0 - smooth(0.40, 0.45, u));
-        bottom += fin;
-    }
-    if (u < 0.78) return .{ .top = top, .bottom = bottom };
-    // The tail: an upper lobe rising back to the tip and a shorter lower lobe.
-    const k = (u - 0.78) / 0.22;
-    const up_mid = mid - 0.02 - 0.17 * k;
-    const up_half = 0.032 * (1.0 - k) + 0.005;
-    const up_top = up_mid - up_half;
-    const up_bottom = up_mid + up_half;
-    if (u < 0.82) {
-        return .{ .top = @min(top, up_top), .bottom = @max(bottom, up_bottom) };
-    }
-    if (u < 0.95) {
-        const kl = (u - 0.80) / 0.15;
-        const lo_mid = mid + 0.02 + 0.09 * kl;
-        const lo_half = 0.026 * (1.0 - kl) + 0.004;
-        return .{ .top = up_top, .bottom = up_bottom, .top2 = lo_mid - lo_half, .bottom2 = lo_mid + lo_half, .two = true };
-    }
-    return .{ .top = up_top, .bottom = up_bottom };
-}
-
-fn shark(v: View, s: Shark, t: f32) void {
-    const p = place(v, s, t);
-    const sway = 0.035 * @sin(t * s.beat * tau);
-    const c0: i32 = @max(0, @as(i32, @intFromFloat(@floor(p.x0))));
-    const c1: i32 = @min(v.width, @as(i32, @intFromFloat(@ceil(p.x0 + p.len))));
-    var c = c0;
-    while (c < c1) : (c += 1) {
-        const along = (@as(f32, @floatFromInt(c)) + 0.5 - p.x0) / p.len;
-        if (along < 0 or along > 1) continue;
-        const u = if (p.left) along else 1.0 - along;
-        const col = column(u, sway);
-        span(v, c, p.cy + col.top * p.len, p.cy + col.bottom * p.len, s.alpha);
-        if (col.two) span(v, c, p.cy + col.top2 * p.len, p.cy + col.bottom2 * p.len, s.alpha);
-    }
-}
-
-/// Darkens the pixels of column `x` between `top` and `bottom` (fractional, so the edges are soft).
-fn span(v: View, x: i32, top: f32, bottom: f32, alpha: f32) void {
-    if (!(bottom > top)) return;
-    const y0: i32 = @max(0, @as(i32, @intFromFloat(@floor(top))));
-    const y1: i32 = @min(v.height, @as(i32, @intFromFloat(@ceil(bottom))));
-    var y = y0;
-    while (y < y1) : (y += 1) {
-        const fy: f32 = @floatFromInt(y);
-        const cov = std.math.clamp(@min(fy + 1.0 - top, bottom - fy), 0.0, 1.0);
-        const p = &v.px[@intCast(y * v.width + x)];
-        p.* = mix(p.*, silhouette_rgb, @intFromFloat(alpha * cov * 256.0));
-    }
-}
-
-/// The shark's soft shadow on the seafloor below it, wider and fainter the higher it swims.
-fn sharkShadow(v: View, s: Shark, t: f32) void {
-    const p = place(v, s, t);
-    const hf: f32 = @floatFromInt(v.height);
-    const floor_y = hf * (0.86 + 0.08 * (s.y - 0.40));
-    const rise = std.math.clamp((floor_y - p.cy) / hf, 0.0, 1.0);
-    const rx = p.len * (0.40 + 0.30 * rise);
-    const ry = p.len * 0.06 + 5.0 * v.scale;
-    const alpha = std.math.clamp(s.alpha * 2.2 * (1.0 - 0.6 * rise), 0.0, 0.8);
-    const cx = p.x0 + p.len * 0.5;
-    const x0: i32 = @max(0, @as(i32, @intFromFloat(@floor(cx - rx))));
-    const x1: i32 = @min(v.width, @as(i32, @intFromFloat(@ceil(cx + rx))));
-    const y0: i32 = @max(0, @as(i32, @intFromFloat(@floor(floor_y - ry))));
-    const y1: i32 = @min(v.height, @as(i32, @intFromFloat(@ceil(floor_y + ry))));
-    var y = y0;
-    while (y < y1) : (y += 1) {
-        const dy = (@as(f32, @floatFromInt(y)) + 0.5 - floor_y) / ry;
-        const row = v.px[@intCast(y * v.width)..];
-        var x = x0;
-        while (x < x1) : (x += 1) {
-            const dx = (@as(f32, @floatFromInt(x)) + 0.5 - cx) / rx;
-            const d = dx * dx + dy * dy;
-            if (d >= 1.0) continue;
-            const k = (1.0 - d) * (1.0 - d);
-            const i: usize = @intCast(x);
-            row[i] = mix(row[i], .{ 0, 3, 8 }, @intFromFloat(alpha * k * 256.0));
-        }
-    }
 }
 
 // ---- kelp ----------------------------------------------------------------------------------

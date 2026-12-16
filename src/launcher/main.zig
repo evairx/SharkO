@@ -143,6 +143,7 @@ fn startApp() void {
         .pak_path = pak_path.z(),
         .window = window,
         .release_window = if (window != null) splash.release else null,
+        .sea_sharks = if (window != null) splash.seaSharks else null,
     };
     const code = ready.run_fn(&host);
     switch (code) {

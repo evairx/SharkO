@@ -87,6 +87,8 @@ src/                  Zig UI and rendering engine (imported as `@import("motor")
   font.zig            TrueType reader and glyph rasterizer (mapped system font)
   renderer.zig        Frame recorder: quads, ops, atlas, damage and window state
   raster.zig          CPU rasterizer: SDF rounded boxes, occlusion culling, bands
+  shark_outline.zig   Shark silhouettes (projected ellipses) shared by the exe's first frame and
+                      the app's loading ocean, so the handoff to the 3D sharks has no jump
   cpubackend.zig      Amortized DIB, damage diff, partial clip splitting, GDI blit
   d3d11_backend.zig   CPU-first Direct3D 11 backend and runtime HLSL compiler
   svg.zig             Pure-Zig SVG parser (paths, arcs, shapes, currentColor) and AA CPU rasterizer
@@ -124,7 +126,7 @@ src/                  Zig UI and rendering engine (imported as `@import("motor")
                       app_semver/app_run; checks the host and pak contracts
     abi.zig           host_contract (Host layout, raise only with a new exe; DLLs accept from
                       min_host_contract up) and pak_contract (DLL <-> pak). DLL/pak version from
-                      Turso in CI; the exe's own is launcher_version in build.zig
+                      Turso in CI; the exe carries the same (-Dlauncher_version, default app_version)
     pak.zig           <app>.pak format (models with their textures, deflated)
     pak_models.zig    @import("models") of launcher builds: models found in the pak
     loader_text.bin   "Actualizando" masks the exe embeds (zig build loader-text)

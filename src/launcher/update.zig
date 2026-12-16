@@ -28,7 +28,7 @@ const w = @import("win32");
 const opts = @import("launcher_options");
 const console = @import("console.zig");
 
-pub const enabled = opts.update_host.len != 0 and !std.mem.eql(u8, opts.version, "0.0.0");
+pub const enabled = opts.update_enabled;
 
 const Sha256 = std.crypto.hash.sha2.Sha256;
 const max_path = 32768;

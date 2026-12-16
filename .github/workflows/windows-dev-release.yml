@@ -62,9 +62,10 @@ jobs:
         shell: cmd
         run: call build.bat dev "./app-zig"
 
-      # app-html ships as three files: app-html-dev.exe (the window, its first frame and
-      # "Actualizando"; its own version, set in build.zig), app-html-dev.dll (the app) and
-      # app-html-dev.pak (its models), these two with this build's version.
+      # app-html ships as three files, all with this build's version: app-html-dev.exe (the window,
+      # its first frame and "Actualizando"), app-html-dev.dll (the app) and app-html-dev.pak (its
+      # models). Any exe works with any newer DLL and pak (the DLL accepts every host contract from
+      # abi.min_host_contract up); only the exe's own first frame needs a newer exe to change.
       - name: Build app-html (dev, exe + DLL + pak)
         shell: cmd
         env:
@@ -97,7 +98,7 @@ jobs:
             gh release create "$TAG" bin/*.exe bin/*.dll bin/*.pak \
               --target "$GITHUB_SHA" \
               --title "Windows dev ${VERSION} (${SHORT_SHA})" \
-              --notes "Build dev ${VERSION} de Windows (F1 HUD, F2 DevTools, perflog) del commit ${SHORT_SHA}: ${MSG}. app-html va en tres archivos que van juntos en la misma carpeta: app-html-dev.exe (la ventana, el primer cuadro y \"Actualizando\"), app-html-dev.dll (la app) y app-html-dev.pak (los modelos), la DLL y el pak en la versión ${VERSION}; el exe tiene su propia versión y cambia solo en una actualización grande. Sin la DLL o el pak, el exe se queda en \"Actualizando\"." \
+              --notes "Build dev ${VERSION} de Windows (F1 HUD, F2 DevTools, perflog) del commit ${SHORT_SHA}: ${MSG}. app-html va en tres archivos que van juntos en la misma carpeta: app-html-dev.exe (la ventana, el primer cuadro y \"Actualizando\"), app-html-dev.dll (la app) y app-html-dev.pak (los modelos), los tres en la versión ${VERSION}. Un exe anterior sigue funcionando con esta DLL y este pak; solo el primer cuadro del exe cambia al usar este exe. Sin la DLL o el pak, el exe se queda en \"Actualizando\"." \
               --prerelease
           fi
           echo "release_tag=$TAG" >> "$GITHUB_OUTPUT"

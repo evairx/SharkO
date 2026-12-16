@@ -17,6 +17,19 @@ pub const std_options: std.Options = if (@hasDecl(app, "std_options")) app.std_o
 
 const version = abi.parse(build.version);
 
+comptime {
+    sameLayout(abi.SeaShark, motor.shark_outline.Snapshot);
+}
+
+/// The exe and the app each declare the snapshot of a shark; they must agree byte for byte.
+fn sameLayout(comptime A: type, comptime B: type) void {
+    if (@sizeOf(A) != @sizeOf(B)) @compileError("SeaShark and Snapshot differ in size");
+    for (@typeInfo(A).@"struct".fields) |f| {
+        if (@offsetOf(A, f.name) != @offsetOf(B, f.name) or @sizeOf(f.type) != @sizeOf(@FieldType(B, f.name)))
+            @compileError("SeaShark and Snapshot differ at " ++ f.name);
+    }
+}
+
 fn appSemver(out: *abi.SemVer) callconv(.c) void {
     out.* = version;
 }
@@ -24,7 +37,7 @@ fn appSemver(out: *abi.SemVer) callconv(.c) void {
 /// The DLL decides whether it runs on this exe and this pak; the exe only reports what it says.
 fn appRun(host: *const abi.Host) callconv(.c) i32 {
     if (host.host_contract < abi.min_host_contract or host.host_contract > abi.host_contract or
-        host.size < @sizeOf(abi.Host)) return abi.exit_bad_host;
+        host.size < abi.Host.v1_size) return abi.exit_bad_host;
     const pak_bytes = readWhole(host.pak_path) catch return abi.exit_bad_pak;
     if (!pakFits(pak_bytes)) {
         w.heap_allocator.free(pak_bytes);
@@ -38,6 +51,7 @@ fn appRun(host: *const abi.Host) callconv(.c) i32 {
     motor.window.launcher = .{
         .hwnd = @ptrCast(host.window),
         .release = host.release_window,
+        .sea_sharks = if (host.hasSeaSharks()) @ptrCast(host.sea_sharks) else null,
     };
     const ret = @typeInfo(@TypeOf(app.main)).@"fn".return_type.?;
     if (@typeInfo(ret) == .error_union) {
