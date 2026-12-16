@@ -132,6 +132,7 @@ pub fn build(b: *std.Build) void {
         .optimize = .ReleaseSafe,
     });
     glbpack_host.root_module.addImport("pak", b.createModule(.{ .root_source_file = b.path("src/launcher/pak.zig") }));
+    glbpack_host.root_module.addImport("font", b.createModule(.{ .root_source_file = b.path("src/font.zig") }));
     configureOptimize(glbpack_host, .ReleaseSafe);
 
     // Internal host tool (`src/tools/loadertext.zig`): draws the launcher's "Actualizando" label
@@ -615,8 +616,8 @@ fn isVersion(text: []const u8) bool {
     return dots == 2 and digits > 0;
 }
 
-/// The app's `<name>.pak`: its models/*.glb, packed by glbpack. An app without models gets a pak
-/// with no models, so the three files always ship together.
+/// The app's `<name>.pak`: its models/*.glb and fonts/*, packed by glbpack. An app without them
+/// gets an empty pak, so the files always ship together.
 fn addAppPak(b: *std.Build, glbpack: *std.Build.Step.Compile, app_dir: []const u8, name: []const u8, version: []const u8) std.Build.LazyPath {
     const found = appModels(b, app_dir);
     const run = b.addRunArtifact(glbpack);
@@ -629,50 +630,70 @@ fn addAppPak(b: *std.Build, glbpack: *std.Build.Step.Compile, app_dir: []const u
     const pak = run.addOutputFileArg(b.fmt("{s}.pak", .{name}));
     run.addArg(version);
     for (found.files) |f| run.addFileArg(f);
+    for (found.fonts) |f| run.addFileArg(f);
     return pak;
 }
 
 const AppModels = struct {
     files: []const std.Build.LazyPath = &.{},
     clips: ?std.Build.LazyPath = null,
+    fonts: []const std.Build.LazyPath = &.{},
 };
 
-/// The .glb files of `<app_dir>/models`, sorted, and its clips.txt if there is one.
+/// The .glb files of `<app_dir>/models`, sorted, its clips.txt if there is one, and the fonts of
+/// `<app_dir>/fonts`, sorted.
 fn appModels(b: *std.Build, app_dir: []const u8) AppModels {
     const models_dir = std.fs.path.join(b.allocator, &.{ app_dir, "models" }) catch @panic("OOM");
+    var found: AppModels = .{ .fonts = appFiles(b, app_dir, "fonts", &.{ ".ttf", ".otf", ".woff", ".woff2" }) };
+    found.files = appFiles(b, app_dir, "models", &.{".glb"});
     var dir = (if (std.fs.path.isAbsolute(models_dir))
-        std.fs.openDirAbsolute(models_dir, .{ .iterate = true })
+        std.fs.openDirAbsolute(models_dir, .{})
     else
-        b.build_root.handle.openDir(models_dir, .{ .iterate = true })) catch return .{};
+        b.build_root.handle.openDir(models_dir, .{})) catch return found;
+    defer dir.close();
+    if (dir.access("clips.txt", .{})) |_| {
+        found.clips = resolvePath(b, b.pathJoin(&.{ models_dir, "clips.txt" }));
+    } else |_| {}
+    return found;
+}
+
+/// The files of `<app_dir>/<sub>` ending in one of `exts`, sorted (a fixed order keeps the packed
+/// output, and the build cache, stable).
+fn appFiles(b: *std.Build, app_dir: []const u8, sub: []const u8, exts: []const []const u8) []const std.Build.LazyPath {
+    const sub_dir = std.fs.path.join(b.allocator, &.{ app_dir, sub }) catch @panic("OOM");
+    var dir = (if (std.fs.path.isAbsolute(sub_dir))
+        std.fs.openDirAbsolute(sub_dir, .{ .iterate = true })
+    else
+        b.build_root.handle.openDir(sub_dir, .{ .iterate = true })) catch return &.{};
     defer dir.close();
 
     var names = std.ArrayList([]const u8).init(b.allocator);
     var it = dir.iterate();
     while (it.next() catch null) |ent| {
-        if (ent.kind == .file and std.ascii.endsWithIgnoreCase(ent.name, ".glb")) {
-            names.append(b.allocator.dupe(u8, ent.name) catch @panic("OOM")) catch @panic("OOM");
+        if (ent.kind != .file) continue;
+        for (exts) |ext| {
+            if (std.ascii.endsWithIgnoreCase(ent.name, ext)) {
+                names.append(b.allocator.dupe(u8, ent.name) catch @panic("OOM")) catch @panic("OOM");
+                break;
+            }
         }
     }
-    // A fixed order keeps the packed output, and the build cache, stable.
     std.mem.sort([]const u8, names.items, {}, struct {
         fn lessThan(_: void, x: []const u8, y: []const u8) bool {
             return std.mem.lessThan(u8, x, y);
         }
     }.lessThan);
     const files = b.allocator.alloc(std.Build.LazyPath, names.items.len) catch @panic("OOM");
-    for (names.items, files) |n, *f| f.* = resolvePath(b, b.pathJoin(&.{ models_dir, n }));
-    const clips: ?std.Build.LazyPath = if (dir.access("clips.txt", .{})) |_|
-        resolvePath(b, b.pathJoin(&.{ models_dir, "clips.txt" }))
-    else |_|
-        null;
-    return .{ .files = files, .clips = clips };
+    for (names.items, files) |n, *f| f.* = resolvePath(b, b.pathJoin(&.{ sub_dir, n }));
+    return files;
 }
 
-/// When `<app_dir>/models` holds .glb files, packs them with `glbpack` and adds the generated
-/// `@import("models")` to `module`. Apps without models are left as they are.
+/// When `<app_dir>/models` holds .glb files or `<app_dir>/fonts` holds fonts, packs them with
+/// `glbpack` and adds the generated `@import("models")` to `module`. Apps without either are left
+/// as they are.
 fn addAppModels(b: *std.Build, module: *std.Build.Module, glbpack: *std.Build.Step.Compile, app_dir: []const u8) void {
     const found = appModels(b, app_dir);
-    if (found.files.len == 0) return;
+    if (found.files.len == 0 and found.fonts.len == 0) return;
     const run = b.addRunArtifact(glbpack);
     const out_dir = run.addOutputDirectoryArg("models");
     if (found.clips) |c| {
@@ -680,6 +701,7 @@ fn addAppModels(b: *std.Build, module: *std.Build.Module, glbpack: *std.Build.St
         run.addFileArg(c);
     }
     for (found.files) |f| run.addFileArg(f);
+    for (found.fonts) |f| run.addFileArg(f);
     module.addAnonymousImport("models", .{ .root_source_file = out_dir.path(b, "models.zig") });
 }
 

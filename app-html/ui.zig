@@ -9,9 +9,10 @@ const gpu = motor.renderer;
 const ocean_mod = @import("ocean.zig");
 const motion = @import("motion.zig");
 
-const lato_regular_woff2 = @embedFile("fonts/Lato-Regular.woff2");
-const lato_bold_woff2 = @embedFile("fonts/Lato-Bold.woff2");
-const lato_black_woff2 = @embedFile("fonts/Lato-Black.woff2");
+/// The UI's Lato (fonts/, weights 400, 700 and 900). The build stores them as plain TrueType,
+/// deflated, beside the models (glbpack: the .pak of a launcher build, embedded otherwise), so
+/// reading them needs no DirectWrite on the user's machine.
+const models = @import("models");
 
 const ppt_icon_svg =
     \\<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3v4a1 1 0 0 0 1 1h4"/><path d="M5 18h1.5a1.5 1.5 0 0 0 0 -3h-1.5v6"/><path d="M11 18h1.5a1.5 1.5 0 0 0 0 -3h-1.5v6"/><path d="M16.5 15h3"/><path d="M18 15v6"/><path d="M5 12v-7a2 2 0 0 1 2 -2h7l5 5v4"/></svg>
@@ -1926,9 +1927,30 @@ fn runApp(console: DevConsole) !void {
         effects_thread.join();
     }
 
+    const lato_regular = latoFace(a, "Lato-Regular");
+    defer if (lato_regular) |f| a.free(f);
+    const lato_bold = latoFace(a, "Lato-Bold");
+    defer if (lato_bold) |f| a.free(f);
+    const lato_black = latoFace(a, "Lato-Black");
+    defer if (lato_black) |f| a.free(f);
+
     var win = ui.window("Crear un documento");
-    _ = win.size(1240, 680).fontBytes(lato_regular_woff2).fontWeightBytes(lato_bold_woff2, lato_black_woff2);
+    _ = win.size(1240, 680).fontWeightBytes(lato_bold, lato_black);
+    if (lato_regular) |f| _ = win.fontBytes(f);
     try win.run(a, root);
+}
+
+/// One weight of the UI's Lato as plain TrueType, or null (the dev console says why; the UI then
+/// uses the system font for that weight).
+fn latoFace(a: std.mem.Allocator, name: []const u8) ?[]u8 {
+    const p = models.find(name) orelse {
+        motor.devtrace.mark("ERROR: {s} no viene en assets.pak.", .{name});
+        return null;
+    };
+    return motor.packed_asset.inflate(a, p.data, p.size) catch |err| {
+        motor.devtrace.mark("ERROR: no pude desempacar {s} ({s}).", .{ name, @errorName(err) });
+        return null;
+    };
 }
 
 /// Where the type menu rests open, below the selector, and where it starts from and goes back to.

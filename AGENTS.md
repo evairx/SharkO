@@ -129,13 +129,14 @@ src/                  Zig UI and rendering engine (imported as `@import("motor")
     abi.zig           host_contract (Host layout, raise only with a new exe; DLLs accept from
                       min_host_contract up) and pak_contract (DLL <-> pak). DLL/pak version from
                       Turso in CI; the exe carries the same (-Dlauncher_version, default app_version)
-    pak.zig           <app>.pak format (models with their textures, deflated)
-    pak_models.zig    @import("models") of launcher builds: models found in the pak
+    pak.zig           <app>.pak format (models with their textures, and the app's fonts as plain TTF, deflated)
+    pak_models.zig    @import("models") of launcher builds: models and fonts found in the pak
     loader_text.bin   "Actualizando" masks the exe embeds (zig build loader-text)
   tools/
     glbpack.zig       Build-time host tool: packs an app's models/*.glb (only the clips in
-                      models/clips.txt, unused data dropped, deflated) into @import("models")
-                      or, with --pak, into <app>.pak
+                      models/clips.txt, unused data dropped, deflated) and its fonts/* (WOFF2
+                      unpacked to plain TTF on the Windows host, so the app needs no DirectWrite)
+                      into @import("models") or, with --pak, into <app>.pak
     loadertext.zig    Build-time host tool: draws the launcher's label into launcher/loader_text.bin
     blobpack.zig      Build-time host tool: packs the labels the launcher exe embeds (16 levels, empty runs counted)
     hlslpack.zig      Build-time host tool: compiles shaders/dx11/d3d11.hlsl with the host's

@@ -1,6 +1,10 @@
-//! Build-time packer for an app's `models/*.glb` (host tool, never shipped).
+//! Build-time packer for an app's `models/*.glb` and `fonts/*` (host tool, never shipped).
 //!
-//! Usage: glbpack <out_dir> [--clips <clips.txt>] [--pak <out.pak> <major.minor.patch>] <model.glb>...
+//! Usage: glbpack <out_dir> [--clips <clips.txt>] [--pak <out.pak> <major.minor.patch>] <model.glb|font>...
+//!
+//! A font (.ttf, .otf, .woff, .woff2) is stored as plain TrueType/OpenType, deflated, under its
+//! file name without the extension: WOFF2 is unpacked here (DirectWrite, so on a Windows host)
+//! and checked with the app's own font parser, so the app never needs DirectWrite to read it.
 //!
 //! For each model it:
 //!   1. keeps only the animation clips listed in `clips.txt` (all of them when there is no list),
@@ -13,6 +17,7 @@
 //! The models in the repo stay untouched, so a fresh Blender export just replaces them.
 const std = @import("std");
 const pak = @import("pak");
+const font = @import("font");
 
 const Value = std.json.Value;
 
@@ -65,7 +70,7 @@ pub fn main() !void {
     var table = std.ArrayList(u8).init(a);
     for (args[first_model..]) |model_path| {
         const raw = try std.fs.cwd().readFileAlloc(a, model_path, 256 * 1024 * 1024);
-        const slim = try slimGlb(a, raw, keep);
+        const slim = if (isFont(model_path)) try plainFont(a, raw, model_path) else try slimGlb(a, raw, keep);
         const compressed = try deflate(a, slim);
 
         const base = std.fs.path.basename(model_path);
@@ -96,6 +101,26 @@ pub fn main() !void {
         const bytes = try pak.write(a, pak_version, entries.items);
         try std.fs.cwd().writeFile(.{ .sub_path = p, .data = bytes });
     }
+}
+
+fn isFont(path: []const u8) bool {
+    for ([_][]const u8{ ".ttf", ".otf", ".woff", ".woff2" }) |ext| {
+        if (std.ascii.endsWithIgnoreCase(path, ext)) return true;
+    }
+    return false;
+}
+
+/// The font as plain TrueType/OpenType, checked with the app's parser.
+fn plainFont(a: std.mem.Allocator, raw: []const u8, path: []const u8) ![]const u8 {
+    const plain = if (font.isWoffContainer(raw)) font.unpackWoff(a, raw) catch |err| {
+        std.debug.print("glbpack: can't unpack {s} ({s}); WOFF/WOFF2 needs a Windows host\n", .{ path, @errorName(err) });
+        return err;
+    } else raw;
+    _ = font.Font.parse(plain) catch |err| {
+        std.debug.print("glbpack: the app can't read {s} ({s})\n", .{ path, @errorName(err) });
+        return err;
+    };
+    return plain;
 }
 
 fn parseVersion(text: []const u8) !pak.Version {
