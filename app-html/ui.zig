@@ -71,7 +71,7 @@ const AppState = struct {
     composer_visible: ui.Store(bool),
     /// True until the opening flight ends; shows the layer painted over the input.
     intro_active: ui.Store(bool),
-    /// The "Actualizando" spinner in the bottom-right corner while Direct3D 11 loads.
+    /// The loading spinner in the bottom-right corner while Direct3D 11 loads.
     loader_visible: ui.Store(bool),
     loader_motion: ui.Store(ui.Motion),
     /// The DLL's version, "vX.X.X", in the bottom-left corner once Direct3D 11 has taken over.
@@ -485,7 +485,7 @@ fn paintOcean(rr: *gpu.Renderer, x: f32, y: f32, width: f32, height: f32, scale:
     if (self.ocean.intro.phase != .loading) self.backend_ready.store(true, .release);
 }
 
-/// Size of the spinner beside "Actualizando", in logical px.
+/// Size of the loading spinner, in logical px.
 const loader_spinner_size: f32 = 18;
 /// One turn of the spinner, in seconds.
 const loader_turn_seconds: f32 = 0.9;
@@ -493,8 +493,8 @@ const loader_turn_seconds: f32 = 0.9;
 const loader_hidden_pose: ui.Motion = .{ .opacity = 0, .scale = 0.94 };
 const loader_shown_pose: ui.Motion = .{ .opacity = 1, .scale = 1 };
 
-/// Under the launcher, whose window already shows "Actualizando" where the app draws it, the
-/// loader starts shown, so the app's first frame in that same window keeps the same picture.
+/// Under the launcher, whose window already shows the spinner where the app draws it, the loader
+/// starts shown, so the app's first frame in that same window keeps the same picture.
 fn loaderStartPose() ui.Motion {
     return if (motor.window.launchedFromSplash()) loader_shown_pose else loader_hidden_pose;
 }
@@ -534,27 +534,25 @@ fn loaderColor(alpha: f32) gpu.Color {
     return .{ .r = 0.80 * alpha, .g = 0.93 * alpha, .b = 1.0 * alpha, .a = alpha };
 }
 
-/// The "Actualizando" spinner and text in the bottom-right corner, shown while the window still draws on the
-/// CPU and Direct3D 11 loads.
+/// The spinner in the bottom-right corner, shown while the window still draws on the CPU and
+/// Direct3D 11 loads. No text: nothing is updating by now. The launcher's window draws its
+/// spinner in the same place (src/launcher/splash.zig, `layoutLoader`).
 fn buildLoader(a: std.mem.Allocator, state: *AppState) !*ui.Element {
     const spinner = try ui.canvas(a);
     _ = spinner.w(ui.px(loader_spinner_size)).h(ui.px(loader_spinner_size)).flexShrink(0)
         .with(.{ .pointer = false })
         .paintCanvas(paintLoaderSpinner, state, true);
 
-    const label = try ui.textNode(a, "Actualizando");
-    _ = label.fontSize(13).fontWeight(700).colorHex(0xDCEFFB);
-
     const loader = try ui.div(a);
-    _ = loader.absolute().right(28).bottom(24).z(120).flex().itemsCenter().gap(10)
+    _ = loader.absolute().right(28).bottom(24).z(120).flex().itemsCenter()
         .with(.{ .pointer = false })
-        .children(&.{ spinner, label });
+        .children(&.{spinner});
     try ui.motionStore(a, loader, &state.loader_motion);
     try ui.displayStore(a, loader, &state.loader_visible, .flex, .none);
     return loader;
 }
 
-/// The DLL's version ("vX.X.X") in the bottom-left corner, across from where "Actualizando" was.
+/// The DLL's version ("vX.X.X") in the bottom-left corner, across from where the loader was.
 /// The launcher's DLL sets it; a plain exe has none and shows nothing.
 fn buildVersion(a: std.mem.Allocator, state: *AppState) !*ui.Element {
     const label = try ui.textNode(a, motor.window.app_version orelse "");
@@ -942,17 +940,18 @@ fn buildWorkspaceView(a: std.mem.Allocator, state: *AppState) !*ui.Element {
     return view;
 }
 
-/// Side of a picture shown in the chat, in logical px: three fit across the sidebar.
-const chat_media_px: f32 = 96;
+/// Side of a picture shown in the chat, in logical px: small, so it stays out of the
+/// conversation's way; all four attachments fit on one line of the sidebar.
+const chat_media_px: f32 = 56;
 
 /// Pictures and file names of the first message, right-aligned above its bubble.
 fn buildFirstMessageMedia(a: std.mem.Allocator, state: *AppState) !*ui.Element {
     var items: [attachment_count]*ui.Element = undefined;
     for (0..attachment_count) |i| {
         const picture = try ui.image(a, "");
-        _ = picture.w(ui.px(chat_media_px)).h(ui.px(chat_media_px)).rounded(14)
+        _ = picture.w(ui.px(chat_media_px)).h(ui.px(chat_media_px)).flexShrink(0).rounded(10)
             .bgColor(ui.rgba(chat_box_bg)).border(1, chat_box_border)
-            .with(.{ .shadow = .{ .offset_x = 0, .offset_y = 6, .blur = 16, .spread = -6, .color = ui.rgba(0x80010810) } });
+            .with(.{ .shadow = .{ .offset_x = 0, .offset_y = 3, .blur = 10, .spread = -4, .color = ui.rgba(0x80010810) } });
         try ui.displayStore(a, picture, &state.first_media_is_image[i], .block, .none);
         state.first_media_images[i] = picture;
 
@@ -2124,7 +2123,7 @@ const Motions = struct {
         }
         if (m.loader_done and !m.loader_opacity.active and !m.loader_scale.active and state.loader_visible.get()) {
             state.loader_visible.set(false);
-            // "Actualizando" is gone: the version takes its turn, bottom left.
+            // The loader is gone: the version takes its turn, bottom left.
             if (motor.window.app_version != null) m.version_opacity.animate(1, 320, .power2_out, now);
         }
         if (m.version_opacity.update(now)) {

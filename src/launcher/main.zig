@@ -1,5 +1,5 @@
 //! Launcher exe: the app's first frame and nothing else. It opens the app's window, draws the
-//! animated ocean and "Actualizando" on the CPU (splash.zig), and starts the app in that same
+//! animated ocean and the loader on the CPU (splash.zig), and starts the app in that same
 //! window from its set in %LOCALAPPDATA%\<app>\latest\ (not next to the exe, which may sit on the
 //! Desktop):
 //!   - `engine.dll`: the app's engine (src/engine/), loaded first. It owns the local database
@@ -10,16 +10,19 @@
 //! there or doesn't load. Folders and updates: sets.zig.
 //!
 //! At launch, before the window: a complete set waiting in update\ becomes latest\ (and the old
-//! one old\); when it brings a new exe, the new exe starts and this one ends. Then the window
-//! opens and a watcher thread asks the engine what to do (src/engine/api.zig, `Plan`): load the
-//! core, move a set it just downloaded into latest\ and ask again, wait (download failed, or this
-//! exe can't run the latest version and the new one isn't here yet), or ask for a restart with a
-//! "Reiniciar" button. While the app runs, the engine keeps checking in the background and leaves
-//! new versions in update\ for the next launch.
+//! one old\); when it brings a new exe, the new exe starts and this one ends. Then engine.dll
+//! loads and reads its cache (`peek`, no network): when the cache says latest\ already is the
+//! latest version, the first frame shows only the spinner (nothing is updating) and the watcher
+//! thread loads the core at once. Otherwise the first frame says "Actualizando" and the watcher
+//! asks the engine what to do (src/engine/api.zig, `Plan`): load the core, move a set it just
+//! downloaded into latest\ and ask again, wait (download failed, or this exe can't run the latest
+//! version and the new one isn't here yet), or ask for a restart with a "Reiniciar" button. While
+//! the app runs, the engine keeps checking in the background and leaves new versions in update\
+//! for the next launch.
 //! A build's `<app>.dll` and `<app>.pak` next to the exe are copied into latest\ when it has none
 //! (and, in local builds, which never update, whenever they change).
-//! Dev builds open the dev console first and report every step there and in launcher.log; the app
-//! keeps writing to the same console.
+//! Dev builds open the dev console first and report every step there (no log file); the app keeps
+//! writing to the same console.
 //!
 //! Files are handled with Win32 calls on UTF-16 paths: std.fs on Windows returns 64 KB path
 //! buffers by value, which put ~200 KB of zeros into the exe.
@@ -57,7 +60,6 @@ var beside_pak: Path = .{};
 var dll_path: Path = .{};
 var pak_path: Path = .{};
 var engine_path: Path = .{};
-var scratch: Path = .{};
 var part: Path = .{};
 var show_buf: [4096]u8 = undefined;
 
@@ -84,23 +86,28 @@ var engine_module: ?w.HINSTANCE = null;
 var engine: ?*const api.Api = null;
 /// The exe on disk was replaced by a newer one during this run.
 var exe_replaced = false;
+/// The engine's cache said, before the first frame, that latest\ is the latest version: the
+/// watcher loads the core without asking the engine again.
+var cache_says_load = false;
 
 pub fn main() void {
     console.open();
     sets.init() catch |err| fail(err);
-    if (opts.devtools) {
-        scratch.join(&sets.root, "launcher.log") catch {};
-        console.openLog(scratch.z());
-    }
     console.print("[launcher] {s} {d}.{d}.{d} (contrato de exe {d}): abro la ventana con el primer cuadro dibujado por CPU.", .{ opts.app_name, version.major, version.minor, version.patch, opts.exe_contract });
     console.print("[launcher] Los archivos de la app van en {s}", .{sets.showRoot()});
     sets.waitForParent();
     sets.deleteOldExe();
+    sets.deleteOldLogs();
     sets.migrateFlat();
     findFiles() catch |err| fail(err);
     // A set the engine left in update\ (the app was open then) becomes latest\ now, before
     // anything of it is loaded. With a new exe in it, the new exe takes it from here.
     if (sets.apply().exe_replaced) sets.relaunch();
+
+    // engine.dll and its cache come first, before the first frame: they decide what it says.
+    importBeside();
+    cache_says_load = checkCache();
+    splash.setMode(if (cache_says_load) .loading else .updating);
 
     // Per-monitor v2 DPI awareness, as the app's window uses.
     _ = w.SetProcessDpiAwarenessContext(@as(isize, -4));
@@ -169,12 +176,6 @@ fn findFiles() !void {
     try sets.inLatest(&dll_path, api.core_file);
     try sets.inLatest(&pak_path, api.pak_file);
     try sets.inLatest(&engine_path, api.engine_file);
-    // The app's dev log (golayout.log) goes there too, not next to the exe.
-    const log_var = std.unicode.utf8ToUtf16LeStringLiteral("GOLAYOUT_LOG");
-    if (w.GetEnvironmentVariableW(log_var, null, 0) == 0) {
-        scratch.join(&sets.root, "golayout.log") catch return;
-        _ = w.SetEnvironmentVariableW(log_var, scratch.z());
-    }
 }
 
 /// Copies a build's `<app>.dll` and `<app>.pak` from next to the exe into latest\: when it has
@@ -255,10 +256,21 @@ fn openEngine() !void {
         .exe_replaced = @intFromBool(exe_replaced),
         .cache_ttl_s = opts.cache_ttl_s,
         .log = console.engineLog,
+        .exe_version = std.fmt.comptimePrint("{s}", .{opts.launcher_version}),
     };
     if (e.open(&cfg) != 0) console.print("[launcher] El engine abrió con problemas: sigue sin actualizar.", .{});
     engine_module = module;
     engine = e;
+}
+
+/// Loads engine.dll and asks it, from its cache alone, whether the core can load now. False when
+/// the engine didn't load (the watcher tries again) or the cache can't tell.
+fn checkCache() bool {
+    loadEngine() catch return false;
+    const e = engine orelse return false;
+    var plan: api.Plan = .{};
+    e.peek(&plan);
+    return plan.action == .load;
 }
 
 fn unloadEngine() void {
@@ -298,8 +310,8 @@ fn parkOnRestart() noreturn {
 /// The watcher thread: asks the engine what to do until the app starts, and again whenever it
 /// refuses.
 fn watchMain(_: ?*anyopaque) callconv(.winapi) u32 {
-    importBeside();
     var apply_failed = false;
+    var from_cache = cache_says_load;
     while (true) {
         if (engine == null) {
             loadEngine() catch {
@@ -310,7 +322,12 @@ fn watchMain(_: ?*anyopaque) callconv(.winapi) u32 {
             };
         }
         var plan: api.Plan = .{};
-        engine.?.startup(&plan);
+        // Only the first time round: anything after that asks the engine again.
+        if (from_cache) {
+            from_cache = false;
+        } else {
+            engine.?.startup(&plan);
+        }
         const retry_ms: u32 = @max(plan.retry_s, 1) * 1000;
         switch (plan.action) {
             .load => {},
@@ -339,7 +356,9 @@ fn watchMain(_: ?*anyopaque) callconv(.winapi) u32 {
                 continue;
             },
         }
-        splash.setMode(.updating);
+        // Nothing to update (any more): only the spinner stays while the core loads, as the app's
+        // own loader shows it.
+        splash.setMode(.loading);
         if (prepare()) {
             // The engine keeps checking in the background while the app runs.
             engine.?.watch();
@@ -357,6 +376,7 @@ fn watchMain(_: ?*anyopaque) callconv(.winapi) u32 {
             unloadEngine();
             if (refused_code == abi.exit_needs_restart) parkOnRestart();
         }
+        splash.setMode(.updating);
         console.print("[launcher] Sigo en \"Actualizando\". Reviso de nuevo en {d} s o cuando cambien core.dll o assets.pak.", .{retry_ms / 1000});
         nap(retry_ms);
     }

@@ -37,6 +37,10 @@ pub const Config = extern struct {
     /// How long a version answer stays fresh in the cache, in seconds.
     cache_ttl_s: u32,
     log: ?LogFn,
+    /// Added in engine contract 2: the exe's own version, "major.minor.patch", zero-terminated.
+    /// Read it only when `size` reaches past it. A version older than this is never a target:
+    /// a cached answer naming one is stale, and the Worker naming one doesn't take the app back.
+    exe_version: [*:0]const u8,
 };
 
 pub const Action = enum(u32) {
@@ -81,6 +85,11 @@ pub const Api = extern struct {
     watch: *const fn () callconv(.c) void,
     /// Stops the thread and closes the database, before the exe frees the DLL.
     close: *const fn () callconv(.c) void,
+    /// Added in engine contract 2. Decides from the cache alone, in a few milliseconds and
+    /// without the network or any download; the exe calls it before its first frame. `.load` when
+    /// the cached latest version is still fresh, isn't older than the exe, the exe may run it and
+    /// latest\ already holds it. Anything else is `.wait`: the exe calls `startup`.
+    peek: *const fn (plan: *Plan) callconv(.c) void,
 };
 
 /// Name of the mutex that the exe and the engine hold while they write `update\` or swap folders.

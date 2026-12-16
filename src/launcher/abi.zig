@@ -20,8 +20,9 @@ pub const host_contract: u16 = 2;
 pub const min_host_contract: u16 = 1;
 pub const pak_contract: u16 = 2;
 /// engine.dll's contract (src/engine/api.zig): rises when its functions change in a way older
-/// callers can't use.
-pub const engine_contract: u16 = 1;
+/// callers can't use, or when the exe needs functions an older engine lacks (the exe then writes
+/// its own copy over an older engine). 2: `peek` and `Config.exe_version`.
+pub const engine_contract: u16 = 2;
 /// The oldest engine contract this DLL runs with, when the exe hands it an engine.
 pub const min_engine_contract: u16 = 1;
 

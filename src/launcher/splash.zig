@@ -2,8 +2,9 @@
 //! frame drawn on the CPU. It has the app window's title, size and dark title bar, the app's still
 //! ocean (src/ocean_backdrop.zig, the same code the app's CPU path draws) brought to life with
 //! light 2D motion (sea.zig: the surface's light rippling, kelp swaying; sharks.zig: the app's own
-//! far sharks swimming by, which the app carries on with), and the "Actualizando" spinner and label in the
-//! bottom-right corner, where the app draws its own loader (app-html/ui.zig, `buildLoader`).
+//! far sharks swimming by, which the app carries on with), and the loader in the bottom-right
+//! corner: the spinner where the app draws its own (app-html/ui.zig, `buildLoader`), with
+//! "Actualizando" beside it only while an update is under way.
 //!
 //! It is the only window: when the app starts, it takes this window over (src/window.zig,
 //! `Launcher`) and draws into it, so the user never sees a window close and another open.
@@ -33,8 +34,10 @@ pub const WM_RESTART = w.WM_APP + 2;
 
 /// What the bottom-right corner says.
 pub const Mode = enum(u8) {
-    /// Spinner and "Actualizando".
+    /// Spinner and "Actualizando": checking for or bringing in a new version.
     updating,
+    /// Only the spinner, in the corner, as the app's loader: nothing to update, the app opens.
+    loading,
     /// "Sin conexión para actualizar": the app can't open until the update downloads.
     offline,
     /// "Reinicia para terminar de actualizar" and the "Reiniciar" button.
@@ -106,6 +109,9 @@ var width: i32 = 0;
 var height: i32 = 0;
 var scale: f32 = 1;
 var spin_box: Box = .{};
+/// Top-left corner of the spinner, logical px.
+var spin_left: f32 = 0;
+var spin_top: f32 = 0;
 /// Where the label's mask goes in the frame (null: no label).
 var label_mask: ?*const Mask = null;
 var label_x: i32 = 0;
@@ -163,16 +169,19 @@ fn unpackLabel(comptime b: anytype) Label {
     return parseLabel(bytes) catch .{ .width = 0, .ascent = 0, .line_h = 0 };
 }
 
-/// Switches what the corner says. Any thread.
+/// Switches what the corner says. Any thread; before the window opens it sets what the first
+/// frame shows. The mode changes under the pictures' lock, so no frame draws the new mode at the
+/// old mode's place.
 pub fn setMode(m: Mode) void {
-    if (mode.swap(@intFromEnum(m), .acq_rel) == @intFromEnum(m)) return;
-    const h = hwnd orelse return;
     lock.lock();
-    if (frame.len != 0) {
+    const changed = mode.swap(@intFromEnum(m), .acq_rel) != @intFromEnum(m);
+    if (changed and frame.len != 0) {
         layoutLoader();
         drawFrame();
     }
     lock.unlock();
+    if (!changed) return;
+    const h = hwnd orelse return;
     _ = w.InvalidateRect(h, null, 0);
 }
 
@@ -481,6 +490,7 @@ fn drawFrame() void {
             drawLabel();
             drawSpinner();
         },
+        .loading => drawSpinner(),
         .offline => drawMask(text2, label_rgb),
         .restart => {
             drawMask(text2, label_rgb);
@@ -506,13 +516,14 @@ fn freeBuffers() void {
     height = 0;
 }
 
-/// Places the loader as the app's layout does (a row at the bottom-right corner: spinner, gap,
-/// label, centred on one line), or the message and button of the other modes in the same corner.
+/// Places the loader as the app's layout does (a row at the bottom-right corner: spinner, then the
+/// gap and the label while updating, centred on one line), or the message and button of the other
+/// modes in the same corner.
 fn layoutLoader() void {
     const lw = @as(f32, @floatFromInt(width)) / scale;
     const lh = @as(f32, @floatFromInt(height)) / scale;
     switch (currentMode()) {
-        .updating => {},
+        .updating, .loading => {},
         .offline => {
             const l = &offline_label;
             const row_h = l.line_h;
@@ -538,11 +549,14 @@ fn layoutLoader() void {
             return;
         },
     }
-    const row_h = @max(spinner_size, label.line_h);
-    const row_w = spinner_size + loader_gap + label.width;
+    const with_label = currentMode() == .updating;
+    const row_h = if (with_label) @max(spinner_size, label.line_h) else spinner_size;
+    const row_w = if (with_label) spinner_size + loader_gap + label.width else spinner_size;
     const left = lw - loader_right - row_w;
     const top = lh - loader_bottom - row_h;
     const sy = top + (row_h - spinner_size) * 0.5;
+    spin_left = left;
+    spin_top = sy;
     spin_box = .{
         .x0 = @intFromFloat(@floor(left * scale) - 1),
         .y0 = @intFromFloat(@floor(sy * scale) - 1),
@@ -551,7 +565,7 @@ fn layoutLoader() void {
     };
     clampBox(&spin_box);
 
-    label_mask = pickMask();
+    label_mask = if (with_label) pickMask() else null;
     const m = label_mask orelse return;
     const k = @as(f32, @floatFromInt(m.pct)) / 100.0;
     const text_x = left + spinner_size + loader_gap;
@@ -633,13 +647,8 @@ fn drawSpinner() void {
     const thick = 2.0 * scale;
     const radius = size * 0.5 - thick;
     if (!(radius > 0)) return;
-    const lw = @as(f32, @floatFromInt(width)) / scale;
-    const lh = @as(f32, @floatFromInt(height)) / scale;
-    const row_h = @max(spinner_size, label.line_h);
-    const left = (lw - loader_right - (spinner_size + loader_gap + label.width)) * scale;
-    const top = (lh - loader_bottom - row_h + (row_h - spinner_size) * 0.5) * scale;
-    const cx = left + size * 0.5;
-    const cy = top + size * 0.5;
+    const cx = spin_left * scale + size * 0.5;
+    const cy = spin_top * scale + size * 0.5;
 
     // The ring.
     while (y < b.y1) : (y += 1) {

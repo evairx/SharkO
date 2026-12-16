@@ -12,7 +12,7 @@ pub fn build(b: *std.Build) void {
     // Release also compiles out HUD/DevTools and performance logging.
     const gui = b.option(bool, "gui", "Build windowed app with no console (Windows subsystem)") orelse false;
     const devtools = b.option(bool, "devtools", "Include F1 HUD and F2 DevTools panel") orelse true;
-    const perflog = b.option(bool, "perflog", "Write golayout.log performance log") orelse devtools;
+    const perflog_opt = b.option(bool, "perflog", "Write golayout.log performance log (never in launcher builds)") orelse devtools;
 
     // Single app target selected by path (directory or .zig entry file).
     const app_path = b.option([]const u8, "app", "App directory or .zig entry file (default: app-zig/main.zig)") orelse "app-zig/main.zig";
@@ -21,6 +21,8 @@ pub fn build(b: *std.Build) void {
     // "Actualizando", drawn on the CPU); the app is `<name>.dll` and its models `<name>.pak`, which
     // the exe loads from its folder (src/launcher/main.zig).
     const launcher = b.option(bool, "launcher", "Build the app as <name>.exe (first frame) + <name>.dll + <name>.pak") orelse false;
+    // A launcher build's app runs from %LOCALAPPDATA%\<app>\latest\ and writes no log file there.
+    const perflog = perflog_opt and !launcher;
     // The launcher's window copies the app's: same title and client size (app-html's by default).
     const launcher_title = b.option([]const u8, "launcher_title", "Window title of the launcher exe (the app's)") orelse "Crear un documento";
     const launcher_width = b.option(i32, "launcher_width", "Client width of the launcher window in logical px") orelse 1240;
