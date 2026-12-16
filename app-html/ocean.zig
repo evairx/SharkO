@@ -2774,7 +2774,8 @@ fn meshFogBlend(fog: f32) f32 {
 fn paintSharkSilhouette(rr: *gpu.Renderer, view: View, ocean: *Ocean, slot: usize, s: *const Shark, alpha: f32) void {
     if (alpha < 0.004) return;
     const lean: f32 = if (isGiant(s.model_kind)) 0.08 else mix(0.12, chase_lean, s.follow_mix);
-    const sil = shark_outline.silhouette(.{
+    var sil: shark_outline.Silhouette = undefined;
+    if (!shark_outline.silhouette(&sil, .{
         .kind = @enumFromInt(@intFromEnum(s.model_kind)),
         .x = s.x,
         .y = s.y,
@@ -2785,7 +2786,7 @@ fn paintSharkSilhouette(rr: *gpu.Renderer, view: View, ocean: *Ocean, slot: usiz
         .size = s.size,
         .follows_mouse = s.follows_mouse,
         .lean = lean,
-    }, view.w, view.h, view.pull) orelse return;
+    }, view.w, view.h, view.pull)) return;
     // Whole pixels of the window, inside the view.
     const clip = shark_outline.Clip{
         .x0 = @intFromFloat(@floor(view.x)),
@@ -4080,7 +4081,8 @@ test "the launcher's silhouettes are posed as the meshes" {
     const b = shark_outline.modelMatrix(.{ .kind = .tiger, .x = 300, .y = 420, .depth_z = 0.6, .yaw = -1.9, .pitch = 0.2, .size = 0.53 }, view.w, view.h);
     for (a.m, b.m) |x, y| try std.testing.expectApproxEqAbs(x, y, 1e-5);
     // And the silhouette lands where the camera shows the shark's body.
-    const o = shark_outline.silhouette(.{ .kind = .tiger, .x = 300, .y = 420, .depth_z = 0.6, .yaw = -1.9, .pitch = 0.2, .size = 0.53 }, view.w, view.h, view.pull) orelse return error.TestUnexpectedResult;
+    var o: shark_outline.Silhouette = undefined;
+    if (!shark_outline.silhouette(&o, .{ .kind = .tiger, .x = 300, .y = 420, .depth_z = 0.6, .yaw = -1.9, .pitch = 0.2, .size = 0.53 }, view.w, view.h, view.pull)) return error.TestUnexpectedResult;
     const at = projectPoint(view, &cam, a.transformPoint(.{ .y = shark_outline.midY(.tiger) })) orelse return error.TestUnexpectedResult;
     try std.testing.expectApproxEqAbs(at.y / view.h, o.mid_v, 1e-4);
     try std.testing.expect(at.x > o.x0 and at.x < o.x1 and at.y > o.y0 and at.y < o.y1);

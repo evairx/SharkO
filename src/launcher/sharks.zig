@@ -244,7 +244,8 @@ pub fn draw(v: View, t: f32) void {
         const x = at.x;
         const y = at.y;
         if (!visible(s, x, y, w, h, pull)) continue;
-        const sil = outline.silhouette(.{
+        var sil: outline.Silhouette = undefined;
+        if (!outline.silhouette(&sil, .{
             .kind = s.kind,
             .x = x,
             .y = y,
@@ -253,7 +254,7 @@ pub fn draw(v: View, t: f32) void {
             .pitch = s.pitch,
             .size = s.size,
             .follows_mouse = s.follow,
-        }, w, h, pull) orelse continue;
+        }, w, h, pull)) continue;
         const water = outline.waterColorAt(sil.mid_v);
         const painter = Painter{ .v = v, .color = .{ water[0] * s.alpha, water[1] * s.alpha, water[2] * s.alpha, s.alpha } };
         outline.cover(&sil, 0, 0, .{ .x0 = 0, .y0 = 0, .x1 = v.width, .y1 = v.height }, &scratch, &painter);

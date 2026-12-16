@@ -191,21 +191,29 @@ fn turn(o: [2]f32, a: [2]f32, b: [2]f32) f32 {
 }
 
 /// Silhouette of shark `p` seen by the camera `pull` units behind its resting point, in a view
-/// `width` by `height` pixels. Null when nothing of it would show.
-pub fn silhouette(p: Pose, width: f32, height: f32, pull: f32) ?Silhouette {
-    if (!(width > 0 and height > 0)) return null;
+/// `width` by `height` pixels, written into `s`. False when nothing of it would show. It fills
+/// the caller's silhouette instead of returning `?Silhouette`: returning null copies a whole
+/// empty silhouette (some 22 KB of zeros, its pieces) that the binary would have to keep.
+pub fn silhouette(s: *Silhouette, p: Pose, width: f32, height: f32, pull: f32) bool {
+    s.n = 0;
+    if (!(width > 0 and height > 0)) return false;
     const shape = shapes.get(p.kind);
     const cam = Cam{ .width = width, .height = height, .eye_z = cam_z + pull, .focal = height * 0.5 / @tan(cam_fov_y * 0.5) };
     const m = modelMatrix(p, width, height);
-    const mid = cam.project(m.transformPoint(.{ .y = shape.mid_y })) orelse return null;
-    var s = Silhouette{ .mid_v = mid.y / height };
+    const mid = cam.project(m.transformPoint(.{ .y = shape.mid_y })) orelse return false;
+    // Field by field: `Silhouette{ ... }` would keep an empty silhouette in the binary too.
+    s.x0 = std.math.inf(f32);
+    s.y0 = std.math.inf(f32);
+    s.x1 = -std.math.inf(f32);
+    s.y1 = -std.math.inf(f32);
+    s.mid_v = mid.y / height;
 
     var prev: [body_ring][2]f32 = undefined;
     for (shape.body, 0..) |st, i| {
         var ring: [body_ring][2]f32 = undefined;
         for (body_trig, &ring) |cs, *at| {
             const half_h = if (cs[1] >= 0) st.top - st.y_wide else st.y_wide - st.bottom;
-            const q = cam.project(m.transformPoint(.{ .x = st.half_w * cs[0], .y = st.y_wide + half_h * cs[1], .z = st.z })) orelse return null;
+            const q = cam.project(m.transformPoint(.{ .x = st.half_w * cs[0], .y = st.y_wide + half_h * cs[1], .z = st.z })) orelse return empty(s);
             at.* = .{ q.x, q.y };
         }
         if (i > 0) s.addHull(&prev, &ring);
@@ -221,7 +229,7 @@ pub fn silhouette(p: Pose, width: f32, height: f32, pull: f32) ?Silhouette {
                 for (fin_trig, &ring) |cs, *at| {
                     var v: [3]f32 = undefined;
                     for (&v, 0..) |*c, j| c.* = sec.c[j] + sec.chord[j] * cs[0] + sec.thick[j] * cs[1];
-                    const q = cam.project(m.transformPoint(.{ .x = side * v[0], .y = v[1], .z = v[2] })) orelse return null;
+                    const q = cam.project(m.transformPoint(.{ .x = side * v[0], .y = v[1], .z = v[2] })) orelse return empty(s);
                     at.* = .{ q.x, q.y };
                 }
                 if (i > 0) s.addHull(&last, &ring);
@@ -233,13 +241,18 @@ pub fn silhouette(p: Pose, width: f32, height: f32, pull: f32) ?Silhouette {
     for (shape.flats) |f| {
         var flat: [max_flat_pts][2]f32 = undefined;
         for (f.pts, flat[0..f.pts.len]) |v, *at| {
-            const q = cam.project(m.transformPoint(.{ .x = v[0], .y = v[1], .z = v[2] })) orelse return null;
+            const q = cam.project(m.transformPoint(.{ .x = v[0], .y = v[1], .z = v[2] })) orelse return empty(s);
             at.* = .{ q.x, q.y };
         }
         for (f.tris) |t| s.addPiece(&.{ flat[t[0]], flat[t[1]], flat[t[2]] });
     }
 
-    return if (s.n > 0) s else null;
+    return s.n > 0;
+}
+
+fn empty(s: *Silhouette) bool {
+    s.n = 0;
+    return false;
 }
 
 /// Height in the mesh, in its own units, of the middle of shark `kind`'s body.
@@ -936,7 +949,8 @@ test "every shark's silhouette is whole, in place, and as long as its mesh" {
         const giant = isGiant(kind);
         // Seen from the side, swimming to the right, at the depth of the app's slots.
         const p = Pose{ .kind = kind, .x = 683, .y = 340, .depth_z = if (giant) -4.2 else 0.6, .yaw = -std.math.pi / 2.0, .pitch = 0, .size = if (giant) 1.1 else 0.53 };
-        const s = silhouette(p, w, h, 0) orelse return error.TestUnexpectedResult;
+        var s: Silhouette = undefined;
+        if (!silhouette(&s, p, w, h, 0)) return error.TestUnexpectedResult;
         try std.testing.expect(s.n > 20);
         try std.testing.expect(s.x0 < 683 and s.x1 > 683 and s.y0 < 340 and s.y1 > 340);
         try std.testing.expect(s.mid_v > 0.4 and s.mid_v < 0.6);
