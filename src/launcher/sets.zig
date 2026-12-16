@@ -109,6 +109,16 @@ pub fn migrateFlat() void {
     if (moved) console.print("[launcher] Pasé core.dll y assets.pak a latest\\ (la carpeta de la versión en uso).", .{});
 }
 
+/// Removes the log files earlier dev builds left in the app's folder (launcher.log and
+/// golayout.log): nothing writes them any more.
+pub fn deleteOldLogs() void {
+    inline for (.{ "launcher.log", "golayout.log" }) |name| {
+        scratch.join(&root, name) catch return;
+        if (files.exists(scratch.z()) and w.DeleteFileW(scratch.z()) != 0)
+            console.print("[launcher] Borré " ++ name ++ ", que dejaba una versión anterior.", .{});
+    }
+}
+
 pub const Applied = struct {
     /// update\ became latest\.
     applied: bool = false,

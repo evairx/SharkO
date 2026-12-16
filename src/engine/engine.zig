@@ -35,6 +35,8 @@ var target: net.Target = .{};
 var agent: [96:0]u16 = undefined;
 var log_fn: ?api.LogFn = null;
 var enabled = false;
+/// The exe's version as `versionKey` orders it; null when an older exe didn't say.
+var exe_key: ?u64 = null;
 
 var db: db_mod.Db = .{};
 var db_ok = false;
@@ -57,6 +59,7 @@ const table: api.Api = .{
     .startup = startup,
     .watch = watch,
     .close = close,
+    .peek = peek,
 };
 
 fn getApi() callconv(.c) *const api.Api {
@@ -92,8 +95,11 @@ fn nowMs() i64 {
 // --- open / close.
 
 fn open(c: *const api.Config) callconv(.c) i32 {
-    cfg = c.*;
+    // An older exe hands a shorter Config: take only what it filled in.
+    const n = @min(c.size, @sizeOf(api.Config));
+    @memcpy(std.mem.asBytes(&cfg)[0..n], @as([*]const u8, @ptrCast(c))[0..n]);
     log_fn = if (c.size >= @offsetOf(api.Config, "log") + @sizeOf(?api.LogFn)) c.log else null;
+    exe_key = if (c.size >= @offsetOf(api.Config, "exe_version") + @sizeOf([*:0]const u8)) versionKey(std.mem.span(c.exe_version)) else null;
     enabled = c.update_enabled != 0;
     const host = std.mem.span(c.host);
     const e = std.mem.span(c.env);
@@ -189,6 +195,37 @@ fn lock() void {
 
 fn unlock() void {
     if (mutex) |m| _ = w.ReleaseMutex(m);
+}
+
+// --- Versions.
+
+/// "major.minor.patch" as one number that orders like the version; null when it isn't one.
+fn versionKey(text: []const u8) ?u64 {
+    var parts = [3]u64{ 0, 0, 0 };
+    var i: usize = 0;
+    var digits = false;
+    for (text) |ch| {
+        if (ch == '.') {
+            if (!digits or i == 2) return null;
+            i += 1;
+            digits = false;
+        } else if (ch >= '0' and ch <= '9') {
+            parts[i] = parts[i] * 10 + (ch - '0');
+            if (parts[i] >= 1 << 20) return null;
+            digits = true;
+        } else return null;
+    }
+    if (i != 2 or !digits) return null;
+    return (parts[0] << 40) | (parts[1] << 20) | parts[2];
+}
+
+/// A version older than the exe is never a target: the exe comes from a release at least that
+/// new, so a cached answer naming an older one is stale, and the Worker naming one (after the
+/// versions were reset) must not take the app back to files an older engine would bring.
+fn olderThanExe(ver: []const u8) bool {
+    const mine = exe_key orelse return false;
+    const theirs = versionKey(ver) orelse return false;
+    return theirs < mine;
 }
 
 // --- The latest version.
@@ -481,14 +518,25 @@ fn startup(plan: *api.Plan) callconv(.c) void {
     var from_net = false;
     if (have and now - cached.fetched_at < ttl_ms) {
         latest_v = Latest.parse(cached.text());
-        if (latest_v) |l| log("Uso la versión en caché: {s} (de hace {d} s; vence en {d} s).", .{ l.m.ver(), @divTrunc(now - cached.fetched_at, 1000), @divTrunc(ttl_ms - (now - cached.fetched_at), 1000) });
+        if (latest_v) |l| {
+            if (olderThanExe(l.m.ver())) {
+                log("La caché dice {s}, más vieja que este exe: no me sirve.", .{l.m.ver()});
+                latest_v = null;
+            } else {
+                log("Uso la versión en caché: {s} (de hace {d} s; vence en {d} s).", .{ l.m.ver(), @divTrunc(now - cached.fetched_at, 1000), @divTrunc(ttl_ms - (now - cached.fetched_at), 1000) });
+            }
+        }
     }
     if (latest_v == null) {
         log("Pregunto al servidor de versiones por la última de {s}...", .{env()});
         if (fetchLatest()) |l| {
-            latest_v = l;
-            from_net = true;
-            log("La última versión es {s} (contrato de exe {d}, mínimo {d}; engine {d}, mínimo {d}).", .{ l.m.ver(), l.exe_contract, l.min_exe, l.engine_contract, l.min_engine });
+            if (olderThanExe(l.m.ver())) {
+                log("El servidor dice que la última es {s}, más vieja que este exe: no vuelvo atrás y abro lo que tiene latest\\.", .{l.m.ver()});
+            } else {
+                latest_v = l;
+                from_net = true;
+                log("La última versión es {s} (contrato de exe {d}, mínimo {d}; engine {d}, mínimo {d}).", .{ l.m.ver(), l.exe_contract, l.min_exe, l.engine_contract, l.min_engine });
+            }
         } else |err| {
             if (err == error.Offline) plan.offline = 1;
             if (err == error.NoVersions) {
@@ -499,8 +547,12 @@ fn startup(plan: *api.Plan) callconv(.c) void {
                 log("No pude preguntar: {s}.", .{describe(err)});
             }
             if (have) {
-                latest_v = Latest.parse(cached.text());
-                if (latest_v) |l| log("Me quedo con la versión en caché: {s} (de hace {d} min).", .{ l.m.ver(), @divTrunc(now - cached.fetched_at, 60_000) });
+                if (Latest.parse(cached.text())) |l| {
+                    if (!olderThanExe(l.m.ver())) {
+                        latest_v = l;
+                        log("Me quedo con la versión en caché: {s} (de hace {d} min).", .{ l.m.ver(), @divTrunc(now - cached.fetched_at, 60_000) });
+                    }
+                }
             }
         }
     }
@@ -570,6 +622,32 @@ fn startup(plan: *api.Plan) callconv(.c) void {
     plan.action = if (needs.any()) .apply else .load;
 }
 
+/// `Api.peek`: what the exe does before its first frame, from the cache alone (no network, no
+/// download). `.load` only when nothing would change if the exe asked `startup`.
+fn peek(plan: *api.Plan) callconv(.c) void {
+    plan.* = .{ .action = .wait, .retry_s = opts.retry_s };
+    if (!enabled) {
+        if (latestRunnable()) plan.action = .load;
+        return;
+    }
+    if (!db_ok) return;
+    var cached: db_mod.CachedVersion = .{};
+    if (!(db_mod.getVersion(&db, env(), &cached) catch false)) return;
+    const age = nowMs() - cached.fetched_at;
+    const ttl_ms = @as(i64, cfg.cache_ttl_s) * 1000;
+    if (age >= ttl_ms) return;
+    const l = Latest.parse(cached.text()) orelse return;
+    if (olderThanExe(l.m.ver())) return;
+    setVersion(plan, l.m.ver());
+    if (cfg.exe_contract < l.min_exe) {
+        plan.exe_required = 1;
+        return;
+    }
+    if (computeNeeds(&l).any()) return;
+    log("La caché dice que latest\\ ya es la versión {s} (vence en {d} s): abro la app sin preguntar a la red.", .{ l.m.ver(), @divTrunc(ttl_ms - age, 1000) });
+    plan.action = .load;
+}
+
 // --- While the app runs.
 
 fn watch() callconv(.c) void {
@@ -596,6 +674,10 @@ fn watchMain(_: ?*anyopaque) callconv(.winapi) u32 {
             wait_ms = @as(i64, opts.retry_s) * 1000;
             continue;
         };
+        if (olderThanExe(l.m.ver())) {
+            log("Revisión en segundo plano: el servidor dice {s}, más vieja que este exe; no la bajo.", .{l.m.ver()});
+            continue;
+        }
         var needs = computeNeeds(&l);
         if (!needs.any()) {
             log("Revisión en segundo plano: sigue siendo la versión {s}.", .{l.m.ver()});
@@ -619,6 +701,18 @@ test "parse the Worker's answer" {
     try std.testing.expect(l.m.entries[i_engine].present and l.m.entries[i_core].size == 200);
     try std.testing.expect(l.exe_contract == 2 and l.min_exe == 1);
     try std.testing.expect(Latest.parse("version=1.0.0\n") == null);
+}
+
+test "versions order as numbers, not as text" {
+    try std.testing.expect(versionKey("0.1.0").? > versionKey("0.0.9").?);
+    try std.testing.expect(versionKey("1.0.0").? > versionKey("0.9.9").?);
+    try std.testing.expect(versionKey("0.0.10").? > versionKey("0.0.9").?);
+    try std.testing.expect(versionKey("0.1.0").? == versionKey("0.1.0").?);
+    try std.testing.expect(versionKey("1.2") == null);
+    try std.testing.expect(versionKey("1..2") == null);
+    try std.testing.expect(versionKey("1.2.3.4") == null);
+    try std.testing.expect(versionKey("v1.2.3") == null);
+    try std.testing.expect(versionKey("") == null);
 }
 
 test "the cache database keeps the version and the block" {
