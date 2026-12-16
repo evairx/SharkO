@@ -3,6 +3,7 @@ const std = @import("std");
 const build_options = @import("build_options");
 const w = @import("win32.zig");
 const r = @import("renderer.zig");
+const devtrace = @import("devtrace.zig");
 
 const shader_source = build_options.d3d11_shader_source;
 const atlas_size = r.atlas_size;
@@ -321,6 +322,8 @@ pub const Backend = struct {
     pub fn init(a: std.mem.Allocator, hwnd: w.HWND, width: i32, height: i32) !Backend {
         var self = Backend{ .a = a, .hwnd = hwnd };
         errdefer self.deinit();
+        const t0 = w.clockNow();
+        devtrace.mark("DX11: creo el dispositivo...", .{});
 
         self.d3d_dll = w.LoadLibraryExW(w.utf16z("d3d11.dll"), null, w.LOAD_LIBRARY_SEARCH_SYSTEM32) orelse return error.D3D11Unavailable;
         const create = @as(CreateDevice, @ptrCast(w.GetProcAddress(self.d3d_dll.?, "D3D11CreateDevice") orelse return error.D3D11Unavailable));
@@ -334,14 +337,19 @@ pub const Backend = struct {
         self.feature_level = feature_level;
         self.width = width;
         self.height = height;
+        devtrace.mark("DX11: dispositivo listo en {d} ms.", .{devtrace.msSince(t0)});
         try self.createSwapChain(width, height);
+        devtrace.mark("DX11: swapchain lista.", .{});
 
+        const t_compiler = w.clockNow();
         const compiler_dll = w.LoadLibraryExW(w.utf16z("d3dcompiler_47.dll"), null, w.LOAD_LIBRARY_SEARCH_SYSTEM32) orelse return error.D3DCompilerUnavailable;
         defer _ = w.FreeLibrary(compiler_dll);
+        devtrace.mark("DX11: d3dcompiler_47.dll cargado en {d} ms.", .{devtrace.msSince(t_compiler)});
         try self.createSurface();
         try self.createShaders(compiler_dll);
         try self.createPipelineResources();
         try self.createGlyphAtlas();
+        devtrace.mark("DX11: listo en {d} ms en total.", .{devtrace.msSince(t0)});
         return self;
     }
 
@@ -1042,6 +1050,8 @@ pub const Backend = struct {
             if (cached.source == mesh and cached.id == mesh.id) return cached;
         }
         if (mesh.vertices.len == 0 or mesh.indices.len == 0) return error.D3D11InvalidMesh;
+        const t_upload = w.clockNow();
+        defer devtrace.mark("DX11: modelo subido a la GPU en {d} ms ({d} vértices).", .{ devtrace.msSince(t_upload), mesh.vertices.len });
 
         const create_buffer = method(self.device.?, 3, *const fn (*anyopaque, *const BufferDesc, ?*const SubresourceData, *?*anyopaque) callconv(.winapi) i32);
         const create_srv = method(self.device.?, 7, *const fn (*anyopaque, *anyopaque, ?*const anyopaque, *?*anyopaque) callconv(.winapi) i32);
@@ -1289,7 +1299,9 @@ fn makeSwapChainDesc(hwnd: w.HWND, width: i32, height: i32) SwapChainDesc {
 fn compileShader(compile: CompileShader, source: *const anyopaque, source_len: usize, entry: [*:0]const u8, target: [*:0]const u8, flags: u32) !*anyopaque {
     var code: ?*anyopaque = null;
     var errors: ?*anyopaque = null;
+    const t0 = w.clockNow();
     const hr = compile(source, source_len, null, null, null, entry, target, flags, 0, &code, &errors);
+    devtrace.mark("DX11: shader {s} compilado en {d} ms.", .{ entry, devtrace.msSince(t0) });
     defer release(errors);
     if (hr < 0) {
         release(code);

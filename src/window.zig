@@ -11,6 +11,7 @@
 const std = @import("std");
 const w = @import("win32.zig");
 const r = @import("renderer.zig");
+const devtrace = @import("devtrace.zig");
 const cpubackend = @import("cpubackend.zig");
 const d3d11 = @import("d3d11_backend.zig");
 const shark_outline = @import("shark_outline.zig");
@@ -696,6 +697,7 @@ pub fn run(a: std.mem.Allocator, opts: Options, paint: *const fn (*r.Renderer, ?
     var registered = false;
     defer if (registered) releaseWindowClass(class_name, hinst);
 
+    devtrace.mark("la app toma la ventana{s}.", .{if (adopt != null) " del exe" else " (nueva)"});
     if (adopt) |hwnd| {
         // The launcher's window, with its first frame on screen: take its messages from here on
         // (it belongs to this thread) and draw the app into it.
@@ -904,6 +906,7 @@ fn renderLoop(win: *Window) void {
                 gpu_init.backend = null;
                 win.gpu_active = true;
                 renderer.gpu_since_ns = w.clockNow();
+                devtrace.mark("la app pasa a dibujar con DX11.", .{});
                 win.gpu_backend.?.setVSync(be.vsync());
                 const gpu_info = win.gpu_backend.?.info();
                 renderer.be_info = .{ .api = gpu_info.api, .device = gpu_info.device, .driver = gpu_info.driver };
@@ -914,6 +917,7 @@ fn renderLoop(win: *Window) void {
             } else {
                 const cpu_info = be.info();
                 renderer.be_info = .{ .api = cpu_info.api, .device = cpu_info.device, .driver = gpu_init.failure };
+                devtrace.mark("DX11 no arrancó ({s}): sigo con la CPU.", .{gpu_init.failure});
             }
         }
 
@@ -952,7 +956,10 @@ fn renderLoop(win: *Window) void {
             return;
         };
         if (drawn) {
-            if (renderer.first_present_ns == 0) renderer.first_present_ns = w.clockNow();
+            if (renderer.first_present_ns == 0) {
+                renderer.first_present_ns = w.clockNow();
+                devtrace.mark("primer cuadro de la app en pantalla ({s}).", .{if (win.gpu_active) "GPU" else "CPU"});
+            }
             if (!win.shown.swap(true, .acq_rel) and w.PostMessageW(win.hwnd, WM_SHOW_WINDOW, 0, 0) == 0) {
                 // The window is gone (it is closing): stop drawing. Otherwise the post failed for
                 // a moment (a full message queue): try again with the next frame.
@@ -965,6 +972,7 @@ fn renderLoop(win: *Window) void {
                 if (visible_cpu_frame and !gpu_init_started) {
                     // Let the first exposed CPU frame reach the visible HWND before DXGI initialization.
                     gpu_init_started = true;
+                    devtrace.mark("empiezo a preparar DX11 en otro hilo.", .{});
                     gpu_init_thread = std.Thread.spawn(.{}, GpuInitState.run, .{&gpu_init}) catch |err| blk: {
                         gpu_init.failure = @errorName(err);
                         gpu_init.ready.store(true, .release);

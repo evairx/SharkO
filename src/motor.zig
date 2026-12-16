@@ -13,6 +13,7 @@ pub const media = @import("media.zig");
 pub const model3d = @import("model3d.zig");
 pub const shark_outline = @import("shark_outline.zig");
 pub const packed_asset = @import("packed_asset.zig");
+pub const devtrace = @import("devtrace.zig");
 
 pub const translator = struct {
     pub const parser = @import("translator/parser.zig");

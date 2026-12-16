@@ -1,5 +1,6 @@
-//! Dev builds: the console the launcher reports every step to. The app finds it open and keeps
-//! writing its own dev console there. Nothing is written to a file. Release builds compile it out.
+//! Dev builds: the console the launcher reports every step to, each line with the time since the
+//! process started ("[+1234 ms]"). The app finds it open and keeps writing there with the same
+//! clock (src/devtrace.zig). Nothing is written to a file. Release builds compile it out.
 const std = @import("std");
 const w = @import("win32");
 const opts = @import("launcher_options");
@@ -25,18 +26,24 @@ pub fn open() void {
 pub fn print(comptime fmt: []const u8, args: anytype) void {
     if (!opts.devtools) return;
     var buf: [2048]u8 = undefined;
-    const text = std.fmt.bufPrint(&buf, fmt ++ "\n", args) catch return;
+    const text = std.fmt.bufPrint(&buf, "[+{d} ms] " ++ fmt ++ "\n", .{sinceStartMs()} ++ args) catch return;
     line(text);
+}
+
+/// Milliseconds since the process started, the clock of every console line.
+pub fn sinceStartMs() i64 {
+    return @divTrunc(w.clockNow() - w.processStartClockNs(), std.time.ns_per_ms);
 }
 
 /// engine.dll's messages (src/engine/api.zig, `LogFn`).
 pub fn engineLog(text: [*]const u8, len: usize) callconv(.c) void {
     if (!opts.devtools) return;
     var buf: [2048]u8 = undefined;
-    const n = @min(len, buf.len - 1);
-    @memcpy(buf[0..n], text[0..n]);
-    buf[n] = '\n';
-    line(buf[0 .. n + 1]);
+    const prefix = std.fmt.bufPrint(&buf, "[+{d} ms] ", .{sinceStartMs()}) catch return;
+    const n = @min(len, buf.len - 1 - prefix.len);
+    @memcpy(buf[prefix.len..][0..n], text[0..n]);
+    buf[prefix.len + n] = '\n';
+    line(buf[0 .. prefix.len + n + 1]);
 }
 
 fn line(text: []const u8) void {

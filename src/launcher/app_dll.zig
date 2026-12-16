@@ -36,6 +36,7 @@ fn appSemver(out: *abi.SemVer) callconv(.c) void {
 
 /// The DLL decides whether it runs on this exe and this pak; the exe only reports what it says.
 fn appRun(host: *const abi.Host) callconv(.c) i32 {
+    motor.devtrace.mark("app_run: el core arranca.", .{});
     // build.host_contract is abi.host_contract unless a test build raised the exe's.
     if (host.host_contract < abi.min_host_contract or host.host_contract > build.host_contract or
         host.size < abi.Host.v1_size) return abi.exit_bad_host;
@@ -53,6 +54,7 @@ fn appRun(host: *const abi.Host) callconv(.c) i32 {
         return abi.exit_bad_pak;
     }
     models.install(pak_bytes);
+    motor.devtrace.mark("assets.pak leído y comprobado ({d} KB).", .{pak_bytes.len / 1024});
 
     // From here on the app owns the launcher's window.
     motor.window.from_launcher = host.window != null;

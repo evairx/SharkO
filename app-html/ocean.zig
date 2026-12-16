@@ -323,7 +323,9 @@ fn loadSharkModelNamed(a: std.mem.Allocator, name: []const u8, out: *SharkModel)
         out.loaded = false;
         return;
     };
+    const t0 = motor.win32.clockNow();
     loadSharkModelPacked(a, packed_model, out);
+    motor.devtrace.mark("modelo {s} cargado en {d} ms ({d} KB).", .{ name, motor.devtrace.msSince(t0), packed_model.size / 1024 });
 }
 
 /// Inflates a packed model, loads it and frees the inflated bytes: the model keeps its own copies.
@@ -2225,6 +2227,7 @@ fn advanceIntro(ocean: *Ocean, dt: f32, backend_settled: bool, gpu_ready: bool) 
         .loading => {
             if (!backend_settled) return;
             intro.* = .{ .phase = if (gpu_ready) .launch else .settled, .reveal_pending = true };
+            motor.devtrace.mark("la intro deja de esperar: {s}.", .{if (gpu_ready) "empieza el vuelo con la GPU" else "sin GPU, la vista queda quieta"});
         },
         .launch => {
             intro.elapsed += dt;
@@ -2844,9 +2847,14 @@ const SilhouetteSink = struct {
 
 /// Frees the silhouettes once the meshes have taken over from them.
 fn releaseSilhouettes(ocean: *Ocean) void {
+    var any = false;
     for (&ocean.silhouettes) |*si| {
-        if (si.buf.len != 0) si.deinit(ocean.a);
+        if (si.buf.len != 0) {
+            si.deinit(ocean.a);
+            any = true;
+        }
     }
+    if (any) motor.devtrace.mark("las siluetas se fueron: solo quedan los tiburones 3D.", .{});
 }
 
 /// Where the camera `cam` shows scene point `p` in `view`: pixel position, distance ahead of

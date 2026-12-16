@@ -1902,10 +1902,13 @@ fn runApp(console: DevConsole) !void {
         _ = w.CloseHandle(event);
     };
     state.console = console;
+    motor.devtrace.mark("la app carga el océano y sus modelos...", .{});
     try state.ocean.init(a, 1000, 640);
     defer state.deinit();
+    motor.devtrace.mark("océano listo.", .{});
 
     const root = try buildUi(a, &state);
+    motor.devtrace.mark("interfaz armada; abro la ventana.", .{});
     defer {
         root.deinit();
         a.destroy(root);
