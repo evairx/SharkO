@@ -4,8 +4,9 @@ const build_options = @import("build_options");
 const w = @import("win32.zig");
 const r = @import("renderer.zig");
 const devtrace = @import("devtrace.zig");
-/// The shaders as bytecode, compiled once by the build (src/tools/hlslpack.zig). `compiled` is
-/// false only on a build host without d3dcompiler: the source is then compiled at start.
+/// The shaders as bytecode, compiled once by the build (src/tools/hlslpack.zig) and deflated.
+/// `compiled` is false only on a build host without d3dcompiler: the source is then compiled at
+/// start.
 const shaders = @import("d3d11_shaders");
 
 const shader_source = build_options.d3d11_shader_source;
@@ -351,7 +352,7 @@ pub const Backend = struct {
         devtrace.mark("DX11: dispositivo listo en {d} ms.", .{devtrace.msSince(t0)});
         const t_shaders = w.clockNow();
         if (comptime shaders.compiled) {
-            try self.createShaderObjects(shaders.vs_main, shaders.ps_main, shaders.vs_mesh, shaders.ps_mesh);
+            try self.createEmbeddedShaders();
             devtrace.mark("DX11: shaders ya compilados, creados en {d} ms.", .{devtrace.msSince(t_shaders)});
         } else {
             try self.compileShaders();
@@ -612,6 +613,18 @@ pub const Backend = struct {
         var target: ?*anyopaque = null;
         if (create_view(self.device.?, back_buffer.?, null, &target) < 0) return error.D3D11RenderTargetUnavailable;
         self.render_target = target;
+    }
+
+    fn createEmbeddedShaders(self: *Backend) !void {
+        const vs = try inflateShader(self.a, shaders.vs_main);
+        defer self.a.free(vs);
+        const ps = try inflateShader(self.a, shaders.ps_main);
+        defer self.a.free(ps);
+        const mesh_vs_code = try inflateShader(self.a, shaders.vs_mesh);
+        defer self.a.free(mesh_vs_code);
+        const mesh_ps_code = try inflateShader(self.a, shaders.ps_mesh);
+        defer self.a.free(mesh_ps_code);
+        try self.createShaderObjects(vs, ps, mesh_vs_code, mesh_ps_code);
     }
 
     /// Builds without precompiled shaders (a host without d3dcompiler) compile them here.
@@ -1330,6 +1343,17 @@ fn compileShader(compile: CompileShader, source: *const anyopaque, source_len: u
     return code orelse error.D3DShaderCompilationFailed;
 }
 
+/// One embedded shader's bytecode; the caller frees it with `a`.
+fn inflateShader(a: std.mem.Allocator, s: shaders.Shader) ![]u8 {
+    const out = try a.alloc(u8, s.size);
+    errdefer a.free(out);
+    var in = std.io.fixedBufferStream(s.deflated);
+    var sink = std.io.fixedBufferStream(out);
+    std.compress.flate.decompress(in.reader(), sink.writer()) catch return error.D3D11ShaderBytecodeDamaged;
+    if (sink.pos != s.size) return error.D3D11ShaderBytecodeDamaged;
+    return out;
+}
+
 fn blobBytes(blob: *anyopaque) []const u8 {
     const get_pointer = method(blob, 3, *const fn (*anyopaque) callconv(.winapi) [*]const u8);
     const get_size = method(blob, 4, *const fn (*anyopaque) callconv(.winapi) usize);
@@ -1374,10 +1398,12 @@ test "DX11 HLSL vertex and pixel shaders compile" {
     defer release(mesh_pixel);
     // The bytecode the build embedded is exactly what the source compiles to now.
     if (shaders.compiled) {
-        try std.testing.expectEqualSlices(u8, blobBytes(vertex), shaders.vs_main);
-        try std.testing.expectEqualSlices(u8, blobBytes(pixel), shaders.ps_main);
-        try std.testing.expectEqualSlices(u8, blobBytes(mesh_vertex), shaders.vs_mesh);
-        try std.testing.expectEqualSlices(u8, blobBytes(mesh_pixel), shaders.ps_mesh);
+        const a = std.testing.allocator;
+        inline for (.{ .{ vertex, shaders.vs_main }, .{ pixel, shaders.ps_main }, .{ mesh_vertex, shaders.vs_mesh }, .{ mesh_pixel, shaders.ps_mesh } }) |pair| {
+            const embedded = try inflateShader(a, pair[1]);
+            defer a.free(embedded);
+            try std.testing.expectEqualSlices(u8, blobBytes(pair[0]), embedded);
+        }
     }
 }
 
