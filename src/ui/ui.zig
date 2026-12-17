@@ -79,6 +79,7 @@ pub const scaleStore = primitives.scaleStore;
 pub const motionStore = primitives.motionStore;
 pub const positionStore = primitives.positionStore;
 pub const widthStore = primitives.widthStore;
+pub const inputValueStore = primitives.inputValueStore;
 
 pub const button = primitives.button;
 

@@ -310,15 +310,27 @@ pub const Interaction = struct {
 
             var hit_input: ?*element.Element = null;
             var keeps_focus = false;
+            var focus_to: ?*element.Element = null;
             for (self.scratch.items) |e| {
                 if (e.keep_focus) keeps_focus = true;
+                if (focus_to == null) focus_to = e.focus_to;
                 if (e.kind == .input_text or e.text_sink != null) {
                     hit_input = e;
                     break;
                 }
             }
-            if (self.focused != hit_input and !(hit_input == null and keeps_focus)) {
-                combined.merge(self.setFocus(hit_input));
+            if (hit_input == null) {
+                // The chain may stop at the hit element; look up its parents too.
+                if (self.scratch.items.len > 0) {
+                    var cur: ?*element.Element = self.scratch.items[self.scratch.items.len - 1];
+                    while (cur) |el| : (cur = el.parent) {
+                        if (focus_to == null) focus_to = el.focus_to;
+                    }
+                }
+            }
+            const target = hit_input orelse focus_to;
+            if (self.focused != target and !(target == null and keeps_focus)) {
+                combined.merge(self.setFocus(target));
             }
             if (hit_input) |inp| {
                 const now_ns = w.clockNow();

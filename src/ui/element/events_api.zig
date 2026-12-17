@@ -64,6 +64,11 @@ pub fn keepFocus(self: *Element) *Element {
     return self;
 }
 
+pub fn focusTo(self: *Element, target: *Element) *Element {
+    self.focus_to = target;
+    return self;
+}
+
 pub fn setNativeGlow(self: *Element, glow: NativeGlow) bool {
     if (std.meta.eql(self.native_glow, glow)) return false;
     self.native_glow = glow;

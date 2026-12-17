@@ -73,6 +73,9 @@ pub const Element = struct {
     paint_canvas_text: ?CanvasTextPaint = null,
     text_sink: ?TextSink = null,
     keep_focus: bool = false,
+    /// A click inside this element that lands on no text field gives the
+    /// keyboard to this target, so shortcuts work right after a button press.
+    focus_to: ?*Element = null,
     canvas_ctx: ?*anyopaque = null,
     always_animate: bool = false,
 
@@ -266,6 +269,7 @@ pub const Element = struct {
     pub const paintCanvasText = events_api.paintCanvasText;
     pub const textSink = events_api.textSink;
     pub const keepFocus = events_api.keepFocus;
+    pub const focusTo = events_api.focusTo;
     pub const setNativeGlow = events_api.setNativeGlow;
     pub const hover_of = events_api.hover_of;
     pub const focus_of = events_api.focus_of;

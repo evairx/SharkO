@@ -49,7 +49,16 @@ pub const Style = struct {
     round: bool = true,
     font_size: f32 = 20,
     arrow_end: bool = true,
+    /// 0..1, applied to stroke and fill alike.
+    opacity: f32 = 1,
+    /// Corner radius in board units for rectangles. Negative means the
+    /// automatic one that follows `round`.
+    radius: f32 = -1,
 };
+
+/// How strongly a point touches an item: `edge` for its outline, ink or
+/// frame, `inside` for the empty middle of an unfilled closed shape.
+pub const Hit = enum(u8) { none, inside, edge };
 
 /// One item on the board. Box kinds keep their frame in x/y/w/h; line, arrow
 /// and draw keep their points relative to x/y. w and h may be negative while a
@@ -65,6 +74,11 @@ pub const Item = struct {
     points: std.ArrayListUnmanaged(Vec) = .{},
     text: std.ArrayListUnmanaged(u8) = .{},
     image: u16 = 0,
+    /// Turn in radians around the frame's centre. Paths bake their turn into
+    /// their points, so it only applies to frames.
+    rot: f32 = 0,
+    /// Items sharing a non-zero group id are picked together.
+    group: u32 = 0,
     selected: bool = false,
     erasing: bool = false,
 
@@ -114,6 +128,53 @@ pub const Item = struct {
         return Box.from(.{ self.x, self.y }, .{ self.x + self.w, self.y + self.h });
     }
 
+    pub fn canRotate(self: *const Item) bool {
+        return switch (self.kind) {
+            .rect, .diamond, .ellipse, .image => true,
+            else => false,
+        };
+    }
+
+    pub fn center(self: *const Item) Vec {
+        const b = self.box();
+        return .{ (b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2 };
+    }
+
+    /// A board point seen in the item's own unturned frame.
+    pub fn toLocal(self: *const Item, p: Vec) Vec {
+        if (self.rot == 0 or !self.canRotate()) return p;
+        return rotateAround(p, self.center(), -self.rot);
+    }
+
+    /// A point of the unturned frame placed on the board.
+    pub fn toWorld(self: *const Item, p: Vec) Vec {
+        if (self.rot == 0 or !self.canRotate()) return p;
+        return rotateAround(p, self.center(), self.rot);
+    }
+
+    /// Box that holds the item as drawn, turn included.
+    pub fn bounds(self: *const Item) Box {
+        const b = self.box();
+        if (self.rot == 0 or !self.canRotate()) return b;
+        const c = @cos(self.rot);
+        const sn = @sin(self.rot);
+        const hw = b.w() / 2;
+        const hh = b.h() / 2;
+        const ex = @abs(c) * hw + @abs(sn) * hh;
+        const ey = @abs(sn) * hw + @abs(c) * hh;
+        const cx = (b.x0 + b.x1) / 2;
+        const cy = (b.y0 + b.y1) / 2;
+        return .{ .x0 = cx - ex, .y0 = cy - ey, .x1 = cx + ex, .y1 = cy + ey };
+    }
+
+    /// Corner radius in board units.
+    pub fn cornerRadius(self: *const Item) f32 {
+        const b = self.box();
+        const half = @min(b.w(), b.h()) / 2;
+        if (self.style.radius >= 0) return @min(self.style.radius, half);
+        return if (self.style.round) @min(@min(b.w(), b.h()) * 0.25, 32) else 0;
+    }
+
     pub fn point(self: *const Item, i: usize) Vec {
         const p = self.points.items[i];
         return .{ p[0] + self.x, p[1] + self.y };
@@ -132,19 +193,28 @@ pub const Item = struct {
         };
     }
 
-    /// True when (px, py) touches the item. Shapes with no fill are only hit on
-    /// their outline, as on a real whiteboard; text and images on their frame.
+    /// True when (px, py) touches the item, outline or inside.
     pub fn hit(self: *const Item, px: f32, py: f32, tol: f32) bool {
+        return self.hitKind(px, py, tol) != .none;
+    }
+
+    /// Closed shapes count inside as well as on their outline, as in a
+    /// design tool; the inside of an unfilled one is a weaker hit so items
+    /// drawn within it can still be picked.
+    pub fn hitKind(self: *const Item, wx: f32, wy: f32, tol: f32) Hit {
         const t = tol + self.style.width / 2;
+        const lp = self.toLocal(.{ wx, wy });
+        const px = lp[0];
+        const py = lp[1];
         const b = self.box();
-        if (!b.grow(t).contains(.{ .x0 = px, .y0 = py, .x1 = px, .y1 = py })) return false;
+        if (!b.grow(t).contains(.{ .x0 = px, .y0 = py, .x1 = px, .y1 = py })) return .none;
         const filled = (self.style.fill >> 24) != 0;
+        const soft: Hit = if (filled) .edge else .inside;
         switch (self.kind) {
-            .text, .image => return true,
+            .text, .image => return .edge,
             .rect => {
-                if (filled) return true;
                 const inside = px > b.x0 + t and px < b.x1 - t and py > b.y0 + t and py < b.y1 - t;
-                return !inside;
+                return if (inside) soft else .edge;
             },
             .ellipse => {
                 const rx = @max(b.w() / 2, 0.5);
@@ -153,29 +223,36 @@ pub const Item = struct {
                 const dy = py - (b.y0 + ry);
                 const n = @sqrt((dx * dx) / (rx * rx) + (dy * dy) / (ry * ry));
                 const dist = (n - 1) * @min(rx, ry);
-                if (filled and n <= 1) return true;
-                return @abs(dist) <= t;
+                if (@abs(dist) <= t) return .edge;
+                return if (n <= 1) soft else .none;
             },
             .diamond => {
                 const c = diamondPoints(b);
-                if (filled and insidePolygon(&c, px, py)) return true;
                 for (0..4) |i| {
-                    if (segDist(.{ px, py }, c[i], c[(i + 1) % 4]) <= t) return true;
+                    if (segDist(.{ px, py }, c[i], c[(i + 1) % 4]) <= t) return .edge;
                 }
-                return false;
+                return if (insidePolygon(&c, px, py)) soft else .none;
             },
             .line, .arrow, .draw => {
                 const n = self.points.items.len;
-                if (n == 1) return dist2(.{ px, py }, self.point(0)) <= t * t;
+                if (n == 1) return if (dist2(.{ px, py }, self.point(0)) <= t * t) .edge else .none;
                 var i: usize = 0;
                 while (i + 1 < n) : (i += 1) {
-                    if (segDist(.{ px, py }, self.point(i), self.point(i + 1)) <= t) return true;
+                    if (segDist(.{ px, py }, self.point(i), self.point(i + 1)) <= t) return .edge;
                 }
-                return false;
+                return .none;
             },
         }
     }
 };
+
+pub fn rotateAround(p: Vec, c: Vec, ang: f32) Vec {
+    const cs = @cos(ang);
+    const sn = @sin(ang);
+    const dx = p[0] - c[0];
+    const dy = p[1] - c[1];
+    return .{ c[0] + dx * cs - dy * sn, c[1] + dx * sn + dy * cs };
+}
 
 pub fn diamondPoints(b: Box) [4]Vec {
     const cx = (b.x0 + b.x1) / 2;
@@ -229,7 +306,7 @@ pub fn snapAngle(from: Vec, to: Vec) Vec {
     return .{ from[0] + @cos(ang) * len, from[1] + @sin(ang) * len };
 }
 
-pub const Handle = enum(u8) { none, n, s, e, w, ne, nw, se, sw };
+pub const Handle = enum(u8) { none, n, s, e, w, ne, nw, se, sw, rot };
 
 pub fn handlePos(b: Box, hd: Handle) Vec {
     const cx = (b.x0 + b.x1) / 2;
@@ -244,53 +321,76 @@ pub fn handlePos(b: Box, hd: Handle) Vec {
         .nw => .{ b.x0, b.y0 },
         .se => .{ b.x1, b.y1 },
         .sw => .{ b.x0, b.y1 },
+        .rot => .{ cx, b.y0 },
     };
 }
 
 pub const all_handles = [_]Handle{ .nw, .n, .ne, .e, .se, .s, .sw, .w };
 
 /// Resizes a frame by dragging one handle to (px, py). `keep` keeps the
-/// original aspect ratio (Shift).
-pub fn resizeBox(orig: Box, hd: Handle, px: f32, py: f32, keep: bool) Box {
-    var b = orig;
-    switch (hd) {
-        .n => b.y0 = py,
-        .s => b.y1 = py,
-        .e => b.x1 = px,
-        .w => b.x0 = px,
-        .ne => {
-            b.x1 = px;
-            b.y0 = py;
-        },
-        .nw => {
-            b.x0 = px;
-            b.y0 = py;
-        },
-        .se => {
-            b.x1 = px;
-            b.y1 = py;
-        },
-        .sw => {
-            b.x0 = px;
-            b.y1 = py;
-        },
-        .none => {},
+/// original aspect ratio (Shift) and `from_center` grows both sides at once
+/// (Alt). The result may be flipped when the handle crosses the other side.
+pub fn resizeBox(orig: Box, hd: Handle, px: f32, py: f32, keep: bool, from_center: bool) Box {
+    const mx: f32 = switch (hd) {
+        .e, .ne, .se => 1,
+        .w, .nw, .sw => -1,
+        else => 0,
+    };
+    const my: f32 = switch (hd) {
+        .s, .se, .sw => 1,
+        .n, .ne, .nw => -1,
+        else => 0,
+    };
+    const ow = orig.w();
+    const oh = orig.h();
+    const cx = (orig.x0 + orig.x1) / 2;
+    const cy = (orig.y0 + orig.y1) / 2;
+    var nw = ow;
+    var nh = oh;
+    if (mx != 0) {
+        const fixed = if (from_center) cx else if (mx > 0) orig.x0 else orig.x1;
+        const d = (px - fixed) * mx;
+        nw = if (from_center) 2 * d else d;
     }
-    if (keep and orig.w() > 0 and orig.h() > 0) {
-        const ratio = orig.w() / orig.h();
-        const corner = hd == .ne or hd == .nw or hd == .se or hd == .sw;
-        if (corner) {
-            const nw = b.x1 - b.x0;
-            const nh = b.y1 - b.y0;
-            if (@abs(nw) / ratio > @abs(nh)) {
-                const want = std.math.copysign(@abs(nw) / ratio, nh);
-                if (hd == .ne or hd == .nw) b.y0 = b.y1 - want else b.y1 = b.y0 + want;
-            } else {
-                const want = std.math.copysign(@abs(nh) * ratio, nw);
-                if (hd == .nw or hd == .sw) b.x0 = b.x1 - want else b.x1 = b.x0 + want;
-            }
+    if (my != 0) {
+        const fixed = if (from_center) cy else if (my > 0) orig.y0 else orig.y1;
+        const d = (py - fixed) * my;
+        nh = if (from_center) 2 * d else d;
+    }
+    if (keep and ow > 0 and oh > 0) {
+        const sx = nw / ow;
+        const sy = nh / oh;
+        if (mx != 0 and my != 0) {
+            const k = @max(@abs(sx), @abs(sy));
+            nw = std.math.copysign(ow * k, sx);
+            nh = std.math.copysign(oh * k, sy);
+        } else if (mx != 0) {
+            nh = oh * @abs(sx);
+        } else if (my != 0) {
+            nw = ow * @abs(sy);
         }
     }
+    var b = orig;
+    if (mx == 0 or from_center) {
+        b.x0 = cx - nw / 2;
+        b.x1 = cx + nw / 2;
+    } else if (mx > 0) {
+        b.x1 = orig.x0 + nw;
+    } else {
+        b.x0 = orig.x1 - nw;
+    }
+    if (my == 0 or from_center) {
+        b.y0 = cy - nh / 2;
+        b.y1 = cy + nh / 2;
+    } else if (my > 0) {
+        b.y1 = orig.y0 + nh;
+    } else {
+        b.y0 = orig.y1 - nh;
+    }
+    if (mx > 0 and !from_center and nw < 0) std.mem.swap(f32, &b.x0, &b.x1);
+    if (mx < 0 and !from_center and nw < 0) std.mem.swap(f32, &b.x0, &b.x1);
+    if (my > 0 and !from_center and nh < 0) std.mem.swap(f32, &b.y0, &b.y1);
+    if (my < 0 and !from_center and nh < 0) std.mem.swap(f32, &b.y0, &b.y1);
     return b;
 }
 
@@ -324,13 +424,49 @@ pub const Scene = struct {
         return null;
     }
 
+    /// The item under (px, py): ink, outlines and filled shapes first, then
+    /// the empty middle of an unfilled shape.
     pub fn topAt(self: *Scene, px: f32, py: f32, tol: f32) ?*Item {
+        var soft: ?*Item = null;
         var i = self.items.items.len;
         while (i > 0) {
             i -= 1;
-            if (self.items.items[i].hit(px, py, tol)) return &self.items.items[i];
+            switch (self.items.items[i].hitKind(px, py, tol)) {
+                .edge => return &self.items.items[i],
+                .inside => {
+                    if (soft == null) soft = &self.items.items[i];
+                },
+                .none => {},
+            }
         }
-        return null;
+        return soft;
+    }
+
+    /// Selects every item that shares a group with a selected one.
+    pub fn spreadGroups(self: *Scene) void {
+        for (self.items.items) |*it| {
+            if (!it.selected or it.group == 0) continue;
+            for (self.items.items) |*o| {
+                if (o.group == it.group) o.selected = true;
+            }
+        }
+    }
+
+    pub fn setSelected(self: *Scene, it: *Item, on: bool) void {
+        if (it.group == 0) {
+            it.selected = on;
+            return;
+        }
+        const g = it.group;
+        for (self.items.items) |*o| {
+            if (o.group == g) o.selected = on;
+        }
+    }
+
+    pub fn newGroupId(self: *const Scene) u32 {
+        var m: u32 = 0;
+        for (self.items.items) |it| m = @max(m, it.group);
+        return m + 1;
     }
 
     pub fn selectedCount(self: *const Scene) usize {
@@ -350,7 +486,7 @@ pub const Scene = struct {
         var out: ?Box = null;
         for (self.items.items) |*it| {
             if (!it.selected) continue;
-            const b = it.box();
+            const b = it.bounds();
             out = if (out) |o| o.join(b) else b;
         }
         return out;
@@ -457,24 +593,42 @@ pub const History = struct {
 
 const testing = std.testing;
 
-test "outline-only shapes are hit on the edge, filled ones inside too" {
+test "closed shapes are hit inside, unfilled ones more weakly" {
     var r = Item{ .kind = .rect, .x = 0, .y = 0, .w = 100, .h = 60 };
-    try testing.expect(r.hit(0, 30, 2));
-    try testing.expect(!r.hit(50, 30, 2));
+    try testing.expectEqual(Hit.edge, r.hitKind(0, 30, 2));
+    try testing.expectEqual(Hit.inside, r.hitKind(50, 30, 2));
     r.style.fill = 0xFFFF0000;
-    try testing.expect(r.hit(50, 30, 2));
+    try testing.expectEqual(Hit.edge, r.hitKind(50, 30, 2));
     try testing.expect(!r.hit(150, 30, 2));
 
-    var e = Item{ .kind = .ellipse, .x = 0, .y = 0, .w = 100, .h = 50 };
-    try testing.expect(e.hit(100, 25, 2));
-    try testing.expect(!e.hit(50, 25, 2));
+    const e = Item{ .kind = .ellipse, .x = 0, .y = 0, .w = 100, .h = 50 };
+    try testing.expectEqual(Hit.edge, e.hitKind(100, 25, 2));
+    try testing.expectEqual(Hit.inside, e.hitKind(50, 25, 2));
+    try testing.expect(!e.hit(2, 2, 1));
 
     var d = Item{ .kind = .diamond, .x = 0, .y = 0, .w = 100, .h = 100 };
-    try testing.expect(d.hit(25, 25, 2));
-    try testing.expect(!d.hit(50, 50, 2));
-    d.style.fill = 0xFF00FF00;
-    try testing.expect(d.hit(50, 50, 2));
+    try testing.expectEqual(Hit.edge, d.hitKind(25, 25, 2));
+    try testing.expectEqual(Hit.inside, d.hitKind(50, 50, 2));
     try testing.expect(!d.hit(5, 5, 2));
+}
+
+test "a turned rectangle is hit in its own frame" {
+    const r = Item{ .kind = .rect, .x = 0, .y = 0, .w = 200, .h = 20, .rot = std.math.pi / 2.0 };
+    // Turned a quarter, the long side runs up and down through the centre.
+    try testing.expect(r.hit(100, 90, 1));
+    try testing.expect(!r.hit(10, 10, 1));
+    const b = r.bounds();
+    try testing.expectApproxEqAbs(@as(f32, 20), b.w(), 0.01);
+}
+
+test "topAt prefers an item drawn inside an empty frame" {
+    const a = testing.allocator;
+    var scene = Scene{};
+    defer scene.deinit(a);
+    _ = try scene.add(a, .{ .kind = .rect, .x = 50, .y = 50, .w = 20, .h = 20, .style = .{ .fill = 0xFF000000 } });
+    _ = try scene.add(a, .{ .kind = .rect, .x = 0, .y = 0, .w = 200, .h = 200 });
+    try testing.expectEqual(@as(u32, 1), scene.topAt(60, 60, 1).?.id);
+    try testing.expectEqual(@as(u32, 2), scene.topAt(150, 150, 1).?.id);
 }
 
 test "paths are hit near their segments" {
@@ -497,8 +651,15 @@ test "snap and angle snap" {
 }
 
 test "resize keeps aspect with shift" {
-    const b = resizeBox(.{ .x0 = 0, .y0 = 0, .x1 = 100, .y1 = 50 }, .se, 200, 60, true);
+    const b = resizeBox(.{ .x0 = 0, .y0 = 0, .x1 = 100, .y1 = 50 }, .se, 200, 60, true, false);
     try testing.expectApproxEqAbs(@as(f32, 2), b.w() / b.h(), 0.001);
+    const c = resizeBox(.{ .x0 = 0, .y0 = 0, .x1 = 100, .y1 = 50 }, .e, 150, 0, false, true);
+    try testing.expectApproxEqAbs(@as(f32, -50), c.x0, 0.001);
+    try testing.expectApproxEqAbs(@as(f32, 150), c.x1, 0.001);
+    const d = resizeBox(.{ .x0 = 0, .y0 = 0, .x1 = 100, .y1 = 50 }, .nw, 20, 10, false, false);
+    try testing.expectApproxEqAbs(@as(f32, 20), d.x0, 0.001);
+    try testing.expectApproxEqAbs(@as(f32, 100), d.x1, 0.001);
+    try testing.expectApproxEqAbs(@as(f32, 10), d.y0, 0.001);
 }
 
 test "history undo and redo restore the scene" {

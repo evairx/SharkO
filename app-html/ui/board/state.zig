@@ -12,7 +12,7 @@ const Box = model.Box;
 pub const Tool = enum(u8) { select, hand, rect, diamond, ellipse, arrow, line, draw, text, image, eraser };
 pub const tool_count = @typeInfo(Tool).@"enum".fields.len;
 
-pub const Drag = enum(u8) { none, pan, create, draw, move, resize, point, band, erase };
+pub const Drag = enum(u8) { none, pan, create, draw, move, resize, rotate, point, band, erase };
 
 pub const stroke_colors = [_]u32{ 0xFF1B2A3A, 0xFFE03131, 0xFF2F9E44, 0xFF1971C2, 0xFFF08C00 };
 /// The last one is see-through, to paint a zone over a block of cells.
@@ -48,6 +48,12 @@ pub const Tip = struct {
 };
 
 pub const Drawer = anim_mod.Drawer;
+
+/// The number fields of the properties panel.
+pub const Prop = enum(u8) { x, y, w, h, rot, radius, opacity };
+pub const prop_count = @typeInfo(Prop).@"enum".fields.len;
+
+pub const PropCtx = struct { state: *BoardState, prop: Prop };
 
 pub const BoardImage = struct {
     img: motor.renderer.Image,
@@ -90,6 +96,16 @@ pub const BoardState = struct {
     orig_box: Box = .{ .x0 = 0, .y0 = 0, .x1 = 0, .y1 = 0 },
     before: ?model.Scene = null,
     band: ?Box = null,
+    /// Smart guides shown while moving or resizing, in board units.
+    guide_x: ?f32 = null,
+    guide_y: ?f32 = null,
+    rot_start: f32 = 0,
+    /// When the selection last changed, for the handles' pop-in.
+    sel_ns: i64 = 0,
+    alt_dup: bool = false,
+    sel_sig: u64 = 0,
+    /// A typed property change in progress, kept as one undo step.
+    prop_before: ?model.Scene = null,
 
     edit_id: ?u32 = null,
     edit_before: ?model.Scene = null,
@@ -144,6 +160,13 @@ pub const BoardState = struct {
     drawer_images: ui.Store(bool) = undefined,
     drawer_boards: ui.Store(bool) = undefined,
     tip_label: ui.Store([]const u8) = undefined,
+    props_shown: ui.Store(bool) = undefined,
+    font_shown: ui.Store(bool) = undefined,
+    group_label: ui.Store([]const u8) = undefined,
+    prop_store: [prop_count]ui.Store([]const u8) = undefined,
+    prop_buf: [prop_count][2][24]u8 = undefined,
+    prop_flip: [prop_count]bool = [_]bool{false} ** prop_count,
+    prop_ctx: [prop_count]PropCtx = undefined,
     info_buf: [2][160]u8 = undefined,
     info_flip: bool = false,
 
@@ -176,6 +199,13 @@ pub const BoardState = struct {
         self.drawer_images = ui.stores(bool, a, false);
         self.drawer_boards = ui.stores(bool, a, false);
         self.tip_label = ui.stores([]const u8, a, "");
+        self.props_shown = ui.stores(bool, a, false);
+        self.font_shown = ui.stores(bool, a, false);
+        self.group_label = ui.stores([]const u8, a, "");
+        for (&self.prop_store, 0..) |*st, i| {
+            st.* = ui.stores([]const u8, a, "");
+            self.prop_ctx[i] = .{ .state = self, .prop = @enumFromInt(i) };
+        }
         initCtx(self, &self.tool_ctx, .tool);
         initCtx(self, &self.stroke_ctx, .stroke);
         initCtx(self, &self.fill_ctx, .fill);
@@ -239,6 +269,12 @@ pub const BoardState = struct {
         self.drawer_images.deinit();
         self.drawer_boards.deinit();
         self.tip_label.deinit();
+        self.props_shown.deinit();
+        self.font_shown.deinit();
+        self.group_label.deinit();
+        for (&self.prop_store) |*st| st.deinit();
+        if (self.prop_before) |*b| b.deinit(self.a);
+        self.prop_before = null;
         self.inited = false;
     }
 
@@ -451,6 +487,7 @@ pub const BoardState = struct {
     }
 
     pub fn undo(self: *BoardState, back: bool) void {
+        self.endPropEdit();
         self.finishEdit();
         self.cancelDrag();
         _ = self.history.step(self.a, &self.scene, back);
@@ -467,6 +504,8 @@ pub const BoardState = struct {
         if (self.before) |*b| b.deinit(self.a);
         self.before = null;
         self.band = null;
+        self.guide_x = null;
+        self.guide_y = null;
         self.drag = .none;
         for (self.scene.items.items) |*it| it.erasing = false;
     }
@@ -487,8 +526,81 @@ pub const BoardState = struct {
             self.sync();
             return;
         }
+        // A shape appears at once in the middle of the view, selected and
+        // ready to edit. With the lock on the tool stays armed for drawing
+        // by dragging instead.
+        if (!self.locked) switch (t) {
+            .rect, .diamond, .ellipse, .line, .arrow => return self.createAtCenter(t),
+            .text => {
+                self.tool = .select;
+                self.scene.clearSelection();
+                const c = self.viewCenter();
+                self.newText(self.snapP(.{ c[0] - 40, c[1] - self.style.font_size / 2 }));
+                return;
+            },
+            else => {},
+        };
         self.tool = t;
         if (t != .select) self.scene.clearSelection();
+        self.sync();
+    }
+
+    fn occupied(self: *const BoardState, x: f32, y: f32) bool {
+        for (self.scene.items.items) |*it| {
+            const b = it.box();
+            if (@abs(b.x0 - x) < 2 and @abs(b.y0 - y) < 2) return true;
+        }
+        return false;
+    }
+
+    /// Adds a shape of a sensible size in the middle of the view, selected,
+    /// and goes back to the select tool.
+    pub fn createAtCenter(self: *BoardState, t: Tool) void {
+        const kind: model.Kind = switch (t) {
+            .rect => .rect,
+            .diamond => .diamond,
+            .ellipse => .ellipse,
+            .line => .line,
+            else => .arrow,
+        };
+        var sw: f32 = switch (kind) {
+            .ellipse => 140,
+            else => 160,
+        };
+        var sh: f32 = switch (kind) {
+            .rect, .diamond => 120,
+            .ellipse => 140,
+            else => 0,
+        };
+        if (self.grid_on) {
+            sw = @max(1, @round(sw / self.grid)) * self.grid;
+            if (sh > 0) sh = @max(1, @round(sh / self.grid)) * self.grid;
+        }
+        const c = self.viewCenter();
+        var x = self.snapV(c[0] - sw / 2);
+        var y = self.snapV(c[1] - sh / 2);
+        const step: f32 = if (self.grid_on) self.grid else 20;
+        var tries: u32 = 0;
+        while (tries < 30 and self.occupied(x, y)) : (tries += 1) {
+            x += step;
+            y += step;
+        }
+        const before = self.snapshot();
+        self.scene.clearSelection();
+        var item = Item{ .kind = kind, .x = x, .y = y, .w = sw, .h = sh, .style = self.style, .selected = true };
+        if (item.isPath()) {
+            item.w = 0;
+            item.h = 0;
+            item.style.fill = 0;
+            item.style.arrow_end = kind == .arrow;
+            item.points.append(self.a, .{ 0, 0 }) catch {};
+            item.points.append(self.a, .{ sw, 0 }) catch {};
+        }
+        _ = self.scene.add(self.a, item) catch {
+            item.deinit(self.a);
+        };
+        self.commit(before);
+        self.tool = .select;
         self.sync();
     }
 
@@ -547,7 +659,10 @@ pub const BoardState = struct {
             .fill => st.fill = fill_colors[idx],
             .width => st.width = widths[idx],
             .stroke_style => st.stroke_style = @enumFromInt(idx),
-            .edge => st.round = idx == 1,
+            .edge => {
+                st.round = idx == 1;
+                st.radius = -1;
+            },
             .font => st.font_size = font_sizes[idx],
         }
     }
@@ -565,21 +680,205 @@ pub const BoardState = struct {
     pub fn duplicate(self: *BoardState) void {
         if (self.scene.selectedCount() == 0) return;
         const before = self.snapshot();
+        const step: f32 = if (self.grid_on) self.grid else 10;
+        self.cloneSelection(step);
+        self.commit(before);
+        self.sync();
+    }
+
+    /// Copies the selected items `offset` away and selects the copies.
+    /// Copies of a group form a new group of their own.
+    pub fn cloneSelection(self: *BoardState, offset: f32) void {
         const n = self.scene.items.items.len;
+        var remap: [16][2]u32 = undefined;
+        var remap_n: usize = 0;
+        var next_group = self.scene.newGroupId();
         var i: usize = 0;
         while (i < n) : (i += 1) {
             if (!self.scene.items.items[i].selected) continue;
             var c = self.scene.items.items[i].clone(self.a) catch continue;
-            c.x += 10;
-            c.y += 10;
+            c.x += offset;
+            c.y += offset;
+            if (c.group != 0) {
+                var found: ?u32 = null;
+                for (remap[0..remap_n]) |m| {
+                    if (m[0] == c.group) found = m[1];
+                }
+                if (found == null and remap_n < remap.len) {
+                    remap[remap_n] = .{ c.group, next_group };
+                    remap_n += 1;
+                    found = next_group;
+                    next_group += 1;
+                }
+                c.group = found orelse 0;
+            }
             self.scene.items.items[i].selected = false;
             _ = self.scene.add(self.a, c) catch {
                 c.deinit(self.a);
                 continue;
             };
         }
+    }
+
+    pub fn groupSelection(self: *BoardState) void {
+        if (self.scene.selectedCount() < 2) return self.toast("Selecciona dos o más elementos para agruparlos.");
+        const before = self.snapshot();
+        const g = self.scene.newGroupId();
+        for (self.scene.items.items) |*it| {
+            if (it.selected) it.group = g;
+        }
         self.commit(before);
         self.sync();
+    }
+
+    pub fn ungroupSelection(self: *BoardState) void {
+        var any = false;
+        for (self.scene.items.items) |it| {
+            if (it.selected and it.group != 0) any = true;
+        }
+        if (!any) return;
+        const before = self.snapshot();
+        for (self.scene.items.items) |*it| {
+            if (it.selected) it.group = 0;
+        }
+        self.commit(before);
+        self.sync();
+    }
+
+    // ---- properties panel --------------------------------------------
+
+    fn setProp(self: *BoardState, prop: Prop, text: []const u8) void {
+        self.prop_flip[@intFromEnum(prop)] = !self.prop_flip[@intFromEnum(prop)];
+        const buf = &self.prop_buf[@intFromEnum(prop)][@intFromBool(self.prop_flip[@intFromEnum(prop)])];
+        const n = @min(text.len, buf.len);
+        @memcpy(buf[0..n], text[0..n]);
+        self.prop_store[@intFromEnum(prop)].set(buf[0..n]);
+    }
+
+    fn setPropNum(self: *BoardState, prop: Prop, v: f32) void {
+        var tmp: [24]u8 = undefined;
+        const r = @round(v * 10) / 10;
+        const txt = if (r == @round(r))
+            std.fmt.bufPrint(&tmp, "{d}", .{@as(i64, @intFromFloat(std.math.clamp(r, -1e9, 1e9)))}) catch ""
+        else
+            std.fmt.bufPrint(&tmp, "{d:.1}", .{r}) catch "";
+        self.setProp(prop, txt);
+    }
+
+    fn syncProps(self: *BoardState) void {
+        const n = self.scene.selectedCount();
+        self.props_shown.set(n > 0 and self.edit_id == null);
+        if (n == 0) return;
+        const b = self.scene.selectionBox() orelse return;
+        const first = self.scene.firstSelected().?;
+        if (n == 1) {
+            const fb = first.box();
+            self.setPropNum(.x, fb.x0);
+            self.setPropNum(.y, fb.y0);
+            self.setPropNum(.w, fb.w());
+            self.setPropNum(.h, fb.h());
+        } else {
+            self.setPropNum(.x, b.x0);
+            self.setPropNum(.y, b.y0);
+            self.setPropNum(.w, b.w());
+            self.setPropNum(.h, b.h());
+        }
+        if (n == 1 and first.canRotate()) self.setPropNum(.rot, std.math.radiansToDegrees(first.rot)) else self.setProp(.rot, "–");
+        if (first.kind == .rect) self.setPropNum(.radius, first.cornerRadius()) else self.setProp(.radius, "–");
+        self.setPropNum(.opacity, first.style.opacity * 100);
+    }
+
+    fn parseNum(text: []const u8) ?f32 {
+        var buf: [32]u8 = undefined;
+        var n: usize = 0;
+        for (text) |c| {
+            if (n >= buf.len) break;
+            switch (c) {
+                '0'...'9', '.', '-' => {
+                    buf[n] = c;
+                    n += 1;
+                },
+                ',' => {
+                    buf[n] = '.';
+                    n += 1;
+                },
+                else => {},
+            }
+        }
+        if (n == 0) return null;
+        const v = std.fmt.parseFloat(f32, buf[0..n]) catch return null;
+        if (!std.math.isFinite(v)) return null;
+        return v;
+    }
+
+    /// A number typed in the properties panel. Every keystroke shows at once;
+    /// the whole typing counts as one undo step.
+    pub fn typedProp(self: *BoardState, prop: Prop, text: []const u8) void {
+        const v = parseNum(text) orelse return;
+        const n = self.scene.selectedCount();
+        if (n == 0) return;
+        if (self.prop_before == null) self.prop_before = self.snapshot();
+        const sb = self.scene.selectionBox() orelse return;
+        switch (prop) {
+            .x => self.scene.moveSelected(v - (if (n == 1) self.scene.firstSelected().?.box().x0 else sb.x0), 0),
+            .y => self.scene.moveSelected(0, v - (if (n == 1) self.scene.firstSelected().?.box().y0 else sb.y0)),
+            .w, .h => {
+                if (v < 1) return;
+                for (self.scene.items.items) |*it| {
+                    if (!it.selected) continue;
+                    const ob = it.box();
+                    const nw = if (prop == .w) (if (n == 1) v else ob.w() * v / @max(sb.w(), 1)) else ob.w();
+                    const nh = if (prop == .h) (if (n == 1) v else ob.h() * v / @max(sb.h(), 1)) else ob.h();
+                    if (n > 1) {
+                        // Scale the group from its top-left corner.
+                        const kx = if (prop == .w) v / @max(sb.w(), 1) else 1;
+                        const ky = if (prop == .h) v / @max(sb.h(), 1) else 1;
+                        scaleItem(it, ob, .{ .x0 = sb.x0 + (ob.x0 - sb.x0) * kx, .y0 = sb.y0 + (ob.y0 - sb.y0) * ky, .x1 = sb.x0 + (ob.x0 - sb.x0) * kx + nw, .y1 = sb.y0 + (ob.y0 - sb.y0) * ky + nh });
+                    } else {
+                        scaleItem(it, ob, .{ .x0 = ob.x0, .y0 = ob.y0, .x1 = ob.x0 + nw, .y1 = ob.y0 + nh });
+                    }
+                    if (it.kind == .text) self.measureText(it);
+                }
+            },
+            .rot => {
+                for (self.scene.items.items) |*it| {
+                    if (it.selected and it.canRotate()) it.rot = std.math.degreesToRadians(@mod(v, 360));
+                }
+            },
+            .radius => {
+                for (self.scene.items.items) |*it| {
+                    if (it.selected and it.kind == .rect) it.style.radius = @max(v, 0);
+                }
+            },
+            .opacity => {
+                const o = std.math.clamp(v, 0, 100) / 100;
+                for (self.scene.items.items) |*it| {
+                    if (it.selected) it.style.opacity = o;
+                }
+            },
+        }
+        self.dirty = true;
+        self.syncInfo();
+    }
+
+    /// Closes a typed property change as one undo step.
+    pub fn endPropEdit(self: *BoardState) void {
+        const before = self.prop_before orelse return;
+        self.prop_before = null;
+        self.commit(before);
+        self.sync();
+    }
+
+    // ---- selection ---------------------------------------------------
+
+    /// Turns a click into a pick: a grouped item brings its whole group.
+    pub fn pickItem(self: *BoardState, it: *Item, add: bool) void {
+        if (add) {
+            self.scene.setSelected(it, !it.selected);
+        } else if (!it.selected) {
+            self.scene.clearSelection();
+            self.scene.setSelected(it, true);
+        }
     }
 
     pub fn copy(self: *BoardState, cut: bool) void {
@@ -638,6 +937,7 @@ pub const BoardState = struct {
         const before = self.snapshot();
         self.scene.moveSelected(dx, dy);
         self.commit(before);
+        self.sync();
     }
 
     pub fn selectAll(self: *BoardState) void {
@@ -846,6 +1146,17 @@ pub const BoardState = struct {
             else => false,
         };
         self.panel_shown.set(drawing or self.scene.selectedCount() > 0);
+        var has_text = self.tool == .text;
+        var grouped = false;
+        for (self.scene.items.items) |it| {
+            if (!it.selected) continue;
+            if (it.kind == .text) has_text = true;
+            if (it.group != 0) grouped = true;
+        }
+        self.font_shown.set(has_text);
+        self.group_label.set(if (grouped) "Desagrupar" else "Agrupar");
+        self.syncProps();
+        self.noteSelection();
         const st = self.shownStyle();
         for (&self.stroke_on, 0..) |*s, i| s.set(stroke_colors[i] == st.stroke);
         for (&self.fill_on, 0..) |*s, i| s.set(fill_colors[i] == st.fill);
@@ -861,12 +1172,32 @@ pub const BoardState = struct {
         self.syncInfo();
     }
 
+    /// Remembers when the set of selected items changed, so the handles can
+    /// grow in smoothly.
+    fn noteSelection(self: *BoardState) void {
+        var h = std.hash.Wyhash.init(0);
+        for (self.scene.items.items) |it| {
+            if (it.selected) h.update(std.mem.asBytes(&it.id));
+        }
+        const sig = h.final();
+        if (sig != self.sel_sig) {
+            self.sel_sig = sig;
+            self.sel_ns = motor.win32.clockNow();
+        }
+    }
+
     pub fn cell(self: *const BoardState, v: f32) i32 {
         return @intFromFloat(std.math.clamp(@floor(v / self.grid), -1e6, 1e6));
     }
 
+    /// Live refresh during a drag: the info line and the property fields.
+    pub fn syncLive(self: *BoardState) void {
+        self.syncInfo();
+        self.syncProps();
+    }
+
     /// The line under the board that names the selection and its centre cell.
-    fn syncInfo(self: *BoardState) void {
+    pub fn syncInfo(self: *BoardState) void {
         const n = self.scene.selectedCount();
         self.info_shown.set(n > 0 and self.edit_id == null);
         if (n == 0) return;
@@ -903,3 +1234,31 @@ pub const BoardState = struct {
         };
     }
 };
+
+/// Fits an item into a new frame `nb` from its frame `ob`: boxes take it
+/// directly, paths stretch their points, text follows its height.
+pub fn scaleItem(it: *Item, ob: Box, nb: Box) void {
+    const sx = if (ob.w() > 0.001) nb.w() / ob.w() else 1;
+    const sy = if (ob.h() > 0.001) nb.h() / ob.h() else 1;
+    switch (it.kind) {
+        .draw, .line, .arrow => {
+            for (it.points.items) |*pt| {
+                const a = Vec{ pt[0] + it.x, pt[1] + it.y };
+                pt.* = .{ nb.x0 + (a[0] - ob.x0) * sx, nb.y0 + (a[1] - ob.y0) * sy };
+            }
+            it.x = 0;
+            it.y = 0;
+        },
+        .text => {
+            it.style.font_size = std.math.clamp(it.style.font_size * sy, 4, 400);
+            it.x = nb.x0;
+            it.y = nb.y0;
+        },
+        else => {
+            it.x = nb.x0;
+            it.y = nb.y0;
+            it.w = @max(nb.w(), 1);
+            it.h = @max(nb.h(), 1);
+        },
+    }
+}

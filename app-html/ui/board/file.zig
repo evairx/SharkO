@@ -32,6 +32,10 @@ const ItemJson = struct {
     points: []const model.Vec = &.{},
     text: []const u8 = "",
     image: ?[]const u8 = null,
+    rot: f32 = 0,
+    opacity: f32 = 1,
+    radius: f32 = -1,
+    group: u32 = 0,
 };
 
 const ViewJson = struct { x: f32 = 0, y: f32 = 0, zoom: f32 = 1 };
@@ -169,6 +173,10 @@ pub fn save(s: *BoardState) !void {
             .round = st.round,
             .font_size = st.font_size,
             .arrow_end = st.arrow_end,
+            .rot = it.rot,
+            .opacity = st.opacity,
+            .radius = st.radius,
+            .group = it.group,
             .points = it.points.items,
             .text = it.text.items,
             .image = if (s.image(it.image)) |im| (if (im.file.len > 0) im.file else null) else null,
@@ -294,7 +302,11 @@ pub fn load(s: *BoardState) !bool {
             .y = o.y,
             .w = o.w,
             .h = o.h,
+            .rot = if (std.math.isFinite(o.rot)) o.rot else 0,
+            .group = o.group,
             .style = .{
+                .opacity = std.math.clamp(o.opacity, 0, 1),
+                .radius = o.radius,
                 .stroke = o.stroke,
                 .fill = o.fill,
                 .width = o.width,

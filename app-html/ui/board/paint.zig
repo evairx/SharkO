@@ -8,6 +8,7 @@ const export_mod = @import("export.zig");
 const library = @import("library.zig");
 const anim_mod = @import("anim.zig");
 const motion = @import("../../motion.zig");
+const input = @import("input.zig");
 const ui = motor.ui;
 const gpu = motor.renderer;
 const BoardState = state_mod.BoardState;
@@ -20,7 +21,8 @@ const grid_minor: u32 = 0xFFE4ECF3;
 const grid_major: u32 = 0xFFCCD9E6;
 const accent: u32 = 0xFF2C7BE5;
 const hint: u32 = 0xFF8A9AAD;
-const hint_text = "Dibuja, escribe o arma un mapa. Elige una herramienta arriba o usa las teclas 1 a 0.";
+const guide_col: u32 = 0xFFE5398C;
+const hint_text = "Toca una figura arriba y aparece al centro. Arrástrala, cambia su tamaño o gírala.";
 
 const Clip = struct { x0: f32, y0: f32, x1: f32, y1: f32 };
 
@@ -113,6 +115,22 @@ fn boxShape(f: *const Frame, x: f32, y: f32, w: f32, h: f32, radius: f32, bw: f3
     const b = @min(bw, @min(hw, hh));
     const pad: f32 = 1;
     cq(f, x - pad, y - pad, x + w + pad, y + h + pad, -hw - pad, -hh - pad, hw + pad, hh + pad, .{ hw, hh, b, gpu.mode_rect }, .{ r, r, r, r }, fill, border, .{ 1, 0, 0, 0 }, .{ 0, 0, 0, 0 });
+}
+
+/// A quad over the turned shape centred at (cx, cy) with half sizes
+/// (hw, hh), turned by `ang`. Local coordinates stay centred so the shader
+/// turns them back with xform.
+fn turnedQuad(f: *const Frame, cx: f32, cy: f32, hw: f32, hh: f32, ang: f32, pad: f32, size: [4]f32, radii: [4]f32, fill: gpu.Color, border: gpu.Color, extra: [4]f32) void {
+    const c = @cos(ang);
+    const sn = @sin(ang);
+    const ex = @abs(c) * hw + @abs(sn) * hh + pad;
+    const ey = @abs(sn) * hw + @abs(c) * hh + pad;
+    cq(f, cx - ex, cy - ey, cx + ex, cy + ey, -ex, -ey, ex, ey, size, radii, fill, border, .{ c, sn, 0, 0 }, extra);
+}
+
+fn turn(p: Vec, c: Vec, ang: f32) Vec {
+    if (ang == 0) return p;
+    return model.rotateAround(p, c, ang);
 }
 
 fn segment(f: *const Frame, a: Vec, b: Vec, r: f32, col: gpu.Color) void {
@@ -467,17 +485,19 @@ fn drawGrid(f: *const Frame) void {
 
 fn visible(f: *const Frame, it: *const Item) bool {
     const pad = it.style.width + 24;
-    const b = it.box().grow(pad);
+    const b = it.bounds().grow(pad);
     return !(f.sx(b.x1) < f.clip.x0 or f.sx(b.x0) > f.clip.x1 or f.sy(b.y1) < f.clip.y0 or f.sy(b.y0) > f.clip.y1);
 }
 
 fn drawItem(f: *const Frame, it: *const Item) void {
     if (!visible(f, it)) return;
-    const mul: f32 = (if (it.erasing) @as(f32, 0.25) else 1) * f.alpha;
+    const mul: f32 = (if (it.erasing) @as(f32, 0.25) else 1) * f.alpha * std.math.clamp(it.style.opacity, 0, 1);
+    if (mul <= 0.001) return;
     const st = it.style;
     const stroke = color(st.stroke, mul);
     const fill = color(st.fill, mul);
     const bw = @max(st.width * f.zk, 0.75);
+    const ang: f32 = if (it.canRotate()) it.rot else 0;
     switch (it.kind) {
         .rect, .diamond, .ellipse => {
             const b = it.box();
@@ -485,56 +505,61 @@ fn drawItem(f: *const Frame, it: *const Item) void {
             const y0 = f.sy(b.y0);
             const sw = b.w() * f.zk;
             const sh = b.h() * f.zk;
+            const hw = sw / 2;
+            const hh = sh / 2;
+            const cx = x0 + hw;
+            const cy = y0 + hh;
+            const ctr = Vec{ cx, cy };
             switch (it.kind) {
                 .rect => {
-                    const radius = if (st.round) @min(@min(b.w(), b.h()) * 0.25, 32) * f.zk else 0;
-                    if (st.stroke_style == .solid) {
-                        boxShape(f, x0, y0, sw, sh, radius, bw, fill, stroke);
-                    } else {
-                        if (st.fill != 0) boxShape(f, x0, y0, sw, sh, radius, 0, fill, .{});
+                    const radius = @min(it.cornerRadius() * f.zk, @min(hw, hh));
+                    const solid = st.stroke_style == .solid;
+                    if (ang == 0) {
+                        if (solid) {
+                            boxShape(f, x0, y0, sw, sh, radius, bw, fill, stroke);
+                        } else if (st.fill != 0) boxShape(f, x0, y0, sw, sh, radius, 0, fill, .{});
+                    } else if (hw > 0 and hh > 0) {
+                        const bwc = if (solid) @min(bw, @min(hw, hh)) else 0;
+                        turnedQuad(f, cx, cy, hw, hh, ang, 1.5, .{ hw, hh, bwc, gpu.mode_rect_rotated }, .{ radius, radius, radius, radius }, fill, if (solid) stroke else .{}, .{ 0, 0, 0, 0 });
+                    }
+                    if (!solid) {
                         var pen = Pen.init(f, st.stroke_style, bw, stroke);
-                        pen.moveTo(.{ x0, y0 });
-                        pen.lineTo(.{ x0 + sw, y0 });
-                        pen.lineTo(.{ x0 + sw, y0 + sh });
-                        pen.lineTo(.{ x0, y0 + sh });
-                        pen.lineTo(.{ x0, y0 });
+                        pen.moveTo(turn(.{ x0, y0 }, ctr, ang));
+                        pen.lineTo(turn(.{ x0 + sw, y0 }, ctr, ang));
+                        pen.lineTo(turn(.{ x0 + sw, y0 + sh }, ctr, ang));
+                        pen.lineTo(turn(.{ x0, y0 + sh }, ctr, ang));
+                        pen.lineTo(turn(.{ x0, y0 }, ctr, ang));
                     }
                 },
                 .diamond => {
-                    const hw = sw / 2;
-                    const hh = sh / 2;
                     const pad = bw + 1.5;
-                    const cx = x0 + hw;
-                    const cy = y0 + hh;
-                    if (st.fill != 0) cq(f, cx - hw - pad, cy - hh - pad, cx + hw + pad, cy + hh + pad, -hw - pad, -hh - pad, hw + pad, hh + pad, .{ hw, hh, 0, gpu.mode_rhombus }, .{ 0, 0, 0, 0 }, fill, .{}, .{ 1, 0, 0, 0 }, .{ 0, 0, 0, 0 });
+                    if (st.fill != 0) turnedQuad(f, cx, cy, hw, hh, ang, pad, .{ hw, hh, 0, gpu.mode_rhombus }, .{ 0, 0, 0, 0 }, fill, .{}, .{ 0, 0, 0, 0 });
                     if (st.stroke_style == .solid) {
-                        cq(f, cx - hw - pad, cy - hh - pad, cx + hw + pad, cy + hh + pad, -hw - pad, -hh - pad, hw + pad, hh + pad, .{ hw, hh, bw, gpu.mode_rhombus }, .{ 0, 0, 0, 0 }, stroke, .{}, .{ 1, 0, 0, 0 }, .{ 0, 0, 0, 0 });
+                        turnedQuad(f, cx, cy, hw, hh, ang, pad, .{ hw, hh, bw, gpu.mode_rhombus }, .{ 0, 0, 0, 0 }, stroke, .{}, .{ 0, 0, 0, 0 });
                     } else {
                         var pen = Pen.init(f, st.stroke_style, bw, stroke);
-                        pen.moveTo(.{ cx, y0 });
-                        pen.lineTo(.{ x0 + sw, cy });
-                        pen.lineTo(.{ cx, y0 + sh });
-                        pen.lineTo(.{ x0, cy });
-                        pen.lineTo(.{ cx, y0 });
+                        pen.moveTo(turn(.{ cx, y0 }, ctr, ang));
+                        pen.lineTo(turn(.{ x0 + sw, cy }, ctr, ang));
+                        pen.lineTo(turn(.{ cx, y0 + sh }, ctr, ang));
+                        pen.lineTo(turn(.{ x0, cy }, ctr, ang));
+                        pen.lineTo(turn(.{ cx, y0 }, ctr, ang));
                     }
                 },
                 else => {
-                    const rx = sw / 2;
-                    const ry = sh / 2;
-                    const cx = x0 + rx;
-                    const cy = y0 + ry;
+                    const rx = hw;
+                    const ry = hh;
                     const pad = bw + 1.5;
-                    if (st.fill != 0 and rx > 0 and ry > 0) cq(f, cx - rx - pad, cy - ry - pad, cx + rx + pad, cy + ry + pad, -rx - pad, -ry - pad, rx + pad, ry + pad, .{ rx, ry, 0, gpu.mode_ellipse }, .{ 0, 0, 0, 0 }, fill, .{}, .{ 1, 0, 0, 0 }, .{ 0, 0, rx, ry });
+                    if (st.fill != 0 and rx > 0 and ry > 0) turnedQuad(f, cx, cy, rx, ry, ang, pad, .{ rx, ry, 0, gpu.mode_ellipse }, .{ 0, 0, 0, 0 }, fill, .{}, .{ 0, 0, rx, ry });
                     if (st.stroke_style == .solid) {
-                        cq(f, cx - rx - pad, cy - ry - pad, cx + rx + pad, cy + ry + pad, -rx - pad, -ry - pad, rx + pad, ry + pad, .{ rx, ry, bw, gpu.mode_ellipse_ring }, .{ 0, 0, 0, 0 }, stroke, .{}, .{ 1, 0, 0, 0 }, .{ 0, 0, 0, 0 });
+                        turnedQuad(f, cx, cy, rx, ry, ang, pad, .{ rx, ry, bw, gpu.mode_ellipse_ring }, .{ 0, 0, 0, 0 }, stroke, .{}, .{ 0, 0, 0, 0 });
                     } else {
                         var pen = Pen.init(f, st.stroke_style, bw, stroke);
                         const n: usize = 96;
-                        pen.moveTo(.{ cx + rx, cy });
+                        pen.moveTo(turn(.{ cx + rx, cy }, ctr, ang));
                         var i: usize = 1;
                         while (i <= n) : (i += 1) {
-                            const ang = @as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(n)) * std.math.tau;
-                            pen.lineTo(.{ cx + rx * @cos(ang), cy + ry * @sin(ang) });
+                            const a = @as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(n)) * std.math.tau;
+                            pen.lineTo(turn(.{ cx + rx * @cos(a), cy + ry * @sin(a) }, ctr, ang));
                         }
                     }
                 },
@@ -554,8 +579,11 @@ fn drawItem(f: *const Frame, it: *const Item) void {
         .text => drawText(f, it, stroke),
         .image => {
             const im = f.s.image(it.image) orelse return;
-            f.rr.drawImageClippedAlpha(f.sx(it.x), f.sy(it.y), it.w * f.zk, it.h * f.zk, &im.img, f.clip.x0, f.clip.y0, f.clip.x1, f.clip.y1, f.alpha);
-            if (it.erasing) fillRect(f, f.sx(it.x), f.sy(it.y), it.w * f.zk, it.h * f.zk, color(0xFFFFFFFF, 0.7 * f.alpha));
+            if (ang == 0) {
+                f.rr.drawImageClippedAlpha(f.sx(it.x), f.sy(it.y), it.w * f.zk, it.h * f.zk, &im.img, f.clip.x0, f.clip.y0, f.clip.x1, f.clip.y1, mul);
+            } else {
+                f.rr.drawImageRotatedClipped(f.sx(it.x), f.sy(it.y), it.w * f.zk, it.h * f.zk, &im.img, ang, mul, f.clip.x0, f.clip.y0, f.clip.x1, f.clip.y1);
+            }
         },
     }
     if (it.kind == .image or it.kind == .rect) drawLabel(f, it, mul);
@@ -598,8 +626,9 @@ fn drawLabel(f: *const Frame, it: *const Item, mul: f32) void {
     const m = ts.font.metrics(size);
     const pad = 3 * f.zk;
     const tw = ts.width(prefix, size) + ts.width(it.text.items, size);
-    const x0 = f.sx(it.x) + pad;
-    const bottom = f.sy(it.y + it.h) - pad;
+    const corner = f.sp(it.toWorld(.{ it.x, it.y + it.h }));
+    const x0 = corner[0] + pad;
+    const bottom = corner[1] - pad;
     const h = m.ascent + m.descent + 2 * f.k;
     fillRect(f, x0 - 2 * f.k, bottom - h, tw + 4 * f.k + (if (editing_this) 4 * f.k else 0), h, color(0xB0061B2E, mul));
     const baseline = @round(bottom - m.descent - f.k);
@@ -695,6 +724,44 @@ fn handle(f: *const Frame, p: Vec, round: bool, grow: f32, a: f32) void {
     boxShape(f, x0, y0, sz, sz, if (round) sz / 2 else 2 * f.k * grow, @max(1, 1.5 * f.k), color(0xFFFFFFFF, a), color(accent, a));
 }
 
+/// The frame of one item, turned with it.
+fn itemOutline(f: *const Frame, it: *const Item, col: gpu.Color, extra: f32) void {
+    if (it.rot == 0 or !it.canRotate()) return outline(f, it.box(), col, false, extra);
+    const b = it.box().grow(4 / f.s.zoom + extra / f.zk);
+    var pen = Pen.init(f, .solid, @max(1, @round(f.k)), col);
+    pen.moveTo(f.sp(it.toWorld(.{ b.x0, b.y0 })));
+    pen.lineTo(f.sp(it.toWorld(.{ b.x1, b.y0 })));
+    pen.lineTo(f.sp(it.toWorld(.{ b.x1, b.y1 })));
+    pen.lineTo(f.sp(it.toWorld(.{ b.x0, b.y1 })));
+    pen.lineTo(f.sp(it.toWorld(.{ b.x0, b.y0 })));
+}
+
+fn drawGuides(f: *const Frame) void {
+    const s = f.s;
+    const col = color(guide_col, 1);
+    const lw = @max(1, @round(f.k));
+    if (s.guide_x) |gx| fillRect(f, @round(f.sx(gx)), f.clip.y0, lw, f.clip.y1 - f.clip.y0, col);
+    if (s.guide_y) |gy| fillRect(f, f.clip.x0, @round(f.sy(gy)), f.clip.x1 - f.clip.x0, lw, col);
+}
+
+fn drawHover(f: *const Frame) void {
+    const s = f.s;
+    if (s.tool != .select or s.drag != .none or s.edit_id != null) return;
+    const p = s.toWorld(s.mouse[0], s.mouse[1]);
+    const it = s.scene.topAt(p[0], p[1], 4 / s.zoom) orelse return;
+    if (it.selected) return;
+    if (it.kind == .line or it.kind == .arrow or it.kind == .draw) {
+        const pts = it.points.items;
+        if (pts.len == 0) return;
+        var pen = Pen.init(f, .solid, @max(1.5, 1.5 * f.k), color(accent, 0.7));
+        pen.moveTo(f.sp(it.point(0)));
+        var i: usize = 1;
+        while (i < pts.len) : (i += 1) pen.lineTo(f.sp(it.point(i)));
+        return;
+    }
+    itemOutline(f, it, color(accent, 0.6), 0);
+}
+
 /// `f` is the plain frame; `gf` the one selected items glide in.
 fn drawSelection(f: *const Frame, gf: *const Frame) void {
     const s = f.s;
@@ -706,17 +773,18 @@ fn drawSelection(f: *const Frame, gf: *const Frame) void {
     const extra = (1 - tc) * 9 * f.k;
     const grow = std.math.clamp(0.3 + 0.7 * t, 0, 1.4);
     const col = color(accent, a);
+    drawHover(f);
     const n = s.scene.selectedCount();
     if (n > 0) {
         for (s.scene.items.items) |*it| {
             if (!it.selected) continue;
             if (it.kind == .line or it.kind == .arrow) {
-                if (n > 1) outline(gf, it.box(), col, false, extra);
+                if (n > 1) outline(gf, it.bounds(), col, false, extra);
                 continue;
             }
-            outline(gf, it.box(), col, false, extra);
+            itemOutline(gf, it, col, extra);
         }
-        const busy = s.drag == .move or s.drag == .band;
+        const busy = s.drag == .move or s.drag == .band or s.drag == .rotate;
         if (n == 1 and !busy and s.edit_id == null) {
             const it = s.scene.firstSelected().?;
             if (it.kind == .line or it.kind == .arrow) {
@@ -724,15 +792,22 @@ fn drawSelection(f: *const Frame, gf: *const Frame) void {
                 while (i < it.points.items.len) : (i += 1) handle(gf, it.point(i), true, grow, a);
             } else if (!(it.kind == .draw and it.points.items.len < 2)) {
                 const b = it.box().grow(4 / s.zoom);
+                if (it.canRotate()) {
+                    const top = gf.sp(it.toWorld(.{ (b.x0 + b.x1) / 2, b.y0 }));
+                    const knob = gf.sp(it.toWorld(input.knobPos(s, b)));
+                    segment(gf, top, knob, @max(0.5, 0.5 * f.k), col);
+                    handle(gf, it.toWorld(input.knobPos(s, b)), true, grow * 1.1, a);
+                }
                 for (model.all_handles) |hd| {
                     if (it.kind == .text and hd != .nw and hd != .ne and hd != .se and hd != .sw) continue;
-                    handle(gf, model.handlePos(b, hd), false, grow, a);
+                    handle(gf, it.toWorld(model.handlePos(b, hd)), false, grow, a);
                 }
             }
         } else if (n > 1) {
             if (s.scene.selectionBox()) |b| outline(gf, b.grow(4 / s.zoom), col, true, extra);
         }
     }
+    drawGuides(f);
     if (s.band) |b| {
         const x0 = f.sx(b.x0);
         const y0 = f.sy(b.y0);

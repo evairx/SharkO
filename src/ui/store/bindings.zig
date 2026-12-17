@@ -33,6 +33,12 @@ pub fn bindWidthStore(a: std.mem.Allocator, elem: *element.Element, st: *Store(f
     try bindElementValueStore(f32, a, elem, st, applyWidth);
 }
 
+/// Keeps a one-line input's text equal to the store, except while the
+/// person is typing in it, so their caret and half-typed number stay put.
+pub fn bindInputValueStore(a: std.mem.Allocator, elem: *element.Element, st: *Store([]const u8)) !void {
+    try bindElementValueStore([]const u8, a, elem, st, applyInputValue);
+}
+
 fn bindElementValueStore(
     comptime T: type,
     a: std.mem.Allocator,
@@ -139,6 +145,14 @@ fn applyWidth(elem: *element.Element, width: f32) element.Change {
         c.merge(elem.setBaseStyle(.{ .display = .none }) catch .{});
     }
     return c;
+}
+
+fn applyInputValue(elem: *element.Element, v: []const u8) element.Change {
+    const is = elem.input_state orelse return .{};
+    if (is.focused) return .{};
+    if (std.mem.eql(u8, is.getValue(), v)) return .{};
+    is.setValue(v);
+    return .{ .layout = true, .paint = true };
 }
 
 fn applyScale(elem: *element.Element, scale: f32) element.Change {

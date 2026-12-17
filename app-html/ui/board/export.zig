@@ -363,6 +363,61 @@ pub const Raster = struct {
         }
     }
 
+    /// An image drawn into the frame (x0, y0, dw, dh) turned by `ang`
+    /// around its centre.
+    fn imageTurned(self: *Raster, im: *const state_mod.BoardImage, x0: f32, y0: f32, dw: f32, dh: f32, ang: f32, alpha: f32) void {
+        const iw: usize = @intCast(@max(im.img.w, 1));
+        const ih: usize = @intCast(@max(im.img.h, 1));
+        if (im.bgra.len < iw * ih * 4 or dw <= 0 or dh <= 0) return;
+        const cx = x0 + dw / 2;
+        const cy = y0 + dh / 2;
+        const co = @cos(ang);
+        const sn = @sin(ang);
+        const ex = @abs(co) * dw / 2 + @abs(sn) * dh / 2;
+        const ey = @abs(sn) * dw / 2 + @abs(co) * dh / 2;
+        const b = self.clampBox(cx - ex - 1, cy - ey - 1, cx + ex + 1, cy + ey + 1) orelse return;
+        const fiw: f32 = @floatFromInt(iw);
+        const fih: f32 = @floatFromInt(ih);
+        var y = b[1];
+        while (y < b[3]) : (y += 1) {
+            var x = b[0];
+            while (x < b[2]) : (x += 1) {
+                const px = @as(f32, @floatFromInt(x)) + 0.5 - cx;
+                const py = @as(f32, @floatFromInt(y)) + 0.5 - cy;
+                // Back into the image's own frame.
+                const lx = px * co + py * sn;
+                const ly = -px * sn + py * co;
+                const cov = std.math.clamp(dw / 2 - @abs(lx) + 0.5, 0, 1) * std.math.clamp(dh / 2 - @abs(ly) + 0.5, 0, 1);
+                if (cov <= 0) continue;
+                const u = ((lx + dw / 2) / dw) * fiw - 0.5;
+                const v = ((ly + dh / 2) / dh) * fih - 0.5;
+                const ux0: usize = @intFromFloat(std.math.clamp(@floor(u), 0, fiw - 1));
+                const vy0: usize = @intFromFloat(std.math.clamp(@floor(v), 0, fih - 1));
+                const ux1 = @min(ux0 + 1, iw - 1);
+                const vy1 = @min(vy0 + 1, ih - 1);
+                const fx = std.math.clamp(u - @floor(u), 0, 1);
+                const fy = std.math.clamp(v - @floor(v), 0, 1);
+                var c: [4]f32 = undefined;
+                inline for (0..4) |ch| {
+                    const src: usize = switch (ch) {
+                        0 => 2,
+                        1 => 1,
+                        2 => 0,
+                        else => 3,
+                    };
+                    const p00: f32 = @floatFromInt(im.bgra[(vy0 * iw + ux0) * 4 + src]);
+                    const p10: f32 = @floatFromInt(im.bgra[(vy0 * iw + ux1) * 4 + src]);
+                    const p01: f32 = @floatFromInt(im.bgra[(vy1 * iw + ux0) * 4 + src]);
+                    const p11: f32 = @floatFromInt(im.bgra[(vy1 * iw + ux1) * 4 + src]);
+                    const top = p00 + (p10 - p00) * fx;
+                    const bot = p01 + (p11 - p01) * fx;
+                    c[ch] = (top + (bot - top) * fy) / 255;
+                }
+                self.put(x, y, c, cov * alpha);
+            }
+        }
+    }
+
     fn glyph(self: *Raster, g: anytype, gx: i32, gy: i32, c: [4]f32) void {
         var y: u32 = 0;
         while (y < g.h) : (y += 1) {
@@ -409,7 +464,7 @@ fn contentBox(s: *BoardState) model.Box {
     var b = model.Box{ .x0 = 0, .y0 = 0, .x1 = 0, .y1 = 0 };
     var first = true;
     for (s.scene.items.items) |*it| {
-        const ib = it.box();
+        const ib = it.bounds();
         if (first) {
             b = ib;
             first = false;
@@ -483,9 +538,12 @@ fn drawGrid(r: *Raster, s: *BoardState) void {
 fn drawItem(r: *Raster, s: *BoardState, ts: *ui.Typesetter, it: *const Item, pts: *std.ArrayListUnmanaged(Vec)) !void {
     const a = r.a;
     const st = it.style;
-    const stroke_c = rgba(st.stroke, 1);
-    const fill_c = rgba(st.fill, 1);
+    const op = std.math.clamp(st.opacity, 0, 1);
+    if (op <= 0.001) return;
+    const stroke_c = rgba(st.stroke, op);
+    const fill_c = rgba(st.fill, op);
     const bw = @max(st.width * r.k, 0.75);
+    const ang: f32 = if (it.canRotate()) it.rot else 0;
     pts.clearRetainingCapacity();
     switch (it.kind) {
         .rect, .diamond, .ellipse => {
@@ -495,7 +553,7 @@ fn drawItem(r: *Raster, s: *BoardState, ts: *ui.Typesetter, it: *const Item, pts
             const sh = b.h() * r.k;
             switch (it.kind) {
                 .rect => {
-                    const rad = if (st.round) @min(@min(b.w(), b.h()) * 0.25, 32) * r.k else 0;
+                    const rad = it.cornerRadius() * r.k;
                     try roundedRect(a, pts, p0[0], p0[1], sw, sh, rad);
                 },
                 .diamond => {
@@ -508,10 +566,14 @@ fn drawItem(r: *Raster, s: *BoardState, ts: *ui.Typesetter, it: *const Item, pts
                     const n: usize = 96;
                     var i: usize = 0;
                     while (i < n) : (i += 1) {
-                        const ang = @as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(n)) * std.math.tau;
-                        try pts.append(a, .{ p0[0] + sw / 2 + sw / 2 * @cos(ang), p0[1] + sh / 2 + sh / 2 * @sin(ang) });
+                        const t_ang = @as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(n)) * std.math.tau;
+                        try pts.append(a, .{ p0[0] + sw / 2 + sw / 2 * @cos(t_ang), p0[1] + sh / 2 + sh / 2 * @sin(t_ang) });
                     }
                 },
+            }
+            if (ang != 0) {
+                const c = Vec{ p0[0] + sw / 2, p0[1] + sh / 2 };
+                for (pts.items) |*q| q.* = model.rotateAround(q.*, c, ang);
             }
             if (st.fill != 0) r.fillPoly(pts.items, fill_c);
             r.stroke(pts.items, true, bw, st.stroke_style, stroke_c);
@@ -560,7 +622,11 @@ fn drawItem(r: *Raster, s: *BoardState, ts: *ui.Typesetter, it: *const Item, pts
         .image => {
             if (s.image(it.image)) |im| {
                 const p0 = r.sp(.{ it.x, it.y });
-                r.image(im, p0[0], p0[1], it.w * r.k, it.h * r.k, 1);
+                if (ang == 0) {
+                    r.image(im, p0[0], p0[1], it.w * r.k, it.h * r.k, op);
+                } else {
+                    r.imageTurned(im, p0[0], p0[1], it.w * r.k, it.h * r.k, ang, op);
+                }
             }
         },
     }
@@ -600,8 +666,9 @@ fn drawLabel(r: *Raster, s: *BoardState, ts: *ui.Typesetter, it: *const Item) vo
     const m = ts.font.metrics(size);
     const pad = 3 * r.k;
     const tw = ts.width(prefix, size) + ts.width(it.text.items, size);
-    const x0 = (it.x - r.ox) * r.k + pad;
-    const bottom = (it.y + it.h - r.oy) * r.k - pad;
+    const corner = it.toWorld(.{ it.x, it.y + it.h });
+    const x0 = (corner[0] - r.ox) * r.k + pad;
+    const bottom = (corner[1] - r.oy) * r.k - pad;
     const h = m.ascent + m.descent + 2 * r.k;
     r.fillRect(x0 - 2 * r.k, bottom - h, x0 + tw + 2 * r.k, bottom, rgba(0xB0061B2E, 1));
     const baseline = @round(bottom - m.descent - r.k);

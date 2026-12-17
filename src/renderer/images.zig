@@ -49,6 +49,32 @@ pub fn drawImageRotatedAlpha(self: *Renderer, x: f32, y: f32, w: f32, h: f32, im
     self.draw_start = @as(usize, qidx) + 1;
 }
 
+/// A turned image like drawImageRotatedAlpha, cut to a clip rectangle.
+pub fn drawImageRotatedClipped(self: *Renderer, x: f32, y: f32, w: f32, h: f32, img: *Image, angle: f32, alpha: f32, cx0: f32, cy0: f32, cx1: f32, cy1: f32) void {
+    if (img.w <= 0 or img.h <= 0 or !(w > 0 and h > 0) or alpha <= 0) return;
+    const hw = w / 2;
+    const hh = h / 2;
+    const c = @cos(angle);
+    const s = @sin(angle);
+    const ex = @abs(c) * hw + @abs(s) * hh;
+    const ey = @abs(s) * hw + @abs(c) * hh;
+    const cx = x + hw;
+    const cy = y + hh;
+    const pad: f32 = 2;
+    const x0 = @max(cx - ex - pad, cx0);
+    const y0 = @max(cy - ey - pad, cy0);
+    const x1 = @min(cx + ex + pad, cx1);
+    const y1 = @min(cy + ey + pad, cy1);
+    if (!(x1 > x0 and y1 > y0)) return;
+    self.flush();
+    const qidx: u32 = @intCast(self.verts.items.len / floats_per_quad);
+    const iidx: u32 = @intCast(self.imgs.items.len);
+    self.imgs.append(self.a, img) catch {};
+    self.quadEx(x0, y0, x1, y1, x0 - cx, y0 - cy, x1 - cx, y1 - cy, .{ hw, hh, 0, mode_image_rotated }, .{ 0, 0, 0, 0 }, Color{ .r = 1, .g = 1, .b = 1, .a = @min(alpha, 1) }, Color{}, .{ c, s, 0, 0 }, .{ 0, 0, 0, 0 });
+    self.ops.append(self.a, .{ .kind = .image, .a = qidx, .b = iidx }) catch {};
+    self.draw_start = @as(usize, qidx) + 1;
+}
+
 pub fn upload(self: *Renderer, w: i32, h: i32, alpha: []const u8) ?AtlasRegion {
     if (w < 0 or h < 0 or alpha.len < @as(usize, @intCast(w * h))) return null;
     if (w == 0 or h == 0) return AtlasRegion{};

@@ -116,6 +116,7 @@ const paste_svg = icon("<path d=\"M9 5h-2a2 2 0 0 0 -2 2v12a2 2 0 0 0 2 2h10a2 2
 const clone_svg = icon("<path d=\"M7 7m0 2.667a2.667 2.667 0 0 1 2.667 -2.667h8.666a2.667 2.667 0 0 1 2.667 2.667v8.666a2.667 2.667 0 0 1 -2.667 2.667h-8.666a2.667 2.667 0 0 1 -2.667 -2.667z\" /><path d=\"M4.012 16.737a2.005 2.005 0 0 1 -1.012 -1.737v-10c0 -1.1 .9 -2 2 -2h10c.75 0 1.158 .385 1.5 1\" /><path d=\"M11 14h6\" /><path d=\"M14 11v6\" />");
 const photo_svg = icon("<path d=\"M15 8h.01\" /><path d=\"M3 6a3 3 0 0 1 3 -3h12a3 3 0 0 1 3 3v12a3 3 0 0 1 -3 3h-12a3 3 0 0 1 -3 -3v-12z\" /><path d=\"M3 16l5 -5c.928 -.893 2.072 -.893 3 0l5 5\" /><path d=\"M14 14l1 -1c.928 -.893 2.072 -.893 3 0l3 3\" />");
 const stack_svg = icon("<path d=\"M12 4l-8 4l8 4l8 -4l-8 -4\" /><path d=\"M4 12l8 4l8 -4\" /><path d=\"M4 16l8 4l8 -4\" />");
+const group_svg = icon("<path d=\"M3 5a2 2 0 0 1 2 -2h4a2 2 0 0 1 2 2v4a2 2 0 0 1 -2 2h-4a2 2 0 0 1 -2 -2z\" /><path d=\"M13 15a2 2 0 0 1 2 -2h4a2 2 0 0 1 2 2v4a2 2 0 0 1 -2 2h-4a2 2 0 0 1 -2 -2z\" /><path d=\"M3 15v2a4 4 0 0 0 4 4h2\" /><path d=\"M21 9v-2a4 4 0 0 0 -4 -4h-2\" />");
 const none_svg = icon("<path d=\"M5 19l14 -14\" />");
 const width_svgs = [_][]const u8{
     iconW("1.25", "<path d=\"M4 12h16\" />"),
@@ -156,13 +157,13 @@ fn barButton(a: std.mem.Allocator, content: *ui.Element, active: ?*ui.Store(bool
 const tool_tips = [_][]const u8{
     "Seleccionar  ·  V o 1",
     "Mano para mover la vista  ·  H, o mantén Espacio",
-    "Rectángulo o zona  ·  R o 2",
-    "Rombo  ·  D o 3",
-    "Elipse  ·  O o 4",
-    "Flecha  ·  A o 5",
-    "Línea  ·  L o 6",
+    "Rectángulo o zona: aparece al centro  ·  R o 2",
+    "Rombo: aparece al centro  ·  D o 3",
+    "Elipse: aparece al centro  ·  O o 4",
+    "Flecha: aparece al centro  ·  A o 5",
+    "Línea: aparece al centro  ·  L o 6",
     "Lápiz  ·  P o 7",
-    "Texto  ·  T o 8",
+    "Texto: aparece al centro  ·  T o 8",
     "Agregar imagen  ·  9",
     "Borrador  ·  E o 0",
 };
@@ -249,6 +250,33 @@ fn row(a: std.mem.Allocator, kids: []const *ui.Element) !*ui.Element {
     return r;
 }
 
+const prop_labels = [_][]const u8{ "X", "Y", "An", "Al", "Giro", "Radio", "Opac." };
+const prop_tips = [_][]const u8{
+    "Posición horizontal. Escribe un número y pulsa Enter",
+    "Posición vertical. Escribe un número y pulsa Enter",
+    "Ancho",
+    "Alto. Mantén Mayús al arrastrar una esquina para no deformar",
+    "Giro en grados. Arrastra el punto de arriba para girar; Mayús va de 15 en 15",
+    "Radio de las esquinas de un rectángulo",
+    "Opacidad en porcentaje",
+};
+
+/// One number field of the properties section: a small name and a box to type in.
+fn propField(a: std.mem.Allocator, s: *BoardState, prop: state_mod.Prop, width: f32) !*ui.Element {
+    const i = @intFromEnum(prop);
+    const name = try ui.textNode(a, prop_labels[i]);
+    _ = name.fontSize(10).fontWeight(700).colorHex(panel_label).flexShrink(0);
+    const field = try ui.inputText(a);
+    _ = field.multiline(false).rows(1).flex1().minW(ui.px(0)).h(ui.px(24)).px(2).bg(0x0F3A5E).colorHex(bar_text).fontSize(12)
+        .on_change_fn(input.onPropChange, &s.prop_ctx[i])
+        .on_submit_fn(input.onPropSubmit, &s.prop_ctx[i]);
+    try ui.inputValueStore(a, field, &s.prop_store[i]);
+    const box = try ui.div(a);
+    _ = box.w(ui.px(width)).h(ui.px(26)).flexShrink(0).flex().itemsCenter().gap(4).padding(.{ .top = 0, .right = 3, .bottom = 0, .left = 7 }).rounded(7).bgColor(ui.rgba(0xFF0F3A5E))
+        .border(1, 0xFF2B5F88).children(&.{ name, field });
+    return tip(a, s, box, prop_tips[i]);
+}
+
 fn panelShell(a: std.mem.Allocator) !*ui.Element {
     const p = try ui.div(a);
     _ = p.rounded(12).bgColor(ui.rgba(app_view.chat_attach_bg)).border(1, app_view.chat_attach_border).keepFocus()
@@ -271,11 +299,6 @@ fn buildPanel(a: std.mem.Allocator, s: *BoardState) !*ui.Element {
         e.* = try iconButton(a, style_svgs[i], &s.style_on[i]);
         _ = e.*.on_click_fn(input.onPick, &s.style_ctx[i]);
     }
-    var edges: [2]*ui.Element = undefined;
-    for (&edges, 0..) |*e, i| {
-        e.* = try iconButton(a, edge_svgs[i], &s.edge_on[i]);
-        _ = e.*.on_click_fn(input.onPick, &s.edge_ctx[i]);
-    }
     var fonts: [state_mod.font_sizes.len]*ui.Element = undefined;
     for (&fonts, 0..) |*e, i| {
         e.* = try textButton(a, font_labels[i], &s.font_on[i]);
@@ -291,15 +314,34 @@ fn buildPanel(a: std.mem.Allocator, s: *BoardState) !*ui.Element {
     _ = dup.on_click_fn(input.onDuplicate, s);
     const del = try tip(a, s, try iconButton(a, trash_svg, null), "Eliminar  ·  Supr o Retroceso");
     _ = del.on_click_fn(input.onDelete, s);
+    const group = try tip(a, s, try iconButton(a, group_svg, null), "Agrupar  ·  Ctrl+G   ·   Desagrupar  ·  Ctrl+Mayús+G");
+    _ = group.on_click_fn(input.onGroup, s);
 
+    const props = try ui.div(a);
+    _ = props.flexCol().gap(5).children(&.{
+        try row(a, &.{ try propField(a, s, .x, 89), try propField(a, s, .y, 89) }),
+        try row(a, &.{ try propField(a, s, .w, 89), try propField(a, s, .h, 89) }),
+        try row(a, &.{ try propField(a, s, .rot, 58), try propField(a, s, .radius, 61), try propField(a, s, .opacity, 57) }),
+    });
+    const props_box = try section(a, "Posición y tamaño", props);
+    try ui.displayStore(a, props_box, &s.props_shown, .flex, .none);
+    const font_box = try section(a, "Tamaño del texto", try row(a, &fonts));
+    try ui.displayStore(a, font_box, &s.font_shown, .flex, .none);
+
+    // The two sections that come and go with the selection sit in holders,
+    // so their own show/hide stays apart from the panel's entrance.
+    const props_hold = try ui.div(a);
+    _ = props_hold.flexCol().children(&.{props_box});
+    const font_hold = try ui.div(a);
+    _ = font_hold.flexCol().children(&.{font_box});
     const sections = [_]*ui.Element{
+        props_hold,
         try section(a, "Trazo", try row(a, &strokes)),
         try section(a, "Fondo", try row(a, &fills)),
         try section(a, "Grosor", try row(a, &widths)),
         try section(a, "Estilo del trazo", try row(a, &styles)),
-        try section(a, "Bordes", try row(a, &edges)),
-        try section(a, "Tamaño del texto", try row(a, &fonts)),
-        try section(a, "Capas y acciones", try row(a, &.{ back, front, copy, dup, del })),
+        font_hold,
+        try section(a, "Capas y acciones", try row(a, &.{ back, front, group, copy, dup, del })),
     };
     // The rows cascade in after the panel, top to bottom (a GSAP-style
     // stagger on an eased curve). They leave a little after the panel, so
@@ -313,7 +355,7 @@ fn buildPanel(a: std.mem.Allocator, s: *BoardState) !*ui.Element {
         });
     }
     const p = try panelShell(a);
-    _ = p.absolute().top(12).left(12).w(ui.px(206)).p(12).flexCol().gap(12).z(5).children(&sections);
+    _ = p.absolute().top(12).left(12).w(ui.px(206)).p(12).flexCol().gap(10).z(5).children(&sections);
     _ = try fx.presence(a, p, &s.panel_shown, .flex, panel_in);
     return p;
 }
@@ -440,6 +482,6 @@ pub fn build(a: std.mem.Allocator, s: *BoardState) !*ui.Element {
 
     const root = try ui.div(a);
     _ = root.flex1().hFull().minW(ui.px(0)).flexCol().itemsCenter().gap(10).p4(12, 12, 12, 12)
-        .children(&.{ bar, stage });
+        .focusTo(canvas).children(&.{ bar, stage });
     return root;
 }

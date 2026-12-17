@@ -13,6 +13,7 @@ const Vec = model.Vec;
 const vk_a: u32 = 0x41;
 const vk_c: u32 = 0x43;
 const vk_d: u32 = 0x44;
+const vk_g: u32 = 0x47;
 const vk_v: u32 = 0x56;
 const vk_x: u32 = 0x58;
 const vk_y: u32 = 0x59;
@@ -29,6 +30,9 @@ const vk_open: u32 = 0xDB;
 const vk_close: u32 = 0xDD;
 const wheel_step: f32 = 60;
 const handle_px: f32 = 7;
+/// Distance of the turn knob above the frame, in screen pixels.
+pub const knob_px: f32 = 26;
+const guide_px: f32 = 6;
 
 fn stateOf(ctx: ?*anyopaque) *BoardState {
     return @ptrCast(@alignCast(ctx.?));
@@ -45,6 +49,8 @@ fn keyDown(vk: i32) bool {
 fn onFocus(focused: bool, ctx: ?*anyopaque) void {
     const s = stateOf(ctx);
     s.focused = focused;
+    // Coming back from a number field closes that edit as one undo step.
+    if (focused) s.endPropEdit();
     s.touch();
 }
 
@@ -79,12 +85,47 @@ fn handleAt(s: *BoardState, lx: f32, ly: f32) ?struct { item: *Item, handle: mod
     }
     if (it.kind == .draw and it.points.items.len < 2) return null;
     const b = it.box().grow(4 / s.zoom);
+    if (it.canRotate()) {
+        const k = it.toWorld(knobPos(s, b));
+        if (model.dist2(k, p) <= tol * tol) return .{ .item = it, .handle = .rot, .point = null };
+    }
     for (model.all_handles) |hd| {
         if (it.kind == .text and hd != .nw and hd != .ne and hd != .se and hd != .sw) continue;
-        const hp = model.handlePos(b, hd);
+        const hp = it.toWorld(model.handlePos(b, hd));
         if (@abs(hp[0] - p[0]) <= tol and @abs(hp[1] - p[1]) <= tol) return .{ .item = it, .handle = hd, .point = null };
     }
     return null;
+}
+
+/// Where the turn knob sits for a frame, before the item's own turn.
+pub fn knobPos(s: *const BoardState, b: model.Box) Vec {
+    return .{ (b.x0 + b.x1) / 2, b.y0 - knob_px / s.zoom };
+}
+
+const Snap = struct { delta: f32, line: f32 };
+
+/// Smart guides: the closest edge or centre of another item to any of
+/// `vals` on one axis, within a few screen pixels.
+fn snapAxis(s: *BoardState, vals: []const f32, axis: u1) ?Snap {
+    const tol = guide_px / s.zoom;
+    var best: ?Snap = null;
+    const view_x0 = s.scroll_x;
+    const view_y0 = s.scroll_y;
+    const view = model.Box{ .x0 = view_x0, .y0 = view_y0, .x1 = view_x0 + s.view_w / s.zoom, .y1 = view_y0 + s.view_h / s.zoom };
+    for (s.scene.items.items) |*it| {
+        if (it.selected) continue;
+        const b = it.bounds();
+        if (!view.overlaps(b)) continue;
+        const targets = if (axis == 0) [3]f32{ b.x0, (b.x0 + b.x1) / 2, b.x1 } else [3]f32{ b.y0, (b.y0 + b.y1) / 2, b.y1 };
+        for (targets) |t| {
+            for (vals) |v| {
+                const d = t - v;
+                if (@abs(d) > tol) continue;
+                if (best == null or @abs(d) < @abs(best.?.delta)) best = .{ .delta = d, .line = t };
+            }
+        }
+    }
+    return best;
 }
 
 fn onPointer(kind: ui.TextPointerKind, x: f32, y: f32, shift: bool, clicks: u8, ctx: ?*anyopaque) void {
@@ -101,6 +142,7 @@ fn onPointer(kind: ui.TextPointerKind, x: f32, y: f32, shift: bool, clicks: u8, 
 }
 
 fn down(s: *BoardState, x: f32, y: f32, shift: bool, clicks: u8) void {
+    s.endPropEdit();
     s.cancelDrag();
     const p = s.toWorld(x, y);
     s.start = p;
@@ -128,25 +170,50 @@ fn down(s: *BoardState, x: f32, y: f32, shift: bool, clicks: u8) void {
                 if (h.point) |pi| {
                     s.drag = .point;
                     s.point_index = pi;
+                } else if (h.handle == .rot) {
+                    s.drag = .rotate;
+                    const c = h.item.center();
+                    s.rot_start = std.math.atan2(p[1] - c[1], p[0] - c[0]);
                 } else {
                     s.drag = .resize;
                     s.handle = h.handle;
                 }
                 return;
             }
-            if (s.scene.topAt(p[0], p[1], tol)) |it| {
-                if (clicks >= 2 and (it.kind == .text or it.kind == .image or it.kind == .rect)) {
-                    s.startEdit(it, null);
+            const hit = s.scene.topAt(p[0], p[1], tol);
+            if (hit) |it| {
+                if (clicks >= 2) {
+                    if (it.kind == .text or it.kind == .image or it.kind == .rect) {
+                        s.startEdit(it, null);
+                        return;
+                    }
+                    if (it.group != 0) {
+                        // Double click reaches inside a group.
+                        s.scene.clearSelection();
+                        it.selected = true;
+                        s.sync();
+                        return;
+                    }
+                }
+                s.pickItem(it, shift);
+            } else if (!shift and s.scene.selectedCount() > 1) {
+                // Empty space inside a multiple selection still drags it.
+                if (s.scene.selectionBox()) |sb| {
+                    if (!sb.contains(.{ .x0 = p[0], .y0 = p[1], .x1 = p[0], .y1 = p[1] })) s.scene.clearSelection();
+                }
+            }
+            if (s.scene.selectedCount() > 0 and (hit == null or hit.?.selected)) {
+                if (hit != null or s.scene.selectedCount() > 1) {
+                    // Alt-drag leaves the originals behind and moves copies,
+                    // made once the pointer really moves.
+                    s.alt_dup = keyDown(w.VK_MENU);
+                    s.orig_box = s.scene.selectionBox() orelse return;
+                    s.drag = .move;
+                    s.sync();
                     return;
                 }
-                if (shift) {
-                    it.selected = !it.selected;
-                } else if (!it.selected) {
-                    s.scene.clearSelection();
-                    it.selected = true;
-                }
-                s.orig_box = s.scene.selectionBox() orelse it.box();
-                s.drag = if (it.selected) .move else .none;
+            }
+            if (hit != null) {
                 s.sync();
                 return;
             }
@@ -258,18 +325,62 @@ fn move(s: *BoardState, x: f32, y: f32, shift: bool) void {
             if (model.dist2(rel, last) >= min_d * min_d) it.points.append(s.a, rel) catch {};
         },
         .move => {
-            if (s.before == null) s.before = s.snapshot();
+            if (s.before == null) {
+                s.before = s.snapshot();
+                if (s.alt_dup) {
+                    s.alt_dup = false;
+                    s.cloneSelection(0);
+                }
+            }
             var dx = p[0] - s.start[0];
             var dy = p[1] - s.start[1];
+            if (shift) {
+                // Shift keeps the move straight across or straight down.
+                if (@abs(dx) > @abs(dy)) dy = 0 else dx = 0;
+            }
+            const ob = s.orig_box;
+            s.guide_x = null;
+            s.guide_y = null;
+            var snapped_x = false;
+            var snapped_y = false;
+            if (!(shift and dx == 0)) {
+                if (snapAxis(s, &.{ ob.x0 + dx, (ob.x0 + ob.x1) / 2 + dx, ob.x1 + dx }, 0)) |sn| {
+                    dx += sn.delta;
+                    s.guide_x = sn.line;
+                    snapped_x = true;
+                }
+            }
+            if (!(shift and dy == 0)) {
+                if (snapAxis(s, &.{ ob.y0 + dy, (ob.y0 + ob.y1) / 2 + dy, ob.y1 + dy }, 1)) |sn| {
+                    dy += sn.delta;
+                    s.guide_y = sn.line;
+                    snapped_y = true;
+                }
+            }
             if (s.grid_on) {
-                dx = s.snapV(s.orig_box.x0 + dx) - s.orig_box.x0;
-                dy = s.snapV(s.orig_box.y0 + dy) - s.orig_box.y0;
+                if (!snapped_x and !(shift and dx == 0)) dx = s.snapV(ob.x0 + dx) - ob.x0;
+                if (!snapped_y and !(shift and dy == 0)) dy = s.snapV(ob.y0 + dy) - ob.y0;
             }
             s.scene.moveSelected(dx - s.applied[0], dy - s.applied[1]);
             s.applied = .{ dx, dy };
+            s.syncLive();
             return;
         },
         .resize => resize(s, p, shift),
+        .rotate => {
+            const it = s.scene.byId(s.active_id) orelse return;
+            const o = s.orig orelse return;
+            const c = o.center();
+            const now = std.math.atan2(p[1] - c[1], p[0] - c[0]);
+            var r = o.rot + (now - s.rot_start);
+            if (shift) {
+                const step = std.math.pi / 12.0;
+                r = @round(r / step) * step;
+            }
+            r = @mod(r, std.math.tau);
+            it.rot = r;
+            s.syncLive();
+        },
         .point => {
             const it = s.scene.byId(s.active_id) orelse return;
             const o = s.orig orelse return;
@@ -293,8 +404,9 @@ fn move(s: *BoardState, x: f32, y: f32, shift: bool) void {
             const b = model.Box.from(s.start, p);
             s.band = b;
             for (s.scene.items.items) |*it| {
-                if (b.contains(it.box())) it.selected = true else if (!shift) it.selected = false;
+                if (b.overlaps(it.bounds())) it.selected = true else if (!shift) it.selected = false;
             }
+            s.scene.spreadGroups();
         },
         .erase => markErase(s, p),
     }
@@ -305,35 +417,66 @@ fn resize(s: *BoardState, p: Vec, shift: bool) void {
     const it = s.scene.byId(s.active_id) orelse return;
     const o = s.orig orelse return;
     const ob = s.orig_box;
-    const q = s.snapP(p);
     const keep = shift or it.kind == .text or it.kind == .image;
-    var nb = model.resizeBox(ob, s.handle, q[0], q[1], keep);
+    const from_center = keyDown(w.VK_MENU);
+    s.guide_x = null;
+    s.guide_y = null;
+    if (o.rot != 0 and o.canRotate()) {
+        // Work in the item's own frame, then put the new frame back so the
+        // side opposite the handle stays where it was on the board.
+        const c = o.center();
+        const lp = model.rotateAround(p, c, -o.rot);
+        var nb = model.resizeBox(ob, s.handle, lp[0], lp[1], keep, from_center);
+        if (nb.x1 < nb.x0) std.mem.swap(f32, &nb.x0, &nb.x1);
+        if (nb.y1 < nb.y0) std.mem.swap(f32, &nb.y0, &nb.y1);
+        const nc = model.rotateAround(.{ (nb.x0 + nb.x1) / 2, (nb.y0 + nb.y1) / 2 }, c, o.rot);
+        const nw = @max(nb.w(), 1);
+        const nh = @max(nb.h(), 1);
+        it.w = nw;
+        it.h = nh;
+        it.x = nc[0] - nw / 2;
+        it.y = nc[1] - nh / 2;
+        s.syncLive();
+        return;
+    }
+    var q = p;
+    const moves_x = s.handle != .n and s.handle != .s;
+    const moves_y = s.handle != .e and s.handle != .w;
+    var snapped_x = false;
+    var snapped_y = false;
+    if (moves_x) {
+        if (snapAxis(s, &.{p[0]}, 0)) |sn| {
+            q[0] += sn.delta;
+            s.guide_x = sn.line;
+            snapped_x = true;
+        }
+    }
+    if (moves_y) {
+        if (snapAxis(s, &.{p[1]}, 1)) |sn| {
+            q[1] += sn.delta;
+            s.guide_y = sn.line;
+            snapped_y = true;
+        }
+    }
+    if (!snapped_x) q[0] = s.snapV(q[0]);
+    if (!snapped_y) q[1] = s.snapV(q[1]);
+    var nb = model.resizeBox(ob, s.handle, q[0], q[1], keep, from_center);
     if (nb.x1 < nb.x0) std.mem.swap(f32, &nb.x0, &nb.x1);
     if (nb.y1 < nb.y0) std.mem.swap(f32, &nb.y0, &nb.y1);
-    const sx = if (ob.w() > 0.001) nb.w() / ob.w() else 1;
-    const sy = if (ob.h() > 0.001) nb.h() / ob.h() else 1;
+    var copy = o.clone(s.a) catch return;
+    defer copy.deinit(s.a);
+    // Start from the original each time so rounding never builds up.
     switch (it.kind) {
         .draw, .line, .arrow => {
-            for (it.points.items, 0..) |*pt, i| {
-                const a = o.point(i);
-                pt.* = .{ nb.x0 + (a[0] - ob.x0) * sx, nb.y0 + (a[1] - ob.y0) * sy };
-            }
-            it.x = 0;
-            it.y = 0;
+            for (it.points.items, copy.points.items) |*pt, src| pt.* = src;
+            it.x = copy.x;
+            it.y = copy.y;
         },
-        .text => {
-            it.style.font_size = std.math.clamp(o.style.font_size * sy, 4, 400);
-            it.x = nb.x0;
-            it.y = nb.y0;
-            s.measureText(it);
-        },
-        else => {
-            it.x = nb.x0;
-            it.y = nb.y0;
-            it.w = @max(nb.w(), 1);
-            it.h = @max(nb.h(), 1);
-        },
+        else => it.style.font_size = copy.style.font_size,
     }
+    state_mod.scaleItem(it, ob, nb);
+    if (it.kind == .text) s.measureText(it);
+    s.syncLive();
 }
 
 fn up(s: *BoardState, x: f32, y: f32, shift: bool) void {
@@ -355,7 +498,7 @@ fn up(s: *BoardState, x: f32, y: f32, shift: bool) void {
             s.commit(before);
             if (s.tool != .draw) s.afterDraw();
         },
-        .move, .resize, .point => {
+        .move, .resize, .point, .rotate => {
             if (s.scene.byId(s.active_id)) |it| it.normalize();
             const before = s.before;
             s.before = null;
@@ -434,12 +577,14 @@ fn onKey(s: *BoardState, k: motor.window.KeyEvent) void {
     }
     if (k.ctrl and k.shift and vk == 'E') return export_mod.start(s, .png);
     if (k.ctrl and k.shift and vk == 'P') return export_mod.start(s, .pdf);
+    if (k.ctrl and k.shift and vk == vk_g) return s.ungroupSelection();
     if (k.ctrl) {
         switch (vk) {
             vk_z => return s.undo(!k.shift),
             vk_y => return s.undo(false),
             vk_a => return s.selectAll(),
             vk_d => return s.duplicate(),
+            vk_g => return s.groupSelection(),
             vk_c => return s.copy(false),
             vk_x => return s.copy(true),
             vk_v => return s.paste(),
@@ -454,7 +599,8 @@ fn onKey(s: *BoardState, k: motor.window.KeyEvent) void {
         return;
     }
     if (k.shift and vk == vk_1) return s.zoomFit();
-    const step: f32 = if (s.grid_on) s.grid else if (k.shift) 10 else 1;
+    s.endPropEdit();
+    const step: f32 = if (k.shift) 10 else if (s.grid_on) s.grid else 1;
     switch (vk) {
         w.VK_DELETE, w.VK_BACK => s.deleteSelected(),
         w.VK_ESCAPE => {
@@ -573,4 +719,23 @@ pub fn onPaste(ctx: ?*anyopaque) void {
 
 pub fn onDelete(ctx: ?*anyopaque) void {
     stateOf(ctx).deleteSelected();
+}
+
+pub fn onGroup(ctx: ?*anyopaque) void {
+    const s = stateOf(ctx);
+    for (s.scene.items.items) |it| {
+        if (it.selected and it.group != 0) return s.ungroupSelection();
+    }
+    s.groupSelection();
+}
+
+pub fn onPropChange(text: []const u8, ctx: ?*anyopaque) void {
+    const c: *state_mod.PropCtx = @ptrCast(@alignCast(ctx.?));
+    c.state.typedProp(c.prop, text);
+}
+
+pub fn onPropSubmit(text: []const u8, ctx: ?*anyopaque) void {
+    const c: *state_mod.PropCtx = @ptrCast(@alignCast(ctx.?));
+    c.state.typedProp(c.prop, text);
+    c.state.endPropEdit();
 }

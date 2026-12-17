@@ -276,5 +276,6 @@ pub const bindMotionStore = bindings.bindMotionStore;
 pub const bindScaleStore = bindings.bindScaleStore;
 pub const bindPositionStore = bindings.bindPositionStore;
 pub const bindWidthStore = bindings.bindWidthStore;
+pub const bindInputValueStore = bindings.bindInputValueStore;
 pub const bindTextStore = bindings.bindTextStore;
 pub const bindDisplayStore = bindings.bindDisplayStore;

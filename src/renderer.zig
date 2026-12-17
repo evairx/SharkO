@@ -37,6 +37,8 @@ pub const mode_swipe: f32 = 16;
 pub const mode_segment: f32 = 17;
 pub const mode_rhombus: f32 = 18;
 pub const mode_ellipse_ring: f32 = 19;
+/// A rounded box with a border, turned by xform (cos, sin).
+pub const mode_rect_rotated: f32 = 20;
 
 pub const OceanParams = struct {
     time: f32 = 0,
@@ -402,6 +404,7 @@ pub const Renderer = struct {
     pub const drawImageRounded = images.drawImageRounded;
     pub const drawImageClippedAlpha = images.drawImageClippedAlpha;
     pub const drawImageClipped = images.drawImageClipped;
+    pub const drawImageRotatedClipped = images.drawImageRotatedClipped;
     pub const resetAtlas = images.resetAtlas;
 };
 
