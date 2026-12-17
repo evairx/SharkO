@@ -21,6 +21,7 @@ const slide_shapes = @import("slide_shapes.zig");
 const slide_text = @import("slide_text.zig");
 const view = @import("view.zig");
 const topbar = @import("topbar.zig");
+const panel_anim = @import("panel_anim.zig");
 const ui = motor.ui;
 const gpu = motor.renderer;
 const svg = motor.svg;
@@ -215,6 +216,10 @@ const Motion = struct {
     entering: bool = false,
     enter_ns: i64 = 0,
     enter_first: usize = 0,
+    /// Rows on screen when the strip opened (sets the cascade's spacing).
+    enter_count: usize = 1,
+    /// The strip's open/close motion (top bar), read for the cascade.
+    panel: ?*const panel_anim.Panel = null,
 };
 
 /// The strip's motion state. There is one strip, so it lives here as plain
@@ -238,6 +243,8 @@ fn startEnter(d: *const Deck, now: i64) void {
     anim.enter_ns = now;
     const step = rowStep(d);
     anim.enter_first = if (step > 0) @intFromFloat(@max(0, (anim.scroll_to - top_pad) / step)) else 0;
+    const visible: usize = if (step > 0) @intFromFloat(@max(1, @ceil(d.view_h / step))) else 1;
+    anim.enter_count = @min(visible + 1, enter_rows + 1);
 }
 
 fn enterMs(now: i64) f32 {
@@ -248,11 +255,14 @@ const Enter = struct { shift: f32 = 0, alpha: f32 = 1 };
 
 /// Where row `index` (or the add tile, at index `count`) is in the open cascade.
 fn enterAt(index: usize, now: i64) Enter {
-    if (!anim.entering) return .{};
+    _ = now;
+    const p = anim.panel orelse return .{};
+    if (!p.moving()) return .{};
+    // Same cascade as the chat (panel_anim): items fade in sliding from the
+    // left one after another, and slip back out together when it closes.
     const j = @min(index -| anim.enter_first, enter_rows);
-    const delay = enter_lead_ms + motion.stagger(j, enter_rows + 1, enter_each_ms, .start, .linear);
-    const t = (enterMs(now) - delay) / enter_ms;
-    return .{ .shift = -(1 - motion.ease(.smooth, t)) * enter_shift, .alpha = motion.ease(.power2_out, t) };
+    const it = p.item(j, anim.enter_count);
+    return .{ .shift = it.shift, .alpha = it.alpha };
 }
 
 fn ghostAdd(y: f32) void {
@@ -1155,6 +1165,7 @@ pub fn paint(rr: *gpu.Renderer, ts: *ui.Typesetter, x: f32, y: f32, cw: f32, ch:
     const now = w.clockNow();
     const dt = anim.clock.tick(now);
     const shown = state.top_bar.strip_shown.get();
+    anim.panel = &state.top_bar.strip_panel;
     if (shown and !anim.shown) startEnter(d, now);
     anim.shown = shown;
 

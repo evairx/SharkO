@@ -11,6 +11,7 @@ const std = @import("std");
 const motor = @import("motor");
 const motion = @import("../motion.zig");
 const fx = @import("fx.zig");
+const panel_anim = @import("panel_anim.zig");
 const ui = motor.ui;
 
 const max_rows = 32;
@@ -25,6 +26,14 @@ const State = struct {
     rows: [max_rows]ui.Store(ui.Motion) = undefined,
     pop: motion.SpringN(max_rows) = undefined,
     n: usize = 0,
+    row_els: [max_rows]*ui.Element = undefined,
+    footer_store: ui.Store(ui.Motion) = undefined,
+    has_footer: bool = false,
+    /// The sidebar's open/close motion (top bar), read for the cascade.
+    panel: ?*const panel_anim.Panel = null,
+    /// The cascade wrote poses last frame (so the rest pose is written once).
+    cascading: bool = false,
+    list_x: f32 = 0,
     ready: bool = false,
 };
 
@@ -41,9 +50,19 @@ pub fn init(a: std.mem.Allocator, list: *ui.Element, rows: []const *ui.Element) 
     for (rows[0..st.n], 0..) |row, i| {
         st.rows[i] = ui.stores(ui.Motion, a, .{});
         try ui.motionStore(a, row, &st.rows[i]);
+        st.row_els[i] = row;
     }
     st.ready = true;
     try fx.custom(a, &st, stepFn);
+}
+
+/// The sidebar's panel and its footer (the message box), so both join the
+/// Astro-style cascade when the sidebar opens.
+pub fn attachPanel(a: std.mem.Allocator, panel: *const panel_anim.Panel, footer: *ui.Element) !void {
+    st.panel = panel;
+    st.footer_store = ui.stores(ui.Motion, a, .{});
+    try ui.motionStore(a, footer, &st.footer_store);
+    st.has_footer = true;
 }
 
 /// A message just appeared in slot `index`: pop it in.
@@ -65,7 +84,7 @@ pub fn shiftUp(height: f32) void {
     st.offset.snap(st.offset.value() + height);
     st.offset.kick(v);
     st.offset.to(0);
-    st.list_store.set(.{ .move = true, .x = 0, .y = @round(st.offset.value() * 2) / 2 });
+    st.list_store.set(.{ .move = true, .x = @round(st.list_x * 2) / 2, .y = @round(st.offset.value() * 2) / 2 });
 }
 
 fn rowPose(p: f32) ui.Motion {
@@ -78,14 +97,40 @@ fn rowPose(p: f32) ui.Motion {
 
 fn stepFn(_: *anyopaque, dt: f32, _: i64) bool {
     var moving = false;
+    const cascade = if (st.panel) |p| p.moving() else false;
     if (st.pop.active) {
         _ = st.pop.step(dt);
-        for (0..st.n) |i| st.rows[i].set(rowPose(st.pop.value[i]));
         moving = true;
     }
-    if (st.offset.active()) {
+    if (st.pop.active or cascade or st.cascading) {
+        // Rows on screen fade in one after another from the top as the
+        // sidebar opens (panel_anim's items), on top of any pop.
+        var shown: usize = 0;
+        for (0..st.n) |i| {
+            if (st.row_els[i].node.getRect().h > 0) shown += 1;
+        }
+        const count = shown + 1;
+        var k: usize = 0;
+        for (0..st.n) |i| {
+            var pose = rowPose(st.pop.value[i]);
+            if (cascade and st.row_els[i].node.getRect().h > 0) {
+                pose.opacity *= st.panel.?.item(k, count).alpha;
+                k += 1;
+            }
+            st.rows[i].set(pose);
+        }
+        if (st.has_footer) {
+            const it = if (cascade) st.panel.?.item(count - 1, count) else panel_anim.Item{};
+            st.footer_store.set(.{ .opacity = it.alpha });
+        }
+        st.cascading = cascade;
+        moving = true;
+    }
+    const slide_x: f32 = if (cascade) -st.panel.?.item(0, 1).shift else 0;
+    if (st.offset.active() or cascade or st.list_x != slide_x) {
         _ = st.offset.step(dt);
-        st.list_store.set(.{ .move = true, .x = 0, .y = @round(st.offset.value() * 2) / 2 });
+        st.list_x = slide_x;
+        st.list_store.set(.{ .move = true, .x = @round(slide_x * 2) / 2, .y = @round(st.offset.value() * 2) / 2 });
         moving = true;
     }
     return moving;
