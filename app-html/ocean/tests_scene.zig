@@ -372,3 +372,29 @@ test "without the GPU the view starts at rest" {
     try std.testing.expectEqual(@as(f32, 0), introPull(&o.intro));
     try std.testing.expect(o.takeReveal());
 }
+
+test "behind the agent picker the sharks swim nearer than the waiting camera, then join its flight" {
+    var intro = Intro{ .phase = .waiting };
+    try std.testing.expectEqual(ocean.picker_shark_pull, intro_impl.sharkPull(&intro));
+    try std.testing.expectEqual(intro_travel, introPull(&intro));
+    try std.testing.expectEqual(@as(f32, 0), intro_impl.pickerHandoff(&intro));
+    intro = .{ .phase = .launch, .awake = true };
+    try std.testing.expectEqual(ocean.picker_shark_pull, intro_impl.sharkPull(&intro));
+    intro.elapsed = ocean.intro_seconds;
+    try std.testing.expect(intro_impl.sharkPull(&intro) < 0.01);
+    try std.testing.expectEqual(@as(f32, 1), intro_impl.pickerHandoff(&intro));
+    intro = .{ .phase = .launch };
+    try std.testing.expectEqual(intro_travel, intro_impl.sharkPull(&intro));
+}
+
+test "behind the agent picker far sharks are shadows and near ones are 3D, and after Usar all turn 3D" {
+    var o = makeTestOcean(std.testing.allocator);
+    o.intro = .{ .phase = .waiting };
+    const far = paint_sharks.sharkLayers(&o, 0, 0);
+    const near = paint_sharks.sharkLayers(&o, shark_count - 1, 0);
+    try std.testing.expect(far.outline > 0 and far.mesh == 0);
+    try std.testing.expect(near.outline == 0 and near.mesh > 0 and near.mesh < 1);
+    o.intro = .{ .phase = .launch, .awake = true, .elapsed = ocean.picker_handoff_seconds };
+    const after = paint_sharks.sharkLayers(&o, 0, 0);
+    try std.testing.expect(after.outline == 0 and after.mesh == 1);
+}

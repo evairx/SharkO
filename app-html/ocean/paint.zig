@@ -62,7 +62,7 @@ pub fn paint(self: *Ocean, rr: *gpu.Renderer, x: f32, y: f32, width: f32, height
 
     const pull = introPull(&self.intro);
     const view = View{ .x = x, .y = y, .w = width, .h = height, .pull = pull, .pan_px = self.pan.at * width };
-    const paint_cam = PaintCamera.init(width, height, pull);
+    const paint_cam = PaintCamera.init(width, height, intro_impl.sharkPull(&self.intro));
     const arrival = @exp(-pull / 1.5);
 
     const wave_img: ?*gpu.Image = if (self.water.active and self.water.img.w > 0) &self.water.img else null;

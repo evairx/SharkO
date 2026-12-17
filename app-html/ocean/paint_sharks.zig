@@ -11,6 +11,9 @@ const SharkModel = models_impl.SharkModel;
 const mix = easing.mix;
 const introPull = intro_impl.introPull;
 const introStill = intro_impl.introStill;
+const sharkPull = intro_impl.sharkPull;
+const pickerScene = intro_impl.pickerScene;
+const pickerHandoff = intro_impl.pickerHandoff;
 const pullScale = intro_impl.pullScale;
 const waterClarity = intro_impl.waterClarity;
 const cam_z = ocean_file.cam_z;
@@ -236,6 +239,22 @@ pub fn releaseUploadedCpuAssets(ocean: *Ocean) void {
     }
 }
 
+/// How much of one shark is drawn as a flat shadow and how much as the 3D model.
+pub const SharkLayers = struct { outline: f32, mesh: f32 };
+
+pub fn sharkLayers(ocean: *const Ocean, slot: usize, still: f32) SharkLayers {
+    if (!pickerScene(&ocean.intro)) {
+        return .{ .outline = @min(1.0, 2.0 * still), .mesh = @min(1.0, 2.0 * (1.0 - still)) };
+    }
+    // Behind the agent picker: the far sharks are dim shadows, a few near ones swim in 3D,
+    // faded as if far away. After "Usar" the shadows hand over to the 3D sharks.
+    const h = pickerHandoff(&ocean.intro);
+    if (slot < ocean_file.picker_mesh_from) {
+        return .{ .outline = ocean_file.picker_shadow_alpha * (1 - h), .mesh = h };
+    }
+    return .{ .outline = 0, .mesh = mix(ocean_file.picker_mesh_alpha, 1.0, h) };
+}
+
 pub fn paintSharksRange(
     rr: *gpu.Renderer,
     x: f32,
@@ -258,11 +277,16 @@ pub fn paintSharksRange(
     const end = @min(end_idx, ocean.sharks.len);
     if (start_idx >= end) return false;
 
-    const pull = introPull(&ocean.intro);
+    const pull = sharkPull(&ocean.intro);
     const view = View{ .x = x, .y = y, .w = width, .h = height, .pull = pull };
     const still = introStill(&ocean.intro);
-    const outline_k = @min(1.0, 2.0 * still);
-    const mesh_k = @min(1.0, 2.0 * (1.0 - still));
+    var outline_k: f32 = 0;
+    var mesh_k: f32 = 0;
+    for (start_idx..end) |slot| {
+        const l = sharkLayers(ocean, slot, still);
+        outline_k = @max(outline_k, l.outline);
+        mesh_k = @max(mesh_k, l.mesh);
+    }
     if (!rr.gpu_active and ocean.intro.phase == .loading) {
         for (ocean.sharks[start_idx..end], start_idx..) |*s, slot| {
             if (sharkVisible(s, width, height, pull)) paintSharkSilhouette(rr, view, ocean, slot, s, s.depth_alpha);
@@ -285,15 +309,18 @@ pub fn paintSharksRange(
         if (outline_k > 0) {
             for (ocean.sharks[start_idx..end], 0..) |*s, idx| {
                 if ((vis_mask & (@as(u16, 1) << @intCast(idx))) == 0) continue;
-                paintSharkSilhouette(rr, view, ocean, start_idx + idx, s, s.depth_alpha * outline_k);
+                const l = sharkLayers(ocean, start_idx + idx, still);
+                paintSharkSilhouette(rr, view, ocean, start_idx + idx, s, s.depth_alpha * l.outline);
             }
-        } else {
+        } else if (!pickerScene(&ocean.intro)) {
             releaseSilhouettes(ocean);
         }
         if (mesh_k <= 0) return false;
 
         for (ocean.sharks[start_idx..end], 0..) |*s, idx| {
             if ((vis_mask & (@as(u16, 1) << @intCast(idx))) == 0) continue;
+            const shadow_k = sharkLayers(ocean, start_idx + idx, still).mesh;
+            if (shadow_k <= 0) continue;
             const dist = cam_z - s.depth_z;
             const k = pullScale(dist, pull);
             const persp_scale = (cam_z / dist) * s.size * k;
@@ -301,7 +328,7 @@ pub fn paintSharksRange(
             const sh_ry = 22.0 * persp_scale * scale;
             const sx = x + width * 0.5 + (s.x - width * 0.5) * k + 6.0 * scale * k;
             const sy = y + height * 0.5 + (s.y - height * 0.5) * k + 38.0 * persp_scale * scale;
-            const sh_alpha = 0.22 * (1.0 - s.fog_amount * 0.65) * s.depth_alpha * clarity;
+            const sh_alpha = 0.22 * (1.0 - s.fog_amount * 0.65) * s.depth_alpha * clarity * shadow_k;
             rr.radialGradientEx(
                 sx - sh_rx,
                 sy - sh_ry,
@@ -322,6 +349,8 @@ pub fn paintSharksRange(
         var drew_any = false;
         for (ocean.sharks[start_idx..end], 0..) |*s, idx| {
             if ((vis_mask & (@as(u16, 1) << @intCast(idx))) == 0) continue;
+            const shark_mesh_k = sharkLayers(ocean, start_idx + idx, still).mesh;
+            if (shark_mesh_k <= 0) continue;
             const sm = selectSharkModel(ocean, s.model_kind) orelse continue;
             const gpu_mesh = sm.model.ensureGpuMesh() orelse continue;
 
@@ -336,7 +365,7 @@ pub fn paintSharksRange(
                 .light_dir = .{ 0.30, 0.85, 0.42 },
                 .fog_rgb = .{ 0.022, 0.155, 0.285 },
                 .fog_amount = sharkLiveFog(s, clarity),
-                .alpha = s.depth_alpha * mesh_k,
+                .alpha = s.depth_alpha * shark_mesh_k,
                 .time = ocean.time,
                 .viewport_x = x,
                 .viewport_y = y,

@@ -27,6 +27,25 @@ pub fn introPull(intro: *const Intro) f32 {
     };
 }
 
+/// True while the agent picker shows, and during the flight that follows it.
+pub fn pickerScene(intro: *const Intro) bool {
+    return intro.phase == .waiting or (intro.phase == .launch and intro.awake);
+}
+
+/// How far back the sharks are seen. The camera itself stays intro_travel back while the picker
+/// waits; the sharks use a nearer view so they swim behind the cards, and they join the camera as
+/// soon as its flight comes nearer than that.
+pub fn sharkPull(intro: *const Intro) f32 {
+    const pull = introPull(intro);
+    return if (pickerScene(intro)) @min(pull, ocean_file.picker_shark_pull) else pull;
+}
+
+/// How far the picker's shadows have turned into 3D sharks: 0 while the picker waits, 1 once done.
+pub fn pickerHandoff(intro: *const Intro) f32 {
+    if (intro.phase != .launch) return 0;
+    return smoothstep01(intro.elapsed / ocean_file.picker_handoff_seconds);
+}
+
 pub fn introStill(intro: *const Intro) f32 {
     return switch (intro.phase) {
         .loading => 1,

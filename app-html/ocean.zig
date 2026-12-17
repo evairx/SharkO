@@ -73,6 +73,16 @@ pub const intro_seconds: f32 = 2.2;
 pub const intro_ease = Ease{ .accel = 0.12, .brake = 0.55 };
 pub const intro_travel: f32 = 30.0;
 pub const intro_still_seconds: f32 = 0.45;
+/// While the agent picker waits, the sharks are seen from this far back instead of the whole
+/// intro_travel, so they swim behind the cards instead of shrinking to dots in the middle.
+pub const picker_shark_pull: f32 = 8.0;
+/// Sharks with a slot below this are drawn as flat shadows behind the picker; the nearer ones are 3D.
+pub const picker_mesh_from: usize = 5;
+/// How strong the far shadows and the near 3D sharks are behind the picker.
+pub const picker_shadow_alpha: f32 = 0.55;
+pub const picker_mesh_alpha: f32 = 0.8;
+/// After "Usar", the shadows turn into the 3D sharks over this long.
+pub const picker_handoff_seconds: f32 = 0.7;
 const intro_particle_count = 96;
 pub const intro_particle_near: f32 = 0.8;
 pub const intro_particle_far: f32 = 34.0;
