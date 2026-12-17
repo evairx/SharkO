@@ -98,7 +98,8 @@ pub fn cardPose(index: usize, t: f32) ui.Motion {
     const out = @max(@as(f32, 0), @max(-left, left + card_w - page_w));
     const k = std.math.clamp(out / fade_span, 0, 1);
     const fade = k * k * (3 - 2 * k);
-    return .{ .opacity = 1 - fade, .scale = 1 - 0.05 * fade, .x = shift, .move = true };
+    // moveTo sets the card's left inside the window, so x is the card's own place in the row.
+    return .{ .opacity = 1 - fade, .scale = 1 - 0.05 * fade, .x = left, .y = 0, .move = true };
 }
 
 pub fn cardVisible(index: usize, t: f32) bool {
@@ -398,7 +399,10 @@ test "the row slides as one and only the two cards of the page show" {
     try std.testing.expect(!cardVisible(0, 1) and !cardVisible(1, 1));
     try std.testing.expectEqual(@as(f32, 1), cardPose(2, 1).opacity);
     try std.testing.expectEqual(@as(f32, 1), cardPose(3, 1).opacity);
-    try std.testing.expectEqual(cardPose(0, 0.5).x, cardPose(3, 0.5).x);
+    try std.testing.expectEqual(@as(f32, 0), cardPose(0, 0).x);
+    try std.testing.expectEqual(card_stride, cardPose(1, 0).x);
+    try std.testing.expectEqual(@as(f32, 0), cardPose(2, 1).x);
+    try std.testing.expectEqual(cardPose(0, 0.5).x + 3 * card_stride, cardPose(3, 0.5).x);
     try std.testing.expect(!arrowVisible(false, 0) and arrowVisible(true, 0));
     try std.testing.expect(arrowVisible(false, 1) and !arrowVisible(true, 1));
     try std.testing.expectEqual(@as(u8, 1), targetPage(0, .next));
