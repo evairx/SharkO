@@ -5,6 +5,7 @@ const element = @import("../element.zig");
 const CanvasPaint = element.CanvasPaint;
 const HoverCallback = element.HoverCallback;
 const PointerMoveCallback = element.PointerMoveCallback;
+const WheelCallback = element.WheelCallback;
 const NativeGlow = element.NativeGlow;
 const DragOptions = element.DragOptions;
 const Element = element.Element;
@@ -24,6 +25,12 @@ pub fn on_hover_fn(self: *Element, f: HoverCallback, ctx: ?*anyopaque) *Element 
 pub fn on_pointer_move_fn(self: *Element, f: PointerMoveCallback, ctx: ?*anyopaque) *Element {
     self.on_pointer_move = f;
     self.pointer_move_ctx = ctx;
+    return self;
+}
+
+pub fn on_wheel_fn(self: *Element, f: WheelCallback, ctx: ?*anyopaque) *Element {
+    self.on_wheel = f;
+    self.wheel_ctx = ctx;
     return self;
 }
 

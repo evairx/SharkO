@@ -7,6 +7,7 @@ const chat = @import("chat.zig");
 const scene = @import("scene.zig");
 const slide = @import("slide.zig");
 const topbar = @import("topbar.zig");
+const agents = @import("agents.zig");
 const ui_file = @import("../ui.zig");
 const ui = motor.ui;
 const AppState = app_state.AppState;
@@ -180,9 +181,11 @@ pub fn buildUi(a: std.mem.Allocator, state: *AppState) !*ui.Element {
     try ui.positionStore(a, workspace_view, &state.workspace_offset);
     try ui.displayStore(a, workspace_view, &state.workspace_shown, .flex, .none);
 
+    const agent_picker = try agents.buildAgentPicker(a, state);
+
     const stage = try ui.div(a);
     _ = stage.relative().wFull().hScreen().bg(0x031528)
-        .children(&.{ ocean_canvas, composer_layer, workspace_view, ocean_front });
+        .children(&.{ ocean_canvas, composer_layer, workspace_view, ocean_front, agent_picker });
 
     const transition_canvas = try ui.canvas(a);
     _ = transition_canvas.absolute().inset(0).z(100).wFull().hFull()

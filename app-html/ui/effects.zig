@@ -2,6 +2,7 @@ const std = @import("std");
 const motor = @import("motor");
 const app_state = @import("app_state.zig");
 const motion = @import("../motion.zig");
+const agents = @import("agents.zig");
 const ui_file = @import("../ui.zig");
 const w = motor.win32;
 const ui = motor.ui;
@@ -54,6 +55,11 @@ pub const Motions = struct {
     loader_opacity: motion.Tween = motion.Tween.init(loader_hidden_pose.opacity),
     loader_scale: motion.Tween = motion.Tween.init(loader_hidden_pose.scale),
     version_opacity: motion.Tween = motion.Tween.init(0),
+    agents_opacity: motion.Tween = motion.Tween.init(agents.hidden_pose.opacity),
+    agents_scale: motion.Tween = motion.Tween.init(agents.hidden_pose.scale),
+    agents_seen: agents.Phase = .hidden,
+    agents_page_t: motion.Tween = motion.Tween.init(0),
+    agents_page_seen: u8 = 0,
 
     menu_open: bool = false,
     trigger_hovered: bool = false,
@@ -115,6 +121,24 @@ pub const Motions = struct {
             m.attach_scale.animate(attach_rest, if (attach_hovered) 360 else 280, if (attach_hovered) .back_out else .power3_out, now);
         }
         m.attach_hovered = attach_hovered;
+
+        const agents_now: agents.Phase = @enumFromInt(state.agents_phase.load(.acquire));
+        if (agents_now != m.agents_seen) {
+            if (m.agents_seen == .hidden) {
+                m.agents_opacity.animate(1, 320, .power2_out, now);
+                m.agents_scale.animate(1, 520, .expo_out, now);
+            }
+            if (agents_now == .chosen) {
+                m.agents_opacity.animate(0, 220, .power2_in, now);
+                m.agents_scale.animate(1.03, 260, .power2_in, now);
+            }
+            m.agents_seen = agents_now;
+        }
+        const page_now = state.agents_page.load(.acquire);
+        if (page_now != m.agents_page_seen) {
+            m.agents_page_seen = page_now;
+            m.agents_page_t.animate(@floatFromInt(page_now), agents.page_ms, .expo_out, now);
+        }
 
         var popped: f32 = 0;
         for (0..attachment_count) |i| {
@@ -199,6 +223,19 @@ pub const Motions = struct {
         if (m.loader_done and !m.loader_opacity.active and !m.loader_scale.active and state.loader_visible.get()) {
             state.loader_visible.set(false);
             if (motor.window.app_version != null) m.version_opacity.animate(1, 320, .power2_out, now);
+        }
+        const agents_fading = m.agents_opacity.update(now);
+        const agents_scaling = m.agents_scale.update(now);
+        if (agents_fading or agents_scaling) {
+            running = true;
+            state.agents_motion.set(.{ .opacity = m.agents_opacity.value, .scale = m.agents_scale.value });
+        }
+        if (m.agents_page_t.update(now)) {
+            running = true;
+            agents.applyPage(state, m.agents_page_t.value);
+        }
+        if (m.agents_seen == .chosen and !m.agents_opacity.active and !m.agents_scale.active and state.agents_visible.get()) {
+            state.agents_visible.set(false);
         }
         if (m.version_opacity.update(now)) {
             running = true;

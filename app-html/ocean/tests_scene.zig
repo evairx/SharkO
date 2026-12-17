@@ -298,6 +298,25 @@ test "the camera waits far back until the backend settles, then flies" {
     try std.testing.expect(o.takeReveal());
 }
 
+test "with the intro held, the camera waits far back with the water awake until it is let go" {
+    var o = makeTestOcean(std.testing.allocator);
+    o.intro = .{};
+    o.hold_intro = true;
+    advanceIntro(&o, 0.016, true, true);
+    try std.testing.expectEqual(IntroPhase.waiting, o.intro.phase);
+    try std.testing.expect(!o.takeReveal());
+    for (0..120) |_| advanceIntro(&o, 1.0 / 60.0, true, true);
+    try std.testing.expectEqual(IntroPhase.waiting, o.intro.phase);
+    try std.testing.expectEqual(intro_travel, introPull(&o.intro));
+    try std.testing.expectEqual(@as(f32, 0), introStill(&o.intro));
+    o.hold_intro = false;
+    advanceIntro(&o, 0.016, true, true);
+    try std.testing.expectEqual(IntroPhase.launch, o.intro.phase);
+    try std.testing.expect(o.takeReveal());
+    try std.testing.expectEqual(@as(f32, 0), introStill(&o.intro));
+    try std.testing.expectEqual(intro_travel, introPull(&o.intro));
+}
+
 test "sharks already swim far away in the first frames, before the flight" {
     var o = makeTestOcean(std.testing.allocator);
     o.intro = .{};

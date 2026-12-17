@@ -581,6 +581,7 @@ fn addAppPak(b: *std.Build, glbpack: *std.Build.Step.Compile, app_dir: []const u
     run.addArg(version);
     for (found.files) |f| run.addFileArg(f);
     for (found.fonts) |f| run.addFileArg(f);
+    for (found.images) |f| run.addFileArg(f);
     return pak;
 }
 
@@ -588,12 +589,14 @@ const AppModels = struct {
     files: []const std.Build.LazyPath = &.{},
     clips: ?std.Build.LazyPath = null,
     fonts: []const std.Build.LazyPath = &.{},
+    images: []const std.Build.LazyPath = &.{},
 };
 
 fn appModels(b: *std.Build, app_dir: []const u8) AppModels {
     const models_dir = std.fs.path.join(b.allocator, &.{ app_dir, "models" }) catch @panic("OOM");
     var found: AppModels = .{ .fonts = appFiles(b, app_dir, "fonts", &.{ ".ttf", ".otf", ".woff", ".woff2" }) };
     found.files = appFiles(b, app_dir, "models", &.{".glb"});
+    found.images = appFiles(b, app_dir, "logos", &.{".png"});
     var dir = (if (std.fs.path.isAbsolute(models_dir))
         std.fs.openDirAbsolute(models_dir, .{})
     else
@@ -636,7 +639,7 @@ fn appFiles(b: *std.Build, app_dir: []const u8, sub: []const u8, exts: []const [
 
 fn addAppModels(b: *std.Build, module: *std.Build.Module, glbpack: *std.Build.Step.Compile, app_dir: []const u8) void {
     const found = appModels(b, app_dir);
-    if (found.files.len == 0 and found.fonts.len == 0) return;
+    if (found.files.len == 0 and found.fonts.len == 0 and found.images.len == 0) return;
     const run = b.addRunArtifact(glbpack);
     const out_dir = run.addOutputDirectoryArg("models");
     if (found.clips) |c| {
@@ -645,6 +648,7 @@ fn addAppModels(b: *std.Build, module: *std.Build.Module, glbpack: *std.Build.St
     }
     for (found.files) |f| run.addFileArg(f);
     for (found.fonts) |f| run.addFileArg(f);
+    for (found.images) |f| run.addFileArg(f);
     module.addAnonymousImport("models", .{ .root_source_file = out_dir.path(b, "models.zig") });
 }
 

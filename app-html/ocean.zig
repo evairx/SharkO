@@ -338,12 +338,14 @@ pub fn panSpan(width: f32, height: f32) f32 {
     return 2.0 * composer_rest_dist * @tan(cam_fov_y * 0.5) * width / @max(height, 1.0);
 }
 
-pub const IntroPhase = enum { loading, launch, settled };
+pub const IntroPhase = enum { loading, waiting, launch, settled };
 
 pub const Intro = struct {
     phase: IntroPhase = .loading,
     elapsed: f32 = 0,
     reveal_pending: bool = false,
+    gpu: bool = false,
+    awake: bool = false,
 };
 
 pub const IntroParticle = struct {
@@ -400,6 +402,7 @@ pub const Ocean = struct {
     mouse_in_composer: bool = false,
     input_rows: ?Rows = null,
     intro: Intro = .{},
+    hold_intro: bool = false,
     took_launcher_sharks: bool = false,
     intro_particles: [intro_particle_count]IntroParticle = [_]IntroParticle{.{}} ** intro_particle_count,
     silhouettes: [shark_count]SilhouetteImage = [_]SilhouetteImage{.{}} ** shark_count,

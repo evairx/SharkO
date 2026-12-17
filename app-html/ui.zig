@@ -10,6 +10,7 @@ const picker = @import("ui/picker.zig");
 const chat = @import("ui/chat.zig");
 const scene = @import("ui/scene.zig");
 const view_impl = @import("ui/view.zig");
+const agents = @import("ui/agents.zig");
 const w = motor.win32;
 const ui = motor.ui;
 
@@ -142,6 +143,12 @@ fn runApp(console: DevConsole) !void {
         .chat_files_any = ui.stores(bool, a, false),
         .first_media_any = ui.stores(bool, a, false),
         .first_text_shown = ui.stores(bool, a, true),
+        .agents_visible = ui.stores(bool, a, false),
+        .agents_motion = ui.stores(ui.Motion, a, agents.hidden_pose),
+        .agent_page_motion = .{ ui.stores(ui.Motion, a, agents.pagePose(0, 0)), ui.stores(ui.Motion, a, agents.pagePose(1, 0)) },
+        .agent_page_visible = .{ ui.stores(bool, a, agents.pageVisible(0, 0)), ui.stores(bool, a, agents.pageVisible(1, 0)) },
+        .agent_arrow_motion = .{ ui.stores(ui.Motion, a, agents.arrowPose(false, 0)), ui.stores(ui.Motion, a, agents.arrowPose(true, 0)) },
+        .agent_dot_motion = ui.stores(ui.Motion, a, agents.indicatorPose(0)),
     };
     for (&state.attachment_names) |*name| name.* = ui.stores([]const u8, a, "");
     for (&state.attachment_visible) |*visible| visible.* = ui.stores(bool, a, false);
@@ -166,6 +173,7 @@ fn runApp(console: DevConsole) !void {
     motor.devtrace.mark("la app carga el océano y sus modelos...", .{});
     try state.ocean.init(a, 1000, 640);
     defer state.deinit();
+    state.ocean.hold_intro = true;
     motor.devtrace.mark("océano listo.", .{});
 
     const root = try buildUi(a, &state);

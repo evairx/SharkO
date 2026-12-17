@@ -87,7 +87,9 @@ pub fn frameImpl(app: *App, rr: *gpu.Renderer) void {
 
     if (app.in.wheel_ev) |we| {
         app.in.wheel_ev = null;
-        if (we.el.input_state) |is| {
+        if (we.el.on_wheel) |f| {
+            f(we.delta, we.el.wheel_ctx);
+        } else if (we.el.input_state) |is| {
             if (is.handleWheel(we.delta, &app.ts, we.el)) {
                 we.el.invalidatePaint();
                 changed.paint = true;

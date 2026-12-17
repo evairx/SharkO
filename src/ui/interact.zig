@@ -244,6 +244,14 @@ pub const Interaction = struct {
                     break;
                 }
             }
+            if (wheel_target == null) {
+                for (self.scratch.items) |e| {
+                    if (e.on_wheel != null) {
+                        wheel_target = e;
+                        break;
+                    }
+                }
+            }
             if (wheel_target == null) wheel_target = self.focused;
             if (wheel_target) |wt| {
                 self.wheel_ev = .{ .el = wt, .delta = m.wheel };

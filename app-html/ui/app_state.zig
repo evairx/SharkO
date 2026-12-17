@@ -3,6 +3,7 @@ const build_options = @import("build_options");
 const motor = @import("motor");
 const ocean_mod = @import("../ocean.zig");
 const slide = @import("slide.zig");
+const agents = @import("agents.zig");
 const ui_file = @import("../ui.zig");
 const topbar = @import("topbar.zig");
 const w = motor.win32;
@@ -113,6 +114,17 @@ pub const AppState = struct {
     pointer_down_x: f32 = 0,
     pointer_down_y: f32 = 0,
     top_bar: topbar.TopBar = .{},
+    agents_visible: ui.Store(bool),
+    agents_motion: ui.Store(ui.Motion),
+    agents_phase: std.atomic.Value(u8) = std.atomic.Value(u8).init(0),
+    chosen_agent: std.atomic.Value(u8) = std.atomic.Value(u8).init(0),
+    agent_contexts: [agents.agent_count]agents.AgentContext = undefined,
+    agents_page: std.atomic.Value(u8) = std.atomic.Value(u8).init(0),
+    agent_nav: [agents.nav_count]agents.NavContext = undefined,
+    agent_page_motion: [agents.page_count]ui.Store(ui.Motion),
+    agent_page_visible: [agents.page_count]ui.Store(bool),
+    agent_arrow_motion: [2]ui.Store(ui.Motion),
+    agent_dot_motion: ui.Store(ui.Motion),
 
     pub fn deinit(self: *AppState) void {
         self.top_bar.deinit();
@@ -174,6 +186,12 @@ pub const AppState = struct {
         self.has_text.deinit();
         self.menu_open.deinit();
         self.is_docx.deinit();
+        self.agents_visible.deinit();
+        self.agents_motion.deinit();
+        for (&self.agent_page_motion) |*m| m.deinit();
+        for (&self.agent_page_visible) |*v| v.deinit();
+        for (&self.agent_arrow_motion) |*m| m.deinit();
+        self.agent_dot_motion.deinit();
         self.slide.deinit();
         self.ocean_mutex.lock();
         defer self.ocean_mutex.unlock();

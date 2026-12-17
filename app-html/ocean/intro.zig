@@ -21,7 +21,7 @@ const Ocean = ocean_file.Ocean;
 
 pub fn introPull(intro: *const Intro) f32 {
     return switch (intro.phase) {
-        .loading => intro_travel,
+        .loading, .waiting => intro_travel,
         .launch => intro_travel * (1.0 - intro_ease.progress(intro.elapsed / intro_seconds)),
         .settled => 0,
     };
@@ -30,7 +30,8 @@ pub fn introPull(intro: *const Intro) f32 {
 pub fn introStill(intro: *const Intro) f32 {
     return switch (intro.phase) {
         .loading => 1,
-        .launch => 1.0 - smoothstep01(intro.elapsed / intro_still_seconds),
+        .waiting => 1.0 - smoothstep01(intro.elapsed / intro_still_seconds),
+        .launch => if (intro.awake) 0 else 1.0 - smoothstep01(intro.elapsed / intro_still_seconds),
         .settled => 0,
     };
 }
@@ -73,8 +74,21 @@ pub fn advanceIntro(ocean: *Ocean, dt: f32, backend_settled: bool, gpu_ready: bo
     switch (intro.phase) {
         .loading => {
             if (!backend_settled) return;
+            if (ocean.hold_intro) {
+                intro.* = .{ .phase = .waiting, .gpu = gpu_ready };
+                motor.devtrace.mark("la intro espera a que se elija un agente.", .{});
+                return;
+            }
             intro.* = .{ .phase = if (gpu_ready) .launch else .settled, .reveal_pending = true };
             motor.devtrace.mark("la intro deja de esperar: {s}.", .{if (gpu_ready) "empieza el vuelo con la GPU" else "sin GPU, la vista queda quieta"});
+        },
+        .waiting => {
+            intro.elapsed += dt;
+            for (&ocean.intro_particles) |*p| stepIntroParticle(ocean, p, 0, dt);
+            if (ocean.hold_intro) return;
+            const had_gpu = intro.gpu;
+            intro.* = .{ .phase = if (had_gpu) .launch else .settled, .reveal_pending = true, .awake = true };
+            motor.devtrace.mark("la intro sigue tras elegir agente: {s}.", .{if (had_gpu) "empieza el vuelo con la GPU" else "sin GPU, la vista queda quieta"});
         },
         .launch => {
             intro.elapsed += dt;

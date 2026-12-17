@@ -5,6 +5,7 @@ const picker = @import("picker.zig");
 const chat = @import("chat.zig");
 const slide = @import("slide.zig");
 const slide_image = @import("slide_image.zig");
+const agents = @import("agents.zig");
 const ocean_mod = @import("../ocean.zig");
 const w = motor.win32;
 const ui = motor.ui;
@@ -34,6 +35,7 @@ pub fn paintOcean(rr: *gpu.Renderer, x: f32, y: f32, width: f32, height: f32, sc
     self.workspace_offset.set(.{ view_w - pan_px, 0 });
     self.composer_layer_shown.set(pan < 1 or target < 1);
     self.workspace_shown.set(pan > 0 or target > 0);
+    agents.revealWhenWaiting(self);
     if (self.ocean.takeReveal()) self.composer_visible.set(true);
     if (self.ocean.intro.phase == .settled) self.intro_active.set(false);
     self.first_frame_painted.store(true, .release);

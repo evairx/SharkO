@@ -54,7 +54,12 @@ pub fn main() !void {
     var table = std.ArrayList(u8).init(a);
     for (args[first_model..]) |model_path| {
         const raw = try std.fs.cwd().readFileAlloc(a, model_path, 256 * 1024 * 1024);
-        const slim = if (isFont(model_path)) try plainFont(a, raw, model_path) else try slimGlb(a, raw, keep);
+        const slim = if (isFont(model_path))
+            try plainFont(a, raw, model_path)
+        else if (std.ascii.endsWithIgnoreCase(model_path, ".png"))
+            raw
+        else
+            try slimGlb(a, raw, keep);
         const compressed = try deflate(a, slim);
 
         const base = std.fs.path.basename(model_path);
