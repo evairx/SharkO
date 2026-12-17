@@ -16,6 +16,7 @@ const SWP_NOOWNERZORDER: u32 = 0x0200;
 const SW_MINIMIZE: i32 = 6;
 
 extern "user32" fn ScreenToClient(w.HWND, *w.POINT) callconv(.winapi) i32;
+extern "user32" fn GetCursorPos(*w.POINT) callconv(.winapi) i32;
 
 const NCCALCSIZE_PARAMS = extern struct {
     rgrc: [3]w.RECT,
@@ -104,6 +105,20 @@ pub fn clientPoint(hwnd: w.HWND, lparam: w.LPARAM) ?w.POINT {
         .y = @as(i16, @bitCast(@as(u16, @truncate(raw >> 16)))),
     };
     if (ScreenToClient(hwnd, &pt) == 0) return null;
+    return pt;
+}
+
+/// When the cursor moves from the client area onto our own drag strip, Windows
+/// sends WM_MOUSELEAVE although the cursor is still over the window. Returns
+/// the cursor's client point in that case so the app keeps tracking it.
+pub fn cursorOnOwnBar(hwnd: w.HWND) ?w.POINT {
+    if (!own_bar) return null;
+    var pt: w.POINT = undefined;
+    if (GetCursorPos(&pt) == 0) return null;
+    if (ScreenToClient(hwnd, &pt) == 0) return null;
+    var rc: w.RECT = undefined;
+    if (w.GetClientRect(hwnd, &rc) == 0) return null;
+    if (pt.x < rc.left or pt.x >= rc.right or pt.y < rc.top or pt.y >= rc.bottom) return null;
     return pt;
 }
 

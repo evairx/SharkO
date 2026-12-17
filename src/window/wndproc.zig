@@ -8,6 +8,9 @@ const exit = window.exit;
 const frame = window.frame;
 const setLiveResize = window.setLiveResize;
 
+const wm_ncmouseleave: u32 = 0x02A2;
+const tme_nonclient: u32 = 0x00000010;
+
 pub const WM_APP: u32 = 0x8000;
 pub const WM_CURSOR = WM_APP + 0x102;
 pub const WM_RENDER_DONE = WM_APP + 0x101;
@@ -74,6 +77,9 @@ pub fn wndProc(hwnd: w.HWND, msg: u32, wparam: w.WPARAM, lparam: w.LPARAM) callc
             if (frame.ncHitTest(hwnd, lparam)) |res| {
                 if (res == frame.HTCAPTION) {
                     if (frame.clientPoint(hwnd, lparam)) |pt| win.setMouse(@floatFromInt(pt.x), @floatFromInt(pt.y), true);
+                    var tme = w.TRACKMOUSEEVENT{ .cbSize = @sizeOf(w.TRACKMOUSEEVENT), .dwFlags = w.TME_LEAVE | tme_nonclient, .hwndTrack = hwnd, .dwHoverTime = 0 };
+                    _ = w.TrackMouseEvent(&tme);
+                    win.tracking = false;
                 }
                 return res;
             }
@@ -251,8 +257,20 @@ pub fn wndProc(hwnd: w.HWND, msg: u32, wparam: w.WPARAM, lparam: w.LPARAM) callc
             win.signal();
             return 0;
         },
+        wm_ncmouseleave => {
+            if (frame.cursorOnOwnBar(hwnd) != null) return 0;
+            win.mutex.lock();
+            win.mouse.inside = false;
+            win.mutex.unlock();
+            win.signal();
+            return 0;
+        },
         w.WM_MOUSELEAVE => {
             win.tracking = false;
+            if (frame.cursorOnOwnBar(hwnd)) |pt| {
+                win.setMouse(@floatFromInt(pt.x), @floatFromInt(pt.y), true);
+                return 0;
+            }
             win.mutex.lock();
             win.mouse.inside = false;
             win.mutex.unlock();
