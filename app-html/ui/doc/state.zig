@@ -2,6 +2,9 @@ const std = @import("std");
 const motor = @import("motor");
 const model = @import("model.zig");
 const layout = @import("layout.zig");
+const format = @import("format.zig");
+const pages = @import("pages.zig");
+const history = @import("history.zig");
 const anim_mod = @import("anim.zig");
 const ui = motor.ui;
 const Attr = model.Attr;
@@ -49,6 +52,8 @@ pub const DocState = struct {
     selecting: bool = false,
     pending_kind: ?model.Kind = null,
     pending_align: ?model.Align = null,
+    pending_list: ?model.List = null,
+    history: history.History = .{},
     down_x: f32 = 0,
     down_y: f32 = 0,
     drag_armed: bool = false,
@@ -92,6 +97,7 @@ pub const DocState = struct {
         if (!self.inited) return;
         if (self.picker_thread) |t| t.join();
         self.picker_thread = null;
+        self.history.deinit(self.a);
         self.doc.deinit();
         self.lay.deinit();
         for (self.images.items) |im| {
@@ -192,32 +198,41 @@ pub const DocState = struct {
         return true;
     }
 
-    pub fn clearPending(self: *DocState) void {
-        self.pending_kind = null;
-        self.pending_align = null;
+    pub const clearPending = format.clearPending;
+    pub const hasPending = format.hasPending;
+    pub const takePending = format.takePending;
+    pub const toggle = format.toggle;
+    pub const setInline = format.setInline;
+    pub const stepSize = format.stepSize;
+    pub const setKind = format.setKind;
+    pub const setAlign = format.setAlign;
+    pub const setList = format.setList;
+    pub const changeIndent = format.changeIndent;
+    pub const cycleSpacing = format.cycleSpacing;
+    pub const addPage = pages.addPage;
+    pub const pageBreak = pages.pageBreak;
+    pub const emptyPage = pages.emptyPage;
+    pub const refreshPageButtons = pages.refreshPageButtons;
+    pub const removePage = pages.removePage;
+    pub const removePageAt = pages.removePageAt;
+
+    pub fn record(self: *DocState, kind: history.Edit) void {
+        self.history.record(&self.doc, self.caret, self.anchor, kind, motor.win32.clockNow());
     }
 
-    pub fn hasPending(self: *DocState) bool {
-        return self.pending_kind != null or self.pending_align != null;
-    }
-
-    pub fn takePending(self: *DocState, split_first: bool) void {
-        if (!self.hasPending()) return;
-        if (split_first and self.doc.block(self.caret.block).len() > 0) {
-            const p = self.doc.split(self.caret) catch self.caret;
-            self.caret = p;
-            self.anchor = p;
-        }
-        const bi = self.caret.block;
-        if (self.pending_kind) |k| {
-            self.doc.setKind(bi, bi, k);
-            self.typing = null;
-        }
-        if (self.pending_align) |al| self.doc.setAlign(bi, bi, al);
+    pub fn undo(self: *DocState, again: bool) void {
+        const r = (if (again) self.history.redo(&self.doc, self.caret, self.anchor) else self.history.undo(&self.doc, self.caret, self.anchor)) orelse return;
+        self.caret = self.doc.clamp(r[0]);
+        self.anchor = self.doc.clamp(r[1]);
+        self.typing = null;
         self.clearPending();
+        self.goal_x = null;
+        self.touch();
+        self.syncToolbar();
     }
 
     pub fn insertText(self: *DocState, text: []const u8) void {
+        self.record(if (text.len == 1 and text[0] != ' ' and !self.hasSel()) .typing else .other);
         _ = self.deleteSel();
         self.takePending(true);
         const attr = self.currentAttr();
@@ -246,154 +261,6 @@ pub const DocState = struct {
         for (&self.kind_on, 0..) |*st, i| st.set(@intFromEnum(kind) == i);
         for (&self.align_on, 0..) |*st, i| st.set(@intFromEnum(al) == i);
         self.size_label.set(size_names[at.size]);
-    }
-
-    pub fn toggle(self: *DocState, change: model.Change) void {
-        if (self.hasSel()) {
-            const r = self.sel();
-            const all = self.doc.allHave(r[0], r[1], change);
-            const flip: model.Change = switch (change) {
-                .bold => .{ .bold = !all },
-                .italic => .{ .italic = !all },
-                .underline => .{ .underline = !all },
-                .size => change,
-            };
-            self.doc.applyChange(r[0], r[1], flip);
-        } else {
-            const at = self.currentAttr();
-            const flip: model.Change = switch (change) {
-                .bold => .{ .bold = !model.hasFlag(at, change) },
-                .italic => .{ .italic = !model.hasFlag(at, change) },
-                .underline => .{ .underline = !model.hasFlag(at, change) },
-                .size => change,
-            };
-            self.typing = model.applyTo(at, flip);
-        }
-        self.touch();
-        self.syncToolbar();
-    }
-
-    pub fn stepSize(self: *DocState, up: bool) void {
-        const cur = self.currentAttr().size;
-        var next: u8 = cur;
-        if (up) {
-            for (sizes) |s| if (s > cur) {
-                next = s;
-                break;
-            };
-        } else {
-            var i: usize = sizes.len;
-            while (i > 0) {
-                i -= 1;
-                if (sizes[i] < cur) {
-                    next = sizes[i];
-                    break;
-                }
-            }
-        }
-        if (next == cur) return;
-        if (self.hasSel()) {
-            const r = self.sel();
-            self.doc.applyChange(r[0], r[1], .{ .size = next });
-            self.typing = null;
-        } else {
-            var at = self.currentAttr();
-            at.size = next;
-            self.typing = at;
-        }
-        self.touch();
-        self.syncToolbar();
-    }
-
-    fn paragraphTarget(self: *DocState) ?[2]usize {
-        if (self.hasSel()) return self.blockRange();
-        if (self.doc.block(self.caret.block).len() == 0) return .{ self.caret.block, self.caret.block };
-        return null;
-    }
-
-    pub fn setKind(self: *DocState, kind: model.Kind) void {
-        if (self.paragraphTarget()) |r| {
-            self.doc.setKind(r[0], r[1], kind);
-            self.typing = null;
-            self.pending_kind = null;
-        } else {
-            self.pending_kind = if (self.pending_kind == kind) null else kind;
-        }
-        self.touch();
-        self.syncToolbar();
-    }
-
-    pub fn setAlign(self: *DocState, al: model.Align) void {
-        if (self.paragraphTarget()) |r| {
-            self.doc.setAlign(r[0], r[1], al);
-            self.pending_align = null;
-        } else {
-            self.pending_align = if (self.pending_align == al) null else al;
-        }
-        self.touch();
-        self.syncToolbar();
-    }
-
-    pub fn addPage(self: *DocState) void {
-        const p = self.doc.appendPage() catch return;
-        self.caret = p;
-        self.anchor = p;
-        self.typing = null;
-        self.goal_x = null;
-        self.touch();
-        self.syncToolbar();
-    }
-
-    pub fn pageBreak(self: *DocState) void {
-        _ = self.deleteSel();
-        const p = self.doc.insertPageBreak(self.caret) catch return;
-        self.caret = p;
-        self.anchor = p;
-        self.goal_x = null;
-        self.touch();
-    }
-
-    fn emptyPage(self: *DocState) ?u32 {
-        if (self.lay.pages < 2 or self.lay.lines.items.len == 0) return null;
-        const mine = self.lay.lines.items[self.lay.lineOf(self.caret)].page;
-        if (self.lay.pageEmpty(mine)) return mine;
-        var p = self.lay.pages;
-        while (p > 0) {
-            p -= 1;
-            if (self.lay.pageEmpty(p)) return p;
-        }
-        return null;
-    }
-
-    pub fn refreshPageButtons(self: *DocState) void {
-        const ok = self.emptyPage() != null and self.anim.removing == null;
-        self.remove_ok.set(ok);
-        self.remove_off.set(!ok);
-    }
-
-    /// Starts taking out an empty page: it fades and shrinks first, then
-    /// `paint` calls `removePageAt` and the pages below close the gap.
-    pub fn removePage(self: *DocState) void {
-        self.ensureLayout();
-        if (self.anim.removing != null) return;
-        const page = self.emptyPage() orelse return;
-        self.anim.startRemove(page, self.doc.version);
-    }
-
-    /// Removes `page` now if it is still empty. True when it was removed.
-    pub fn removePageAt(self: *DocState, page: u32) bool {
-        self.ensureLayout();
-        if (page >= self.lay.pages or !self.lay.pageEmpty(page)) return false;
-        const r = self.lay.pageBlocks(page) orelse return false;
-        self.doc.removeBlocks(r[0], r[1]);
-        const p: Pos = if (r[0] > 0) .{ .block = r[0] - 1, .off = self.doc.block(r[0] - 1).len() } else .{};
-        self.caret = p;
-        self.anchor = p;
-        self.typing = null;
-        self.goal_x = null;
-        self.touch();
-        self.syncToolbar();
-        return true;
     }
 
     pub fn addImage(self: *DocState, bmp: motor.media.DecodedBitmap) void {

@@ -11,6 +11,18 @@ pub const page_gap: f32 = 28;
 pub const top_pad: f32 = 12;
 pub const bottom_pad: f32 = 40;
 
+pub const indent_step: f32 = 36;
+pub const list_pad: f32 = 28;
+pub const toc_number_w: f32 = 44;
+
+pub fn blockLeft(b: *const model.Block) f32 {
+    return @as(f32, @floatFromInt(b.indent)) * indent_step + (if (b.list != .none) list_pad else 0);
+}
+
+pub fn blockAvail(b: *const model.Block) f32 {
+    return content_w - blockLeft(b) - (if (b.toc > 0) toc_number_w else 0);
+}
+
 pub const Metrics = struct { ascent: f32, descent: f32 };
 
 pub const Measure = struct {
@@ -91,6 +103,9 @@ pub const Layout = struct {
             }
             if (!first_on_page) y += spaceBefore(b.kind);
             const t = b.text.items;
+            const left = blockLeft(b);
+            const avail = blockAvail(b);
+            const factor = model.spacings[b.spacing] / model.spacings[1];
             var start: usize = 0;
             var pen: f32 = 0;
             var brk: usize = 0;
@@ -103,7 +118,7 @@ pub const Layout = struct {
                 } else {
                     const l = @min(model.utf8Len(t[i]), t.len - i);
                     const adv = charAdvance(m, t[i .. i + l], b.attrs.items[i]);
-                    if (pen + adv > content_w and i > start and t[i] != ' ') {
+                    if (pen + adv > avail and i > start and t[i] != ' ') {
                         if (brk > start) {
                             line_end = brk;
                         } else {
@@ -127,16 +142,36 @@ pub const Layout = struct {
                 var trim = end;
                 while (trim > start and t[trim - 1] == ' ') trim -= 1;
                 const wt = if (trim == end) w else xs[trim];
-                const mt = lineMetrics(m, b, start, end);
+                var mt = lineMetrics(m, b, start, end);
+                const extra_h = (mt[0] + mt[1]) * (factor - 1);
+                mt[0] += extra_h / 2;
+                mt[1] += extra_h / 2;
                 if (y + mt[0] + mt[1] > pageTop(page) + page_h - margin and !first_on_page) {
                     page += 1;
                     y = pageTop(page) + margin;
                 }
-                const lx: f32 = switch (b.alignment) {
-                    .left => 0,
-                    .center => @max(0, (content_w - wt) / 2),
-                    .right => @max(0, content_w - wt),
+                const lx: f32 = left + switch (b.alignment) {
+                    .left, .justify => 0,
+                    .center => @max(0, (avail - wt) / 2),
+                    .right => @max(0, avail - wt),
                 };
+                var lw = wt;
+                if (b.alignment == .justify and !last and wt < avail) {
+                    var spaces: usize = 0;
+                    for (t[start..trim]) |c| {
+                        if (c == ' ') spaces += 1;
+                    }
+                    if (spaces > 0) {
+                        const extra = (avail - wt) / @as(f32, @floatFromInt(spaces));
+                        var add: f32 = 0;
+                        var k = start;
+                        while (k < end) : (k += 1) {
+                            xs[k] += add;
+                            if (t[k] == ' ' and k < trim) add += extra;
+                        }
+                        lw = avail;
+                    }
+                }
                 try self.lines.append(self.a, .{
                     .block = @intCast(bi),
                     .start = @intCast(start),
@@ -145,7 +180,7 @@ pub const Layout = struct {
                     .y = y,
                     .h = mt[0] + mt[1],
                     .ascent = mt[0],
-                    .w = wt,
+                    .w = lw,
                     .page = page,
                     .last = last,
                 });

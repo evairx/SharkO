@@ -1,16 +1,20 @@
 const std = @import("std");
+const nav = @import("nav.zig");
 
 pub const image_char: u8 = 0x01;
 
 pub const Weight = enum(u2) { regular, bold, black };
 
-pub const Attr = packed struct(u32) {
+pub const Attr = packed struct(u64) {
     weight: Weight = .regular,
     italic: bool = false,
     underline: bool = false,
-    pad: u4 = 0,
+    strike: bool = false,
+    pad: u1 = 0,
     size: u8 = 16,
-    img: u16 = 0,
+    img: u12 = 0,
+    font: u14 = 0,
+    color: u24 = 0,
 
     pub fn weightValue(self: Attr) u16 {
         return switch (self.weight) {
@@ -21,7 +25,7 @@ pub const Attr = packed struct(u32) {
     }
 
     pub fn same(self: Attr, other: Attr) bool {
-        return @as(u32, @bitCast(self)) == @as(u32, @bitCast(other));
+        return @as(u64, @bitCast(self)) == @as(u64, @bitCast(other));
     }
 };
 
@@ -36,12 +40,23 @@ pub fn kindAttr(kind: Kind) Attr {
     };
 }
 
-pub const Align = enum { left, center, right };
+pub const Align = enum { left, center, right, justify };
+
+pub const List = enum { none, bullet, number };
+
+pub const spacings = [_]f32{ 1.0, 1.15, 1.5, 2.0 };
+pub const spacing_names = [_][]const u8{ "1,0", "1,15", "1,5", "2,0" };
+pub const max_indent: u3 = 6;
 
 pub const Block = struct {
     kind: Kind = .normal,
     alignment: Align = .left,
     page_break: bool = false,
+    list: List = .none,
+    indent: u3 = 0,
+    spacing: u2 = 1,
+    toc: u2 = 0,
+    toc_ref: u32 = 0,
     text: std.ArrayListUnmanaged(u8) = .{},
     attrs: std.ArrayListUnmanaged(Attr) = .{},
 
@@ -52,6 +67,20 @@ pub const Block = struct {
 
     pub fn len(self: *const Block) usize {
         return self.text.items.len;
+    }
+
+    pub fn props(self: *const Block) Block {
+        return .{ .kind = self.kind, .alignment = self.alignment, .list = self.list, .indent = self.indent, .spacing = self.spacing };
+    }
+
+    pub fn clone(self: *const Block, a: std.mem.Allocator) !Block {
+        var nb = self.*;
+        nb.text = .{};
+        nb.attrs = .{};
+        errdefer nb.deinit(a);
+        try nb.text.appendSlice(a, self.text.items);
+        try nb.attrs.appendSlice(a, self.attrs.items);
+        return nb;
     }
 };
 
@@ -76,7 +105,10 @@ pub const Change = union(enum) {
     bold: bool,
     italic: bool,
     underline: bool,
+    strike: bool,
     size: u8,
+    font: u14,
+    color: u24,
 };
 
 pub fn applyTo(attr: Attr, change: Change) Attr {
@@ -85,7 +117,10 @@ pub fn applyTo(attr: Attr, change: Change) Attr {
         .bold => |on| out.weight = if (on) (if (attr.weight == .black) .black else .bold) else .regular,
         .italic => |on| out.italic = on,
         .underline => |on| out.underline = on,
+        .strike => |on| out.strike = on,
         .size => |s| out.size = s,
+        .font => |f| out.font = f,
+        .color => |c| out.color = c,
     }
     return out;
 }
@@ -95,7 +130,10 @@ pub fn hasFlag(attr: Attr, change: Change) bool {
         .bold => attr.weight != .regular,
         .italic => attr.italic,
         .underline => attr.underline,
+        .strike => attr.strike,
         .size => |s| attr.size == s,
+        .font => |f| attr.font == f,
+        .color => |c| attr.color == c,
     };
 }
 
@@ -129,6 +167,11 @@ pub const Doc = struct {
 
     pub fn block(self: *Doc, i: usize) *Block {
         return &self.blocks.items[i];
+    }
+
+    pub fn clamp(self: *Doc, p: Pos) Pos {
+        const bi = @min(p.block, self.blocks.items.len - 1);
+        return .{ .block = bi, .off = @min(p.off, self.blocks.items[bi].len()) };
     }
 
     pub fn endPos(self: *Doc) Pos {
@@ -169,7 +212,7 @@ pub const Doc = struct {
 
     pub fn insertImage(self: *Doc, pos: Pos, img: u16) !Pos {
         var attr = self.attrAt(pos);
-        attr.img = img;
+        attr.img = @intCast(img);
         return self.insert(pos, &.{image_char}, attr);
     }
 
@@ -211,7 +254,7 @@ pub const Doc = struct {
 
     pub fn split(self: *Doc, pos: Pos) !Pos {
         const b = self.block(pos.block);
-        var nb = Block{ .kind = b.kind, .alignment = b.alignment };
+        var nb = b.props();
         if (b.kind != .normal and pos.off == b.len()) nb.kind = .normal;
         errdefer nb.deinit(self.a);
         try nb.text.appendSlice(self.a, b.text.items[pos.off..]);
@@ -316,75 +359,20 @@ pub const Doc = struct {
         self.version += 1;
     }
 
-    pub fn plainText(self: *Doc, a: std.mem.Allocator, p0_in: Pos, p1_in: Pos) ![]u8 {
-        const r = ordered(p0_in, p1_in);
-        var out: std.ArrayListUnmanaged(u8) = .{};
-        errdefer out.deinit(a);
-        var bi = r[0].block;
-        while (bi <= r[1].block) : (bi += 1) {
-            const b = self.block(bi);
-            const s = if (bi == r[0].block) r[0].off else 0;
-            const e = if (bi == r[1].block) r[1].off else b.len();
-            for (b.text.items[s..e]) |c| {
-                if (c != image_char) try out.append(a, c);
-            }
-            if (bi != r[1].block) try out.appendSlice(a, "\r\n");
-        }
-        return out.toOwnedSlice(a);
-    }
-
-    pub fn prev(self: *Doc, pos: Pos) Pos {
-        if (pos.off == 0) {
-            if (pos.block == 0) return pos;
-            return .{ .block = pos.block - 1, .off = self.block(pos.block - 1).len() };
-        }
-        const t = self.block(pos.block).text.items;
-        var i = pos.off - 1;
-        while (i > 0 and isCont(t[i])) i -= 1;
-        return .{ .block = pos.block, .off = i };
-    }
-
-    pub fn next(self: *Doc, pos: Pos) Pos {
+    pub fn insertRun(self: *Doc, pos: Pos, bytes: []const u8, attrs: []const Attr) !Pos {
         const b = self.block(pos.block);
-        if (pos.off >= b.len()) {
-            if (pos.block + 1 >= self.blocks.items.len) return pos;
-            return .{ .block = pos.block + 1, .off = 0 };
-        }
-        return .{ .block = pos.block, .off = @min(b.len(), pos.off + utf8Len(b.text.items[pos.off])) };
+        try b.text.insertSlice(self.a, pos.off, bytes);
+        try b.attrs.insertSlice(self.a, pos.off, attrs);
+        self.version += 1;
+        return .{ .block = pos.block, .off = pos.off + bytes.len };
     }
 
-    fn isWordByte(c: u8) bool {
-        return c >= 0x80 or std.ascii.isAlphanumeric(c) or c == '_';
-    }
-
-    pub fn wordLeft(self: *Doc, pos: Pos) Pos {
-        if (pos.off == 0) return self.prev(pos);
-        const t = self.block(pos.block).text.items;
-        var i = pos.off;
-        while (i > 0 and !isWordByte(t[i - 1])) i -= 1;
-        while (i > 0 and isWordByte(t[i - 1])) i -= 1;
-        return .{ .block = pos.block, .off = i };
-    }
-
-    pub fn wordRight(self: *Doc, pos: Pos) Pos {
-        const t = self.block(pos.block).text.items;
-        if (pos.off >= t.len) return self.next(pos);
-        var i = pos.off;
-        while (i < t.len and isWordByte(t[i])) i += 1;
-        while (i < t.len and !isWordByte(t[i])) i += 1;
-        return .{ .block = pos.block, .off = i };
-    }
-
-    pub fn wordAt(self: *Doc, pos: Pos) [2]Pos {
-        const t = self.block(pos.block).text.items;
-        var s = pos.off;
-        var e = pos.off;
-        const word = (s < t.len and isWordByte(t[s])) or (s > 0 and isWordByte(t[s - 1]));
-        while (s > 0 and isWordByte(t[s - 1]) == word and t[s - 1] != image_char) s -= 1;
-        while (e < t.len and isWordByte(t[e]) == word and t[e] != image_char) e += 1;
-        if (s == e and e < t.len) e += utf8Len(t[e]);
-        return .{ .{ .block = pos.block, .off = s }, .{ .block = pos.block, .off = e } };
-    }
+    pub const plainText = nav.plainText;
+    pub const prev = nav.prev;
+    pub const next = nav.next;
+    pub const wordLeft = nav.wordLeft;
+    pub const wordRight = nav.wordRight;
+    pub const wordAt = nav.wordAt;
 };
 
 test "insert split remove" {
