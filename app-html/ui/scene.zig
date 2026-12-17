@@ -107,24 +107,23 @@ pub const status_row_h: f32 = 24;
 
 /// First screen and agent picker: the version sits at the bottom left with a
 /// free slot after it where the F1 HUD draws, so the two never overlap and
-/// nothing of the app lives in that corner. It slides away with the first
-/// screen; the workspace has its own status bar for both.
+/// nothing of the app lives in that corner. It lives in the first screen's
+/// layer, so it slides away with it; the workspace has its own status bar.
 pub fn buildVersion(a: std.mem.Allocator, state: *AppState) !*ui.Element {
     const label = try ui.textNode(a, motor.window.app_version orelse "");
-    _ = label.fontSize(13).fontWeight(700).colorHex(0xDCEFFB);
+    _ = label.fontSize(13).fontWeight(700).colorHex(0xDCEFFB).with(.{ .pointer = false });
     try ui.motionStore(a, label, &state.version_motion);
 
     const slot = try ui.div(a);
-    _ = slot.w(ui.px(1)).h(ui.px(status_row_h)).flexShrink(0);
+    _ = slot.w(ui.px(1)).h(ui.px(status_row_h)).flexShrink(0).with(.{ .pointer = false });
     state.hud_slot_intro = slot;
 
     const row = try ui.div(a);
-    _ = row.absolute().left(28).bottom(24 - (status_row_h - 16) * 0.5).z(120).h(ui.px(status_row_h))
+    _ = row.absolute().left(28).bottom(24 - (status_row_h - 16) * 0.5).h(ui.px(status_row_h))
         .flex().itemsCenter().gap(12)
         .with(.{ .pointer = false })
         .children(&.{ label, slot });
-    try ui.positionStore(a, row, &state.composer_offset);
-    try ui.displayStore(a, row, &state.composer_layer_shown, .flex, .none);
+
     return row;
 }
 

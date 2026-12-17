@@ -194,8 +194,9 @@ pub fn buildUi(a: std.mem.Allocator, state: *AppState) !*ui.Element {
     try ui.displayStore(a, ocean_front, &state.intro_active, .block, .none);
 
     const composer_layer = try ui.div(a);
+    const version_row = try buildVersion(a, state);
     _ = composer_layer.absolute().left(0).top(0).wFull().hFull().flex().itemsCenter().justifyCenter()
-        .children(&.{shell});
+        .children(&.{ shell, version_row });
     try ui.positionStore(a, composer_layer, &state.composer_offset);
     try ui.displayStore(a, composer_layer, &state.composer_layer_shown, .flex, .none);
 
@@ -216,14 +217,13 @@ pub fn buildUi(a: std.mem.Allocator, state: *AppState) !*ui.Element {
     try ui.displayStore(a, transition_canvas, &state.transition_active, .block, .none);
 
     const loader = try buildLoader(a, state);
-    const version_label = try buildVersion(a, state);
 
     const root = try ui.div(a);
     _ = root.relative().wFull().hScreen().bg(0x031528).colorHex(0xF0F9FF)
         .on_pointer_move_fn(AppState.onStagePointerMove, state)
         .on_hover_fn(AppState.onStageHover, state)
         .on_click_fn(AppState.onStagePress, state)
-        .children(&.{ stage, transition_canvas, loader, version_label });
+        .children(&.{ stage, transition_canvas, loader });
     return root;
 }
 
