@@ -152,8 +152,14 @@ fn runApp(console: DevConsole) !void {
         .first_text_shown = ui.stores(bool, a, true),
         .agents_visible = ui.stores(bool, a, false),
         .agents_motion = ui.stores(ui.Motion, a, agents.hidden_pose),
-        .agent_page_motion = .{ ui.stores(ui.Motion, a, agents.pagePose(0, 0)), ui.stores(ui.Motion, a, agents.pagePose(1, 0)) },
-        .agent_page_visible = .{ ui.stores(bool, a, agents.pageVisible(0, 0)), ui.stores(bool, a, agents.pageVisible(1, 0)) },
+        .agent_card_motion = .{
+            ui.stores(ui.Motion, a, agents.cardPose(0, 0)), ui.stores(ui.Motion, a, agents.cardPose(1, 0)),
+            ui.stores(ui.Motion, a, agents.cardPose(2, 0)), ui.stores(ui.Motion, a, agents.cardPose(3, 0)),
+        },
+        .agent_card_visible = .{
+            ui.stores(bool, a, agents.cardVisible(0, 0)), ui.stores(bool, a, agents.cardVisible(1, 0)),
+            ui.stores(bool, a, agents.cardVisible(2, 0)), ui.stores(bool, a, agents.cardVisible(3, 0)),
+        },
         .agent_arrow_motion = .{ ui.stores(ui.Motion, a, agents.arrowPose(false, 0)), ui.stores(ui.Motion, a, agents.arrowPose(true, 0)) },
         .agent_arrow_visible = .{ ui.stores(bool, a, agents.arrowVisible(false, 0)), ui.stores(bool, a, agents.arrowVisible(true, 0)) },
         .agent_dot_motion = .{ ui.stores(ui.Motion, a, agents.dotPose(0, 0)), ui.stores(ui.Motion, a, agents.dotPose(1, 0)) },

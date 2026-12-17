@@ -130,8 +130,8 @@ pub const AppState = struct {
     agent_contexts: [agents.agent_count]agents.AgentContext = undefined,
     agents_page: std.atomic.Value(u8) = std.atomic.Value(u8).init(0),
     agent_nav: [agents.nav_count]agents.NavContext = undefined,
-    agent_page_motion: [agents.page_count]ui.Store(ui.Motion),
-    agent_page_visible: [agents.page_count]ui.Store(bool),
+    agent_card_motion: [agents.agent_count]ui.Store(ui.Motion),
+    agent_card_visible: [agents.agent_count]ui.Store(bool),
     agent_arrow_motion: [2]ui.Store(ui.Motion),
     agent_arrow_visible: [2]ui.Store(bool),
     agent_dot_motion: [agents.page_count]ui.Store(ui.Motion),
@@ -201,8 +201,8 @@ pub const AppState = struct {
         self.is_board.deinit();
         self.agents_visible.deinit();
         self.agents_motion.deinit();
-        for (&self.agent_page_motion) |*m| m.deinit();
-        for (&self.agent_page_visible) |*v| v.deinit();
+        for (&self.agent_card_motion) |*m| m.deinit();
+        for (&self.agent_card_visible) |*v| v.deinit();
         for (&self.agent_arrow_motion) |*m| m.deinit();
         for (&self.agent_arrow_visible) |*v| v.deinit();
         for (&self.agent_dot_motion) |*m| m.deinit();

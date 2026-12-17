@@ -43,16 +43,23 @@ pub const arrow_icon_px: f32 = 40;
 /// Arrows sit near the screen edges, this far in.
 pub const arrow_edge: f32 = 48;
 pub const heading_h: f32 = 30;
-pub const heading_gap: f32 = 26;
+/// The heading sits this far below the top of the screen, well apart from the cards.
+pub const heading_top: f32 = 64;
 pub const dot_px: f32 = 8;
 pub const dot_space: f32 = 10;
 pub const dots_h: f32 = dot_px + 12;
-pub const dots_gap: f32 = 16;
-pub const page_shift: f32 = 44;
-pub const page_ms: f32 = 420;
+/// The dots sit at the bottom, centered, on the same line as the version at the bottom left.
+pub const dots_bottom: f32 = 22;
 pub const dot_dim: f32 = 0.35;
 
 pub const page_w: f32 = card_w * per_page + card_gap * (per_page - 1);
+/// The cards stand in one row, one card_stride apart; a page change slides the whole row by page_stride.
+pub const card_stride: f32 = card_w + card_gap;
+pub const page_stride: f32 = card_stride * per_page;
+/// A card fades out over this distance once it leaves the two-card window.
+pub const fade_span: f32 = card_w * 0.9;
+/// Stiffness of the critically damped spring that moves the row (rad/s). 13 settles in about half a second.
+pub const spring_omega: f32 = 13;
 
 pub const chevron_left_svg =
     \\<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path stroke="none" d="M0 0h24v24H0z" fill="none" /><path d="M15 6l-6 6l6 6" /></svg>
@@ -82,16 +89,62 @@ pub const NavContext = struct {
 /// Two arrows and one dot per page.
 pub const nav_count = 2 + page_count;
 
-/// The look of one page while the carousel slides: `t` runs from 0 (first page) to 1 (second).
-pub fn pagePose(page: usize, t: f32) ui.Motion {
-    const shown = if (page == 0) 1 - t else t;
-    const side: f32 = if (page == 0) -1 else 1;
-    return .{ .opacity = shown, .x = side * (1 - shown) * page_shift, .move = true };
+/// The look of one card while the row slides: `t` runs from 0 (first page) to 1 (second).
+/// The whole row moves together; a card is fully there inside the two-card window and fades
+/// smoothly (smoothstep) as it slides out, so two cards never sit on top of each other.
+pub fn cardPose(index: usize, t: f32) ui.Motion {
+    const shift = -t * page_stride;
+    const left = @as(f32, @floatFromInt(index)) * card_stride + shift;
+    const out = @max(@as(f32, 0), @max(-left, left + card_w - page_w));
+    const k = std.math.clamp(out / fade_span, 0, 1);
+    const fade = k * k * (3 - 2 * k);
+    return .{ .opacity = 1 - fade, .scale = 1 - 0.05 * fade, .x = shift, .move = true };
 }
 
-pub fn pageVisible(page: usize, t: f32) bool {
-    return if (page == 0) t < 0.999 else t > 0.001;
+pub fn cardVisible(index: usize, t: f32) bool {
+    return cardPose(index, t).opacity > 0.002;
 }
+
+/// A critically damped spring for the row's position, stepped with the real time between frames,
+/// so it moves the same at 30 or 120 FPS and turns around smoothly if the page changes mid-slide.
+pub const PageSpring = struct {
+    x: f32 = 0,
+    v: f32 = 0,
+    target: f32 = 0,
+    last_ns: i64 = 0,
+    active: bool = false,
+
+    pub fn retarget(self: *PageSpring, target: f32, now_ns: i64) void {
+        self.target = target;
+        if (!self.active) self.last_ns = now_ns;
+        self.active = true;
+    }
+
+    /// Exact step of x'' = w^2 (target - x) - 2 w x'. Returns true while moving and on the frame it lands.
+    pub fn step(self: *PageSpring, now_ns: i64) bool {
+        if (!self.active) return false;
+        const dt_raw: f32 = @as(f32, @floatFromInt(@max(now_ns - self.last_ns, 0))) / std.time.ns_per_s;
+        const dt = @min(dt_raw, 0.25);
+        self.last_ns = now_ns;
+        const w = spring_omega;
+        const d = self.x - self.target;
+        const c = self.v + w * d;
+        const e = @exp(-w * dt);
+        self.x = self.target + (d + c * dt) * e;
+        self.v = (self.v - w * c * dt) * e;
+        if (@abs(self.x - self.target) < 0.0005 and @abs(self.v) < 0.005) {
+            self.x = self.target;
+            self.v = 0;
+            self.active = false;
+        }
+        return true;
+    }
+
+    /// Where the row is, kept inside the two pages.
+    pub fn value(self: *const PageSpring) f32 {
+        return std.math.clamp(self.x, 0, @as(f32, @floatFromInt(page_count - 1)));
+    }
+};
 
 fn arrowReach(right: bool, t: f32) f32 {
     return if (right) 1 - t else t;
@@ -114,9 +167,9 @@ pub fn dotPose(page: usize, t: f32) ui.Motion {
 
 /// Puts every piece of the carousel where `t` says. Called from the effects thread.
 pub fn applyPage(self: *AppState, t: f32) void {
-    for (0..page_count) |p| {
-        self.agent_page_motion[p].set(pagePose(p, t));
-        self.agent_page_visible[p].set(pageVisible(p, t));
+    for (0..agent_count) |i| {
+        self.agent_card_motion[i].set(cardPose(i, t));
+        self.agent_card_visible[i].set(cardVisible(i, t));
     }
     for (0..2) |side| {
         const right = side == 1;
@@ -244,24 +297,10 @@ fn buildCard(a: std.mem.Allocator, state: *AppState, index: usize) !*ui.Element 
         .with(.{ .shadow = .{ .offset_x = 0, .offset_y = 8, .blur = 28, .spread = -8, .color = ui.rgba(0x30010914) } })
         .hover_of(&.{.{ .border = ui.border(1, 0x8A5094CC) }})
         .children(&.{ top, use_button });
+    _ = card.absolute().left(@as(f32, @floatFromInt(index)) * card_stride).top(0);
+    try ui.motionStore(a, card, &state.agent_card_motion[index]);
+    try ui.displayStore(a, card, &state.agent_card_visible[index], .flex, .none);
     return card;
-}
-
-fn buildPage(a: std.mem.Allocator, state: *AppState, page: usize) !*ui.Element {
-    var cards: [per_page]*ui.Element = undefined;
-    var count: usize = 0;
-    for (0..per_page) |slot| {
-        const index = page * per_page + slot;
-        if (index >= agent_count) break;
-        cards[count] = try buildCard(a, state, index);
-        count += 1;
-    }
-    const row = try ui.div(a);
-    _ = row.absolute().left(0).top(0).w(ui.px(page_w)).h(ui.px(card_h)).flex().itemsCenter().justifyCenter()
-        .gap(card_gap).children(cards[0..count]);
-    try ui.motionStore(a, row, &state.agent_page_motion[page]);
-    try ui.displayStore(a, row, &state.agent_page_visible[page], .flex, .none);
-    return row;
 }
 
 /// A bare chevron near one edge of the screen, in a strip as tall as the screen so it stays
@@ -305,39 +344,41 @@ fn buildDots(a: std.mem.Allocator, state: *AppState) !*ui.Element {
     return row;
 }
 
-/// The agent picker: a heading, two cards at a time, dots under them and an arrow near each screen edge.
-/// The arrows, the dots and the mouse wheel move to the other two cards. A spacer under the dots
-/// balances the heading, so the cards stay in the middle of the screen.
+/// The agent picker: the heading near the top, two cards in the middle, the dots at the bottom
+/// center and an arrow near each screen edge. The arrows, the dots and the mouse wheel slide the
+/// row of cards to the other two.
 pub fn buildAgentPicker(a: std.mem.Allocator, state: *AppState) !*ui.Element {
-    var pages: [page_count]*ui.Element = undefined;
-    for (&pages, 0..) |*page, p| page.* = try buildPage(a, state, p);
+    var cards: [agent_count]*ui.Element = undefined;
+    for (&cards, 0..) |*card, i| card.* = try buildCard(a, state, i);
     const viewport = try ui.div(a);
-    _ = viewport.relative().w(ui.px(page_w)).h(ui.px(card_h)).flexShrink(0).children(&pages);
+    _ = viewport.relative().w(ui.px(page_w)).h(ui.px(card_h)).flexShrink(0).children(&cards);
+    const middle = try ui.div(a);
+    _ = middle.absolute().left(0).top(0).wFull().hFull().flex().itemsCenter().justifyCenter()
+        .children(&.{viewport});
+
+    const heading_text = try ui.textNode(a, "Elige tu agente");
+    _ = heading_text.fontSize(26).fontWeight(900).colorHex(0xF0F9FF);
+    const heading = try ui.div(a);
+    _ = heading.absolute().left(0).top(heading_top).wFull().h(ui.px(heading_h)).flex().itemsCenter().justifyCenter()
+        .with(.{ .pointer = false })
+        .children(&.{heading_text});
+
+    const dots = try buildDots(a, state);
+    const dots_row = try ui.div(a);
+    _ = dots_row.absolute().left(0).bottom(dots_bottom).wFull().h(ui.px(dots_h)).flex().itemsCenter().justifyCenter()
+        .children(&.{dots});
+
+    const stage = try ui.div(a);
+    _ = stage.absolute().left(0).top(0).wFull().hFull().children(&.{ middle, heading, dots_row });
+    try ui.motionStore(a, stage, &state.agents_motion);
 
     const left = try buildArrow(a, state, false);
     const right = try buildArrow(a, state, true);
 
-    const dots = try buildDots(a, state);
-    _ = dots.mt(dots_gap);
-
-    const heading_text = try ui.textNode(a, "Elige tu agente");
-    _ = heading_text.fontSize(24).fontWeight(900).colorHex(0xF0F9FF);
-    const heading = try ui.div(a);
-    _ = heading.wFull().h(ui.px(heading_h)).mb(heading_gap).flex().itemsCenter().justifyCenter()
-        .with(.{ .pointer = false })
-        .children(&.{heading_text});
-
-    const spacer = try ui.div(a);
-    _ = spacer.h(ui.px(heading_h + heading_gap - dots_gap - dots_h)).with(.{ .pointer = false });
-
-    const column = try ui.div(a);
-    _ = column.flexCol().itemsCenter().children(&.{ heading, viewport, dots, spacer });
-    try ui.motionStore(a, column, &state.agents_motion);
-
     const layer = try ui.div(a);
-    _ = layer.absolute().left(0).top(0).wFull().hFull().flex().itemsCenter().justifyCenter()
+    _ = layer.absolute().left(0).top(0).wFull().hFull()
         .on_wheel_fn(onWheel, state)
-        .children(&.{ left, right, column });
+        .children(&.{ stage, left, right });
     try ui.displayStore(a, layer, &state.agents_visible, .flex, .none);
     return layer;
 }
@@ -350,16 +391,33 @@ test "the carousel shows Antigravity and Codex first, then Claude and CommandCod
     try std.testing.expectEqual(@as(usize, 2), page_count);
 }
 
-test "sliding the carousel swaps the two pages and hides the arrow with nothing behind it" {
-    try std.testing.expectEqual(@as(f32, 1), pagePose(0, 0).opacity);
-    try std.testing.expectEqual(@as(f32, 0), pagePose(1, 0).opacity);
-    try std.testing.expect(pageVisible(0, 0) and !pageVisible(1, 0));
-    try std.testing.expect(!pageVisible(0, 1) and pageVisible(1, 1));
-    try std.testing.expectEqual(@as(f32, 0), pagePose(1, 1).x);
+test "the row slides as one and only the two cards of the page show" {
+    try std.testing.expectEqual(@as(f32, 1), cardPose(0, 0).opacity);
+    try std.testing.expectEqual(@as(f32, 1), cardPose(1, 0).opacity);
+    try std.testing.expect(!cardVisible(2, 0) and !cardVisible(3, 0));
+    try std.testing.expect(!cardVisible(0, 1) and !cardVisible(1, 1));
+    try std.testing.expectEqual(@as(f32, 1), cardPose(2, 1).opacity);
+    try std.testing.expectEqual(@as(f32, 1), cardPose(3, 1).opacity);
+    try std.testing.expectEqual(cardPose(0, 0.5).x, cardPose(3, 0.5).x);
     try std.testing.expect(!arrowVisible(false, 0) and arrowVisible(true, 0));
     try std.testing.expect(arrowVisible(false, 1) and !arrowVisible(true, 1));
     try std.testing.expectEqual(@as(u8, 1), targetPage(0, .next));
-    try std.testing.expectEqual(@as(u8, 1), targetPage(1, .next));
     try std.testing.expectEqual(@as(u8, 0), targetPage(1, .prev));
-    try std.testing.expectEqual(@as(u8, 1), targetPage(0, .second));
+}
+
+test "the spring lands on the page at any frame rate and never overshoots" {
+    for ([_]i64{ 8, 16, 33, 100 }) |ms| {
+        var s = PageSpring{};
+        s.retarget(1, 0);
+        var now: i64 = 0;
+        var peak: f32 = 0;
+        var frames: usize = 0;
+        while (s.step(now) and frames < 1000) : (frames += 1) {
+            peak = @max(peak, s.x);
+            now += ms * std.time.ns_per_ms;
+        }
+        try std.testing.expectEqual(@as(f32, 1), s.x);
+        try std.testing.expect(peak <= 1.0001);
+        try std.testing.expect(@as(f32, @floatFromInt(now)) / std.time.ns_per_ms < 1500);
+    }
 }

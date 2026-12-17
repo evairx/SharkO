@@ -58,7 +58,7 @@ pub const Motions = struct {
     agents_opacity: motion.Tween = motion.Tween.init(agents.hidden_pose.opacity),
     agents_scale: motion.Tween = motion.Tween.init(agents.hidden_pose.scale),
     agents_seen: agents.Phase = .hidden,
-    agents_page_t: motion.Tween = motion.Tween.init(0),
+    agents_page_spring: agents.PageSpring = .{},
     agents_page_seen: u8 = 0,
 
     menu_open: bool = false,
@@ -137,7 +137,7 @@ pub const Motions = struct {
         const page_now = state.agents_page.load(.acquire);
         if (page_now != m.agents_page_seen) {
             m.agents_page_seen = page_now;
-            m.agents_page_t.animate(@floatFromInt(page_now), agents.page_ms, .expo_out, now);
+            m.agents_page_spring.retarget(@floatFromInt(page_now), now);
         }
 
         var popped: f32 = 0;
@@ -230,9 +230,9 @@ pub const Motions = struct {
             running = true;
             state.agents_motion.set(.{ .opacity = m.agents_opacity.value, .scale = m.agents_scale.value });
         }
-        if (m.agents_page_t.update(now)) {
+        if (m.agents_page_spring.step(now)) {
             running = true;
-            agents.applyPage(state, m.agents_page_t.value);
+            agents.applyPage(state, m.agents_page_spring.value());
         }
         if (m.agents_seen == .chosen and !m.agents_opacity.active and !m.agents_scale.active and state.agents_visible.get()) {
             state.agents_visible.set(false);

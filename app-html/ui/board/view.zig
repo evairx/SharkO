@@ -308,9 +308,9 @@ pub fn build(a: std.mem.Allocator, s: *BoardState) !*ui.Element {
         .bgColor(ui.rgba(app_view.chat_attach_bg)).border(1, app_view.chat_attach_border).keepFocus()
         .with(.{ .shadow = .{ .offset_x = 0, .offset_y = 8, .blur = 22, .spread = -6, .color = ui.rgba(0x8C010810) } })
         .children(&.{
-        lock,     try sep(a), tools[0], tools[1], tools[2], tools[3], tools[4], tools[5],
-        tools[6], tools[7],   tools[8], tools[9], tools[10], try sep(a), grid, grid_less,
-        try labelBox(a, &s.grid_label, 44), grid_more, try sep(a), export_png, export_pdf,
+        lock,                               try sep(a), tools[0],   tools[1],   tools[2],   tools[3],   tools[4], tools[5],
+        tools[6],                           tools[7],   tools[8],   tools[9],   tools[10],  try sep(a), grid,     grid_less,
+        try labelBox(a, &s.grid_label, 44), grid_more,  try sep(a), export_png, export_pdf,
     });
 
     const zoom_out = try tip(a, s, try iconButton(a, minus_svg, null), "Alejar  ·  Ctrl+−  o  Ctrl+rueda");
