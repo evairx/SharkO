@@ -21,7 +21,7 @@ pub const menu_from_scale: f32 = 0.9;
 
 pub const menu_w: f32 = 180;
 
-pub const menu_h: f32 = 2 * 36 + 2 + 2 * 5 + 2;
+pub const menu_h: f32 = 3 * 36 + 2 * 2 + 2 * 5 + 2;
 
 pub const menu_closed_pose: ui.Motion = menuPose(0, menu_from_scale, menu_from_y);
 
@@ -45,8 +45,8 @@ pub const Motions = struct {
     menu_opacity: motion.Tween = motion.Tween.init(0),
     menu_scale: motion.Tween = motion.Tween.init(menu_from_scale),
     menu_y: motion.Tween = motion.Tween.init(menu_from_y),
-    option_opacity: [2]motion.Tween = .{ motion.Tween.init(0), motion.Tween.init(0) },
-    option_scale: [2]motion.Tween = .{ motion.Tween.init(option_from_scale), motion.Tween.init(option_from_scale) },
+    option_opacity: [3]motion.Tween = .{ motion.Tween.init(0), motion.Tween.init(0), motion.Tween.init(0) },
+    option_scale: [3]motion.Tween = .{ motion.Tween.init(option_from_scale), motion.Tween.init(option_from_scale), motion.Tween.init(option_from_scale) },
     trigger_scale: motion.Tween = motion.Tween.init(1),
     attach_scale: motion.Tween = motion.Tween.init(1),
     card_opacity: [attachment_count]motion.Tween = .{motion.Tween.init(1)} ** attachment_count,
@@ -352,15 +352,24 @@ pub fn approach(current: f32, target: f32, amount: f32) f32 {
 pub fn placeholderAnimation(state: *AppState) void {
     const ppt_text = "Quiero una presentación sobre .....";
     const docx_text = "Quiero un documento sobre .....";
+    const board_text = "Quiero planificar un mapa de .....";
     while (!state.animation_stopped.load(.acquire)) {
         if (state.has_text.get()) {
             std.Thread.sleep(20 * std.time.ns_per_ms);
             continue;
         }
 
-        const is_docx = state.is_docx.get();
-        const value = if (is_docx) docx_text else ppt_text;
-        const store = if (is_docx) &state.docx_placeholder else &state.ppt_placeholder;
+        const is_docx = modeOf(state);
+        const value = switch (is_docx) {
+            1 => docx_text,
+            2 => board_text,
+            else => ppt_text,
+        };
+        const store = switch (is_docx) {
+            1 => &state.docx_placeholder,
+            2 => &state.board_placeholder,
+            else => &state.ppt_placeholder,
+        };
         var slice_len: usize = 0;
         while (slice_len < value.len and animationIsCurrent(state, is_docx)) {
             slice_len = nextUtf8Boundary(value, slice_len);
@@ -379,7 +388,7 @@ pub fn placeholderAnimation(state: *AppState) void {
     }
 }
 
-pub fn sleepWhileCurrent(state: *AppState, is_docx: bool, milliseconds: u64) void {
+pub fn sleepWhileCurrent(state: *AppState, is_docx: u8, milliseconds: u64) void {
     var remaining = milliseconds;
     while (remaining > 0 and animationIsCurrent(state, is_docx)) {
         const slice: u64 = @min(remaining, 20);
@@ -388,9 +397,16 @@ pub fn sleepWhileCurrent(state: *AppState, is_docx: bool, milliseconds: u64) voi
     }
 }
 
-pub fn animationIsCurrent(state: *AppState, is_docx: bool) bool {
+/// 0 presentation, 1 document, 2 planning board.
+pub fn modeOf(state: *AppState) u8 {
+    if (state.is_board.get()) return 2;
+    if (state.is_docx.get()) return 1;
+    return 0;
+}
+
+pub fn animationIsCurrent(state: *AppState, is_docx: u8) bool {
     return !state.animation_stopped.load(.acquire) and
-        !state.has_text.get() and state.is_docx.get() == is_docx;
+        !state.has_text.get() and modeOf(state) == is_docx;
 }
 
 pub fn nextUtf8Boundary(value: []const u8, index: usize) usize {

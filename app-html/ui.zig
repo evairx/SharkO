@@ -24,6 +24,10 @@ pub const docx_icon_svg =
     \\<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3v4a1 1 0 0 0 1 1h4"/><path d="M5 12v-7a2 2 0 0 1 2 -2h7l5 5v4"/><path d="M2 15v6h1a2 2 0 0 0 2 -2v-2a2 2 0 0 0 -2 -2h-1"/><path d="M17 16.5a1.5 1.5 0 0 0 -3 0v3a1.5 1.5 0 0 0 3 0"/><path d="M9.5 15a1.5 1.5 0 0 1 1.5 1.5v3a1.5 1.5 0 0 1 -3 0v-3a1.5 1.5 0 0 1 1.5 -1.5"/><path d="M19.5 15l3 6"/><path d="M19.5 21l3 -6"/></svg>
 ;
 
+pub const board_icon_svg =
+    \\<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7l6 -3l6 3l6 -3v13l-6 3l-6 -3l-6 3v-13"/><path d="M9 4v13"/><path d="M15 7v13"/></svg>
+;
+
 pub const attach_icon =
     \\<svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
 ;
@@ -118,6 +122,8 @@ fn runApp(console: DevConsole) !void {
     var state = AppState{
         .a = a,
         .is_docx = ui.stores(bool, a, false),
+        .is_ppt = ui.stores(bool, a, true),
+        .is_board = ui.stores(bool, a, false),
         .menu_open = ui.stores(bool, a, false),
         .menu_visible = ui.stores(bool, a, false),
         .menu_motion = ui.stores(ui.Motion, a, menu_closed_pose),
@@ -134,6 +140,7 @@ fn runApp(console: DevConsole) !void {
         .version_motion = ui.stores(ui.Motion, a, .{ .opacity = 0 }),
         .ppt_placeholder = ui.stores([]const u8, a, ""),
         .docx_placeholder = ui.stores([]const u8, a, ""),
+        .board_placeholder = ui.stores([]const u8, a, ""),
         .view_workspace = ui.stores(bool, a, false),
         .transition_active = ui.stores(bool, a, false),
         .composer_offset = ui.stores([2]f32, a, .{ 0, 0 }),
@@ -167,6 +174,7 @@ fn runApp(console: DevConsole) !void {
     for (&state.first_media_names) |*name| name.* = ui.stores([]const u8, a, "");
     state.slide.init(a);
     try state.doc.init(a);
+    try state.board.init(a);
     state.effects_wake = w.CreateEventW(null, 0, 0, null);
     defer if (state.effects_wake) |event| {
         _ = w.CloseHandle(event);

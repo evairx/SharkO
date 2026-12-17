@@ -34,6 +34,9 @@ pub const mode_glass: f32 = 13;
 pub const mode_shadow: f32 = 14;
 pub const mode_water_letter: f32 = 15;
 pub const mode_swipe: f32 = 16;
+pub const mode_segment: f32 = 17;
+pub const mode_rhombus: f32 = 18;
+pub const mode_ellipse_ring: f32 = 19;
 
 pub const OceanParams = struct {
     time: f32 = 0,

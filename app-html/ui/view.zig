@@ -6,6 +6,7 @@ const attachments = @import("attachments.zig");
 const chat = @import("chat.zig");
 const scene = @import("scene.zig");
 const slide = @import("slide.zig");
+const board = @import("board.zig");
 const doc = @import("doc.zig");
 const topbar = @import("topbar.zig");
 const agents = @import("agents.zig");
@@ -45,16 +46,20 @@ pub fn buildUi(a: std.mem.Allocator, state: *AppState) !*ui.Element {
 
     const ppt_placeholder = try ui.textStore([]const u8, a, &state.ppt_placeholder, "", "");
     _ = ppt_placeholder.fontSize(16.5).lineHeightMul(1.5).colorHex(0x799BB8);
-    try ui.displayStore(a, ppt_placeholder, &state.is_docx, .none, .block);
+    try ui.displayStore(a, ppt_placeholder, &state.is_ppt, .block, .none);
 
     const docx_placeholder = try ui.textStore([]const u8, a, &state.docx_placeholder, "", "");
     _ = docx_placeholder.fontSize(16.5).lineHeightMul(1.5).colorHex(0x799BB8);
     try ui.displayStore(a, docx_placeholder, &state.is_docx, .block, .none);
 
+    const board_placeholder = try ui.textStore([]const u8, a, &state.board_placeholder, "", "");
+    _ = board_placeholder.fontSize(16.5).lineHeightMul(1.5).colorHex(0x799BB8);
+    try ui.displayStore(a, board_placeholder, &state.is_board, .block, .none);
+
     const placeholder_overlay = try ui.div(a);
     _ = placeholder_overlay.absolute().top(0).left(0).right(0).fontSize(16.5).lineHeightMul(1.5)
         .colorHex(0x799BB8)
-        .children(&.{ ppt_placeholder, docx_placeholder });
+        .children(&.{ ppt_placeholder, docx_placeholder, board_placeholder });
     try ui.displayStore(a, placeholder_overlay, &state.has_text, .none, .block);
 
     const input_area = try ui.div(a);
@@ -64,13 +69,19 @@ pub fn buildUi(a: std.mem.Allocator, state: *AppState) !*ui.Element {
     _ = ppt_icon.w(ui.px(16)).h(ui.px(16)).colorHex(0xDDF0FF);
     const ppt_icon_holder = try ui.div(a);
     _ = ppt_icon_holder.flex().itemsCenter().children(&.{ppt_icon});
-    try ui.displayStore(a, ppt_icon_holder, &state.is_docx, .none, .flex);
+    try ui.displayStore(a, ppt_icon_holder, &state.is_ppt, .flex, .none);
 
     const docx_icon = try ui.svg(a, docx_icon_svg);
     _ = docx_icon.w(ui.px(16)).h(ui.px(16)).colorHex(0xDDF0FF);
     const docx_icon_holder = try ui.div(a);
     _ = docx_icon_holder.flex().itemsCenter().children(&.{docx_icon});
     try ui.displayStore(a, docx_icon_holder, &state.is_docx, .flex, .none);
+
+    const board_icon = try ui.svg(a, ui_file.board_icon_svg);
+    _ = board_icon.w(ui.px(16)).h(ui.px(16)).colorHex(0xDDF0FF);
+    const board_icon_holder = try ui.div(a);
+    _ = board_icon_holder.flex().itemsCenter().children(&.{board_icon});
+    try ui.displayStore(a, board_icon_holder, &state.is_board, .flex, .none);
 
     const selected_label = try ui.textStore([]const u8, a, &state.type_label, "", "");
     _ = selected_label.colorHex(0xF4FAFF).fontSize(13);
@@ -86,7 +97,7 @@ pub fn buildUi(a: std.mem.Allocator, state: *AppState) !*ui.Element {
         .with(.{ .shadow = control_shadow })
         .colorHex(0xF4FAFF).fontSize(13).gap(7)
         .hover_of(&.{ .{ .bg = ui.rgba(control_hover_bg) }, .{ .border = ui.border(1, control_hover_border) } })
-        .children(&.{ ppt_icon_holder, docx_icon_holder, selected_label, dropdown_arrow })
+        .children(&.{ ppt_icon_holder, docx_icon_holder, board_icon_holder, selected_label, dropdown_arrow })
         .on_hover_fn(AppState.onTriggerHover, state)
         .on_click_fn(AppState.onOpenMenu, state);
     try ui.motionStore(a, dropdown_trigger, &state.trigger_motion);
@@ -111,11 +122,21 @@ pub fn buildUi(a: std.mem.Allocator, state: *AppState) !*ui.Element {
         .on_click_fn(AppState.onSelectDocx, state);
     try ui.motionStore(a, docx_option, &state.option_motion[1]);
 
+    const board_option_icon = try ui.svg(a, ui_file.board_icon_svg);
+    _ = board_option_icon.w(ui.px(16)).h(ui.px(16)).colorHex(0xDDF0FF);
+    const board_option_label = try ui.textNode(a, "Planificación");
+    _ = board_option_label.fontSize(13).colorHex(0xFFFFFF);
+    const board_option = try ui.button(a, "");
+    _ = board_option.wFull().h(ui.px(36)).px(10).rounded(8).gap(9).with(.{ .justify = .start }).hover_of(&.{.{ .bg = ui.rgb(0x1F5A8F) }})
+        .children(&.{ board_option_icon, board_option_label })
+        .on_click_fn(AppState.onSelectBoard, state);
+    try ui.motionStore(a, board_option, &state.option_motion[2]);
+
     const dropdown_menu = try ui.div(a);
     _ = dropdown_menu.absolute().top(menu_open_y).left(0).z(20).w(ui.px(menu_w)).p(5).rounded(13)
         .bgColor(ui.rgba(0xFA0D2C4B)).border(1, 0xFF3C76AC)
         .with(.{ .shadow = .{ .offset_x = 0, .offset_y = 12, .blur = 30, .spread = -2, .color = ui.rgba(0xA0010810) } })
-        .flexCol().gap(2).children(&.{ ppt_option, docx_option });
+        .flexCol().gap(2).children(&.{ ppt_option, docx_option, board_option });
     try ui.displayStore(a, dropdown_menu, &state.menu_visible, .flex, .none);
     try ui.motionStore(a, dropdown_menu, &state.menu_motion);
 
@@ -357,15 +378,17 @@ pub fn buildWorkspaceView(a: std.mem.Allocator, state: *AppState) !*ui.Element {
         .flexCol().children(&.{ chat_area, chat_footer });
 
     const editor = try slide.buildSlideEditor(a, state);
-    try ui.displayStore(a, editor, &state.is_docx, .none, .flex);
+    try ui.displayStore(a, editor, &state.is_ppt, .flex, .none);
     const doc_view = try doc.buildDocView(a, &state.doc);
     try ui.displayStore(a, doc_view, &state.is_docx, .flex, .none);
+    const board_view = try board.buildBoardView(a, &state.board);
+    try ui.displayStore(a, board_view, &state.is_board, .flex, .none);
     const top_bar = try topbar.buildTopBar(a, &state.top_bar);
     try ui.displayStore(a, sidebar, &state.top_bar.chat_shown, .flex, .none);
 
     const body = try ui.div(a);
     _ = body.relative().wFull().hFull().flex()
-        .children(&.{ editor, doc_view, sidebar });
+        .children(&.{ editor, doc_view, board_view, sidebar });
 
     const view = try ui.div(a);
     _ = view.absolute().left(0).top(0).wFull().hFull()

@@ -1,4 +1,29 @@
 float4 psMain(VertexOutput i) : SV_TARGET {
+    if (i.mode == 17) {
+        float2 pa = i.local - i.extra.xy;
+        float2 ba = i.extra.zw - i.extra.xy;
+        float h = saturate(dot(pa, ba) / max(dot(ba, ba), 0.000001));
+        float d = length(pa - ba * h) - i.size.z;
+        return i.fill * saturate(0.5 - d);
+    }
+
+    if (i.mode == 18) {
+        float d = rhombusDistance(i.local, i.size.xy);
+        if (i.size.z > 0) d = abs(d) - i.size.z * 0.5;
+        return i.fill * saturate(0.5 - d);
+    }
+
+    if (i.mode == 19) {
+        float rx = max(i.size.x, 0.0001);
+        float ry = max(i.size.y, 0.0001);
+        float2 n = float2(i.local.x / rx, i.local.y / ry);
+        float d = length(n);
+        float2 g = float2(i.local.x / (rx * rx), i.local.y / (ry * ry));
+        float distPx = d < 0.001 ? -min(rx, ry) : (d - 1.0) * d / max(length(g), 0.000001);
+        float ring = abs(distPx) - i.size.z * 0.5;
+        return i.fill * saturate(0.5 - ring);
+    }
+
     if (i.mode == 1) {
         float coverage = glyphAtlas.Load(int3((int2)i.local, 0));
         return i.fill * coverage;

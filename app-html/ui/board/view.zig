@@ -1,0 +1,285 @@
+const std = @import("std");
+const motor = @import("motor");
+const state_mod = @import("state.zig");
+const input = @import("input.zig");
+const paint = @import("paint.zig");
+const app_view = @import("../view.zig");
+const ui = motor.ui;
+const BoardState = state_mod.BoardState;
+
+const bar_h: f32 = 44;
+const button_h: f32 = 32;
+const bar_text: u32 = 0xE8F4FA;
+const active_bg: u32 = 0xFF1F5C8E;
+const divider: u32 = 0xFF2B5F88;
+const panel_label: u32 = 0x9CC3DD;
+const ring: u32 = 0xFF4FB3E8;
+
+fn head(comptime width: []const u8) []const u8 {
+    return "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"" ++ width ++ "\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\" />";
+}
+
+fn icon(comptime paths: []const u8) []const u8 {
+    return head("2") ++ paths ++ "</svg>";
+}
+
+fn iconW(comptime width: []const u8, comptime paths: []const u8) []const u8 {
+    return head(width) ++ paths ++ "</svg>";
+}
+
+const tool_svgs = [_][]const u8{
+    icon("<path d=\"M7.904 17.563a1.2 1.2 0 0 0 2.228 .308l2.09 -3.093l4.907 4.907a1.067 1.067 0 0 0 1.509 0l1.047 -1.047a1.067 1.067 0 0 0 0 -1.509l-4.907 -4.907l3.113 -2.09a1.2 1.2 0 0 0 -.309 -2.228l-13.582 -3.904l3.904 13.563z\" />"),
+    icon("<path d=\"M8 13v-7.5a1.5 1.5 0 0 1 3 0v6.5\" /><path d=\"M11 5.5v-2a1.5 1.5 0 1 1 3 0v8.5\" /><path d=\"M14 5.5a1.5 1.5 0 0 1 3 0v6.5\" /><path d=\"M17 7.5a1.5 1.5 0 0 1 3 0v8.5a6 6 0 0 1 -6 6h-2h.208a6 6 0 0 1 -5.012 -2.7l-.196 -.3c-.312 -.479 -1.407 -2.388 -3.286 -5.728a1.5 1.5 0 0 1 .536 -2.022a1.867 1.867 0 0 1 2.28 .28l1.47 1.47\" />"),
+    icon("<path d=\"M6 4h12a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2v-12a2 2 0 0 1 2 -2z\" />"),
+    icon("<path d=\"M12 3l9 9l-9 9l-9 -9z\" />"),
+    icon("<path d=\"M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0\" />"),
+    icon("<path d=\"M5 19l14 -14\" /><path d=\"M10 5h9v9\" />"),
+    icon("<path d=\"M5 19l14 -14\" />"),
+    icon("<path d=\"M4 20h4l10.5 -10.5a2.828 2.828 0 1 0 -4 -4l-10.5 10.5v4\" /><path d=\"M13.5 6.5l4 4\" />"),
+    icon("<path d=\"M6 4l12 0\" /><path d=\"M12 4l0 16\" />"),
+    icon("<path d=\"M15 8h.01\" /><path d=\"M3 6a3 3 0 0 1 3 -3h12a3 3 0 0 1 3 3v12a3 3 0 0 1 -3 3h-12a3 3 0 0 1 -3 -3v-12z\" /><path d=\"M3 16l5 -5c.928 -.893 2.072 -.893 3 0l5 5\" /><path d=\"M14 14l1 -1c.928 -.893 2.072 -.893 3 0l3 3\" />"),
+    icon("<path d=\"M19 20h-10.5l-4.21 -4.3a1 1 0 0 1 0 -1.41l10 -10a1 1 0 0 1 1.41 0l5 5a1 1 0 0 1 0 1.41l-9.2 9.3\" /><path d=\"M18 13.3l-6.3 -6.3\" />"),
+};
+const tool_keys = [_][]const u8{ "1", "H", "2", "3", "4", "5", "6", "7", "8", "9", "0" };
+
+const lock_svg = icon("<path d=\"M5 13a2 2 0 0 1 2 -2h10a2 2 0 0 1 2 2v6a2 2 0 0 1 -2 2h-10a2 2 0 0 1 -2 -2v-6z\" /><path d=\"M11 16a1 1 0 1 0 2 0a1 1 0 0 0 -2 0\" /><path d=\"M8 11v-4a4 4 0 1 1 8 0v4\" />");
+const grid_svg = icon("<path d=\"M3 9h18\" /><path d=\"M3 15h18\" /><path d=\"M9 3v18\" /><path d=\"M15 3v18\" /><path d=\"M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-14a2 2 0 0 1 2 -2z\" />");
+const minus_svg = icon("<path d=\"M5 12l14 0\" />");
+const plus_svg = icon("<path d=\"M12 5l0 14\" /><path d=\"M5 12l14 0\" />");
+const undo_svg = icon("<path d=\"M9 14l-4 -4l4 -4\" /><path d=\"M5 10h11a4 4 0 1 1 0 8h-1\" />");
+const redo_svg = icon("<path d=\"M15 14l4 -4l-4 -4\" /><path d=\"M19 10h-11a4 4 0 1 0 0 8h1\" />");
+const front_svg = icon("<path d=\"M12 10l0 10\" /><path d=\"M12 10l4 4\" /><path d=\"M12 10l-4 4\" /><path d=\"M4 4l16 0\" />");
+const back_svg = icon("<path d=\"M4 20l16 0\" /><path d=\"M12 14l0 -10\" /><path d=\"M12 14l4 -4\" /><path d=\"M12 14l-4 -4\" />");
+const copy_svg = icon("<path d=\"M9.667 7h8.666a2.667 2.667 0 0 1 2.667 2.667v8.666a2.667 2.667 0 0 1 -2.667 2.667h-8.666a2.667 2.667 0 0 1 -2.667 -2.667v-8.666a2.667 2.667 0 0 1 2.667 -2.667z\" /><path d=\"M4.012 16.737a2.005 2.005 0 0 1 -1.012 -1.737v-10c0 -1.1 .9 -2 2 -2h10c.75 0 1.158 .385 1.5 1\" />");
+const trash_svg = icon("<path d=\"M4 7l16 0\" /><path d=\"M10 11l0 6\" /><path d=\"M14 11l0 6\" /><path d=\"M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2 -2l1 -12\" /><path d=\"M9 7v-3a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v3\" />");
+const none_svg = icon("<path d=\"M5 19l14 -14\" />");
+const width_svgs = [_][]const u8{
+    iconW("1.25", "<path d=\"M4 12h16\" />"),
+    iconW("2.5", "<path d=\"M4 12h16\" />"),
+    iconW("4.5", "<path d=\"M4 12h16\" />"),
+};
+const style_svgs = [_][]const u8{
+    icon("<path d=\"M4 12h16\" />"),
+    icon("<path d=\"M4 12h3\" /><path d=\"M10.5 12h3\" /><path d=\"M17 12h3\" />"),
+    iconW("2.6", "<path d=\"M4 12h.01\" /><path d=\"M8 12h.01\" /><path d=\"M12 12h.01\" /><path d=\"M16 12h.01\" /><path d=\"M20 12h.01\" />"),
+};
+const edge_svgs = [_][]const u8{
+    icon("<path d=\"M5 19v-14h14\" />"),
+    icon("<path d=\"M5 19v-8a6 6 0 0 1 6 -6h8\" />"),
+};
+const font_labels = [_][]const u8{ "S", "M", "L", "XL" };
+
+fn barButton(a: std.mem.Allocator, content: *ui.Element, active: ?*ui.Store(bool), wide: bool) !*ui.Element {
+    const button = try ui.button(a, "");
+    _ = button.relative().h(ui.px(button_h)).rounded(8).colorHex(bar_text).keepFocus()
+        .hover_of(&.{.{ .bg = ui.rgba(app_view.chat_attach_hover_bg) }});
+    if (wide) {
+        _ = button.px(10);
+    } else {
+        _ = button.w(ui.px(button_h));
+    }
+    if (active) |store| {
+        const on = try ui.div(a);
+        _ = on.absolute().inset(0).rounded(8).bgColor(ui.rgba(active_bg)).with(.{ .pointer = false });
+        try ui.displayStore(a, on, store, .block, .none);
+        _ = button.children(&.{ on, content });
+    } else {
+        _ = button.children(&.{content});
+    }
+    return button;
+}
+
+fn iconButton(a: std.mem.Allocator, svg: []const u8, active: ?*ui.Store(bool)) !*ui.Element {
+    const ic = try ui.svg(a, svg);
+    _ = ic.w(ui.px(18)).h(ui.px(18)).relative();
+    return barButton(a, ic, active, false);
+}
+
+fn toolButton(a: std.mem.Allocator, s: *BoardState, i: usize) !*ui.Element {
+    const ic = try ui.svg(a, tool_svgs[i]);
+    _ = ic.w(ui.px(18)).h(ui.px(18)).relative();
+    const key = try ui.textNode(a, tool_keys[i]);
+    _ = key.fontSize(9).fontWeight(700).colorHex(panel_label).absolute().right(3).bottom(1);
+    const button = try ui.button(a, "");
+    _ = button.relative().w(ui.px(button_h + 2)).h(ui.px(button_h + 2)).rounded(8).colorHex(bar_text).keepFocus()
+        .hover_of(&.{.{ .bg = ui.rgba(app_view.chat_attach_hover_bg) }});
+    const on = try ui.div(a);
+    _ = on.absolute().inset(0).rounded(8).bgColor(ui.rgba(active_bg)).with(.{ .pointer = false });
+    try ui.displayStore(a, on, &s.tool_on[i], .block, .none);
+    _ = button.children(&.{ on, ic, key });
+    _ = button.on_click_fn(input.onPick, &s.tool_ctx[i]);
+    return button;
+}
+
+fn textButton(a: std.mem.Allocator, label: []const u8, active: ?*ui.Store(bool)) !*ui.Element {
+    const t = try ui.textNode(a, label);
+    _ = t.fontSize(12).fontWeight(700).relative();
+    return barButton(a, t, active, false);
+}
+
+fn sep(a: std.mem.Allocator) !*ui.Element {
+    const line = try ui.div(a);
+    _ = line.w(ui.px(1)).h(ui.px(22)).bgColor(ui.rgba(divider));
+    const d = try ui.div(a);
+    _ = d.w(ui.px(9)).flexShrink(0).flex().justifyCenter().children(&.{line});
+    return d;
+}
+
+/// A colour button: a small square of the colour with a ring when active.
+fn swatch(a: std.mem.Allocator, argb: u32, active: *ui.Store(bool), ctx: *state_mod.PickCtx) !*ui.Element {
+    const chip = try ui.div(a);
+    _ = chip.relative().w(ui.px(18)).h(ui.px(18)).rounded(5);
+    if (argb == 0) {
+        const cross = try ui.svg(a, none_svg);
+        _ = cross.w(ui.px(16)).h(ui.px(16)).colorHex(0xE03131);
+        _ = chip.bgColor(ui.rgba(0xFFFFFFFF)).border(1, 0xFF9DB3C7).flex().itemsCenter().justifyCenter().children(&.{cross});
+    } else {
+        _ = chip.bgColor(ui.rgba(argb)).border(1, 0x33000000);
+    }
+    const on = try ui.div(a);
+    _ = on.absolute().inset(0).rounded(7).border(2, ring).with(.{ .pointer = false });
+    try ui.displayStore(a, on, active, .block, .none);
+    const button = try ui.button(a, "");
+    _ = button.relative().w(ui.px(26)).h(ui.px(26)).rounded(7).flex().itemsCenter().justifyCenter().keepFocus()
+        .hover_of(&.{.{ .bg = ui.rgba(app_view.chat_attach_hover_bg) }})
+        .children(&.{ on, chip });
+    _ = button.on_click_fn(input.onPick, ctx);
+    return button;
+}
+
+fn section(a: std.mem.Allocator, label: []const u8, content: *ui.Element) !*ui.Element {
+    const t = try ui.textNode(a, label);
+    _ = t.fontSize(11).fontWeight(700).colorHex(panel_label);
+    const box = try ui.div(a);
+    _ = box.flexCol().gap(5).children(&.{ t, content });
+    return box;
+}
+
+fn row(a: std.mem.Allocator, kids: []const *ui.Element) !*ui.Element {
+    const r = try ui.div(a);
+    _ = r.flex().itemsCenter().gap(3).children(kids);
+    return r;
+}
+
+fn panelShell(a: std.mem.Allocator) !*ui.Element {
+    const p = try ui.div(a);
+    _ = p.rounded(12).bgColor(ui.rgba(app_view.chat_attach_bg)).border(1, app_view.chat_attach_border).keepFocus()
+        .with(.{ .shadow = .{ .offset_x = 0, .offset_y = 8, .blur = 22, .spread = -6, .color = ui.rgba(0x8C010810) } });
+    return p;
+}
+
+fn buildPanel(a: std.mem.Allocator, s: *BoardState) !*ui.Element {
+    var strokes: [state_mod.stroke_colors.len]*ui.Element = undefined;
+    for (&strokes, 0..) |*e, i| e.* = try swatch(a, state_mod.stroke_colors[i], &s.stroke_on[i], &s.stroke_ctx[i]);
+    var fills: [state_mod.fill_colors.len]*ui.Element = undefined;
+    for (&fills, 0..) |*e, i| e.* = try swatch(a, state_mod.fill_colors[i], &s.fill_on[i], &s.fill_ctx[i]);
+    var widths: [3]*ui.Element = undefined;
+    for (&widths, 0..) |*e, i| {
+        e.* = try iconButton(a, width_svgs[i], &s.width_on[i]);
+        _ = e.*.on_click_fn(input.onPick, &s.width_ctx[i]);
+    }
+    var styles: [3]*ui.Element = undefined;
+    for (&styles, 0..) |*e, i| {
+        e.* = try iconButton(a, style_svgs[i], &s.style_on[i]);
+        _ = e.*.on_click_fn(input.onPick, &s.style_ctx[i]);
+    }
+    var edges: [2]*ui.Element = undefined;
+    for (&edges, 0..) |*e, i| {
+        e.* = try iconButton(a, edge_svgs[i], &s.edge_on[i]);
+        _ = e.*.on_click_fn(input.onPick, &s.edge_ctx[i]);
+    }
+    var fonts: [state_mod.font_sizes.len]*ui.Element = undefined;
+    for (&fonts, 0..) |*e, i| {
+        e.* = try textButton(a, font_labels[i], &s.font_on[i]);
+        _ = e.*.on_click_fn(input.onPick, &s.font_ctx[i]);
+    }
+    const back = try iconButton(a, back_svg, null);
+    _ = back.on_click_fn(input.onBack, s);
+    const front = try iconButton(a, front_svg, null);
+    _ = front.on_click_fn(input.onFront, s);
+    const dup = try iconButton(a, copy_svg, null);
+    _ = dup.on_click_fn(input.onDuplicate, s);
+    const del = try iconButton(a, trash_svg, null);
+    _ = del.on_click_fn(input.onDelete, s);
+
+    const p = try panelShell(a);
+    _ = p.absolute().top(12).left(12).w(ui.px(206)).p(12).flexCol().gap(12).z(5).children(&.{
+        try section(a, "Trazo", try row(a, &strokes)),
+        try section(a, "Fondo", try row(a, &fills)),
+        try section(a, "Grosor", try row(a, &widths)),
+        try section(a, "Estilo del trazo", try row(a, &styles)),
+        try section(a, "Bordes", try row(a, &edges)),
+        try section(a, "Tamaño del texto", try row(a, &fonts)),
+        try section(a, "Capas y acciones", try row(a, &.{ back, front, dup, del })),
+    });
+    try ui.displayStore(a, p, &s.panel_shown, .flex, .none);
+    return p;
+}
+
+fn labelBox(a: std.mem.Allocator, store: *ui.Store([]const u8), width: f32) !*ui.Element {
+    const t = try ui.textStore([]const u8, a, store, "", "");
+    _ = t.fontSize(12).fontWeight(700).colorHex(bar_text);
+    const box = try ui.div(a);
+    _ = box.w(ui.px(width)).h(ui.px(button_h)).flex().itemsCenter().justifyCenter().children(&.{t});
+    return box;
+}
+
+pub fn build(a: std.mem.Allocator, s: *BoardState) !*ui.Element {
+    var tools: [state_mod.tool_count]*ui.Element = undefined;
+    for (&tools, 0..) |*e, i| e.* = try toolButton(a, s, i);
+    const lock = try iconButton(a, lock_svg, &s.lock_on);
+    _ = lock.on_click_fn(input.onLock, s);
+    const grid = try iconButton(a, grid_svg, &s.grid_store);
+    _ = grid.on_click_fn(input.onGrid, s);
+    const grid_less = try iconButton(a, minus_svg, null);
+    _ = grid_less.on_click_fn(input.onGridSmaller, s);
+    const grid_more = try iconButton(a, plus_svg, null);
+    _ = grid_more.on_click_fn(input.onGridBigger, s);
+
+    const bar = try ui.div(a);
+    _ = bar.flexShrink(0).h(ui.px(bar_h)).px(6).flex().itemsCenter().gap(2).rounded(12)
+        .bgColor(ui.rgba(app_view.chat_attach_bg)).border(1, app_view.chat_attach_border).keepFocus()
+        .with(.{ .shadow = .{ .offset_x = 0, .offset_y = 8, .blur = 22, .spread = -6, .color = ui.rgba(0x8C010810) } })
+        .children(&.{
+        lock,     try sep(a), tools[0], tools[1], tools[2], tools[3], tools[4], tools[5],
+        tools[6], tools[7],   tools[8], tools[9], tools[10], try sep(a), grid, grid_less,
+        try labelBox(a, &s.grid_label, 44), grid_more,
+    });
+
+    const zoom_out = try iconButton(a, minus_svg, null);
+    _ = zoom_out.on_click_fn(input.onZoomOut, s);
+    const zoom_in = try iconButton(a, plus_svg, null);
+    _ = zoom_in.on_click_fn(input.onZoomIn, s);
+    const zoom_text = try ui.textStore([]const u8, a, &s.zoom_label, "", "");
+    _ = zoom_text.fontSize(12).fontWeight(700).colorHex(bar_text);
+    const zoom_reset = try barButton(a, zoom_text, null, false);
+    _ = zoom_reset.w(ui.px(52)).on_click_fn(input.onZoomReset, s);
+    const undo = try iconButton(a, undo_svg, null);
+    _ = undo.on_click_fn(input.onUndo, s);
+    const redo = try iconButton(a, redo_svg, null);
+    _ = redo.on_click_fn(input.onRedo, s);
+    const corner = try panelShell(a);
+    _ = corner.absolute().left(12).bottom(12).h(ui.px(bar_h)).px(6).flex().itemsCenter().gap(2).z(5)
+        .children(&.{ zoom_out, zoom_reset, zoom_in, try sep(a), undo, redo });
+
+    const info_text = try ui.textStore([]const u8, a, &s.info_label, "", "");
+    _ = info_text.fontSize(13).fontWeight(700).colorHex(bar_text);
+    const info_hint = try ui.textNode(a, "Supr o Retroceso para quitar · Doble clic para editar la etiqueta");
+    _ = info_hint.fontSize(11).colorHex(panel_label);
+    const info = try panelShell(a);
+    _ = info.absolute().right(12).bottom(12).px(14).py(9).flexCol().gap(3).z(5).children(&.{ info_text, info_hint });
+    try ui.displayStore(a, info, &s.info_shown, .flex, .none);
+
+    const canvas = try ui.canvas(a);
+    _ = canvas.absolute().inset(0)
+        .paintCanvasText(paint.paint, s, true)
+        .textSink(input.sink(s));
+
+    const stage = try ui.div(a);
+    _ = stage.relative().wFull().flex1().minH(ui.px(0)).rounded(12).children(&.{ canvas, try buildPanel(a, s), corner, info });
+
+    const root = try ui.div(a);
+    _ = root.flex1().hFull().minW(ui.px(0)).flexCol().itemsCenter().gap(10).p4(12, 12, 12, 12)
+        .children(&.{ bar, stage });
+    return root;
+}

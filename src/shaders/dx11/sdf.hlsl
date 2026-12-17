@@ -9,6 +9,14 @@ float roundedDistance(float2 p, float2 halfSize, float4 radii) {
     return length(max(q, 0)) + min(max(q.x, q.y), 0) - radius;
 }
 
+float rhombusDistance(float2 p, float2 b) {
+    p = abs(p);
+    b = max(b, 0.0001);
+    float h = clamp((b.x * (b.x - 2.0 * p.x) - b.y * (b.y - 2.0 * p.y)) / dot(b, b), -1.0, 1.0);
+    float d = length(p - 0.5 * b * float2(1.0 - h, 1.0 + h));
+    return d * sign(p.x * b.y + p.y * b.x - b.x * b.y);
+}
+
 float2 rotLocal(float2 p, float4 xform) {
     return float2(xform.x * p.x + xform.y * p.y, -xform.y * p.x + xform.x * p.y);
 }

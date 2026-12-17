@@ -5,6 +5,7 @@ const ocean_mod = @import("../ocean.zig");
 const slide = @import("slide.zig");
 const agents = @import("agents.zig");
 const doc = @import("doc.zig");
+const board = @import("board.zig");
 const ui_file = @import("../ui.zig");
 const topbar = @import("topbar.zig");
 const w = motor.win32;
@@ -26,10 +27,12 @@ const startPicker = ui_file.startPicker;
 pub const AppState = struct {
     a: std.mem.Allocator,
     is_docx: ui.Store(bool),
+    is_ppt: ui.Store(bool),
+    is_board: ui.Store(bool),
     menu_open: ui.Store(bool),
     menu_visible: ui.Store(bool),
     menu_motion: ui.Store(ui.Motion),
-    option_motion: [2]ui.Store(ui.Motion) = undefined,
+    option_motion: [3]ui.Store(ui.Motion) = undefined,
     trigger_motion: ui.Store(ui.Motion),
     attach_motion: ui.Store(ui.Motion),
     trigger_hovered: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
@@ -72,6 +75,7 @@ pub const AppState = struct {
     last_typing_ns: std.atomic.Value(i64) = std.atomic.Value(i64).init(0),
     ppt_placeholder: ui.Store([]const u8),
     docx_placeholder: ui.Store([]const u8),
+    board_placeholder: ui.Store([]const u8),
     view_workspace: ui.Store(bool),
     transition_active: ui.Store(bool),
     composer_offset: ui.Store([2]f32),
@@ -110,6 +114,7 @@ pub const AppState = struct {
     picked_count: usize = 0,
     slide: slide.SlideState = .{},
     doc: doc.DocState = .{},
+    board: board.BoardState = .{},
     ocean: ocean_mod.Ocean = .{},
     ocean_mutex: std.Thread.Mutex = .{},
     pointer_down_valid: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
@@ -177,6 +182,7 @@ pub const AppState = struct {
         self.type_label.deinit();
         self.ppt_placeholder.deinit();
         self.docx_placeholder.deinit();
+        self.board_placeholder.deinit();
         self.intro_active.deinit();
         self.loader_visible.deinit();
         self.loader_motion.deinit();
@@ -189,6 +195,8 @@ pub const AppState = struct {
         self.has_text.deinit();
         self.menu_open.deinit();
         self.is_docx.deinit();
+        self.is_ppt.deinit();
+        self.is_board.deinit();
         self.agents_visible.deinit();
         self.agents_motion.deinit();
         for (&self.agent_page_motion) |*m| m.deinit();
@@ -198,6 +206,7 @@ pub const AppState = struct {
         for (&self.agent_dot_motion) |*m| m.deinit();
         self.slide.deinit();
         self.doc.deinit();
+        self.board.deinit();
         self.ocean_mutex.lock();
         defer self.ocean_mutex.unlock();
         self.ocean.deinit();
@@ -230,6 +239,8 @@ pub const AppState = struct {
     pub fn onSelectPpt(ctx: ?*anyopaque) void {
         const self: *AppState = @ptrCast(@alignCast(ctx.?));
         self.is_docx.set(false);
+        self.is_board.set(false);
+        self.is_ppt.set(true);
         self.type_label.set("Presentación");
         self.menu_open.set(false);
         wakeEffects(self);
@@ -238,7 +249,19 @@ pub const AppState = struct {
     pub fn onSelectDocx(ctx: ?*anyopaque) void {
         const self: *AppState = @ptrCast(@alignCast(ctx.?));
         self.is_docx.set(true);
+        self.is_board.set(false);
+        self.is_ppt.set(false);
         self.type_label.set("Documento");
+        self.menu_open.set(false);
+        wakeEffects(self);
+    }
+
+    pub fn onSelectBoard(ctx: ?*anyopaque) void {
+        const self: *AppState = @ptrCast(@alignCast(ctx.?));
+        self.is_docx.set(false);
+        self.is_ppt.set(false);
+        self.is_board.set(true);
+        self.type_label.set("Planificación");
         self.menu_open.set(false);
         wakeEffects(self);
     }
