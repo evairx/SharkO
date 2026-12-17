@@ -2,6 +2,7 @@ const std = @import("std");
 const motor = @import("motor");
 const model = @import("model.zig");
 const file_mod = @import("file.zig");
+const export_mod = @import("export.zig");
 const ui = motor.ui;
 const Item = model.Item;
 const Vec = model.Vec;
@@ -38,6 +39,14 @@ pub const grid_names = blk: {
 pub const What = enum(u8) { tool, stroke, fill, width, stroke_style, edge, font };
 
 pub const PickCtx = struct { state: *BoardState, what: What, idx: u8 };
+
+/// A button's name and shortcut, shown while the pointer is over it.
+pub const Tip = struct {
+    s: *BoardState,
+    text: []const u8,
+};
+
+pub const Drawer = enum(u8) { none, images, boards };
 
 pub const BoardImage = struct {
     img: motor.renderer.Image,
@@ -91,6 +100,24 @@ pub const BoardState = struct {
     /// Something changed since the last save to the .plano file.
     dirty: bool = false,
     loaded: bool = false,
+    board_bufs: [2][80]u8 = undefined,
+    board_flip: u1 = 0,
+    board_len: usize = 0,
+    /// Side drawer drawn on the board: imported images or the list of boards.
+    drawer: Drawer = .none,
+    drawer_scroll: f32 = 0,
+    boards: ?[][]u8 = null,
+    library_scanned: bool = false,
+
+    export_mutex: std.Thread.Mutex = .{},
+    export_thread: ?std.Thread = null,
+    export_busy: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
+    export_path: ?[]u8 = null,
+    export_format: export_mod.Format = .png,
+
+    toast_buf: [200]u8 = undefined,
+    toast_len: usize = 0,
+    toast_at: i64 = 0,
     picker_thread: ?std.Thread = null,
     picker_busy: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
     image_at: Vec = .{ 0, 0 },
@@ -109,6 +136,11 @@ pub const BoardState = struct {
     grid_label: ui.Store([]const u8) = undefined,
     info_shown: ui.Store(bool) = undefined,
     info_label: ui.Store([]const u8) = undefined,
+    tip_shown: ui.Store(bool) = undefined,
+    board_label: ui.Store([]const u8) = undefined,
+    drawer_images: ui.Store(bool) = undefined,
+    drawer_boards: ui.Store(bool) = undefined,
+    tip_label: ui.Store([]const u8) = undefined,
     info_buf: [2][160]u8 = undefined,
     info_flip: bool = false,
 
@@ -136,6 +168,11 @@ pub const BoardState = struct {
         self.grid_label = ui.stores([]const u8, a, grid_names[20]);
         self.info_shown = ui.stores(bool, a, false);
         self.info_label = ui.stores([]const u8, a, "");
+        self.tip_shown = ui.stores(bool, a, false);
+        self.board_label = ui.stores([]const u8, a, "Pizarra 1");
+        self.drawer_images = ui.stores(bool, a, false);
+        self.drawer_boards = ui.stores(bool, a, false);
+        self.tip_label = ui.stores([]const u8, a, "");
         initCtx(self, &self.tool_ctx, .tool);
         initCtx(self, &self.stroke_ctx, .stroke);
         initCtx(self, &self.fill_ctx, .fill);
@@ -154,6 +191,10 @@ pub const BoardState = struct {
         if (!self.inited) return;
         if (self.picker_thread) |t| t.join();
         self.picker_thread = null;
+        if (self.export_thread) |t| t.join();
+        self.export_thread = null;
+        if (self.export_path) |p| self.a.free(p);
+        self.export_path = null;
         self.scene.deinit(self.a);
         self.history.deinit(self.a);
         for (self.clipboard.items) |*it| it.deinit(self.a);
@@ -169,6 +210,8 @@ pub const BoardState = struct {
             self.a.free(im.file);
             self.a.destroy(im);
         }
+        if (self.boards) |l| file_mod.freeList(self.a, l);
+        self.boards = null;
         if (self.picked_file) |f| self.a.free(f);
         self.picked_file = null;
         self.images.deinit(self.a);
@@ -188,11 +231,125 @@ pub const BoardState = struct {
         self.grid_label.deinit();
         self.info_shown.deinit();
         self.info_label.deinit();
+        self.tip_shown.deinit();
+        self.board_label.deinit();
+        self.drawer_images.deinit();
+        self.drawer_boards.deinit();
+        self.tip_label.deinit();
         self.inited = false;
     }
 
     pub fn ready(self: *BoardState) bool {
         return self.inited and self.ts != null;
+    }
+
+    pub fn boardName(self: *const BoardState) []const u8 {
+        if (self.board_len == 0) return "Pizarra 1";
+        return self.board_bufs[self.board_flip][0..self.board_len];
+    }
+
+    fn setBoardName(self: *BoardState, name: []const u8) void {
+        // Written into the other buffer: the label store compares contents,
+        // so it must not see its own text change under it.
+        const next = self.board_flip +% 1;
+        const n = @min(name.len, self.board_bufs[next].len);
+        @memcpy(self.board_bufs[next][0..n], name[0..n]);
+        self.board_flip = next;
+        self.board_len = n;
+        self.board_label.set(self.boardName());
+    }
+
+    /// Picks the board to open at start: the one used last, else the newest.
+    pub fn loadFirst(self: *BoardState) void {
+        if (file_mod.lastBoard(self.a)) |name| {
+            defer self.a.free(name);
+            self.setBoardName(name);
+        } else if (file_mod.listBoards(self.a)) |list| {
+            defer file_mod.freeList(self.a, list);
+            if (list.len > 0) self.setBoardName(list[0]) else self.setBoardName("Pizarra 1");
+        } else |_| self.setBoardName("Pizarra 1");
+        self.loaded = false;
+        _ = file_mod.load(self) catch false;
+        self.loaded = true;
+        self.dirty = false;
+        self.sync();
+        self.dirty = false;
+    }
+
+    /// Saves the board in use, then shows `name` (empty for a new one).
+    pub fn openBoard(self: *BoardState, name: ?[]const u8) void {
+        self.finishEdit();
+        self.cancelDrag();
+        if (self.dirty) file_mod.save(self) catch {};
+        self.dirty = false;
+        var buf: [80]u8 = undefined;
+        const target = name orelse file_mod.freshName(self.a, &buf);
+        if (std.mem.eql(u8, target, self.boardName()) and name != null) return;
+        self.scene.deinit(self.a);
+        self.scene = .{};
+        self.history.deinit(self.a);
+        self.history = .{};
+        self.zoom = 1;
+        self.scroll_x = -@round(self.view_w / 2 / self.grid) * self.grid;
+        self.scroll_y = -@round(self.view_h / 3 / self.grid) * self.grid;
+        self.setBoardName(target);
+        self.loaded = false;
+        const found = file_mod.load(self) catch false;
+        self.loaded = true;
+        file_mod.rememberBoard(self.a, self.boardName());
+        self.sync();
+        // A new board gets its file right away, so it shows in the list.
+        self.dirty = !found;
+        self.refreshBoards();
+    }
+
+    pub fn refreshBoards(self: *BoardState) void {
+        if (self.boards) |l| file_mod.freeList(self.a, l);
+        self.boards = file_mod.listBoards(self.a) catch null;
+    }
+
+    /// Loads every image in the board's image folder, so the drawer shows
+    /// what was imported on other boards too.
+    pub fn scanLibrary(self: *BoardState) void {
+        if (self.library_scanned) return;
+        self.library_scanned = true;
+        const dir_path = file_mod.folder(self.a) catch return;
+        defer self.a.free(dir_path);
+        const img_path = std.fmt.allocPrint(self.a, "{s}\\imagenes", .{dir_path}) catch return;
+        defer self.a.free(img_path);
+        var dir = std.fs.openDirAbsolute(img_path, .{ .iterate = true }) catch return;
+        defer dir.close();
+        var it = dir.iterate();
+        var count: usize = 0;
+        while (it.next() catch null) |e| {
+            if (e.kind != .file or std.mem.endsWith(u8, e.name, ".tmp")) continue;
+            _ = self.imageForFile(e.name);
+            count += 1;
+            if (count >= 200) break;
+        }
+    }
+
+    pub fn toggleDrawer(self: *BoardState, d: Drawer) void {
+        self.drawer = if (self.drawer == d) .none else d;
+        self.drawer_scroll = 0;
+        if (self.drawer == .images) self.scanLibrary();
+        if (self.drawer == .boards) self.refreshBoards();
+        self.drawer_images.set(self.drawer == .images);
+        self.drawer_boards.set(self.drawer == .boards);
+    }
+
+    /// A short note shown at the bottom of the board for a few seconds.
+    pub fn toast(self: *BoardState, msg: []const u8) void {
+        const n = @min(msg.len, self.toast_buf.len);
+        @memcpy(self.toast_buf[0..n], msg[0..n]);
+        self.toast_len = n;
+        self.toast_at = motor.win32.clockNow();
+    }
+
+    pub fn toastText(self: *const BoardState) ?[]const u8 {
+        if (self.toast_len == 0) return null;
+        if (motor.win32.clockNow() - self.toast_at > 4 * std.time.ns_per_s) return null;
+        return self.toast_buf[0..self.toast_len];
     }
 
     pub fn touch(self: *BoardState) void {
@@ -640,8 +797,14 @@ pub const BoardState = struct {
     pub fn addImage(self: *BoardState, bmp: motor.media.DecodedBitmap, file: []u8) void {
         const index = self.keepImage(bmp, file);
         if (index == 0) return;
-        const bw: f32 = @floatFromInt(bmp.w);
-        const bh: f32 = @floatFromInt(bmp.h);
+        self.placeImage(index);
+    }
+
+    /// Puts another copy of an image already on the list in the middle of the view.
+    pub fn placeImage(self: *BoardState, index: u16) void {
+        const im = self.image(index) orelse return;
+        const bw: f32 = @floatFromInt(@max(im.img.w, 1));
+        const bh: f32 = @floatFromInt(@max(im.img.h, 1));
         const fit = @min(1.0, @min(240 / bw, 240 / bh));
         var iw = @round(bw * fit);
         var ih = @round(bh * fit);

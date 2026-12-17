@@ -2,6 +2,8 @@ const std = @import("std");
 const motor = @import("motor");
 const model = @import("model.zig");
 const state_mod = @import("state.zig");
+const export_mod = @import("export.zig");
+const library = @import("library.zig");
 const w = motor.win32;
 const ui = motor.ui;
 const BoardState = state_mod.BoardState;
@@ -48,6 +50,9 @@ fn onFocus(focused: bool, ctx: ?*anyopaque) void {
 
 fn onWheel(notches: f32, ctx: ?*anyopaque) void {
     const s = stateOf(ctx);
+    if (library.frame(s)) |r| {
+        if (r.has(s.mouse[0], s.mouse[1])) return library.scroll(s, notches);
+    }
     if (keyDown(w.VK_CONTROL)) {
         s.zoomAt(s.mouse[0], s.mouse[1], s.zoom * std.math.pow(f32, 1.1, notches));
         return;
@@ -86,6 +91,7 @@ fn onPointer(kind: ui.TextPointerKind, x: f32, y: f32, shift: bool, clicks: u8, 
     const s = stateOf(ctx);
     if (!s.inited) return;
     s.mouse = .{ x, y };
+    if (kind == .down and library.click(s, x, y)) return;
     switch (kind) {
         .down => down(s, x, y, shift, clicks),
         .drag => move(s, x, y, shift),
@@ -426,6 +432,8 @@ fn onKey(s: *BoardState, k: motor.window.KeyEvent) void {
         }
         return;
     }
+    if (k.ctrl and k.shift and vk == 'E') return export_mod.start(s, .png);
+    if (k.ctrl and k.shift and vk == 'P') return export_mod.start(s, .pdf);
     if (k.ctrl) {
         switch (vk) {
             vk_z => return s.undo(!k.shift),
@@ -481,6 +489,14 @@ pub fn onLock(ctx: ?*anyopaque) void {
     stateOf(ctx).toggleLock();
 }
 
+pub fn onExportPng(ctx: ?*anyopaque) void {
+    export_mod.start(stateOf(ctx), .png);
+}
+
+pub fn onExportPdf(ctx: ?*anyopaque) void {
+    export_mod.start(stateOf(ctx), .pdf);
+}
+
 pub fn onGrid(ctx: ?*anyopaque) void {
     stateOf(ctx).toggleGrid();
 }
@@ -523,6 +539,36 @@ pub fn onBack(ctx: ?*anyopaque) void {
 
 pub fn onDuplicate(ctx: ?*anyopaque) void {
     stateOf(ctx).duplicate();
+}
+
+pub fn onTipHover(hovered: bool, ctx: ?*anyopaque) void {
+    const t: *state_mod.Tip = @ptrCast(@alignCast(ctx.?));
+    if (hovered) t.s.tip_label.set(t.text);
+    t.s.tip_shown.set(hovered);
+}
+
+pub fn onImages(ctx: ?*anyopaque) void {
+    stateOf(ctx).toggleDrawer(.images);
+}
+
+pub fn onBoards(ctx: ?*anyopaque) void {
+    stateOf(ctx).toggleDrawer(.boards);
+}
+
+pub fn onFit(ctx: ?*anyopaque) void {
+    stateOf(ctx).zoomFit();
+}
+
+pub fn onSelectAll(ctx: ?*anyopaque) void {
+    stateOf(ctx).selectAll();
+}
+
+pub fn onCopy(ctx: ?*anyopaque) void {
+    stateOf(ctx).copy(false);
+}
+
+pub fn onPaste(ctx: ?*anyopaque) void {
+    stateOf(ctx).paste();
 }
 
 pub fn onDelete(ctx: ?*anyopaque) void {

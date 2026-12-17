@@ -13,7 +13,7 @@ const BoardState = state_mod.BoardState;
 pub const extension = ".plano";
 pub const format_name = "planificacion";
 pub const format_version: u32 = 1;
-const board_name = "pizarra" ++ extension;
+const last_file = "ultima.txt";
 
 const ItemJson = struct {
     id: u32 = 0,
@@ -183,8 +183,82 @@ pub fn save(s: *BoardState) !void {
     try std.json.stringify(doc, .{ .whitespace = .indent_1, .emit_null_optional_fields = false }, out.writer());
     const dir = try folder(a);
     defer a.free(dir);
-    const path = try std.fmt.allocPrint(arena, "{s}\\" ++ board_name, .{dir});
+    const path = try std.fmt.allocPrint(arena, "{s}\\{s}" ++ extension, .{ dir, s.boardName() });
     try writeFile(a, path, out.items);
+}
+
+/// Names (without the extension) of the boards in the folder, newest first.
+pub fn listBoards(a: std.mem.Allocator) ![][]u8 {
+    const dir_path = try folder(a);
+    defer a.free(dir_path);
+    var dir = try std.fs.openDirAbsolute(dir_path, .{ .iterate = true });
+    defer dir.close();
+    const Entry = struct { name: []u8, mtime: i128 };
+    var found: std.ArrayListUnmanaged(Entry) = .{};
+    defer found.deinit(a);
+    errdefer for (found.items) |e| a.free(e.name);
+    var it = dir.iterate();
+    while (try it.next()) |e| {
+        if (e.kind != .file or !std.mem.endsWith(u8, e.name, extension)) continue;
+        const st = dir.statFile(e.name) catch continue;
+        const name = try a.dupe(u8, e.name[0 .. e.name.len - extension.len]);
+        try found.append(a, .{ .name = name, .mtime = st.mtime });
+    }
+    std.mem.sort(Entry, found.items, {}, struct {
+        fn newer(_: void, x: Entry, y: Entry) bool {
+            return x.mtime > y.mtime;
+        }
+    }.newer);
+    const out = try a.alloc([]u8, found.items.len);
+    for (found.items, out) |e, *o| o.* = e.name;
+    found.clearRetainingCapacity();
+    return out;
+}
+
+pub fn freeList(a: std.mem.Allocator, list: [][]u8) void {
+    for (list) |n| a.free(n);
+    a.free(list);
+}
+
+/// The board opened last time, if it was recorded.
+pub fn lastBoard(a: std.mem.Allocator) ?[]u8 {
+    const dir = folder(a) catch return null;
+    defer a.free(dir);
+    const path = std.fmt.allocPrint(a, "{s}\\" ++ last_file, .{dir}) catch return null;
+    defer a.free(path);
+    const bytes = readFile(a, path) catch return null;
+    const name = std.mem.trim(u8, bytes, " \r\n\t");
+    if (name.len == 0 or name.len > 80) {
+        a.free(bytes);
+        return null;
+    }
+    const out = a.dupe(u8, name) catch null;
+    a.free(bytes);
+    return out;
+}
+
+pub fn rememberBoard(a: std.mem.Allocator, name: []const u8) void {
+    const dir = folder(a) catch return;
+    defer a.free(dir);
+    const path = std.fmt.allocPrint(a, "{s}\\" ++ last_file, .{dir}) catch return;
+    defer a.free(path);
+    writeFile(a, path, name) catch {};
+}
+
+/// A board name that no file uses yet: "Pizarra 2", "Pizarra 3", ...
+pub fn freshName(a: std.mem.Allocator, buf: []u8) []const u8 {
+    const list = listBoards(a) catch return std.fmt.bufPrint(buf, "Pizarra nueva", .{}) catch "Pizarra nueva";
+    defer freeList(a, list);
+    var n: usize = 1;
+    while (n < 1000) : (n += 1) {
+        const name = std.fmt.bufPrint(buf, "Pizarra {d}", .{n}) catch return "Pizarra nueva";
+        var used = false;
+        for (list) |l| {
+            if (std.ascii.eqlIgnoreCase(l, name)) used = true;
+        }
+        if (!used) return name;
+    }
+    return "Pizarra nueva";
 }
 
 /// Reads the saved board, if any, into an empty scene. Returns false when
@@ -193,7 +267,7 @@ pub fn load(s: *BoardState) !bool {
     const a = s.a;
     const dir = try folder(a);
     defer a.free(dir);
-    const path = try std.fmt.allocPrint(a, "{s}\\" ++ board_name, .{dir});
+    const path = try std.fmt.allocPrint(a, "{s}\\{s}" ++ extension, .{ dir, s.boardName() });
     defer a.free(path);
     const bytes = readFile(a, path) catch |e| switch (e) {
         error.NotFound => return false,

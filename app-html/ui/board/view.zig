@@ -52,6 +52,13 @@ const front_svg = icon("<path d=\"M12 10l0 10\" /><path d=\"M12 10l4 4\" /><path
 const back_svg = icon("<path d=\"M4 20l16 0\" /><path d=\"M12 14l0 -10\" /><path d=\"M12 14l4 -4\" /><path d=\"M12 14l-4 -4\" />");
 const copy_svg = icon("<path d=\"M9.667 7h8.666a2.667 2.667 0 0 1 2.667 2.667v8.666a2.667 2.667 0 0 1 -2.667 2.667h-8.666a2.667 2.667 0 0 1 -2.667 -2.667v-8.666a2.667 2.667 0 0 1 2.667 -2.667z\" /><path d=\"M4.012 16.737a2.005 2.005 0 0 1 -1.012 -1.737v-10c0 -1.1 .9 -2 2 -2h10c.75 0 1.158 .385 1.5 1\" />");
 const trash_svg = icon("<path d=\"M4 7l16 0\" /><path d=\"M10 11l0 6\" /><path d=\"M14 11l0 6\" /><path d=\"M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2 -2l1 -12\" /><path d=\"M9 7v-3a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v3\" />");
+const download_svg = icon("<path d=\"M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2 -2v-2\" /><path d=\"M7 11l5 5l5 -5\" /><path d=\"M12 4l0 12\" />");
+const fit_svg = icon("<path d=\"M4 8v-2a2 2 0 0 1 2 -2h2\" /><path d=\"M4 16v2a2 2 0 0 0 2 2h2\" /><path d=\"M16 4h2a2 2 0 0 1 2 2v2\" /><path d=\"M16 20h2a2 2 0 0 0 2 -2v-2\" />");
+const select_all_svg = icon("<path d=\"M8 8m0 1a1 1 0 0 1 1 -1h6a1 1 0 0 1 1 1v6a1 1 0 0 1 -1 1h-6a1 1 0 0 1 -1 -1z\" /><path d=\"M12 20v.01\" /><path d=\"M16 20v.01\" /><path d=\"M8 20v.01\" /><path d=\"M4 20v.01\" /><path d=\"M4 16v.01\" /><path d=\"M4 12v.01\" /><path d=\"M4 8v.01\" /><path d=\"M4 4v.01\" /><path d=\"M8 4v.01\" /><path d=\"M12 4v.01\" /><path d=\"M16 4v.01\" /><path d=\"M20 4v.01\" /><path d=\"M20 8v.01\" /><path d=\"M20 12v.01\" /><path d=\"M20 16v.01\" /><path d=\"M20 20v.01\" />");
+const paste_svg = icon("<path d=\"M9 5h-2a2 2 0 0 0 -2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2 -2v-12a2 2 0 0 0 -2 -2h-2\" /><path d=\"M9 3m0 2a2 2 0 0 1 2 -2h2a2 2 0 0 1 2 2v0a2 2 0 0 1 -2 2h-2a2 2 0 0 1 -2 -2z\" />");
+const clone_svg = icon("<path d=\"M7 7m0 2.667a2.667 2.667 0 0 1 2.667 -2.667h8.666a2.667 2.667 0 0 1 2.667 2.667v8.666a2.667 2.667 0 0 1 -2.667 2.667h-8.666a2.667 2.667 0 0 1 -2.667 -2.667z\" /><path d=\"M4.012 16.737a2.005 2.005 0 0 1 -1.012 -1.737v-10c0 -1.1 .9 -2 2 -2h10c.75 0 1.158 .385 1.5 1\" /><path d=\"M11 14h6\" /><path d=\"M14 11v6\" />");
+const photo_svg = icon("<path d=\"M15 8h.01\" /><path d=\"M3 6a3 3 0 0 1 3 -3h12a3 3 0 0 1 3 3v12a3 3 0 0 1 -3 3h-12a3 3 0 0 1 -3 -3v-12z\" /><path d=\"M3 16l5 -5c.928 -.893 2.072 -.893 3 0l5 5\" /><path d=\"M14 14l1 -1c.928 -.893 2.072 -.893 3 0l3 3\" />");
+const stack_svg = icon("<path d=\"M12 4l-8 4l8 4l8 -4l-8 -4\" /><path d=\"M4 12l8 4l8 -4\" /><path d=\"M4 16l8 4l8 -4\" />");
 const none_svg = icon("<path d=\"M5 19l14 -14\" />");
 const width_svgs = [_][]const u8{
     iconW("1.25", "<path d=\"M4 12h16\" />"),
@@ -89,6 +96,27 @@ fn barButton(a: std.mem.Allocator, content: *ui.Element, active: ?*ui.Store(bool
     return button;
 }
 
+const tool_tips = [_][]const u8{
+    "Seleccionar  ·  V o 1",
+    "Mano para mover la vista  ·  H, o mantén Espacio",
+    "Rectángulo o zona  ·  R o 2",
+    "Rombo  ·  D o 3",
+    "Elipse  ·  O o 4",
+    "Flecha  ·  A o 5",
+    "Línea  ·  L o 6",
+    "Lápiz  ·  P o 7",
+    "Texto  ·  T o 8",
+    "Agregar imagen  ·  9",
+    "Borrador  ·  E o 0",
+};
+
+/// Shows `text` (the button's name and shortcut) while the pointer is over `el`.
+fn tip(a: std.mem.Allocator, s: *BoardState, el: *ui.Element, text: []const u8) !*ui.Element {
+    const t = try a.create(state_mod.Tip);
+    t.* = .{ .s = s, .text = text };
+    return el.on_hover_fn(input.onTipHover, t);
+}
+
 fn iconButton(a: std.mem.Allocator, svg: []const u8, active: ?*ui.Store(bool)) !*ui.Element {
     const ic = try ui.svg(a, svg);
     _ = ic.w(ui.px(18)).h(ui.px(18)).relative();
@@ -108,7 +136,7 @@ fn toolButton(a: std.mem.Allocator, s: *BoardState, i: usize) !*ui.Element {
     try ui.displayStore(a, on, &s.tool_on[i], .block, .none);
     _ = button.children(&.{ on, ic, key });
     _ = button.on_click_fn(input.onPick, &s.tool_ctx[i]);
-    return button;
+    return tip(a, s, button, tool_tips[i]);
 }
 
 fn textButton(a: std.mem.Allocator, label: []const u8, active: ?*ui.Store(bool)) !*ui.Element {
@@ -193,13 +221,15 @@ fn buildPanel(a: std.mem.Allocator, s: *BoardState) !*ui.Element {
         e.* = try textButton(a, font_labels[i], &s.font_on[i]);
         _ = e.*.on_click_fn(input.onPick, &s.font_ctx[i]);
     }
-    const back = try iconButton(a, back_svg, null);
+    const back = try tip(a, s, try iconButton(a, back_svg, null), "Enviar atrás  ·  Ctrl+[");
     _ = back.on_click_fn(input.onBack, s);
-    const front = try iconButton(a, front_svg, null);
+    const front = try tip(a, s, try iconButton(a, front_svg, null), "Traer al frente  ·  Ctrl+]");
     _ = front.on_click_fn(input.onFront, s);
-    const dup = try iconButton(a, copy_svg, null);
+    const copy = try tip(a, s, try iconButton(a, copy_svg, null), "Copiar  ·  Ctrl+C");
+    _ = copy.on_click_fn(input.onCopy, s);
+    const dup = try tip(a, s, try iconButton(a, clone_svg, null), "Duplicar  ·  Ctrl+D");
     _ = dup.on_click_fn(input.onDuplicate, s);
-    const del = try iconButton(a, trash_svg, null);
+    const del = try tip(a, s, try iconButton(a, trash_svg, null), "Eliminar  ·  Supr o Retroceso");
     _ = del.on_click_fn(input.onDelete, s);
 
     const p = try panelShell(a);
@@ -210,7 +240,7 @@ fn buildPanel(a: std.mem.Allocator, s: *BoardState) !*ui.Element {
         try section(a, "Estilo del trazo", try row(a, &styles)),
         try section(a, "Bordes", try row(a, &edges)),
         try section(a, "Tamaño del texto", try row(a, &fonts)),
-        try section(a, "Capas y acciones", try row(a, &.{ back, front, dup, del })),
+        try section(a, "Capas y acciones", try row(a, &.{ back, front, copy, dup, del })),
     });
     try ui.displayStore(a, p, &s.panel_shown, .flex, .none);
     return p;
@@ -224,17 +254,54 @@ fn labelBox(a: std.mem.Allocator, store: *ui.Store([]const u8), width: f32) !*ui
     return box;
 }
 
+/// The grid switch: an icon and the word, highlighted while the grid is on.
+fn gridButton(a: std.mem.Allocator, s: *BoardState) !*ui.Element {
+    const ic = try ui.svg(a, grid_svg);
+    _ = ic.w(ui.px(16)).h(ui.px(16)).relative();
+    const t = try ui.textNode(a, "Cuadrícula");
+    _ = t.fontSize(12).fontWeight(700).colorHex(bar_text).relative();
+    const inner = try ui.div(a);
+    _ = inner.flex().itemsCenter().gap(5).relative().children(&.{ ic, t });
+    return barButton(a, inner, &s.grid_store, true);
+}
+
+/// An icon and a word that opens one of the side drawers; lit while it is open.
+fn drawerButton(a: std.mem.Allocator, svg: []const u8, text: ?*ui.Store([]const u8), label: []const u8, active: *ui.Store(bool)) !*ui.Element {
+    const ic = try ui.svg(a, svg);
+    _ = ic.w(ui.px(16)).h(ui.px(16)).relative();
+    const t = if (text) |store| try ui.textStore([]const u8, a, store, "", "") else try ui.textNode(a, label);
+    _ = t.fontSize(12).fontWeight(700).colorHex(bar_text).relative().maxW(ui.px(150));
+    const inner = try ui.div(a);
+    _ = inner.flex().itemsCenter().gap(6).relative().children(&.{ ic, t });
+    return barButton(a, inner, active, true);
+}
+
+fn exportButton(a: std.mem.Allocator, label: []const u8) !*ui.Element {
+    const ic = try ui.svg(a, download_svg);
+    _ = ic.w(ui.px(16)).h(ui.px(16)).relative();
+    const t = try ui.textNode(a, label);
+    _ = t.fontSize(12).fontWeight(700).colorHex(bar_text);
+    const inner = try ui.div(a);
+    _ = inner.flex().itemsCenter().gap(4).children(&.{ ic, t });
+    return barButton(a, inner, null, true);
+}
+
 pub fn build(a: std.mem.Allocator, s: *BoardState) !*ui.Element {
     var tools: [state_mod.tool_count]*ui.Element = undefined;
     for (&tools, 0..) |*e, i| e.* = try toolButton(a, s, i);
-    const lock = try iconButton(a, lock_svg, &s.lock_on);
+    const lock = try tip(a, s, try iconButton(a, lock_svg, &s.lock_on), "Mantener la herramienta después de dibujar  ·  Q");
     _ = lock.on_click_fn(input.onLock, s);
-    const grid = try iconButton(a, grid_svg, &s.grid_store);
+    const grid = try tip(a, s, try gridButton(a, s), "Prender o apagar la cuadrícula  ·  Ctrl+'");
     _ = grid.on_click_fn(input.onGrid, s);
-    const grid_less = try iconButton(a, minus_svg, null);
+    const grid_less = try tip(a, s, try iconButton(a, minus_svg, null), "Celdas más chicas");
     _ = grid_less.on_click_fn(input.onGridSmaller, s);
-    const grid_more = try iconButton(a, plus_svg, null);
+    const grid_more = try tip(a, s, try iconButton(a, plus_svg, null), "Celdas más grandes");
     _ = grid_more.on_click_fn(input.onGridBigger, s);
+
+    const export_png = try tip(a, s, try exportButton(a, "PNG"), "Exportar como imagen PNG  ·  Ctrl+Shift+E");
+    _ = export_png.on_click_fn(input.onExportPng, s);
+    const export_pdf = try tip(a, s, try exportButton(a, "PDF"), "Exportar como PDF  ·  Ctrl+Shift+P");
+    _ = export_pdf.on_click_fn(input.onExportPdf, s);
 
     const bar = try ui.div(a);
     _ = bar.flexShrink(0).h(ui.px(bar_h)).px(6).flex().itemsCenter().gap(2).rounded(12)
@@ -243,24 +310,45 @@ pub fn build(a: std.mem.Allocator, s: *BoardState) !*ui.Element {
         .children(&.{
         lock,     try sep(a), tools[0], tools[1], tools[2], tools[3], tools[4], tools[5],
         tools[6], tools[7],   tools[8], tools[9], tools[10], try sep(a), grid, grid_less,
-        try labelBox(a, &s.grid_label, 44), grid_more,
+        try labelBox(a, &s.grid_label, 44), grid_more, try sep(a), export_png, export_pdf,
     });
 
-    const zoom_out = try iconButton(a, minus_svg, null);
+    const zoom_out = try tip(a, s, try iconButton(a, minus_svg, null), "Alejar  ·  Ctrl+−  o  Ctrl+rueda");
     _ = zoom_out.on_click_fn(input.onZoomOut, s);
-    const zoom_in = try iconButton(a, plus_svg, null);
+    const zoom_in = try tip(a, s, try iconButton(a, plus_svg, null), "Acercar  ·  Ctrl++  o  Ctrl+rueda");
     _ = zoom_in.on_click_fn(input.onZoomIn, s);
     const zoom_text = try ui.textStore([]const u8, a, &s.zoom_label, "", "");
     _ = zoom_text.fontSize(12).fontWeight(700).colorHex(bar_text);
-    const zoom_reset = try barButton(a, zoom_text, null, false);
+    const zoom_reset = try tip(a, s, try barButton(a, zoom_text, null, false), "Volver al 100 %  ·  Ctrl+0");
     _ = zoom_reset.w(ui.px(52)).on_click_fn(input.onZoomReset, s);
-    const undo = try iconButton(a, undo_svg, null);
+    const fit = try tip(a, s, try iconButton(a, fit_svg, null), "Ver todo  ·  Shift+1");
+    _ = fit.on_click_fn(input.onFit, s);
+    const undo = try tip(a, s, try iconButton(a, undo_svg, null), "Deshacer  ·  Ctrl+Z");
     _ = undo.on_click_fn(input.onUndo, s);
-    const redo = try iconButton(a, redo_svg, null);
+    const redo = try tip(a, s, try iconButton(a, redo_svg, null), "Rehacer  ·  Ctrl+Y");
     _ = redo.on_click_fn(input.onRedo, s);
+    const select_all = try tip(a, s, try iconButton(a, select_all_svg, null), "Seleccionar todo  ·  Ctrl+A");
+    _ = select_all.on_click_fn(input.onSelectAll, s);
+    const paste = try tip(a, s, try iconButton(a, paste_svg, null), "Pegar  ·  Ctrl+V");
+    _ = paste.on_click_fn(input.onPaste, s);
     const corner = try panelShell(a);
     _ = corner.absolute().left(12).bottom(12).h(ui.px(bar_h)).px(6).flex().itemsCenter().gap(2).z(5)
-        .children(&.{ zoom_out, zoom_reset, zoom_in, try sep(a), undo, redo });
+        .children(&.{ zoom_out, zoom_reset, zoom_in, fit, try sep(a), undo, redo, try sep(a), select_all, paste });
+
+    const boards = try tip(a, s, try drawerButton(a, stack_svg, &s.board_label, "", &s.drawer_boards), "Tus pizarras: abrir otra o crear una nueva");
+    _ = boards.on_click_fn(input.onBoards, s);
+    const images = try tip(a, s, try drawerButton(a, photo_svg, null, "Imágenes", &s.drawer_images), "Imágenes que ya importaste: clic para ponerlas otra vez");
+    _ = images.on_click_fn(input.onImages, s);
+    const drawers = try panelShell(a);
+    _ = drawers.absolute().top(12).right(12).h(ui.px(bar_h)).px(6).flex().itemsCenter().gap(2).z(5)
+        .children(&.{ boards, try sep(a), images });
+
+    const tip_text = try ui.textStore([]const u8, a, &s.tip_label, "", "");
+    _ = tip_text.fontSize(12).fontWeight(700).colorHex(0xFFFFFF);
+    const tip_box = try ui.div(a);
+    _ = tip_box.absolute().left(12).bottom(64).px(12).py(7).rounded(9).z(6).bgColor(ui.rgba(0xF0061B2E))
+        .with(.{ .pointer = false }).children(&.{tip_text});
+    try ui.displayStore(a, tip_box, &s.tip_shown, .flex, .none);
 
     const info_text = try ui.textStore([]const u8, a, &s.info_label, "", "");
     _ = info_text.fontSize(13).fontWeight(700).colorHex(bar_text);
@@ -276,7 +364,7 @@ pub fn build(a: std.mem.Allocator, s: *BoardState) !*ui.Element {
         .textSink(input.sink(s));
 
     const stage = try ui.div(a);
-    _ = stage.relative().wFull().flex1().minH(ui.px(0)).rounded(12).children(&.{ canvas, try buildPanel(a, s), corner, info });
+    _ = stage.relative().wFull().flex1().minH(ui.px(0)).rounded(12).children(&.{ canvas, try buildPanel(a, s), corner, info, drawers, tip_box });
 
     const root = try ui.div(a);
     _ = root.flex1().hFull().minW(ui.px(0)).flexCol().itemsCenter().gap(10).p4(12, 12, 12, 12)

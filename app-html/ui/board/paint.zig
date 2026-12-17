@@ -4,6 +4,8 @@ const model = @import("model.zig");
 const state_mod = @import("state.zig");
 const image = @import("image.zig");
 const file = @import("file.zig");
+const export_mod = @import("export.zig");
+const library = @import("library.zig");
 const ui = motor.ui;
 const gpu = motor.renderer;
 const BoardState = state_mod.BoardState;
@@ -175,12 +177,9 @@ pub fn paint(rr: *gpu.Renderer, ts: *ui.Typesetter, x: f32, y: f32, w: f32, h: f
     if (first) {
         s.scroll_x = -@round(s.view_w / 2 / s.grid) * s.grid;
         s.scroll_y = -@round(s.view_h / 3 / s.grid) * s.grid;
-        _ = file.load(s) catch false;
-        s.loaded = true;
-        s.dirty = false;
-        s.sync();
-        s.dirty = false;
+        s.loadFirst();
     }
+    export_mod.poll(s, ts);
     if (s.dirty and s.drag == .none) {
         s.dirty = false;
         file.save(s) catch {};
@@ -202,6 +201,98 @@ pub fn paint(rr: *gpu.Renderer, ts: *ui.Typesetter, x: f32, y: f32, w: f32, h: f
     drawSelection(&f);
     drawCaret(&f);
     if (s.scene.items.items.len == 0 and s.drag == .none and s.edit_id == null) drawHint(&f);
+    drawDrawer(&f);
+    drawToast(&f);
+}
+
+fn textIn(f: *const Frame, msg: []const u8, x: f32, y: f32, size_l: f32, weight: u16, argb: u32, max_w: f32) void {
+    const ts = f.ts;
+    const prev = ts.useWeight(weight);
+    defer ts.restoreFace(prev);
+    const size = size_l * f.k;
+    const m = ts.font.metrics(size);
+    var shown = msg;
+    // Cut long names so they stay inside their row.
+    while (shown.len > 1 and ts.width(shown, size) > max_w * f.k) {
+        var cut = shown.len - 1;
+        while (cut > 0 and (shown[cut] & 0xC0) == 0x80) cut -= 1;
+        shown = shown[0..cut];
+    }
+    _ = glyphRun(f, shown, f.clip.x0 + x * f.k, @round(f.clip.y0 + y * f.k + m.ascent), size, color(argb, 1));
+}
+
+fn drawDrawer(f: *const Frame) void {
+    const s = f.s;
+    const r = library.frame(s) orelse return;
+    const k = f.k;
+    const ox = f.clip.x0;
+    const oy = f.clip.y0;
+    boxShape(f, ox + r.x * k, oy + r.y * k, r.w * k, r.h * k, 12 * k, k, color(0xFFFFFFFF, 1), color(0xFFD5E3EF, 1));
+    const title = if (s.drawer == .images) "Imágenes" else "Pizarras";
+    textIn(f, title, r.x + library.pad, r.y + 12, 14, 700, 0xFF0B2A44, r.w - 60);
+    const close = library.closeRect(r);
+    textIn(f, "×", close.x + 7, close.y + 1, 18, 700, 0xFF5B7A93, 20);
+    const b = library.body(r);
+    const n = library.count(s);
+    var i: usize = 0;
+    while (i < n) : (i += 1) {
+        const e = library.entry(s, r, i);
+        if (e.y + e.h < b.y or e.y > b.y + b.h) continue;
+        const inside = e.y >= b.y - 0.5 and e.y + e.h <= b.y + b.h + 0.5;
+        const hover = e.has(s.mouse[0], s.mouse[1]);
+        switch (s.drawer) {
+            .images => {
+                const ex = ox + e.x * k;
+                const ey = oy + e.y * k;
+                const cx0 = ox + b.x * k;
+                const cy0 = oy + b.y * k;
+                const cx1 = cx0 + b.w * k;
+                const cy1 = cy0 + b.h * k;
+                if (inside) boxShape(f, ex, ey, e.w * k, e.h * k, 10 * k, k, color(if (hover) 0xFFE7F3FD else 0xFFF3F8FC, 1), color(0xFFD5E3EF, 1));
+                if (i == 0) {
+                    if (inside) {
+                        textIn(f, "+", e.x + e.w / 2 - 7, e.y + 18, 28, 400, 0xFF2C7BE5, 20);
+                        textIn(f, "Importar", e.x + 20, e.y + 60, 12, 700, 0xFF2C7BE5, e.w - 10);
+                    }
+                    continue;
+                }
+                const im = s.images.items[i - 1];
+                const iw: f32 = @floatFromInt(@max(im.img.w, 1));
+                const ih: f32 = @floatFromInt(@max(im.img.h, 1));
+                const box = e.w - 12;
+                const fit = @min(box / iw, box / ih);
+                const dw = iw * fit;
+                const dh = ih * fit;
+                if (im.img.w > 1) f.rr.drawImageClipped(ex + (e.w - dw) / 2 * k, ey + (e.h - dh) / 2 * k, dw * k, dh * k, &im.img, @max(cx0, f.clip.x0), @max(cy0, f.clip.y0), @min(cx1, f.clip.x1), @min(cy1, f.clip.y1));
+            },
+            else => {
+                if (!inside) continue;
+                const current = i > 0 and s.boards != null and i - 1 < s.boards.?.len and std.mem.eql(u8, s.boards.?[i - 1], s.boardName());
+                const bg: u32 = if (current) 0xFFDCEEFC else if (hover) 0xFFEEF5FB else 0x00000000;
+                if (bg != 0) boxShape(f, ox + e.x * k, oy + e.y * k, e.w * k, e.h * k, 9 * k, 0, color(bg, 1), .{});
+                if (i == 0) {
+                    textIn(f, "+  Nueva pizarra", e.x + 10, e.y + 10, 13, 700, 0xFF2C7BE5, e.w - 20);
+                } else if (s.boards) |l| {
+                    if (i - 1 < l.len) textIn(f, l[i - 1], e.x + 10, e.y + 10, 13, if (current) 700 else 400, 0xFF0B2A44, e.w - 20);
+                }
+            },
+        }
+    }
+}
+
+fn drawToast(f: *const Frame) void {
+    const msg = f.s.toastText() orelse return;
+    const ts = f.ts;
+    const prev = ts.useWeight(700);
+    defer ts.restoreFace(prev);
+    const size = 13 * f.k;
+    const m = ts.font.metrics(size);
+    const tw = ts.width(msg, size);
+    const h = m.ascent + m.descent + 16 * f.k;
+    const x0 = @round((f.clip.x0 + f.clip.x1) / 2 - tw / 2 - 14 * f.k);
+    const y0 = @round(f.clip.y1 - 64 * f.k - h);
+    boxShape(f, x0, y0, tw + 28 * f.k, h, h / 2, 0, color(0xF0061B2E, 1), .{});
+    _ = glyphRun(f, msg, x0 + 14 * f.k, @round(y0 + 8 * f.k + m.ascent), size, color(0xFFFFFFFF, 1));
 }
 
 fn drawGrid(f: *const Frame) void {
