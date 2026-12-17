@@ -69,6 +69,11 @@ pub fn focusTo(self: *Element, target: *Element) *Element {
     return self;
 }
 
+pub fn passThrough(self: *Element) *Element {
+    self.pass_through = true;
+    return self;
+}
+
 pub fn setNativeGlow(self: *Element, glow: NativeGlow) bool {
     if (std.meta.eql(self.native_glow, glow)) return false;
     self.native_glow = glow;

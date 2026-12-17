@@ -76,6 +76,9 @@ pub const Element = struct {
     /// A click inside this element that lands on no text field gives the
     /// keyboard to this target, so shortcuts work right after a button press.
     focus_to: ?*Element = null,
+    /// The element's own box takes no clicks; its children still do. For a
+    /// full-width overlay row whose empty middle must let clicks through.
+    pass_through: bool = false,
     canvas_ctx: ?*anyopaque = null,
     always_animate: bool = false,
 
@@ -270,6 +273,7 @@ pub const Element = struct {
     pub const textSink = events_api.textSink;
     pub const keepFocus = events_api.keepFocus;
     pub const focusTo = events_api.focusTo;
+    pub const passThrough = events_api.passThrough;
     pub const setNativeGlow = events_api.setNativeGlow;
     pub const hover_of = events_api.hover_of;
     pub const focus_of = events_api.focus_of;

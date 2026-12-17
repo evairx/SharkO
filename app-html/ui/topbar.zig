@@ -202,8 +202,10 @@ pub fn buildTopBar(a: std.mem.Allocator, bar_state: *TopBar, slides_mode: *ui.St
         },
         .left => {
             const spacer = try ui.div(a);
-            _ = spacer.flex1().h(ui.px(1)).with(.{ .pointer = false });
-            _ = bar.absolute().top(bar_top).left(8).right(8).z(90).flex().itemsCenter()
+            _ = spacer.flex1().h(ui.px(1)).passThrough();
+            // Spans the width only to push the chips apart: its empty middle
+            // must not swallow clicks meant for what lies under it.
+            _ = bar.absolute().top(bar_top).left(8).right(8).z(90).flex().itemsCenter().passThrough()
                 .children(&.{ slides_chip, spacer, pill });
             return bar;
         },

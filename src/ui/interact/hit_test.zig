@@ -26,6 +26,7 @@ pub fn hit(e: *element.Element, x: f32, y: f32, xf: Xform, chain: *std.ArrayList
             return true;
         }
     }
+    if (e.pass_through) return false;
     const lx = (x - xform.tx) / xform.k;
     const ly = (y - xform.ty) / xform.k;
     if (lx >= b.x and lx < b.x + b.w and ly >= b.y and ly < b.y + b.h) {
@@ -63,6 +64,7 @@ pub fn hitZ(e: *element.Element, x: f32, y: f32, xf: Xform, chain: *std.ArrayLis
             return true;
         }
     }
+    if (e.pass_through) return false;
     const b = e.node.getRect();
     const lx = (x - xf.tx) / xf.k;
     const ly = (y - xf.ty) / xf.k;
@@ -84,6 +86,7 @@ pub fn hitFlow(e: *element.Element, x: f32, y: f32, xf: Xform, chain: *std.Array
             return true;
         }
     }
+    if (e.pass_through) return false;
     const b = e.node.getRect();
     const lx = (x - xf.tx) / xf.k;
     const ly = (y - xf.ty) / xf.k;
