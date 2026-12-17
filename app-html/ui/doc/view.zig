@@ -7,11 +7,12 @@ const paint = @import("paint.zig");
 const app_view = @import("../view.zig");
 const fx = @import("../fx.zig");
 const motion = @import("../../motion.zig");
+const topbar = @import("../topbar.zig");
 const ui = motor.ui;
 const DocState = state_mod.DocState;
 
-const bar_w: f32 = 140;
-const button_h: f32 = 30;
+const bar_w: f32 = 156;
+const button_h: f32 = 32;
 const bar_text: u32 = 0xE8F4FA;
 const active_bg: u32 = 0xFF1F5C8E;
 const divider: u32 = 0xFF2B5F88;
@@ -163,7 +164,7 @@ fn labelButton(a: std.mem.Allocator, svg: []const u8, label: []const u8) !*ui.El
 
 fn iconRow(a: std.mem.Allocator, kids: []const *ui.Element) !*ui.Element {
     const r = try ui.div(a);
-    _ = r.wFull().flex().itemsCenter().justifyCenter().gap(4).children(kids);
+    _ = r.wFull().flex().itemsCenter().justifyCenter().gap(6).children(kids);
     return r;
 }
 
@@ -171,7 +172,7 @@ fn sep(a: std.mem.Allocator) !*ui.Element {
     const line = try ui.div(a);
     _ = line.wFull().h(ui.px(1)).bgColor(ui.rgba(divider));
     const d = try ui.div(a);
-    _ = d.wFull().h(ui.px(11)).flexShrink(0).flex().itemsCenter().px(4).children(&.{line});
+    _ = d.wFull().h(ui.px(13)).flexShrink(0).flex().itemsCenter().px(4).children(&.{line});
     return d;
 }
 
@@ -228,7 +229,7 @@ pub fn build(a: std.mem.Allocator, s: *DocState) !*ui.Element {
     _ = remove_slot.relative().wFull().h(ui.px(button_h)).flexShrink(0).children(&.{ remove_off, remove_live });
 
     const bar = try ui.div(a);
-    _ = bar.flexShrink(0).w(ui.px(bar_w)).p(8).flex().flexCol().gap(2).rounded(12)
+    _ = bar.flexShrink(0).w(ui.px(bar_w)).p(10).flex().flexCol().gap(5).rounded(14)
         .bgColor(ui.rgba(app_view.chat_attach_bg)).border(1, app_view.chat_attach_border).keepFocus()
         .with(.{ .shadow = .{ .offset_x = 0, .offset_y = 8, .blur = 22, .spread = -6, .color = ui.rgba(0x8C010810) } })
         .children(&.{
@@ -245,9 +246,12 @@ pub fn build(a: std.mem.Allocator, s: *DocState) !*ui.Element {
         .textSink(input.sink(s));
 
     const side = try ui.div(a);
-    _ = side.flexShrink(0).hFull().p4(12, 0, 0, 12).children(&.{bar});
+    _ = side.flexShrink(0).hFull().p4(topbar.height + 6, 0, 12, 12).children(&.{bar});
+
+    const canvas_box = try ui.div(a);
+    _ = canvas_box.flex1().hFull().minW(ui.px(0)).flex().p4(topbar.height, 0, 0, 0).children(&.{canvas});
 
     const root = try ui.div(a);
-    _ = root.flex1().hFull().minW(ui.px(0)).flex().children(&.{ side, canvas });
+    _ = root.flex1().hFull().minW(ui.px(0)).flex().children(&.{ side, canvas_box });
     return root;
 }

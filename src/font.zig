@@ -4,6 +4,11 @@ const woff = @import("font/woff.zig");
 const flatten = @import("font/flatten.zig");
 const cmap_impl = @import("font/cmap.zig");
 const outline = @import("font/outline.zig");
+const names = @import("font/names.zig");
+
+pub const Names = names.Names;
+pub const readNames = names.readNames;
+pub const collectionCount = names.collectionCount;
 
 pub const Error = error{ Malformed, Unsupported, Truncated, OutOfMemory };
 
@@ -63,14 +68,18 @@ pub const Font = struct {
     }
 
     pub fn parse(data: []const u8) Error!Font {
-        const version = be32(data, 0) orelse return Error.Truncated;
+        return parseIndex(data, 0);
+    }
+
+    pub fn parseIndex(data: []const u8, index: u32) Error!Font {
+        if (data.len < 12) return Error.Truncated;
+        const base: usize = names.faceOffset(data, index) orelse return Error.Unsupported;
+        const version = be32(data, base) orelse return Error.Truncated;
         switch (version) {
             0x00010000, tag("true") => {},
-            tag("OTTO") => return Error.Unsupported,
-            tag("ttcf") => return Error.Unsupported,
             else => return Error.Unsupported,
         }
-        const n16 = be16(data, 4) orelse return Error.Truncated;
+        const n16 = be16(data, base + 4) orelse return Error.Truncated;
         const num_tables: usize = n16;
 
         var head: ?[]const u8 = null;
@@ -82,7 +91,7 @@ pub const Font = struct {
         var cmap: ?[]const u8 = null;
         var i: usize = 0;
         while (i < num_tables) : (i += 1) {
-            const rec = 12 + i * 16;
+            const rec = base + 12 + i * 16;
             const t = be32(data, rec) orelse return Error.Truncated;
             const off = be32(data, rec + 8) orelse return Error.Truncated;
             const len = be32(data, rec + 12) orelse return Error.Truncated;
@@ -314,3 +323,7 @@ test "glyph coverage contrast keeps solid pixels and tightens antialiasing" {
 
 pub const isWoffContainer = woff.isWoffContainer;
 pub const unpackWoff = woff.unpackWoff;
+
+test {
+    _ = names;
+}

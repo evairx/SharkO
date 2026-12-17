@@ -47,6 +47,11 @@ pub const DocState = struct {
     blink_ns: i64 = 0,
     reveal: bool = false,
     selecting: bool = false,
+    pending_kind: ?model.Kind = null,
+    pending_align: ?model.Align = null,
+    down_x: f32 = 0,
+    down_y: f32 = 0,
+    drag_armed: bool = false,
     images: std.ArrayListUnmanaged(*DocImage) = .{},
     picked_mutex: std.Thread.Mutex = .{},
     picked: ?ui.PreparedImage = null,
@@ -162,6 +167,7 @@ pub const DocState = struct {
         self.caret = pos;
         if (!extend) self.anchor = pos;
         self.typing = null;
+        self.clearPending();
         self.touch();
     }
 
@@ -186,9 +192,35 @@ pub const DocState = struct {
         return true;
     }
 
+    pub fn clearPending(self: *DocState) void {
+        self.pending_kind = null;
+        self.pending_align = null;
+    }
+
+    pub fn hasPending(self: *DocState) bool {
+        return self.pending_kind != null or self.pending_align != null;
+    }
+
+    pub fn takePending(self: *DocState, split_first: bool) void {
+        if (!self.hasPending()) return;
+        if (split_first and self.doc.block(self.caret.block).len() > 0) {
+            const p = self.doc.split(self.caret) catch self.caret;
+            self.caret = p;
+            self.anchor = p;
+        }
+        const bi = self.caret.block;
+        if (self.pending_kind) |k| {
+            self.doc.setKind(bi, bi, k);
+            self.typing = null;
+        }
+        if (self.pending_align) |al| self.doc.setAlign(bi, bi, al);
+        self.clearPending();
+    }
+
     pub fn insertText(self: *DocState, text: []const u8) void {
-        const attr = self.currentAttr();
         _ = self.deleteSel();
+        self.takePending(true);
+        const attr = self.currentAttr();
         const p = self.doc.insertPlain(self.caret, text, attr) catch self.caret;
         self.caret = p;
         self.anchor = p;
@@ -209,8 +241,10 @@ pub const DocState = struct {
         self.italic_on.set(at.italic);
         self.underline_on.set(at.underline);
         const b = self.doc.block(self.caret.block);
-        for (&self.kind_on, 0..) |*st, i| st.set(@intFromEnum(b.kind) == i);
-        for (&self.align_on, 0..) |*st, i| st.set(@intFromEnum(b.alignment) == i);
+        const kind = self.pending_kind orelse b.kind;
+        const al = self.pending_align orelse b.alignment;
+        for (&self.kind_on, 0..) |*st, i| st.set(@intFromEnum(kind) == i);
+        for (&self.align_on, 0..) |*st, i| st.set(@intFromEnum(al) == i);
         self.size_label.set(size_names[at.size]);
     }
 
@@ -271,17 +305,31 @@ pub const DocState = struct {
         self.syncToolbar();
     }
 
+    fn paragraphTarget(self: *DocState) ?[2]usize {
+        if (self.hasSel()) return self.blockRange();
+        if (self.doc.block(self.caret.block).len() == 0) return .{ self.caret.block, self.caret.block };
+        return null;
+    }
+
     pub fn setKind(self: *DocState, kind: model.Kind) void {
-        const r = self.blockRange();
-        self.doc.setKind(r[0], r[1], kind);
-        self.typing = null;
+        if (self.paragraphTarget()) |r| {
+            self.doc.setKind(r[0], r[1], kind);
+            self.typing = null;
+            self.pending_kind = null;
+        } else {
+            self.pending_kind = if (self.pending_kind == kind) null else kind;
+        }
         self.touch();
         self.syncToolbar();
     }
 
     pub fn setAlign(self: *DocState, al: model.Align) void {
-        const r = self.blockRange();
-        self.doc.setAlign(r[0], r[1], al);
+        if (self.paragraphTarget()) |r| {
+            self.doc.setAlign(r[0], r[1], al);
+            self.pending_align = null;
+        } else {
+            self.pending_align = if (self.pending_align == al) null else al;
+        }
         self.touch();
         self.syncToolbar();
     }

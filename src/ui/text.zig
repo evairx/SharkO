@@ -21,10 +21,10 @@ pub const Span = struct {
     }
 };
 
-const GlyphKey = struct { g: u16, size_bits: u32, face: u8 };
+const GlyphKey = struct { g: u16, size_bits: u32, face: u8, font_id: u16 = 0 };
 
-fn glyphKey(g: u16, size: f32, face: u8) GlyphKey {
-    return .{ .g = g, .size_bits = @bitCast(size), .face = face };
+fn glyphKey(g: u16, size: f32, face: u8, font_id: u16) GlyphKey {
+    return .{ .g = g, .size_bits = @bitCast(size), .face = face, .font_id = font_id };
 }
 
 pub fn glyphX(pen: f32, shift: f32) f32 {
@@ -243,13 +243,7 @@ pub const Typesetter = struct {
     fn sameTextSize(self: *Typesetter, e: *element.Element, st: *const layout.Style, old_w: f32, old_h: f32, old_cw: f32, pb_w: f32, pb_h: f32, old_nat_w: f32, old_nat_h: f32) bool {
         const fixed_w = st.width.unit != .auto;
         const in_block = e.parent != null and e.parent.?.node.style.display == .block and st.display != .@"inline" and st.width.unit == .auto;
-        const in_stretch_flex_col = e.parent != null and
-            e.parent.?.node.style.display == .flex and
-            e.parent.?.node.style.direction == .column and
-            st.width.unit == .auto and
-            (st.align_self == .stretch or
-                (st.align_self == .default and
-                    (e.parent.?.node.style.align_items == .default or e.parent.?.node.style.align_items == .stretch)));
+        const in_stretch_flex_col = st.width.unit == .auto and stretchesIn(e, st, .column);
 
         if (fixed_w or (in_block and e.parent.?.hasDefiniteWidth()) or (in_stretch_flex_col and e.parent.?.hasDefiniteWidth())) {
             const sz = self.measureElem(e, layout.Opt.some(old_cw), .{}, layout.Space.definite(old_cw));
@@ -265,13 +259,7 @@ pub const Typesetter = struct {
         const sz = self.measureElem(e, .{}, .{}, .{ .kind = .max_content });
         if (sz.w + pb_w != old_w) return false;
         if (sz.h + pb_h == old_h) return true;
-        const in_stretch_flex_row = e.parent != null and
-            e.parent.?.node.style.display == .flex and
-            e.parent.?.node.style.direction == .row and
-            st.height.unit == .auto and
-            (st.align_self == .stretch or
-                (st.align_self == .default and
-                    (e.parent.?.node.style.align_items == .default or e.parent.?.node.style.align_items == .stretch)));
+        const in_stretch_flex_row = st.height.unit == .auto and stretchesIn(e, st, .row);
         return in_stretch_flex_row and sz.h == old_nat_h and sz.h + pb_h <= old_h;
     }
 
@@ -417,21 +405,7 @@ pub const Typesetter = struct {
         _ = self.drawRun(rr, x, baseline, size, col, s);
     }
 
-    pub fn drawLineClipped(
-        self: *Typesetter,
-        rr: *gpu.Renderer,
-        s: []const u8,
-        font_sz: f32,
-        line_h_log: f32,
-        x: f32,
-        y: f32,
-        k: f32,
-        col: gpu.Color,
-        cx0: f32,
-        cy0: f32,
-        cx1: f32,
-        cy1: f32,
-    ) void {
+    pub fn drawLineClipped(self: *Typesetter, rr: *gpu.Renderer, s: []const u8, font_sz: f32, line_h_log: f32, x: f32, y: f32, k: f32, col: gpu.Color, cx0: f32, cy0: f32, cx1: f32, cy1: f32) void {
         if (s.len == 0) return;
         const size = font_sz * k;
         const m = self.font.metrics(size);
@@ -467,40 +441,37 @@ pub const Typesetter = struct {
     }
 
     pub fn cachedStyled(self: *Typesetter, rr: *gpu.Renderer, g: u16, size: f32, italic: bool) CachedGlyph {
-        const k = glyphKey(g, size, @intFromEnum(self.face) + @as(u8, if (italic) 8 else 0));
-        if (self.glyphs.get(k)) |c| {
-            if (c.w == 0 or c.atlas_version == rr.atlasGeneration()) return c;
-        }
+        const k = glyphKey(g, size, @intFromEnum(self.face) + @as(u8, if (italic) 8 else 0), 0);
+        if (self.lookup(rr, k)) |c| return c;
         const bm = (if (italic) self.font.rasterizeOblique(self.a, g, size) else self.font.rasterizeSnapped(self.a, g, size)) catch font_mod.Glyph{};
-        for (bm.alpha) |*v| v.* = coverage_lut[v.*];
-        defer if (bm.alpha.len > 0) self.a.free(bm.alpha);
-        self.rasterized += 1;
-        var c = CachedGlyph{ .left = @floatFromInt(bm.left), .top = @floatFromInt(bm.top), .shift = bm.shift };
-        if (bm.w > 0 and bm.h > 0) {
-            if (rr.upload(@intCast(bm.w), @intCast(bm.h), bm.alpha)) |region| {
-                c.region = region;
-                c.w = @intCast(bm.w);
-                c.h = @intCast(bm.h);
-            }
-            c.atlas_version = rr.atlasGeneration();
-        }
-        self.glyphs.put(self.a, k, c) catch {};
-        return c;
+        return self.store(rr, k, bm);
+    }
+
+    pub fn cachedFont(self: *Typesetter, rr: *gpu.Renderer, f: *const font_mod.Font, font_id: u16, g: u16, size: f32, italic: bool) CachedGlyph {
+        const k = glyphKey(g, size, if (italic) 8 else 0, font_id);
+        if (self.lookup(rr, k)) |c| return c;
+        const bm = (if (italic) f.rasterizeOblique(self.a, g, size) else f.rasterizeSnapped(self.a, g, size)) catch font_mod.Glyph{};
+        return self.store(rr, k, bm);
     }
 
     pub const smooth_steps: u8 = 4;
 
-    /// Like `cachedStyled`, but without stem snapping and rasterized at
-    /// `step / smooth_steps` of a pixel to the right, for tiny text placed
-    /// at subpixel pen positions (draw at `@floor(pen) + left`).
     pub fn cachedSmooth(self: *Typesetter, rr: *gpu.Renderer, g: u16, size: f32, step: u8) CachedGlyph {
         const q = @min(step, Typesetter.smooth_steps - 1);
-        const k = glyphKey(g, size, @as(u8, @intFromEnum(self.face)) + 16 + @as(u8, q) * 32);
-        if (self.glyphs.get(k)) |c| {
-            if (c.w == 0 or c.atlas_version == rr.atlasGeneration()) return c;
-        }
+        const k = glyphKey(g, size, @as(u8, @intFromEnum(self.face)) + 16 + @as(u8, q) * 32, 0);
+        if (self.lookup(rr, k)) |c| return c;
         const dx = @as(f32, @floatFromInt(q)) / @as(f32, @floatFromInt(Typesetter.smooth_steps));
         const bm = self.font.rasterizeShifted(self.a, g, size, dx) catch font_mod.Glyph{};
+        return self.store(rr, k, bm);
+    }
+
+    fn lookup(self: *Typesetter, rr: *gpu.Renderer, k: GlyphKey) ?CachedGlyph {
+        const c = self.glyphs.get(k) orelse return null;
+        if (c.w == 0 or c.atlas_version == rr.atlasGeneration()) return c;
+        return null;
+    }
+
+    fn store(self: *Typesetter, rr: *gpu.Renderer, k: GlyphKey, bm: font_mod.Glyph) CachedGlyph {
         for (bm.alpha) |*v| v.* = coverage_lut[v.*];
         defer if (bm.alpha.len > 0) self.a.free(bm.alpha);
         self.rasterized += 1;
@@ -517,6 +488,12 @@ pub const Typesetter = struct {
         return c;
     }
 };
+
+fn stretchesIn(e: *element.Element, st: *const layout.Style, dir: @FieldType(layout.Style, "direction")) bool {
+    const ps = &(e.parent orelse return false).node.style;
+    if (ps.display != .flex or ps.direction != dir) return false;
+    return st.align_self == .stretch or (st.align_self == .default and (ps.align_items == .default or ps.align_items == .stretch));
+}
 
 fn roundf(v: f32) f32 {
     return if (v < 0) -@trunc(-v + 0.5) else @trunc(v + 0.5);

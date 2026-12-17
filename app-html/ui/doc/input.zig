@@ -69,10 +69,17 @@ fn onPointer(kind: ui.TextPointerKind, x: f32, y: f32, shift: bool, clicks: u8, 
             } else {
                 s.moveTo(pos, shift);
             }
+            s.down_x = x;
+            s.down_y = y;
+            s.drag_armed = clicks >= 2 or shift;
             s.syncToolbar();
         },
         .drag => {
             if (!s.selecting) return;
+            if (!s.drag_armed) {
+                if (@abs(x - s.down_x) < 4 and @abs(y - s.down_y) < 4) return;
+                s.drag_armed = true;
+            }
             s.caret = pos;
             s.touch();
         },
@@ -187,6 +194,7 @@ fn onKey(s: *DocState, k: motor.window.KeyEvent) void {
             s.anchor = p;
             const kind = s.doc.block(p.block).kind;
             s.typing = if (was != .normal and kind == .normal) null else attr;
+            s.takePending(false);
             s.goal_x = null;
             s.touch();
         },
