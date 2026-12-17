@@ -345,7 +345,7 @@ fn drawMedia(rr: *gpu.Renderer, e: *element.Element, b: layout.Rect, xf: interac
     const dh = image_h * k;
     const pw: i32 = @max(1, @as(i32, @intFromFloat(@round(dw))));
     const ph: i32 = @max(1, @as(i32, @intFromFloat(@round(dh))));
-    const img = ms.ensureImage(pw, ph, e.used_color) orelse return;
+    const img = ms.ensureImage(pw, ph, e.used_color, if (e.kind == .svg) k else 0) orelse return;
     if (e.kind == .svg) {
         rr.drawImageRounded(@round(dx), @round(dy), @floatFromInt(pw), @floatFromInt(ph), img, scaleRadii(e.radius, k));
     } else {

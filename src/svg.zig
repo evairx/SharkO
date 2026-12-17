@@ -82,6 +82,7 @@ pub const SvgDoc = struct {
     vb_w: f32 = 24,
     vb_h: f32 = 24,
     uses_current_color: bool = false,
+    has_stroke: bool = false,
     shapes: std.ArrayListUnmanaged(Shape) = .{},
 
     pub fn deinit(self: *SvgDoc) void {
@@ -105,7 +106,18 @@ pub fn parse(a: std.mem.Allocator, xml: []const u8) SvgError!SvgDoc {
     return doc;
 }
 
-pub fn rasterizeInto(doc: *const SvgDoc, dst_bgra: []u8, w: i32, h: i32, current_color: Rgba) void {
+pub fn fitScale(doc: *const SvgDoc, w: i32, h: i32) f32 {
+    if (doc.vb_w <= 0 or doc.vb_h <= 0 or w <= 0 or h <= 0) return 0;
+    return @min(@as(f32, @floatFromInt(w)) / doc.vb_w, @as(f32, @floatFromInt(h)) / doc.vb_h);
+}
+
+pub fn strokeScale(doc: *const SvgDoc, w: i32, h: i32, min_stroke_scale: f32) f32 {
+    const scale = fitScale(doc, w, h);
+    if (!doc.has_stroke) return scale;
+    return @max(scale, min_stroke_scale);
+}
+
+pub fn rasterizeInto(doc: *const SvgDoc, dst_bgra: []u8, w: i32, h: i32, current_color: Rgba, min_stroke_scale: f32) void {
     if (w <= 0 or h <= 0) return;
     const total: usize = @as(usize, @intCast(w)) * @as(usize, @intCast(h)) * 4;
     if (dst_bgra.len < total) return;
@@ -114,7 +126,8 @@ pub fn rasterizeInto(doc: *const SvgDoc, dst_bgra: []u8, w: i32, h: i32, current
     if (doc.vb_w <= 0 or doc.vb_h <= 0) return;
     const fw: f32 = @floatFromInt(w);
     const fh: f32 = @floatFromInt(h);
-    const scale = @min(fw / doc.vb_w, fh / doc.vb_h);
+    const scale = fitScale(doc, w, h);
+    const stroke_scale = strokeScale(doc, w, h, min_stroke_scale);
     const ox = (fw - doc.vb_w * scale) * 0.5 - doc.vb_x * scale;
     const oy = (fh - doc.vb_h * scale) * 0.5 - doc.vb_y * scale;
 
@@ -125,7 +138,7 @@ pub fn rasterizeInto(doc: *const SvgDoc, dst_bgra: []u8, w: i32, h: i32, current
         }
         if (sh.stroke_width > 0) {
             if (resolvePaint(sh.stroke, current_color, sh.stroke_opacity * sh.opacity)) |sc| {
-                rasterizeStroke(dst_bgra, w, h, sh, scale, ox, oy, sc);
+                rasterizeStroke(dst_bgra, w, h, sh, scale, stroke_scale, ox, oy, sc);
             }
         }
     }

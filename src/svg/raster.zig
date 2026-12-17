@@ -107,7 +107,7 @@ pub fn rasterizeFill(dst: []u8, w: i32, h: i32, sh: *const Shape, scale: f32, ox
 
 pub const max_fitted_points = 2048;
 
-pub const stroke_fit_tolerance: f32 = 0.34;
+pub const whole_stroke_tolerance: f32 = 0.02;
 
 pub const StrokeFit = struct {
     half_w: f32,
@@ -116,7 +116,7 @@ pub const StrokeFit = struct {
     fn of(half_w: f32) ?StrokeFit {
         const width = half_w * 2;
         const whole = @round(width);
-        if (whole < 1 or whole > 4 or @abs(width - whole) > stroke_fit_tolerance) return null;
+        if (whole < 1 or whole > 4 or @abs(width - whole) > whole_stroke_tolerance) return null;
         return .{ .half_w = whole * 0.5, .odd = @mod(whole, 2) == 1 };
     }
 
@@ -158,8 +158,8 @@ pub fn devicePoints(sh: *const Shape, scale: f32, ox: f32, oy: f32, fit: ?Stroke
     return true;
 }
 
-pub fn rasterizeStroke(dst: []u8, w: i32, h: i32, sh: *const Shape, scale: f32, ox: f32, oy: f32, col: Rgba) void {
-    const raw_half_w = (sh.stroke_width * scale) * 0.5;
+pub fn rasterizeStroke(dst: []u8, w: i32, h: i32, sh: *const Shape, scale: f32, stroke_scale: f32, ox: f32, oy: f32, col: Rgba) void {
+    const raw_half_w = (sh.stroke_width * stroke_scale) * 0.5;
     if (raw_half_w <= 0) return;
 
     var device_buf: [max_fitted_points]Point = undefined;

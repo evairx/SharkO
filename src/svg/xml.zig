@@ -217,6 +217,7 @@ pub const XmlParser = struct {
         if (shape.fill == .current_color or shape.stroke == .current_color) {
             self.doc.uses_current_color = true;
         }
+        if (shape.stroke != .none and shape.stroke_width > 0) self.doc.has_stroke = true;
         try self.doc.shapes.append(self.doc.a, shape);
     }
 

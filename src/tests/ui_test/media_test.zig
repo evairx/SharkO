@@ -31,7 +31,7 @@ test "svg parser and rasterizer render microphone paths with currentColor tintin
 
     const buf = try a.alloc(u8, 20 * 20 * 4);
     defer a.free(buf);
-    svg_mod.rasterizeInto(&doc, buf, 20, 20, .{ .r = 1, .g = 1, .b = 1, .a = 1 });
+    svg_mod.rasterizeInto(&doc, buf, 20, 20, .{ .r = 1, .g = 1, .b = 1, .a = 1 }, 0);
 
     var lit_px: usize = 0;
     var i: usize = 0;
@@ -45,7 +45,7 @@ test "svg parser and rasterizer render microphone paths with currentColor tintin
     }
     try std.testing.expect(lit_px > 25);
 
-    svg_mod.rasterizeInto(&doc, buf, 20, 20, .{ .r = 1, .g = 0, .b = 0, .a = 1 });
+    svg_mod.rasterizeInto(&doc, buf, 20, 20, .{ .r = 1, .g = 0, .b = 0, .a = 1 }, 0);
     var red_px: usize = 0;
     i = 0;
     while (i < buf.len) : (i += 4) {
@@ -325,4 +325,119 @@ test "image thumbnail decoded on a worker thread is shown by the element without
     var not_image = try ui.prepareImageThumbnail(a, "data:text/plain;base64,aGVsbG8=", 64);
     defer not_image.deinit();
     try std.testing.expect(!not_image.decoded());
+}
+
+const line_svg = "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"#ffffff\" stroke-width=\"2\"><path d=\"M2 12h20\"/></svg>";
+
+fn rasterLine(a: std.mem.Allocator, src: []const u8, side: i32, min_stroke_scale: f32) ![]u8 {
+    var doc = try svg_mod.parse(a, src);
+    defer doc.deinit();
+    const buf = try a.alloc(u8, @as(usize, @intCast(side * side)) * 4);
+    svg_mod.rasterizeInto(&doc, buf, side, side, .{ .r = 1, .g = 1, .b = 1, .a = 1 }, min_stroke_scale);
+    return buf;
+}
+
+fn alphaAt(bgra: []const u8, side: usize, x: usize, y: usize) u8 {
+    return bgra[(y * side + x) * 4 + 3];
+}
+
+fn columnCoverage(bgra: []const u8, side: usize, x: usize) f32 {
+    var sum: f32 = 0;
+    for (0..side) |y| sum += @as(f32, @floatFromInt(alphaAt(bgra, side, x, y))) / 255.0;
+    return sum;
+}
+
+fn expectRows(bgra: []const u8, side: usize, x: usize, first: usize, count: usize) !void {
+    for (0..side) |y| {
+        const want: u8 = if (y >= first and y < first + count) 255 else 0;
+        try std.testing.expectEqual(want, alphaAt(bgra, side, x, y));
+    }
+}
+
+test "svg stroke keeps its width in pixels when an icon is drawn smaller than its viewBox" {
+    const a = std.testing.allocator;
+
+    const icon_12 = try rasterLine(a, line_svg, 12, 1);
+    defer a.free(icon_12);
+    try expectRows(icon_12, 12, 6, 5, 2);
+
+    const icon_12_at_150 = try rasterLine(a, line_svg, 18, 1.5);
+    defer a.free(icon_12_at_150);
+    try expectRows(icon_12_at_150, 18, 9, 8, 3);
+
+    const icon_12_at_125 = try rasterLine(a, line_svg, 15, 1.25);
+    defer a.free(icon_12_at_125);
+    try std.testing.expectApproxEqAbs(@as(f32, 2.5), columnCoverage(icon_12_at_125, 15, 7), 0.02);
+
+    const icon_48 = try rasterLine(a, line_svg, 48, 1);
+    defer a.free(icon_48);
+    try expectRows(icon_48, 48, 24, 22, 4);
+
+    const thin_src = "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"#ffffff\" stroke-width=\"1.75\"><path d=\"M2 12h20\"/></svg>";
+    const thin_16 = try rasterLine(a, thin_src, 16, 1);
+    defer a.free(thin_16);
+    try std.testing.expectApproxEqAbs(@as(f32, 1.75), columnCoverage(thin_16, 16, 8), 0.02);
+}
+
+test "svg stroke scales with the drawing like a web image when no minimum is given" {
+    const a = std.testing.allocator;
+
+    const image_12 = try rasterLine(a, line_svg, 12, 0);
+    defer a.free(image_12);
+    try expectRows(image_12, 12, 6, 6, 1);
+
+    const image_16 = try rasterLine(a, line_svg, 16, 0);
+    defer a.free(image_16);
+    try std.testing.expectApproxEqAbs(@as(f32, 4.0 / 3.0), columnCoverage(image_16, 16, 8), 0.02);
+
+    var fill_doc = try svg_mod.parse(a, "<svg viewBox=\"0 0 24 24\"><path d=\"M2 2h20v20H2z\"/></svg>");
+    defer fill_doc.deinit();
+    try std.testing.expect(!fill_doc.has_stroke);
+    try std.testing.expectEqual(@as(f32, 0.5), svg_mod.strokeScale(&fill_doc, 12, 12, 1));
+
+    var line_doc = try svg_mod.parse(a, line_svg);
+    defer line_doc.deinit();
+    try std.testing.expect(line_doc.has_stroke);
+    try std.testing.expectEqual(@as(f32, 1), svg_mod.strokeScale(&line_doc, 12, 12, 1));
+    try std.testing.expectEqual(@as(f32, 2), svg_mod.strokeScale(&line_doc, 48, 48, 1));
+}
+
+test "ui.svg icons keep stroke pixels while SVG shown by ui.image scales them" {
+    const a = std.testing.allocator;
+    layout.initScratch(a);
+    defer layout.deinitScratch();
+
+    const icon = try ui.svg(a, line_svg);
+    _ = icon.w(ui.px(12)).h(ui.px(12));
+    const picture = try ui.image(a, line_svg);
+    _ = picture.w(ui.px(12)).h(ui.px(12));
+    const root = try ui.div(a);
+    defer {
+        root.deinit();
+        a.destroy(root);
+    }
+    _ = root.w(ui.px(24)).h(ui.px(12)).flex().children(&.{ icon, picture });
+
+    var dummy_font = font_mod.Font{};
+    var ts = text.Typesetter.init(a, &dummy_font);
+    defer ts.deinit();
+    rt.resolve(&ts, root, rt.default_color, rt.default_font_size);
+    layout.compute(root.node, 24, 12);
+
+    var rr = gpu.Renderer.init(a);
+    defer rr.deinit();
+    rr.begin(24, 12, 1);
+    rt.paint(&rr, &ts, root, 1);
+
+    const icon_ms = icon.media_state.?;
+    const picture_ms = picture.media_state.?;
+    try std.testing.expectEqual(@as(i32, 12), icon_ms.cached_w);
+    try std.testing.expectEqual(@as(i32, 12), picture_ms.cached_w);
+    try expectRows(icon_ms.owned_bgra, 12, 6, 5, 2);
+    try expectRows(picture_ms.owned_bgra, 12, 6, 6, 1);
+
+    const first_id = icon_ms.img.id;
+    rr.begin(24, 12, 1);
+    rt.paint(&rr, &ts, root, 1);
+    try std.testing.expectEqual(first_id, icon_ms.img.id);
 }

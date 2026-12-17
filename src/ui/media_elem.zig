@@ -118,6 +118,7 @@ pub const MediaState = struct {
     cached_w: i32 = 0,
     cached_h: i32 = 0,
     cached_color: color.Rgba = .{ .r = -1, .g = -1, .b = -1, .a = -1 },
+    cached_stroke_scale: f32 = -1,
 
     async_fetch: ?*AsyncFetch = null,
     binding: ?*store.Binding = null,
@@ -300,12 +301,13 @@ pub const MediaState = struct {
         return .{ .paint = true, .layout = size_changed };
     }
 
-    pub fn ensureImage(self: *MediaState, pixel_w: i32, pixel_h: i32, current_color: color.Rgba) ?*gpu.Image {
+    pub fn ensureImage(self: *MediaState, pixel_w: i32, pixel_h: i32, current_color: color.Rgba, min_stroke_scale: f32) ?*gpu.Image {
         if (self.svg_doc) |*doc| {
             const w = @max(1, @min(pixel_w, 4096));
             const h = @max(1, @min(pixel_h, 4096));
             const color_ok = !doc.uses_current_color or color.eql(self.cached_color, current_color);
-            if (self.owned_bgra.len > 0 and self.cached_w == w and self.cached_h == h and color_ok) {
+            const stroke_scale = svg_mod.strokeScale(doc, w, h, min_stroke_scale);
+            if (self.owned_bgra.len > 0 and self.cached_w == w and self.cached_h == h and color_ok and self.cached_stroke_scale == stroke_scale) {
                 return &self.img;
             }
             const need: usize = @as(usize, @intCast(w)) * @as(usize, @intCast(h)) * 4;
@@ -316,10 +318,11 @@ pub const MediaState = struct {
                     return null;
                 };
             }
-            svg_mod.rasterizeInto(doc, self.owned_bgra, w, h, current_color);
+            svg_mod.rasterizeInto(doc, self.owned_bgra, w, h, current_color, min_stroke_scale);
             self.cached_w = w;
             self.cached_h = h;
             self.cached_color = current_color;
+            self.cached_stroke_scale = stroke_scale;
             self.img = .{
                 .id = allocImageId(),
                 .w = w,
