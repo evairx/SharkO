@@ -35,7 +35,7 @@ pub fn build(b: *std.Build) void {
     const app_version = b.option([]const u8, "app_version", "Version of a launcher build's DLL and pak, major.minor.patch (CI reads it from the versions database; 0.0.0 = local build)") orelse "0.0.0";
     if (!isVersion(app_version)) std.debug.panic("-Dapp_version must be major.minor.patch, got \"{s}\"", .{app_version});
     // CI gives the exe the release version in which its code last changed (see
-    // .github/workflows/windows-dev-release.yml); a local build takes the app's.
+    // .github/workflows/dev-release.yml); a local build takes the app's.
     const launcher_version = b.option([]const u8, "launcher_version", "Version of the launcher exe, major.minor.patch (default: -Dapp_version)") orelse app_version;
     if (!isVersion(launcher_version)) std.debug.panic("-Dlauncher_version must be major.minor.patch, got \"{s}\"", .{launcher_version});
     // Contracts (src/launcher/abi.zig; 0 = that file's number). Tests build exes and engines with

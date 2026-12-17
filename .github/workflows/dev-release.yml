@@ -1,4 +1,4 @@
-name: Windows dev build
+name: Dev release
 
 on:
   push:
@@ -10,8 +10,19 @@ permissions:
   contents: read
 
 concurrency:
-  group: windows-dev-release-${{ github.ref }}
+  group: dev-release-${{ github.ref }}
   cancel-in-progress: false
+
+# The release's files. core.dll, engine.dll and assets.pak are one set for every exe; the exe is
+# the only file built per CPU and OS, named app-<arch>-<os>.exe. Only x86_64 Windows is built for
+# now: EXE_TARGET names it. Adding aarch64, Linux or macOS later means building one exe per target
+# and adding its name here and in the upload job's R2 names (R2 and the Worker know one app.exe per
+# version today). The channel (dev, prod) goes only in the release's title and notes, never in a
+# file name. ZIG_VERSION is the compiler every build uses and the "zig-<version>" in the notes.
+env:
+  ZIG_VERSION: 0.14.1
+  EXE_TARGET: x86_64-windows
+  CHANNEL: dev
 
 jobs:
   # The release's version comes from the versions database (Turso), not from the run number:
@@ -50,14 +61,18 @@ jobs:
       release_tag: ${{ steps.publish.outputs.release_tag }}
       version: ${{ steps.publish.outputs.version }}
     steps:
+      # Full history and tags: the notes list the commits since the previous dev release.
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
-      - name: Setup Zig 0.14.1
+      - name: Setup Zig
         uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
         with:
-          version: 0.14.1
+          version: ${{ env.ZIG_VERSION }}
 
+      # app-zig is only built to check it still compiles: it isn't part of the release.
       - name: Build app-zig (dev)
         shell: cmd
         run: call build.bat dev "./app-zig"
@@ -72,14 +87,24 @@ jobs:
           APP_VERSION: ${{ needs.version.outputs.version }}
         run: call build.bat dev "./app-html" launcher
 
+      # The four released files under their release names: app-<arch>-<os>.exe, core.dll,
+      # engine.dll and assets.pak. The build still names them after the app (app-html-dev.*);
+      # the app finds its files by these same names in %LOCALAPPDATA%, so nothing inside changes.
+      - name: Stage release files
+        shell: bash
+        run: |
+          mkdir release
+          cp bin/app-html-dev.exe "release/app-${EXE_TARGET}.exe"
+          cp bin/app-html-dev.dll release/core.dll
+          cp bin/app-html-dev.engine.dll release/engine.dll
+          cp bin/app-html-dev.pak release/assets.pak
+          ls -l release
+
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: windows-dev-${{ needs.version.outputs.version }}
-          path: |
-            bin/*.exe
-            bin/*.dll
-            bin/*.pak
+          name: ${{ env.CHANNEL }}-${{ needs.version.outputs.version }}
+          path: release/*
 
       - name: Publish release
         id: publish
@@ -88,23 +113,24 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ needs.version.outputs.version }}
         run: |
-          SHORT_SHA="${GITHUB_SHA::7}"
-          TAG="dev-${VERSION}"
-          MSG="$(git log -1 --pretty=%s)"
+          export TAG="${CHANNEL}-${VERSION}"
+          python .github/scripts/release_notes.py release notes.md title.txt
+          TITLE="$(cat title.txt)"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            # A rerun of this run: same version, so replace the files of its release.
-            gh release upload "$TAG" bin/*.exe bin/*.dll bin/*.pak --clobber
+            # A rerun of this run: same version, so replace the files, title and notes of its release.
+            gh release upload "$TAG" release/* --clobber
+            gh release edit "$TAG" --title "$TITLE" --notes-file notes.md
           else
-            gh release create "$TAG" bin/*.exe bin/*.dll bin/*.pak \
+            gh release create "$TAG" release/* \
               --target "$GITHUB_SHA" \
-              --title "Windows dev ${VERSION} (${SHORT_SHA})" \
-              --notes "Build dev ${VERSION} de Windows (F1 HUD, F2 DevTools) del commit ${SHORT_SHA}: ${MSG}. Basta con app-html-dev.exe: la primera vez descarga engine, core y modelos en %LOCALAPPDATA%\\app-html-dev\\latest; después abre al instante y busca versiones nuevas en segundo plano. app-html-dev.dll (la app), app-html-dev.pak (los modelos) y app-html-dev.engine.dll (la base local) van en la versión ${VERSION} y la app los actualiza sola." \
+              --title "$TITLE" \
+              --notes-file notes.md \
               --prerelease
           fi
           echo "release_tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
-  # Puts app-html's four files in the R2 bucket "storage", under versions/dev/<version>/ as
+  # Puts the release's four files in the R2 bucket "storage", under versions/dev/<version>/ as
   # app.exe, core.dll, assets.pak and engine.dll, where the Worker "versiones" (worker/versiones/)
   # serves them. Only adds or replaces this version's objects: nothing else in the bucket is touched.
   # Runs before the record, so Turso never names a version whose files aren't in R2 yet.
@@ -128,7 +154,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           gh release download "${{ needs.build.outputs.release_tag }}" -R "$GITHUB_REPOSITORY" \
-            -p 'app-html-dev.exe' -p 'app-html-dev.dll' -p 'app-html-dev.pak' -p 'app-html-dev.engine.dll' -D release
+            -p "app-${EXE_TARGET}.exe" -p 'core.dll' -p 'assets.pak' -p 'engine.dll' -D release
           ls -l release
 
       - name: Upload to R2 (versions/dev/<version>/)
@@ -148,7 +174,7 @@ jobs:
             exit 0
           fi
           PREFIX="versions/dev/${VERSION}"
-          for pair in "app-html-dev.exe app.exe" "app-html-dev.dll core.dll" "app-html-dev.pak assets.pak" "app-html-dev.engine.dll engine.dll"; do
+          for pair in "app-${EXE_TARGET}.exe app.exe" "core.dll core.dll" "assets.pak assets.pak" "engine.dll engine.dll"; do
             set -- $pair
             SRC="release/$1"; KEY="$PREFIX/$2"
             SHA="$(sha256sum "$SRC" | cut -d' ' -f1)"
@@ -165,7 +191,7 @@ jobs:
           echo "uploaded=true" >> "$GITHUB_OUTPUT"
 
   # Records the release in the versions database (Turso): the version, one artifact per released
-  # app-html file (its place in R2), and a deployment to dev. Prod deployments are not made here.
+  # file (its place in R2), and a deployment to dev. Prod deployments are not made here.
   record:
     needs: [version, build, upload]
     runs-on: ubuntu-latest
@@ -181,7 +207,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           gh release download "${{ needs.build.outputs.release_tag }}" -R "$GITHUB_REPOSITORY" \
-            -p 'app-html-dev.exe' -p 'app-html-dev.dll' -p 'app-html-dev.pak' -p 'app-html-dev.engine.dll' -D release
+            -p "app-${EXE_TARGET}.exe" -p 'core.dll' -p 'assets.pak' -p 'engine.dll' -D release
           ls -l release
 
       - name: Record version in Turso (dev)
@@ -198,7 +224,7 @@ jobs:
           PUSHER: ${{ github.actor }}
         run: |
           export REASON="Push a ${BRANCH} por ${PUSHER}: $(git log -1 --pretty=%s)"
-          python3 .github/scripts/turso_record.py release/app-html-dev.exe release/app-html-dev.dll release/app-html-dev.pak release/app-html-dev.engine.dll
+          python3 .github/scripts/turso_record.py "release/app-${EXE_TARGET}.exe" release/core.dll release/assets.pak release/engine.dll
 
       # Asks the Worker for the latest dev version, as the exe does, and downloads core.dll through
       # it. Only a warning when it fails (for example while the Worker has no Turso secrets yet):
@@ -219,7 +245,7 @@ jobs:
           printf '%s\n' "$BODY"
           printf '%s\n' "$BODY" | grep -qx "version=$VERSION" || { echo "::warning::El worker no entrega $VERSION como la última de dev."; exit 1; }
           curl -sS -f -H "v: $VERSION" -H 'env: dev' -H 'f: core.dll' -o core.dll "$WORKER"
-          WANT="$(sha256sum release/app-html-dev.dll | cut -d' ' -f1)"
+          WANT="$(sha256sum release/core.dll | cut -d' ' -f1)"
           GOT="$(sha256sum core.dll | cut -d' ' -f1)"
           [ "$GOT" = "$WANT" ] || { echo "::warning::core.dll del worker no coincide ($GOT, se esperaba $WANT)"; exit 1; }
           echo "El worker entrega $VERSION y su core.dll coincide (sha256 $GOT)."

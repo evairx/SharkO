@@ -14,7 +14,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: windows-dev-release-refs/heads/main
+  group: dev-release-refs/heads/main
   cancel-in-progress: false
 
 jobs:

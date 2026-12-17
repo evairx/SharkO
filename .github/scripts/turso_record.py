@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Records a release in the versions database (Turso), then reads it back.
 
-Used by .github/workflows/windows-dev-release.yml after each push to main. One transaction:
+Used by .github/workflows/dev-release.yml after each push to main. One transaction:
   - creates the tables if they are missing (turso_schema.sql, all IF NOT EXISTS);
   - adds the lookup rows it uses (environments, sources, statuses, platforms, the actor) if missing;
   - the version (its tag) and one artifact per released file (URL, sha256, size, platform);
@@ -209,14 +209,15 @@ def schema_statements():
     return [(s.strip(), ()) for s in "\n".join(lines).split(";") if s.strip()]
 
 
-# Names of the released files in R2 (versions/<env>/<version>/<name>), by the end of their name in
-# the release. The release workflow uploads them under these names and the Worker "versiones"
-# serves them. The first match wins, so engine.dll comes before core.dll.
+# Names of the released files in R2 (versions/<env>/<version>/<name>), by their name in the
+# release (app-x86_64-windows.exe, core.dll, engine.dll, assets.pak; older releases named them
+# app-html-dev.exe, .dll, .engine.dll, .pak). The release workflow uploads them under these names
+# and the Worker "versiones" serves them. The first match wins, so engine.dll comes before core.dll.
 R2_NAMES = [(".engine.dll", "engine.dll"), (".exe", "app.exe"), (".dll", "core.dll"), (".pak", "assets.pak")]
 
 
 def r2_name(name):
-    low = name.lower()
+    low = "." + name.lower()  # so "engine.dll" ends with ".engine.dll" too
     for end, r2 in R2_NAMES:
         if low.endswith(end):
             return r2
