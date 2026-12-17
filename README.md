@@ -1,119 +1,121 @@
-# golayout
+# Native UI and 2D rendering engine in Zig
 
-Motor nativo de UI y renderizado 2D para Windows escrito desde cero en **Zig** (sin librerías externas, sin navegador, sin Electron). Compila interfaces nativas en ejecutables mínimos (~120 KB en release) con cero asignaciones de memoria por frame en el bucle de renderizado.
+The project does not have a name yet.
 
-## Estructura del proyecto
+A native UI and 2D rendering engine for Windows, written from scratch in **Zig** (no external libraries, no browser, no Electron). It compiles native interfaces into minimal executables (~120 KB in release) with zero memory allocations per frame in the render loop.
+
+## Project layout
 
 ```text
-/bin          Solo los ejecutables finales compilados (ej. app-html.exe, app-zig.exe)
-/src          Motor en Zig (@import("motor")): Win32, layout, fuente TTF, rasterizador CPU, shaders HLSL (src/shaders), UI y traductor html2zig.
-              Cada archivo de más de 500 líneas es una fachada con sus partes en la carpeta del mismo nombre
-/app-zig      Aplicación demo escrita directamente en Zig usando @import("motor")
-/app-html     Flujo UI-en-HTML: maquetado en index.html -> traducción a ui.zig editable -> vida agregada en Zig
-/docs         Documentación técnica en Markdown diseñada para agentes de IA
-AGENTS.md     Reglas no negociables y guía de referencia rápida para agentes de IA
-build.zig     Sistema de compilación Zig por app seleccionada
-build.bat     Atajos de compilación por ruta para Windows
+/bin          Final built executables only (e.g. app-html.exe, app-zig.exe)
+/src          Zig engine (@import("motor")): Win32, layout, TTF fonts, CPU rasterizer, HLSL shaders (src/shaders), UI and the html2zig translator.
+              Every file longer than 500 lines is a facade with its parts in the folder of the same name
+/app-zig      Demo app written directly in Zig with @import("motor")
+/app-html     UI-in-HTML flow: layout in index.html -> translation to an editable ui.zig -> behavior added in Zig
+/docs         Technical documentation in Markdown, written for AI agents
+AGENTS.md     Non-negotiable rules and quick reference for AI agents
+build.zig     Zig build script, one selected app per build
+build.bat     Path-based build shortcuts for Windows
 ```
 
-## Flujo de trabajo: HTML → `ui.zig` → IA → `.exe`
+## Workflow: HTML → `ui.zig` → AI → `.exe`
 
-El HTML se usa **únicamente para diseñar la UI visual** (estructura, layout, colores, tamaños y `id="..."`). El comportamiento y la interactividad viven en Zig sobre `ui.zig`.
+HTML is used **only to design the visual UI** (structure, layout, colors, sizes and `id="..."`). Behavior and interactivity live in Zig, in `ui.zig`.
 
-1. **Maquetar la UI en HTML + Tailwind** dentro de `app-html/index.html` (solo `<body>...</body>`). Usa atributos `id="..."` en los elementos que luego serán interactivos:
+1. **Lay out the UI in HTML + Tailwind** in `app-html/index.html` (only `<body>...</body>`). Put `id="..."` on the elements that will become interactive:
    ```html
    <body>
      <div class="w-full h-dvh bg-black p-6 flex flex-col gap-4">
-       <div id="tarjeta" class="w-40 h-32 rounded-lg bg-blue-500 flex items-center justify-center">
+       <div id="card" class="w-40 h-32 rounded-lg bg-blue-500 flex items-center justify-center">
          <p class="text-white">Arrástrame</p>
        </div>
-       <button id="btn_accion" class="px-4 py-2 rounded-md bg-emerald-600 text-white">Acción</button>
+       <button id="btn_action" class="px-4 py-2 rounded-md bg-emerald-600 text-white">Acción</button>
      </div>
    </body>
    ```
-2. **Traducir HTML a `.zig` (sin compilar `.exe`)**:
+2. **Translate the HTML to `.zig` (no `.exe` is built)**:
    ```bat
    build.bat translate
    ```
-   Esto genera `app-html/ui.zig` con código Zig limpio usando `@import("motor").ui` y conservando los `id` como nombres de variable (`tarjeta`, `btn_accion`).
-3. **Previsualizar y validar el diseño**:
+   This writes `app-html/ui.zig`: clean Zig code using `@import("motor").ui` that keeps the `id`s as variable names (`card`, `btn_action`).
+3. **Preview and check the design**:
    ```bat
    zig build run-html
    ```
-   O compilar a `bin\app-html.exe`:
+   Or build `bin\app-html.exe`:
    ```bat
    .\build.bat "./app-html"
    ```
-   Si quieres ajustar el diseño visual, edita `app-html/index.html`, vuelve a correr `.\build.bat translate` y vuelve a previsualizar.
-4. **Darle vida a `app-html/ui.zig` con un agente IA**:
-   Cuando la UI te guste, pídele al agente IA que edite `app-html/ui.zig` para agregar `draggable`, colisiones `.solid()`, estado reactivo `ui.stores`, `ui.textStore`, `on_click_fn`, lógica o animaciones.
-   > `.\build.bat "./app-html"` **nunca sobrescribe** `app-html/ui.zig`; solo `.\build.bat translate` o `zig build html-to-zig` regeneran desde HTML.
-5. **Compilar el `.exe` final** en `bin\`:
+   To adjust the visual design, edit `app-html/index.html`, run `.\build.bat translate` again and preview again.
+4. **Bring `app-html/ui.zig` to life with an AI agent**:
+   Once you like the UI, ask the AI agent to edit `app-html/ui.zig` to add `draggable`, `.solid()` collisions, reactive state with `ui.stores`, `ui.textStore`, `on_click_fn`, logic or animations.
+   > `.\build.bat "./app-html"` **never overwrites** `app-html/ui.zig`; only `.\build.bat translate` and `zig build html-to-zig` regenerate it from HTML.
+5. **Build the final `.exe`** into `bin\`:
    ```bat
    .\build.bat "./app-html"
    ```
 
-## Comandos rápidos
+## Quick commands
 
 ```bat
-:: Traducir HTML -> Zig UI (NO compila .exe ni ensucia bin/)
+:: Translate HTML -> Zig UI (builds no .exe and leaves bin/ untouched)
 .\build.bat translate                             :: app-html\index.html -> app-html\ui.zig
-.\build.bat translate "./app-html"                :: detecta index.html -> ui.zig en esa carpeta
-.\build.bat translate vista.html salida.zig       :: rutas personalizadas
-zig build html-to-zig -Dhtml=a.html -Dout=b.zig   :: equivalente con zig build
-zig build emit-html                               :: imprime el .zig en consola sin escribir archivo
+.\build.bat translate "./app-html"                :: finds index.html -> ui.zig in that folder
+.\build.bat translate view.html out.zig           :: custom paths
+zig build html-to-zig -Dhtml=a.html -Dout=b.zig   :: same with zig build
+zig build emit-html                               :: prints the .zig to the console without writing a file
 
-:: Compilar UNA app elegida por ruta en bin/ (carpeta o archivo .zig)
+:: Build ONE app, chosen by path, into bin/ (folder or .zig file)
 .\build.bat "./app-html"                          :: release: app-html\ui.zig   -> bin\app-html.exe
 .\build.bat "./app-zig"                           :: release: app-zig\main.zig  -> bin\app-zig.exe
-.\build.bat "./app-html" dev                      :: dev:     consola de registro + F1/F2 -> bin\app-html-dev.exe
-.\build.bat dev "./app-zig"                       :: dev:     sin consola + F1/F2 -> bin\app-zig-dev.exe
-.\build.bat "app-html/ui.zig"                     :: archivo .zig directo       -> bin\app-html.exe
-.\build.bat dev "./app-html" launcher             :: exe + DLL + pak -> bin\app-html-dev.exe, .dll y .pak
+.\build.bat "./app-html" dev                      :: dev:     log console + F1/F2 -> bin\app-html-dev.exe
+.\build.bat dev "./app-zig"                       :: dev:     no console + F1/F2 -> bin\app-zig-dev.exe
+.\build.bat "app-html/ui.zig"                     :: direct .zig file           -> bin\app-html.exe
+.\build.bat dev "./app-html" launcher             :: exe + DLL + pak -> bin\app-html-dev.exe, .dll and .pak
 
-:: Ejecutar y probar
-zig build run -Dapp=app-zig                       :: ejecuta app-zig
-zig build run-html                                :: ejecuta app-html (desde app-html/ui.zig)
-zig build test                                    :: corre todos los tests unitarios (layout, font, raster, ui, traductor)
+:: Run and test
+zig build run -Dapp=app-zig                       :: runs app-zig
+zig build run-html                                :: runs app-html (from app-html/ui.zig)
+zig build test                                    :: runs every unit test (layout, font, raster, ui, translator)
 ```
 
-## Launcher: exe, DLL y pak
+## Launcher: exe, DLL and pak
 
-Con `launcher` (así compila CI cada release dev), la app queda en cuatro archivos:
+With `launcher` (how CI builds every dev release), the app ships as four files:
 
-- `<nombre>.exe`: solo el primer cuadro. Abre la ventana de la app (mismo título y tamaño), dibuja por CPU el océano con un poco de movimiento en 2D (luz bajo la superficie, algas que se mecen, tiburones lejanos nadando con su sombra en el fondo, con la silueta medida de sus modelos 3D) y el spinner abajo a la derecha, al refresco de la pantalla hasta 120 Hz, y no trae nada de la app. "Actualizando" aparece junto al spinner solo mientras de verdad busca o baja una versión.
-- `<nombre>.dll`: Direct3D 11 y toda la app.
-- `<nombre>.pak`: los modelos 3D con sus texturas, que la DLL carga al iniciar.
-- `<nombre>.engine.dll`: la base local (SQLite) y las actualizaciones. El exe no lo trae: lo baja la primera vez.
+- `<name>.exe`: only the first frame. It opens the app's window (same title and size), draws on the CPU the ocean with a little 2D motion (light under the surface, swaying kelp, distant sharks swimming with their shadow on the seafloor, using the silhouette measured on their 3D models) and the spinner at the bottom right, at the screen's refresh rate up to 120 Hz, and carries nothing of the app. "Actualizando" shows next to the spinner only while it really is looking for or downloading a version.
+- `<name>.dll`: Direct3D 11 and the whole app.
+- `<name>.pak`: the 3D models with their textures, which the DLL loads at startup.
+- `<name>.engine.dll`: the local database (SQLite) and updates. The exe does not carry it: it downloads it the first time.
 
-Cómo arranca:
+How it starts:
 
-- El exe busca la `.dll` y el `.pak` en su misma carpeta. Si falta alguno, la DLL no carga o la app dice que no, se queda en "Actualizando" y revisa cada 2 s; vuelve a intentar apenas cambia alguno de los dos archivos.
-- El exe no trae `engine.dll`. La primera vez (sin nada en `%LOCALAPPDATA%\<app>\latest`) baja `engine.dll` del servidor de versiones, comprobado con su tamaño y SHA-256, y el engine baja el core y el pak; esa vez dice "Actualizando".
-- Las siguientes veces, antes del primer cuadro el exe carga `engine.dll` y mira `latest\`, sin red. Si `latest\` tiene una versión completa (manifiesto y archivos intactos), el primer cuadro muestra solo el spinner y el core carga enseguida, aunque la caché de versiones haya vencido. Unos segundos después de abrir, el engine pregunta al servidor en segundo plano; si hay una versión nueva la deja en `update\` y se aplica al abrir la próxima vez.
-- Los shaders de DX11 se compilan una sola vez, en el build (`src/tools/hlslpack.zig`), y la app los trae listos; DX11 prepara el dispositivo mientras la CPU dibuja los primeros cuadros.
-- Una versión más vieja que el propio exe nunca es la meta: si la caché la nombra, el engine pregunta al servidor; si el servidor la nombra, la app abre lo que ya tiene sin volver atrás.
-- Hay una sola ventana: la app toma la del exe y dibuja en ella, primero por CPU y después con DX11. No se cierra ni se abre otra.
-- El spinner lo dibuja un hilo propio, así que sigue fluido aunque arrastres o redimensiones la ventana.
-- El exe no revisa versiones: la DLL decide si corre en ese exe y con ese pak (`src/launcher/abi.zig`: `host_contract` para el exe, `pak_contract` para el pak). Si dice que no, el exe se queda en "Actualizando". Así el exe puede quedarse igual por muchos releases; una DLL nueva sigue aceptando los exes viejos desde `min_host_contract`.
-- Versiones: la DLL y el pak llevan la del release. CI la pide a Turso antes de compilar: la última de ese ambiente más uno, empezando en 0.0.1 y contando 0.0.9, 0.1.0 ... 0.9.9, 1.0.0. Dev y prod cuentan por separado. En builds locales es 0.0.0, o la que pases con `APP_VERSION`. El exe lleva la misma versión que la DLL y el pak de su release. Todas las versiones son compatibles hacia atrás: un exe anterior (por ejemplo 0.0.1) carga cualquier DLL y pak más nuevos; solo el primer cuadro por CPU del exe necesita el exe nuevo para verse. En builds locales el exe usa `LAUNCHER_VERSION` si la pasas (por defecto la de la app).
-- Para vaciar la base de versiones: workflow "Turso reset" en Actions, escribiendo `BORRAR TODO`. El próximo push a main vuelve a 0.0.1.
-- En `dev`, la consola dev muestra cada paso del launcher (`[launcher] ...`): qué archivos encontró, sus versiones, cada error y cuándo abre la app. La app sigue escribiendo en la misma consola. No se escribe ningún archivo de log en `%LOCALAPPDATA%\<app>` (los builds con launcher no llevan perflog).
-- El texto "Actualizando" del exe viene de `src/launcher/loader_text.bin`; se regenera con `zig build loader-text` (en Windows lee el WOFF2 de Lato; en otros sistemas pasa un TTF con `-Dloader_font`).
+- The exe looks for the `.dll` and the `.pak` in its own folder. If either is missing, the DLL does not load or the app says no, it stays on "Actualizando" and checks again every 2 s; it retries as soon as either file changes.
+- The exe does not carry `engine.dll`. The first time (nothing in `%LOCALAPPDATA%\<app>\latest`) it downloads `engine.dll` from the versions server, checked against its size and SHA-256, and the engine downloads the core and the pak; that time it shows "Actualizando".
+- On later runs, before the first frame the exe loads `engine.dll` and looks at `latest\`, without the network. If `latest\` holds a complete version (manifest and intact files), the first frame shows only the spinner and the core loads right away, even if the versions cache has expired. A few seconds after opening, the engine asks the server in the background; if there is a new version it leaves it in `update\` and it is applied the next time the app opens.
+- The DX11 shaders are compiled once, at build time (`src/tools/hlslpack.zig`), and the app ships them ready; DX11 prepares the device while the CPU draws the first frames.
+- A version older than the exe itself is never the target: if the cache names one, the engine asks the server; if the server names one, the app opens what it already has without going back.
+- There is a single window: the app takes over the exe's window and draws into it, first on the CPU and then with DX11. Nothing closes and no other window opens.
+- The spinner is drawn by its own thread, so it stays smooth while you drag or resize the window.
+- The exe does not check versions: the DLL decides whether it runs on that exe and with that pak (`src/launcher/abi.zig`: `host_contract` for the exe, `pak_contract` for the pak). If it says no, the exe stays on "Actualizando". That way the exe can stay the same for many releases; a new DLL keeps accepting old exes from `min_host_contract` up.
+- Versions: the DLL and the pak carry the release's version. CI asks Turso for it before building: the environment's last version plus one, starting at 0.0.1 and counting 0.0.9, 0.1.0 ... 0.9.9, 1.0.0. Dev and prod count separately. Local builds use 0.0.0, or the one you pass with `APP_VERSION`. The exe carries the same version as its release's DLL and pak. Every version is backward compatible: an older exe (for example 0.0.1) loads any newer DLL and pak; only the exe's own CPU first frame needs the new exe to show. In local builds the exe uses `LAUNCHER_VERSION` if you pass it (by default the app's version).
+- To empty the versions database: the "Turso reset" workflow in Actions, typing `BORRAR TODO`. The next push to main starts again at 0.0.1.
+- In `dev`, the dev console shows every launcher step (`[launcher] ...`): which files it found, their versions, every error and when it opens the app. The app keeps writing to the same console. No log file is written in `%LOCALAPPDATA%\<app>` (launcher builds carry no perflog).
+- The exe's "Actualizando" label comes from `src/launcher/loader_text.bin`; regenerate it with `zig build loader-text` (on Windows it reads the Lato WOFF2; on other systems pass a TTF with `-Dloader_font`).
 
-## Teclas y variables en modo `dev`
+## Keys and variables in `dev` mode
 
-- **F1**: HUD en pantalla con tres líneas: FPS, ms por cuadro y API de render.
-- **VSync** siempre activo: los FPS siguen el refresco del monitor (60 Hz → 60, 75 Hz → 75), con tope de 120.
-- **F2**: Ventana independiente de componentes estilo DevTools (layout/paint por elemento).
-- **Consola de registro** (`app-html`): se abre detrás de la app y muestra cada envío del input: primero los archivos adjuntos como `[nombre.extensión](ruta completa)` y luego el mensaje.
-- `GOLAYOUT_LOG`: ruta del archivo de log de rendimiento (por defecto junto al `.exe`).
-- `GOLAYOUT_PROFILE_CSV`: escribe una fila CSV por frame con tiempos por fase en ms.
+- **F1**: on-screen HUD with three lines: FPS, ms per frame and render API.
+- **VSync** is always on: FPS follow the monitor's refresh rate (60 Hz → 60, 75 Hz → 75), capped at 120.
+- **F2**: separate DevTools-style components window (layout/paint per element).
+- **Log console** (`app-html`): opens behind the app and shows every input submission: first the attached files as `[name.extension](full path)` and then the message.
+- `GOLAYOUT_LOG`: path of the performance log file (by default next to the `.exe`).
+- `GOLAYOUT_PROFILE_CSV`: writes one CSV row per frame with the time of each phase in ms.
 
-## Documentación para agentes de IA (`/docs`)
+## Documentation for AI agents (`/docs`)
 
-- [`docs/WORKFLOW_IA.md`](docs/WORKFLOW_IA.md) — Cómo trabajar el flujo HTML (solo UI) → `ui.zig` → agregar interactividad en Zig.
-- [`docs/UI_API.md`](docs/UI_API.md) — Referencia completa y exacta de `@import("motor").ui`, `Element` y `Style`.
-- [`docs/INTERACTIVIDAD.md`](docs/INTERACTIVIDAD.md) — Recetas compilables de drag, colisiones sólidas, `z-index`, `Store(T)`, `textStore` y clicks.
-- [`docs/HTML_TAILWIND.md`](docs/HTML_TAILWIND.md) — Referencia del traductor `html2zig` y clases Tailwind soportadas.
-- [`docs/ARQUITECTURA_RENDIMIENTO.md`](docs/ARQUITECTURA_RENDIMIENTO.md) — Arquitectura interna de `/src`, reglas de memoria, repintado parcial y pruebas seguras en Windows.
+- [`docs/AI_WORKFLOW.md`](docs/AI_WORKFLOW.md) — How to work the HTML (UI only) → `ui.zig` → add interactivity in Zig flow.
+- [`docs/UI_API.md`](docs/UI_API.md) — Complete, exact reference of `@import("motor").ui`, `Element` and `Style`.
+- [`docs/INTERACTIVITY.md`](docs/INTERACTIVITY.md) — Compilable recipes for drag, solid collisions, `z-index`, `Store(T)`, `textStore` and clicks.
+- [`docs/HTML_TAILWIND.md`](docs/HTML_TAILWIND.md) — Reference of the `html2zig` translator and the supported Tailwind classes.
+- [`docs/ARCHITECTURE_PERFORMANCE.md`](docs/ARCHITECTURE_PERFORMANCE.md) — Internal architecture of `/src`, memory rules, partial repaint and safe testing on Windows.

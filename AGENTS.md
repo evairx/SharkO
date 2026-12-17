@@ -26,11 +26,11 @@ Do not start document-model, editor or PPTX work unless the user asks for it. Th
 
 Read the relevant guide in `docs/` before modifying UI apps or engine internals:
 
-- `docs/WORKFLOW_IA.md` — HTML (UI only) → `ui.zig` → preview → AI adds interactivity → `.exe` workflow.
+- `docs/AI_WORKFLOW.md` — HTML (UI only) → `ui.zig` → preview → AI adds interactivity → `.exe` workflow.
 - `docs/UI_API.md` — Exact `@import("motor").ui`, `Element`, and `Style` API reference.
-- `docs/INTERACTIVIDAD.md` — Compilable patterns for `draggable`, `.solid()`, `z-index`, `Store(T)`, `textStore`, and clicks.
+- `docs/INTERACTIVITY.md` — Compilable patterns for `draggable`, `.solid()`, `z-index`, `Store(T)`, `textStore`, and clicks.
 - `docs/HTML_TAILWIND.md` — `html2zig` translator behavior, `id="..."` variable mapping, and supported Tailwind classes.
-- `docs/ARQUITECTURA_RENDIMIENTO.md` — Engine internals, partial-repaint invariants, memory rules, and safe Windows verification.
+- `docs/ARCHITECTURE_PERFORMANCE.md` — Engine internals, partial-repaint invariants, memory rules, and safe Windows verification.
 
 ## UI Workflow: HTML → `ui.zig` → AI brings it to life → `.exe`
 
@@ -65,7 +65,8 @@ The user designs static UI visually in HTML + Tailwind (`app-html/index.html`, `
 7. **No commits** unless the user asks for them.
 8. **Language.**
    - Reply to the user in **Spanish**.
-   - UI text and user-facing documents are in Spanish.
+   - UI text shown to the user of the app is in Spanish.
+   - `README.md` and `docs/` are in **English**.
    - Identifiers and this file are in **English**.
 9. **Avoid `std.debug.panic` in release paths.** Release builds disable panics; treat failures as errors and handle them explicitly.
 
@@ -74,11 +75,11 @@ The user designs static UI visually in HTML + Tailwind (`app-html/index.html`, `
 ```
 bin/                  Clean final built app executables only (e.g. app-html.exe, app-zig.exe; never internal tools)
 docs/                 AI-oriented technical documentation in Markdown
-  WORKFLOW_IA.md      HTML (UI only) -> ui.zig -> AI interactivity workflow
+  AI_WORKFLOW.md      HTML (UI only) -> ui.zig -> AI interactivity workflow
   UI_API.md           Exact @import("motor").ui, Element, and Style reference
-  INTERACTIVIDAD.md   Recipes for drag, solid collisions, z-index, Store(T), clicks
+  INTERACTIVITY.md    Recipes for drag, solid collisions, z-index, Store(T), clicks
   HTML_TAILWIND.md    html2zig translator and Tailwind CSS class support
-  ARQUITECTURA_RENDIMIENTO.md  Engine internals, partial-repaint invariants, memory & tests
+  ARCHITECTURE_PERFORMANCE.md  Engine internals, partial-repaint invariants, memory & tests
 src/                  Zig UI and rendering engine (imported as `@import("motor")`)
                       A file that outgrew 500 lines is a facade: it keeps its public names and its
                       parts live in the folder of the same name next to it (layout/, raster/,
@@ -170,7 +171,7 @@ app-html/
   motion.zig          Tweens and GSAP-style easing curves (written here, no library)
   models/             Shark .glb files as exported; clips.txt lists the clips the app plays
   ui.backup.zig       Previous app-html interface preserved before redesign
-README.md             User-facing project overview and quickstart (Spanish)
+README.md             User-facing project overview and quickstart (English)
 ```
 
 ## Build and run
