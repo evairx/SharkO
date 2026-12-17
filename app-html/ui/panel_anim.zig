@@ -15,7 +15,7 @@ pub fn curve(t: f32) f32 {
 /// The tween restarts from the current value whenever the target flips,
 /// so reversing mid-way never jumps.
 pub const Panel = struct {
-    slot: ?*ui.Element = null,
+    width: ?*ui.Store(f32) = null,
     full_w: f32 = 0,
     value: f32 = 0,
     from: f32 = 0,
@@ -30,6 +30,7 @@ pub const Panel = struct {
         self.from = v;
         self.target = v;
         self.elapsed = duration_s;
+        self.apply();
     }
 
     pub fn step(self: *Panel, shown: bool, now_ns: i64) void {
@@ -53,31 +54,34 @@ pub const Panel = struct {
         self.apply();
     }
 
+    /// Publishes the current width through a store binding, so the UI
+    /// marks the slot's layout dirty and relayouts on the very next frame.
+    /// (Setting the style directly skipped that, so the width only moved
+    /// when some other input happened to trigger a layout.)
     fn apply(self: *Panel) void {
-        const el = self.slot orelse return;
+        const st = self.width orelse return;
         const width = @round(self.value * self.full_w * 2) / 2;
         if (width == self.applied) return;
-        const was_hidden = !(self.applied > 0);
         self.applied = width;
-        _ = el.setBaseStyle(.{ .width = ui.px(width) }) catch {};
-        if (width > 0) {
-            if (was_hidden) _ = el.setBaseStyle(.{ .display = .flex }) catch {};
-        } else {
-            _ = el.setBaseStyle(.{ .display = .none }) catch {};
-        }
+        st.set(width);
     }
 };
 
-/// Wraps `panel_el` (fixed `full_w` wide) in a slot that clips nothing but
-/// lets the panel slide in from the left (`from_left`) or right edge.
+/// Wraps `panel_el` in a slot whose width animates from 0 to `full_w`.
+/// The panel itself is always laid out at its full width (fixed and
+/// min width, never shrinking), so its text never wraps to the animated
+/// width; the slot only reveals it from the left (`from_left`) or right edge.
 pub fn slot(a: std.mem.Allocator, panel: *Panel, panel_el: *ui.Element, full_w: f32, from_left: bool, shown: bool) !*ui.Element {
-    _ = panel_el.absolute().top(0).bottom(0).w(ui.px(full_w));
+    _ = panel_el.absolute().top(0).bottom(0).w(ui.px(full_w)).minW(ui.px(full_w)).flexShrink(0);
     if (from_left) _ = panel_el.right(0) else _ = panel_el.left(0);
     const s = try ui.div(a);
     _ = s.relative().hFull().flexShrink(0).w(ui.px(0)).children(&.{panel_el});
-    panel.slot = s;
+    const st = try a.create(ui.Store(f32));
+    st.* = ui.Store(f32).init(a, if (shown) full_w else 0);
+    try ui.widthStore(a, s, st);
+    panel.width = st;
     panel.full_w = full_w;
     panel.jump(shown);
-    panel.apply();
+    panel.applied = if (shown) full_w else 0;
     return s;
 }

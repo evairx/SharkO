@@ -26,6 +26,13 @@ pub fn bindPositionStore(a: std.mem.Allocator, elem: *element.Element, st: *Stor
     try bindElementValueStore([2]f32, a, elem, st, applyPosition);
 }
 
+/// Binds the element's width (px) to a store. A width of 0 or less hides
+/// the element (display none); anything above shows it as flex. Every change
+/// is reported as a layout change so the frame relayouts the same frame.
+pub fn bindWidthStore(a: std.mem.Allocator, elem: *element.Element, st: *Store(f32)) !void {
+    try bindElementValueStore(f32, a, elem, st, applyWidth);
+}
+
 fn bindElementValueStore(
     comptime T: type,
     a: std.mem.Allocator,
@@ -119,6 +126,17 @@ fn applyMotion(elem: *element.Element, m: element.Motion) element.Change {
 fn applyPosition(elem: *element.Element, pos: [2]f32) element.Change {
     const moved = elem.moveTo(pos[0], pos[1]);
     return .{ .paint = moved, .moved = moved };
+}
+
+fn applyWidth(elem: *element.Element, width: f32) element.Change {
+    var c = element.Change{ .layout = true, .paint = true };
+    if (width > 0) {
+        c.merge(elem.setBaseStyle(.{ .width = .{ .unit = .px, .v = width } }) catch .{});
+        c.merge(elem.setBaseStyle(.{ .display = .flex }) catch .{});
+    } else {
+        c.merge(elem.setBaseStyle(.{ .display = .none }) catch .{});
+    }
+    return c;
 }
 
 fn applyScale(elem: *element.Element, scale: f32) element.Change {
