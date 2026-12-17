@@ -7,6 +7,7 @@ const slide = @import("slide.zig");
 const slide_image = @import("slide_image.zig");
 const agents = @import("agents.zig");
 const ocean_mod = @import("../ocean.zig");
+const fx = @import("fx.zig");
 const w = motor.win32;
 const ui = motor.ui;
 const layout = motor.layout;
@@ -20,7 +21,9 @@ pub fn paintOcean(rr: *gpu.Renderer, x: f32, y: f32, width: f32, height: f32, sc
     showPickedAttachments(self);
     slide_image.showPickedImage(self);
     fitChat(self);
-    self.top_bar.animatePanels(w.clockNow());
+    const now = w.clockNow();
+    _ = fx.step(now);
+    self.top_bar.animatePanels(now);
     slide.fitSlide(self);
     self.ocean_mutex.lock();
     defer self.ocean_mutex.unlock();

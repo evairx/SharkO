@@ -21,6 +21,10 @@ pub const Motion = struct {
     x: f32 = 0,
     y: f32 = 0,
     move: bool = false,
+    /// When set, the element's background follows this color (animated colors).
+    bg: ?@import("../color.zig").Rgba = null,
+    /// When set, the element's text and `currentColor` follow this color.
+    color: ?@import("../color.zig").Rgba = null,
 };
 
 pub const DragOptions = struct {

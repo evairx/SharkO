@@ -115,6 +115,8 @@ fn applyMotion(elem: *element.Element, m: element.Motion) element.Change {
     const s = if (m.scale > 0.001) m.scale else 0.001;
     c.merge(elem.setBaseStyle(.{ .scale = s }) catch .{});
     c.merge(elem.setBaseStyle(.{ .opacity = m.opacity }) catch .{});
+    if (m.bg) |b| c.merge(elem.setBaseStyle(.{ .bg = b }) catch .{});
+    if (m.color) |col| c.merge(elem.setBaseStyle(.{ .color = col }) catch .{});
     if (m.move) {
         const moved = elem.moveTo(m.x, m.y);
         c.paint = c.paint or moved;
