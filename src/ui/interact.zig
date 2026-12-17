@@ -51,6 +51,7 @@ pub const Interaction = struct {
     last_click_y: f32 = 0,
     click_count: u8 = 0,
     input_pointer_ev: ?InputPointerEvent = null,
+    plain: bool = true,
     wheel_ev: ?WheelEvent = null,
 
     pub const InputPointerKind = enum { down, drag, up };
@@ -236,6 +237,13 @@ pub const Interaction = struct {
         self.scratch.clearRetainingCapacity();
         if (m.inside and !pointInOverlays(x, y, overlays)) {
             _ = hit(root, x, y, identity, &self.scratch, self.a);
+        }
+        self.plain = true;
+        for (self.scratch.items) |e| {
+            if (e.on_click != null or e.kind == .input_text or e.text_sink != null or e.is_draggable or e.on_pointer_move != null or e.on_hover != null or e.input_state != null or e.on_wheel != null) {
+                self.plain = false;
+                break;
+            }
         }
 
         if (m.wheel != 0) {

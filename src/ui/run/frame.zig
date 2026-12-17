@@ -7,6 +7,7 @@ const store = @import("../store.zig");
 const rt = @import("../render_tree.zig");
 const damage = @import("damage.zig");
 const run = @import("../run.zig");
+const win_frame = @import("../../window/frame.zig");
 const relayoutDirty = damage.relayoutDirty;
 const syncDirtyBounds = damage.syncDirtyBounds;
 const collectPartialClips = damage.collectPartialClips;
@@ -58,6 +59,7 @@ pub fn frameImpl(app: *App, rr: *gpu.Renderer) void {
     app.store_queue.beginFrame();
 
     var changed = app.in.update(app.root, rr.getMouse(), s, app.overlays.items);
+    win_frame.setPlain(app.in.plain);
     app.dirty.appendSlice(app.a, app.in.dirty.items) catch {};
     for (app.pending_style_dirty.items) |dirty| {
         changed.merge(dirty.ch);
@@ -230,6 +232,7 @@ pub fn frameImpl(app: *App, rr: *gpu.Renderer) void {
 
     if (relaid and rr.getMouse().inside) {
         const ch2 = app.in.update(app.root, rr.getMouse(), s, app.overlays.items);
+        win_frame.setPlain(app.in.plain);
         rr.setCursor(app.in.cursor);
         if (ch2.any()) {
             app.dirty.appendSlice(app.a, app.in.dirty.items) catch {};

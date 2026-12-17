@@ -7,6 +7,7 @@ pub const WM_NCCALCSIZE: u32 = 0x0083;
 pub const WM_NCHITTEST: u32 = 0x0084;
 
 const HTCLIENT: w.LRESULT = 1;
+pub const HTCAPTION: w.LRESULT = 2;
 
 const GWL_STYLE: i32 = -16;
 const WS_MAXIMIZE: u32 = 0x01000000;
@@ -30,6 +31,8 @@ pub const Command = enum(usize) {
 
 var target = std.atomic.Value(usize).init(0);
 var fullscreen_now = std.atomic.Value(bool).init(false);
+var strip_dip = std.atomic.Value(u32).init(0);
+var plain = std.atomic.Value(bool).init(false);
 var own_bar = false;
 var fullscreen = false;
 var saved: w.WINDOWPLACEMENT = .{};
@@ -47,6 +50,14 @@ pub fn request(cmd: Command) void {
     if (raw == 0) return;
     const hwnd: w.HWND = @ptrFromInt(raw);
     _ = w.PostMessageW(hwnd, WM_FRAME, @intFromEnum(cmd), 0);
+}
+
+pub fn setDragStrip(dip: u32) void {
+    strip_dip.store(dip, .release);
+}
+
+pub fn setPlain(v: bool) void {
+    plain.store(v, .release);
 }
 
 pub fn isFullscreen() bool {
@@ -86,17 +97,27 @@ pub fn ncCalcSize(hwnd: w.HWND, wparam: w.WPARAM, lparam: w.LPARAM) ?w.LRESULT {
     return 0;
 }
 
-pub fn ncHitTest(hwnd: w.HWND, lparam: w.LPARAM) ?w.LRESULT {
-    if (!own_bar) return null;
+pub fn clientPoint(hwnd: w.HWND, lparam: w.LPARAM) ?w.POINT {
     const raw: usize = @bitCast(lparam);
     var pt = w.POINT{
         .x = @as(i16, @bitCast(@as(u16, @truncate(raw)))),
         .y = @as(i16, @bitCast(@as(u16, @truncate(raw >> 16)))),
     };
     if (ScreenToClient(hwnd, &pt) == 0) return null;
+    return pt;
+}
+
+pub fn ncHitTest(hwnd: w.HWND, lparam: w.LPARAM) ?w.LRESULT {
+    if (!own_bar) return null;
+    const pt = clientPoint(hwnd, lparam) orelse return null;
     var rc: w.RECT = undefined;
     if (w.GetClientRect(hwnd, &rc) == 0) return null;
     if (pt.x < rc.left or pt.x >= rc.right or pt.y < rc.top or pt.y >= rc.bottom) return null;
+    if (!fullscreen and plain.load(.acquire)) {
+        const dpi = w.GetDpiForWindow(hwnd);
+        const strip: i32 = @intCast((strip_dip.load(.acquire) * (if (dpi == 0) 96 else dpi)) / 96);
+        if (pt.y < rc.top + strip) return HTCAPTION;
+    }
     return HTCLIENT;
 }
 
