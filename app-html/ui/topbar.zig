@@ -4,7 +4,8 @@ const ui = motor.ui;
 const frame = motor.window.frame;
 const panel_anim = @import("panel_anim.zig");
 
-pub const height: f32 = 44;
+pub const bar_top: f32 = 12;
+pub const height: f32 = bar_top + 38 + 6;
 
 pub const icon_color: u32 = 0xB9DCF3;
 pub const icon_hover_color: u32 = 0xF2FAFF;
@@ -165,14 +166,14 @@ pub fn buildTopBar(a: std.mem.Allocator, bar_state: *TopBar, slides_mode: *ui.St
     const bar = try ui.div(a);
     switch (slides_side) {
         .right => {
-            _ = bar.absolute().top(3).right(8).z(90).flex().itemsCenter().gap(8)
+            _ = bar.absolute().top(bar_top).right(8).z(90).flex().itemsCenter().gap(8)
                 .children(&.{ slides_chip, pill });
             return bar;
         },
         .left => {
             const spacer = try ui.div(a);
             _ = spacer.flex1().h(ui.px(1)).with(.{ .pointer = false });
-            _ = bar.absolute().top(3).left(8).right(8).z(90).flex().itemsCenter()
+            _ = bar.absolute().top(bar_top).left(8).right(8).z(90).flex().itemsCenter()
                 .children(&.{ slides_chip, spacer, pill });
             return bar;
         },

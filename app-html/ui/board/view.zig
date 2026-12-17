@@ -4,6 +4,7 @@ const state_mod = @import("state.zig");
 const input = @import("input.zig");
 const paint = @import("paint.zig");
 const app_view = @import("../view.zig");
+const topbar = @import("../topbar.zig");
 const ui = motor.ui;
 const BoardState = state_mod.BoardState;
 
@@ -340,7 +341,7 @@ pub fn build(a: std.mem.Allocator, s: *BoardState) !*ui.Element {
     const images = try tip(a, s, try drawerButton(a, photo_svg, null, "Imágenes", &s.drawer_images), "Imágenes que ya importaste: clic para ponerlas otra vez");
     _ = images.on_click_fn(input.onImages, s);
     const drawers = try panelShell(a);
-    _ = drawers.absolute().top(12).right(12).h(ui.px(bar_h)).px(6).flex().itemsCenter().gap(2).z(5)
+    _ = drawers.absolute().top(topbar.height).right(12).h(ui.px(bar_h)).px(6).flex().itemsCenter().gap(2).z(5)
         .children(&.{ boards, try sep(a), images });
 
     const tip_text = try ui.textStore([]const u8, a, &s.tip_label, "", "");
