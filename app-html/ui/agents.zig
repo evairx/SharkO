@@ -18,12 +18,15 @@ pub const Agent = struct {
     logo: []const u8,
     /// Shown in a small badge only when the logo is missing from the pak.
     letter: []const u8,
+    /// Size of the logo on the card. A wide logo gets more width so it looks as big as the square ones.
+    logo_w: f32 = logo_px,
+    logo_h: f32 = logo_px,
 };
 
 pub const agents = [_]Agent{
     .{ .name = "Antigravity", .logo = "logo-antigravity", .letter = "A" },
     .{ .name = "Codex", .logo = "logo-codex", .letter = "X" },
-    .{ .name = "Claude", .logo = "logo-claude", .letter = "C" },
+    .{ .name = "Claude", .logo = "logo-claude", .letter = "C", .logo_w = 66, .logo_h = 42 },
     .{ .name = "CommandCode", .logo = "logo-commandcode", .letter = "C" },
 };
 
@@ -197,8 +200,12 @@ fn buildLogo(a: std.mem.Allocator, agent: Agent) !*ui.Element {
     if (logoSource(a, agent.logo)) |source| {
         defer a.free(source);
         const picture = try ui.image(a, source);
-        _ = picture.w(ui.px(logo_px)).h(ui.px(logo_px)).flexShrink(0).rounded(16).with(.{ .pointer = false });
-        return picture;
+        _ = picture.w(ui.px(agent.logo_w)).h(ui.px(agent.logo_h)).flexShrink(0).with(.{ .pointer = false });
+        const slot = try ui.div(a);
+        _ = slot.h(ui.px(logo_px)).flexShrink(0).flex().itemsCenter().justifyCenter()
+            .with(.{ .pointer = false })
+            .children(&.{picture});
+        return slot;
     }
     const letter = try ui.textNode(a, agent.letter);
     _ = letter.fontSize(24).fontWeight(900).colorHex(0xF4FAFF);
