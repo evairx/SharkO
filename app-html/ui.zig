@@ -148,7 +148,7 @@ fn runApp(console: DevConsole) !void {
         .agent_page_motion = .{ ui.stores(ui.Motion, a, agents.pagePose(0, 0)), ui.stores(ui.Motion, a, agents.pagePose(1, 0)) },
         .agent_page_visible = .{ ui.stores(bool, a, agents.pageVisible(0, 0)), ui.stores(bool, a, agents.pageVisible(1, 0)) },
         .agent_arrow_motion = .{ ui.stores(ui.Motion, a, agents.arrowPose(false, 0)), ui.stores(ui.Motion, a, agents.arrowPose(true, 0)) },
-        .agent_dot_motion = ui.stores(ui.Motion, a, agents.indicatorPose(0)),
+        .agent_dot_motion = .{ ui.stores(ui.Motion, a, agents.dotPose(0, 0)), ui.stores(ui.Motion, a, agents.dotPose(1, 0)) },
     };
     for (&state.attachment_names) |*name| name.* = ui.stores([]const u8, a, "");
     for (&state.attachment_visible) |*visible| visible.* = ui.stores(bool, a, false);

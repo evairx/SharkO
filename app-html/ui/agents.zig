@@ -46,6 +46,7 @@ pub const dots_gap: f32 = 16;
 pub const page_shift: f32 = 44;
 pub const page_ms: f32 = 420;
 pub const arrow_dim: f32 = 0.32;
+pub const dot_dim: f32 = 0.35;
 
 pub const page_w: f32 = card_w * per_page + card_gap * (per_page - 1);
 
@@ -94,8 +95,10 @@ pub fn arrowPose(right: bool, t: f32) ui.Motion {
     return .{ .opacity = arrow_dim + (1 - arrow_dim) * reach };
 }
 
-pub fn indicatorPose(t: f32) ui.Motion {
-    return .{ .x = t * (dot_px + dot_space), .move = true };
+/// A dot is bright and a bit bigger while its page shows.
+pub fn dotPose(page: usize, t: f32) ui.Motion {
+    const shown = if (page == 0) 1 - t else t;
+    return .{ .opacity = dot_dim + (1 - dot_dim) * shown, .scale = 1 + 0.25 * shown };
 }
 
 /// Puts every piece of the carousel where `t` says. Called from the effects thread.
@@ -106,7 +109,7 @@ pub fn applyPage(self: *AppState, t: f32) void {
     }
     self.agent_arrow_motion[0].set(arrowPose(false, t));
     self.agent_arrow_motion[1].set(arrowPose(true, t));
-    self.agent_dot_motion.set(indicatorPose(t));
+    for (0..page_count) |p| self.agent_dot_motion[p].set(dotPose(p, t));
 }
 
 fn targetPage(current: u8, nav: Nav) u8 {
@@ -135,6 +138,7 @@ fn onNav(ctx: ?*anyopaque) void {
 
 fn onWheel(delta: f32, ctx: ?*anyopaque) void {
     const self: *AppState = @ptrCast(@alignCast(ctx.?));
+    motor.devtrace.mark("agentes: rueda {d:.1}.", .{delta});
     if (delta < 0) goTo(self, .next) else if (delta > 0) goTo(self, .prev);
 }
 
@@ -259,25 +263,20 @@ fn buildArrow(a: std.mem.Allocator, state: *AppState, right: bool) !*ui.Element 
 }
 
 fn buildDots(a: std.mem.Allocator, state: *AppState) !*ui.Element {
-    var dots: [page_count + 1]*ui.Element = undefined;
-    for (0..page_count) |page| {
+    var dots: [page_count]*ui.Element = undefined;
+    for (&dots, 0..) |*dot, page| {
         const mark = try ui.div(a);
-        _ = mark.w(ui.px(dot_px)).h(ui.px(dot_px)).rounded(999).bgColor(ui.rgba(0x55D8ECFF)).with(.{ .pointer = false });
+        _ = mark.w(ui.px(dot_px)).h(ui.px(dot_px)).rounded(999).bgColor(ui.rgba(0xFFF4FAFF)).with(.{ .pointer = false });
+        try ui.motionStore(a, mark, &state.agent_dot_motion[page]);
         state.agent_nav[2 + page] = .{ .state = state, .nav = if (page == 0) .first else .second };
         const hit = try ui.button(a, "");
         _ = hit.w(ui.px(dot_px + dot_space)).h(ui.px(dots_h)).flex().itemsCenter().justifyCenter()
             .on_click_fn(onNav, &state.agent_nav[2 + page])
             .children(&.{mark});
-        dots[page] = hit;
+        dot.* = hit;
     }
-    const indicator = try ui.div(a);
-    _ = indicator.absolute().left(dot_space / 2).top((dots_h - dot_px) / 2).w(ui.px(dot_px)).h(ui.px(dot_px)).rounded(999)
-        .bgColor(ui.rgba(0xFFF4FAFF)).with(.{ .pointer = false });
-    try ui.motionStore(a, indicator, &state.agent_dot_motion);
-    dots[page_count] = indicator;
-
     const row = try ui.div(a);
-    _ = row.relative().h(ui.px(dots_h)).flex().itemsCenter().children(&dots);
+    _ = row.h(ui.px(dots_h)).flex().itemsCenter().children(&dots);
     return row;
 }
 
