@@ -281,7 +281,7 @@ pub fn buildWorkspaceView(a: std.mem.Allocator, state: *AppState) !*ui.Element {
     state.chat_rows = rows;
 
     const chat_list = try ui.div(a);
-    _ = chat_list.absolute().inset(0).p4(24, 20, chat_list_pad_bottom, 20).flexCol().gap(8)
+    _ = chat_list.absolute().inset(0).p4(24 + topbar.height, 20, chat_list_pad_bottom, 20).flexCol().gap(8)
         .children(&rows);
 
     const chat_area = try ui.div(a);
@@ -364,11 +364,11 @@ pub fn buildWorkspaceView(a: std.mem.Allocator, state: *AppState) !*ui.Element {
     try ui.displayStore(a, sidebar, &state.top_bar.chat_shown, .flex, .none);
 
     const body = try ui.div(a);
-    _ = body.relative().wFull().flex1().minH(ui.px(0)).flex()
+    _ = body.relative().wFull().hFull().flex()
         .children(&.{ editor, doc_view, sidebar });
 
     const view = try ui.div(a);
-    _ = view.absolute().left(0).top(0).wFull().hFull().flexCol()
-        .children(&.{ top_bar, body });
+    _ = view.absolute().left(0).top(0).wFull().hFull()
+        .children(&.{ body, top_bar });
     return view;
 }

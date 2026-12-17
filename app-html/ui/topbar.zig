@@ -7,14 +7,14 @@ pub const height: f32 = 40;
 
 pub const icon_color: u32 = 0xB9DCF3;
 pub const icon_hover_color: u32 = 0xF2FAFF;
-pub const button_bg: u32 = 0xC4061B2E;
-pub const button_border: u32 = 0x5A2C6E9C;
+pub const pill_bg: u32 = 0xC4061B2E;
+pub const pill_border: u32 = 0x5A2C6E9C;
 pub const button_hover_bg: u32 = 0xF0124266;
 pub const close_hover_bg: u32 = 0xFFC2414B;
 pub const chat_on_bg: u32 = 0xFF134A72;
 pub const divider_color: u32 = 0x803A7AA8;
 
-pub const button_shadow: ui.Shadow = .{ .offset_x = 0, .offset_y = 2, .blur = 8, .spread = -2, .color = .{ .r = 0, .g = 0.02, .b = 0.05, .a = 0.35 } };
+pub const pill_shadow: ui.Shadow = .{ .offset_x = 0, .offset_y = 2, .blur = 10, .spread = -2, .color = .{ .r = 0, .g = 0.02, .b = 0.05, .a = 0.35 } };
 
 pub const close_svg =
     \\<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="icon icon-tabler icons-tabler-outline icon-tabler-x"><path stroke="none" d="M0 0h24v24H0z" fill="none" /><path d="M18 6l-12 12" /><path d="M6 6l12 12" /></svg>
@@ -75,7 +75,6 @@ fn iconButton(a: std.mem.Allocator, svg_src: []const u8, hover_bg: u32, f: *cons
     _ = icon.w(ui.px(17)).h(ui.px(17));
     const button = try ui.button(a, "");
     _ = button.relative().w(ui.px(32)).h(ui.px(32)).flexShrink(0).rounded(999).colorHex(icon_color)
-        .bgColor(ui.rgba(button_bg)).borderColor(1, ui.rgba(button_border)).with(.{ .shadow = button_shadow })
         .hover_of(&.{ .{ .bg = ui.rgba(hover_bg) }, .{ .color = ui.rgb(icon_hover_color) } })
         .children(&.{icon})
         .on_click_fn(f, ctx);
@@ -90,7 +89,7 @@ pub fn buildTopBar(a: std.mem.Allocator, bar_state: *TopBar) !*ui.Element {
     const minimize_btn = try iconButton(a, minimize_svg, button_hover_bg, TopBar.onMinimize, null);
 
     const divider = try ui.div(a);
-    _ = divider.w(ui.px(1)).h(ui.px(18)).flexShrink(0).margin(.{ .left = 2, .right = 2 }).bgColor(ui.rgba(divider_color));
+    _ = divider.w(ui.px(1)).h(ui.px(18)).flexShrink(0).margin(.{ .left = 4, .right = 4 }).bgColor(ui.rgba(divider_color));
 
     const chat_on = try ui.div(a);
     _ = chat_on.absolute().inset(0).rounded(999).bgColor(ui.rgba(chat_on_bg)).with(.{ .pointer = false });
@@ -99,16 +98,13 @@ pub fn buildTopBar(a: std.mem.Allocator, bar_state: *TopBar) !*ui.Element {
     _ = chat_icon.w(ui.px(17)).h(ui.px(17));
     const chat_btn = try ui.button(a, "");
     _ = chat_btn.relative().w(ui.px(32)).h(ui.px(32)).flexShrink(0).rounded(999).colorHex(icon_color)
-        .bgColor(ui.rgba(button_bg)).borderColor(1, ui.rgba(button_border)).with(.{ .shadow = button_shadow })
         .hover_of(&.{ .{ .bg = ui.rgba(button_hover_bg) }, .{ .color = ui.rgb(icon_hover_color) } })
         .children(&.{ chat_on, chat_icon })
         .on_click_fn(TopBar.onChat, bar_state);
 
-    const spacer = try ui.div(a);
-    _ = spacer.flex1().h(ui.px(1));
-
-    const bar = try ui.div(a);
-    _ = bar.relative().z(90).wFull().h(ui.px(height)).flexShrink(0).flex().itemsCenter().px(10).gap(8)
-        .children(&.{ spacer, chat_btn, divider, minimize_btn, fullscreen_btn, close_btn });
-    return bar;
+    const pill = try ui.div(a);
+    _ = pill.absolute().top(4).right(8).z(90).flex().itemsCenter().p(3).gap(2).rounded(999)
+        .bgColor(ui.rgba(pill_bg)).borderColor(1, ui.rgba(pill_border)).with(.{ .shadow = pill_shadow })
+        .children(&.{ chat_btn, divider, minimize_btn, fullscreen_btn, close_btn });
+    return pill;
 }

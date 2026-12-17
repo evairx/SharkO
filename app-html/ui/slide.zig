@@ -5,7 +5,6 @@ const view = @import("view.zig");
 const slide_image = @import("slide_image.zig");
 const slide_place = @import("slide_place.zig");
 const slide_shapes = @import("slide_shapes.zig");
-const topbar = @import("topbar.zig");
 const ui = motor.ui;
 const AppState = app_state.AppState;
 const Shape = slide_shapes.Shape;
@@ -243,7 +242,7 @@ pub fn buildSlideEditor(a: std.mem.Allocator, state: *AppState) !*ui.Element {
         k += 1;
     }
 
-    const reserved_h = 2 * editor_pad + toolbar_h + toolbar_gap + topbar.height;
+    const reserved_h = 2 * editor_pad + toolbar_h + toolbar_gap;
     const slide = try ui.div(a);
     _ = slide.relative().z(0).flexShrink(0).w(ui.pct(100))
         .maxW(ui.vh(100 * ratio).offsetPx(-reserved_h * ratio))
