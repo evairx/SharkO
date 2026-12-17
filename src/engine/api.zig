@@ -2,6 +2,14 @@ pub const symbol = "engine_api";
 pub const GetApiFn = *const fn () callconv(.c) *const Api;
 
 pub const LogFn = *const fn (text: [*]const u8, len: usize) callconv(.c) void;
+pub const StatusFn = *const fn (status: Status) callconv(.c) void;
+
+pub const Status = enum(u32) {
+    downloading = 1,
+    _,
+};
+
+pub const max_cache_ttl_s: u32 = 60 * 60;
 
 pub const Config = extern struct {
     size: u32 = @sizeOf(Config),
@@ -15,6 +23,7 @@ pub const Config = extern struct {
     cache_ttl_s: u32,
     log: ?LogFn,
     exe_version: [*:0]const u8,
+    status: ?StatusFn = null,
 };
 
 pub const Action = enum(u32) {

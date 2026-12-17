@@ -66,8 +66,8 @@ pub fn main() void {
 
     importBeside();
     cache_says_load = checkCache();
-    splash.setMode(if (cache_says_load) .loading else .updating);
-    console.print("[launcher] Primer cuadro: {s}.", .{if (cache_says_load) "solo el spinner, latest\\ está completo" else "\"Actualizando\""});
+    splash.setMode(if (engine == null) .updating else .loading);
+    console.print("[launcher] Primer cuadro: {s}.", .{if (cache_says_load) "solo el spinner, latest\\ es la versión de la caché" else if (engine != null) "solo el spinner mientras pregunto la versión; \"Actualizando\" si hay que bajar una" else "\"Actualizando\", falta engine.dll"});
 
     _ = w.SetProcessDpiAwarenessContext(@as(isize, -4));
     window = splash.open();
@@ -97,6 +97,7 @@ pub fn main() void {
 }
 
 fn startApp() void {
+    app_started.store(true, .release);
     console.print("[launcher] Abro la app en esta misma ventana: dibuja ahí apenas tenga su primer cuadro.", .{});
     const host: abi.Host = .{
         .host_contract = opts.exe_contract,
@@ -264,10 +265,21 @@ fn openEngine() !void {
         .cache_ttl_s = opts.cache_ttl_s,
         .log = console.engineLog,
         .exe_version = std.fmt.comptimePrint("{s}", .{opts.launcher_version}),
+        .status = engineStatus,
     };
     if (e.open(&cfg) != 0) console.print("[launcher] El engine abrió con problemas: sigue sin actualizar.", .{});
     engine_module = module;
     engine = e;
+}
+
+var app_started = std.atomic.Value(bool).init(false);
+
+fn engineStatus(status: api.Status) callconv(.c) void {
+    if (app_started.load(.acquire)) return;
+    if (status == .downloading) {
+        splash.setMode(.updating);
+        console.print("[launcher] Hay una versión nueva: muestro \"Actualizando\" mientras baja; la app abre en esta misma ventana al terminar.", .{});
+    }
 }
 
 fn checkCache() bool {
@@ -360,6 +372,7 @@ fn watchMain(_: ?*anyopaque) callconv(.winapi) u32 {
                 }
             }
             _ = w.FreeLibrary(ready.module);
+            app_started.store(false, .release);
             unloadEngine();
             if (refused_code == abi.exit_needs_restart) parkOnRestart();
         }

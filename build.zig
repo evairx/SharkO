@@ -26,7 +26,7 @@ pub fn build(b: *std.Build) void {
     const engine_contract = b.option(u16, "engine_contract", "Contract engine.dll reports (0 = abi.zig's)") orelse 0;
     const min_engine_contract = b.option(u16, "min_engine_contract", "Oldest engine contract the core runs with (0 = abi.zig's)") orelse 0;
     const engine_salt = b.option([]const u8, "engine_salt", "Extra text exported by engine.dll (tests)") orelse "";
-    const cache_ttl_s = b.option(u32, "cache_ttl", "Seconds the cached latest version stays fresh") orelse 3 * 60 * 60;
+    const cache_ttl_s = b.option(u32, "cache_ttl", "Seconds the cached latest version stays fresh") orelse 60 * 60;
     const retry_s = b.option(u32, "retry", "Seconds between tries when a check or download fails") orelse 30;
 
     const html_path = b.option([]const u8, "html", "HTML input file for html-to-zig / emit-html") orelse "app-html/index.html";

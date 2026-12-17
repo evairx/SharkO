@@ -20,6 +20,7 @@ var env_len: usize = 0;
 pub var target: net.Target = .{};
 pub var agent: [96:0]u16 = undefined;
 var log_fn: ?api.LogFn = null;
+var status_fn: ?api.StatusFn = null;
 var enabled = false;
 
 pub var exe_key: ?u64 = null;
@@ -66,6 +67,14 @@ pub fn log(comptime fmt: []const u8, args: anytype) void {
     f(text.ptr, text.len);
 }
 
+pub fn ttlMs() i64 {
+    return @as(i64, @min(cfg.cache_ttl_s, api.max_cache_ttl_s)) * 1000;
+}
+
+fn tell(st: api.Status) void {
+    if (status_fn) |f| f(st);
+}
+
 pub fn nowMs() i64 {
     var ft: w.FILETIME = undefined;
     w.GetSystemTimePreciseAsFileTime(&ft);
@@ -77,6 +86,7 @@ fn open(c: *const api.Config) callconv(.c) i32 {
     const n = @min(c.size, @sizeOf(api.Config));
     @memcpy(std.mem.asBytes(&cfg)[0..n], @as([*]const u8, @ptrCast(c))[0..n]);
     log_fn = if (c.size >= @offsetOf(api.Config, "log") + @sizeOf(?api.LogFn)) c.log else null;
+    status_fn = if (c.size >= @offsetOf(api.Config, "status") + @sizeOf(?api.StatusFn)) c.status else null;
     exe_key = if (c.size >= @offsetOf(api.Config, "exe_version") + @sizeOf([*:0]const u8)) versionKey(std.mem.span(c.exe_version)) else null;
     enabled = c.update_enabled != 0;
     const host = std.mem.span(c.host);
@@ -200,13 +210,13 @@ fn startup(plan: *api.Plan) callconv(.c) void {
         return;
     }
     const now = nowMs();
-    const ttl_ms = @as(i64, cfg.cache_ttl_s) * 1000;
+    const ttl_ms = ttlMs();
 
     var cached: db_mod.CachedVersion = .{};
     const have = db_ok and (db_mod.getVersion(&db, env(), &cached) catch false);
     var latest_v: ?Latest = null;
     var from_net = false;
-    if (have and now - cached.fetched_at < ttl_ms) {
+    if (have and now - cached.fetched_at >= 0 and now - cached.fetched_at < ttl_ms) {
         latest_v = Latest.parse(cached.text());
         if (latest_v) |l| {
             if (olderThanExe(l.m.ver())) {
@@ -287,6 +297,8 @@ fn startup(plan: *api.Plan) callconv(.c) void {
         plan.action = .apply;
         return;
     }
+    tell(.downloading);
+    log("Bajo la versión {s} con la ventana abierta; al terminar la abro en esta misma ventana.", .{l.m.ver()});
     stageLatest(&l, &needs) catch |err| {
         if (err == error.HttpStatus) {
             log("No pude bajar la versión {s}: {s} (HTTP {d}).", .{ l.m.ver(), describe(err), net.last_status });
@@ -331,13 +343,27 @@ fn peek(plan: *api.Plan) callconv(.c) void {
         const e = m.entries[i];
         if (e.present and !latestMatches(files.set_files[i], e)) return;
     }
+    var cached: db_mod.CachedVersion = .{};
+    if (!db_ok or !(db_mod.getVersion(&db, env(), &cached) catch false)) {
+        log("latest\\ tiene la versión {s}, pero no hay versión en caché: pregunto al servidor antes de abrir.", .{m.ver()});
+        return;
+    }
+    const age = nowMs() - cached.fetched_at;
+    if (age < 0 or age >= ttlMs()) {
+        log("La versión en caché venció (de hace {d} min; dura {d} min): pregunto al servidor antes de abrir.", .{ @divTrunc(@max(age, 0), 60_000), @divTrunc(ttlMs(), 60_000) });
+        return;
+    }
+    const cl = Latest.parse(cached.text()) orelse return;
+    if (!std.mem.eql(u8, cl.m.ver(), m.ver())) {
+        log("La caché dice que la última es {s} y latest\\ tiene {s}: la bajo antes de abrir.", .{ cl.m.ver(), m.ver() });
+        return;
+    }
     setVersion(plan, m.ver());
-    log("latest\\ tiene la versión {s} completa: abro la app sin esperar a la red (reviso versiones en segundo plano).", .{m.ver()});
+    log("latest\\ tiene la versión {s}, la misma de la caché (de hace {d} min; vence en {d} min): abro la app sin esperar a la red.", .{ m.ver(), @divTrunc(age, 60_000), @divTrunc(ttlMs() - age, 60_000) });
     plan.action = .load;
 }
 
 const first_check_ms: i64 = 4000;
-const fresh_ms: i64 = 60_000;
 
 fn watch() callconv(.c) void {
     if (!enabled or watch_thread != null) return;
@@ -346,15 +372,16 @@ fn watch() callconv(.c) void {
 }
 
 fn watchMain(_: ?*anyopaque) callconv(.winapi) u32 {
-    const ttl_ms = @as(i64, cfg.cache_ttl_s) * 1000;
+    const ttl_ms = ttlMs();
     var wait_ms: i64 = first_check_ms;
     if (db_ok) {
         var cached: db_mod.CachedVersion = .{};
         if (db_mod.getVersion(&db, env(), &cached) catch false) {
             const age = nowMs() - cached.fetched_at;
-            if (age < fresh_ms) wait_ms = ttl_ms - age;
+            if (age >= 0 and age < ttl_ms) wait_ms = @max(ttl_ms - age, first_check_ms);
         }
     }
+    log("Reviso versiones en segundo plano en {d} s.", .{@divTrunc(wait_ms, 1000)});
     while (true) {
         const ms: u32 = @intCast(std.math.clamp(wait_ms, 1000, 24 * 3600 * 1000));
         if (w.WaitForSingleObject(stop_event.?, ms) == 0) return 0;
