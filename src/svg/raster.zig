@@ -109,19 +109,21 @@ pub const max_fitted_points = 2048;
 
 pub const whole_stroke_tolerance: f32 = 0.02;
 
+pub const max_grid_stroke: f32 = 6;
+
 pub const StrokeFit = struct {
     half_w: f32,
-    odd: bool,
 
     fn of(half_w: f32) ?StrokeFit {
         const width = half_w * 2;
+        if (!(width > 0) or width > max_grid_stroke) return null;
         const whole = @round(width);
-        if (whole < 1 or whole > 4 or @abs(width - whole) > whole_stroke_tolerance) return null;
-        return .{ .half_w = whole * 0.5, .odd = @mod(whole, 2) == 1 };
+        const fitted = if (whole >= 1 and @abs(width - whole) <= whole_stroke_tolerance) whole else width;
+        return .{ .half_w = fitted * 0.5 };
     }
 
     fn snap(self: StrokeFit, v: f32) f32 {
-        return if (self.odd) @round(v - 0.5) + 0.5 else @round(v);
+        return @round(v - self.half_w) + self.half_w;
     }
 };
 

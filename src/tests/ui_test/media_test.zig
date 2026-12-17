@@ -379,6 +379,27 @@ test "svg stroke keeps its width in pixels when an icon is drawn smaller than it
     try std.testing.expectApproxEqAbs(@as(f32, 1.75), columnCoverage(thin_16, 16, 8), 0.02);
 }
 
+test "svg straight lines put one edge on the pixel grid and keep their exact width" {
+    const a = std.testing.allocator;
+    const src = "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"#ffffff\" stroke-width=\"1.5\"><path d=\"M2 12h20\"/><path d=\"M12 2v8\"/></svg>";
+
+    const icon_16 = try rasterLine(a, src, 16, 1);
+    defer a.free(icon_16);
+    for (0..16) |y| {
+        const want: u8 = if (y == 7) 255 else if (y == 8) 128 else 0;
+        try std.testing.expectEqual(want, alphaAt(icon_16, 16, 3, y));
+    }
+    for (0..16) |x| {
+        const want: u8 = if (x == 7) 255 else if (x == 8) 128 else 0;
+        try std.testing.expectEqual(want, alphaAt(icon_16, 16, x, 4));
+    }
+
+    const icon_16_at_125 = try rasterLine(a, src, 20, 1.25);
+    defer a.free(icon_16_at_125);
+    try std.testing.expectEqual(@as(u8, 255), alphaAt(icon_16_at_125, 20, 4, 9));
+    try std.testing.expectApproxEqAbs(@as(f32, 1.875), columnCoverage(icon_16_at_125, 20, 4), 0.02);
+}
+
 test "svg stroke scales with the drawing like a web image when no minimum is given" {
     const a = std.testing.allocator;
 
