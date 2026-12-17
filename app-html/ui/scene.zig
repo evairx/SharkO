@@ -20,6 +20,7 @@ pub fn paintOcean(rr: *gpu.Renderer, x: f32, y: f32, width: f32, height: f32, sc
     showPickedAttachments(self);
     slide_image.showPickedImage(self);
     fitChat(self);
+    self.top_bar.animatePanels(w.clockNow());
     slide.fitSlide(self);
     self.ocean_mutex.lock();
     defer self.ocean_mutex.unlock();

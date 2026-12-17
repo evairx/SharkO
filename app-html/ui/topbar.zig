@@ -2,6 +2,7 @@ const std = @import("std");
 const motor = @import("motor");
 const ui = motor.ui;
 const frame = motor.window.frame;
+const panel_anim = @import("panel_anim.zig");
 
 pub const height: f32 = 44;
 
@@ -31,20 +32,52 @@ pub const chat_svg =
     \\<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="icon icon-tabler icons-tabler-outline icon-tabler-message-circle"><path stroke="none" d="M0 0h24v24H0z" fill="none" /><path d="M3 20l1.3 -3.9c-2.324 -3.437 -1.426 -7.872 2.1 -10.374c3.526 -2.501 8.59 -2.296 11.845 .48c3.255 2.777 3.695 7.266 1.029 10.501c-2.666 3.235 -7.615 4.215 -11.574 2.293l-4.7 1" /></svg>
 ;
 
+/// Slides button icon (user's choice, tabler layout-sidebar). Swap here.
+pub const slides_svg =
+    \\<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="icon icon-tabler icons-tabler-outline icon-tabler-layout-sidebar"><path stroke="none" d="M0 0h24v24H0z" fill="none" /><path d="M4 6a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2l0 -12" /><path d="M9 4l0 16" /></svg>
+;
+
+/// Where the slides chip sits in the top bar. Change here only.
+pub const SlidesSide = enum { left, right };
+pub const slides_side: SlidesSide = .left;
+
 pub const TopBar = struct {
     ready: bool = false,
     chat_shown: ui.Store(bool) = undefined,
+    strip_shown: ui.Store(bool) = undefined,
+    chat_panel: panel_anim.Panel = .{},
+    strip_panel: panel_anim.Panel = .{},
 
     pub fn init(self: *TopBar, a: std.mem.Allocator) void {
         if (self.ready) return;
         self.chat_shown = ui.stores(bool, a, true);
+        self.strip_shown = ui.stores(bool, a, false);
         self.ready = true;
     }
 
     pub fn deinit(self: *TopBar) void {
         if (!self.ready) return;
         self.chat_shown.deinit();
+        self.strip_shown.deinit();
         self.ready = false;
+    }
+
+    /// Chat sidebar and slide strip are never open together.
+    pub fn showChat(self: *TopBar, shown: bool) void {
+        if (shown) self.strip_shown.set(false);
+        self.chat_shown.set(shown);
+    }
+
+    pub fn showStrip(self: *TopBar, shown: bool) void {
+        if (shown) self.chat_shown.set(false);
+        self.strip_shown.set(shown);
+    }
+
+    /// Runs every frame: moves both panels toward their state.
+    pub fn animatePanels(self: *TopBar, now_ns: i64) void {
+        if (!self.ready) return;
+        self.chat_panel.step(self.chat_shown.get(), now_ns);
+        self.strip_panel.step(self.strip_shown.get(), now_ns);
     }
 
     pub fn enterWorkspace(_: *TopBar) void {
@@ -68,7 +101,12 @@ pub const TopBar = struct {
 
     fn onChat(ctx: ?*anyopaque) void {
         const self: *TopBar = @ptrCast(@alignCast(ctx.?));
-        self.chat_shown.set(!self.chat_shown.get());
+        self.showChat(!self.chat_shown.get());
+    }
+
+    fn onSlides(ctx: ?*anyopaque) void {
+        const self: *TopBar = @ptrCast(@alignCast(ctx.?));
+        self.showStrip(!self.strip_shown.get());
     }
 };
 
@@ -83,7 +121,22 @@ fn iconButton(a: std.mem.Allocator, svg_src: []const u8, hover_bg: u32, f: *cons
     return button;
 }
 
-pub fn buildTopBar(a: std.mem.Allocator, bar_state: *TopBar) !*ui.Element {
+fn toggleButton(a: std.mem.Allocator, svg_src: []const u8, on: *ui.Store(bool), f: *const fn (?*anyopaque) void, ctx: ?*anyopaque) !*ui.Element {
+    const on_bg = try ui.div(a);
+    _ = on_bg.absolute().inset(2).rounded(999).bgColor(ui.rgba(chat_on_bg)).with(.{ .pointer = false });
+    try ui.displayStore(a, on_bg, on, .block, .none);
+    const icon = try ui.svg(a, svg_src);
+    _ = icon.w(ui.px(17)).h(ui.px(17));
+    const button = try ui.button(a, "");
+    _ = button.relative().w(ui.px(32)).h(ui.px(32)).flexShrink(0).rounded(999).colorHex(icon_color)
+        .hover_of(&.{ .{ .bg = ui.rgba(button_hover_bg) }, .{ .color = ui.rgb(icon_hover_color) } })
+        .children(&.{ on_bg, icon })
+        .on_click_fn(f, ctx);
+    return button;
+}
+
+/// `slides_mode` is true while the PPT editor is on screen; the slides chip shows only then.
+pub fn buildTopBar(a: std.mem.Allocator, bar_state: *TopBar, slides_mode: *ui.Store(bool)) !*ui.Element {
     bar_state.init(a);
 
     const close_btn = try iconButton(a, close_svg, close_hover_bg, TopBar.onClose, null);
@@ -93,21 +146,35 @@ pub fn buildTopBar(a: std.mem.Allocator, bar_state: *TopBar) !*ui.Element {
     const divider = try ui.div(a);
     _ = divider.w(ui.px(1)).h(ui.px(18)).flexShrink(0).margin(.{ .left = 4, .right = 4 }).bgColor(ui.rgba(divider_color));
 
-    const chat_on = try ui.div(a);
-    _ = chat_on.absolute().inset(2).rounded(999).bgColor(ui.rgba(chat_on_bg)).with(.{ .pointer = false });
-    try ui.displayStore(a, chat_on, &bar_state.chat_shown, .block, .none);
-    const chat_icon = try ui.svg(a, chat_svg);
-    _ = chat_icon.w(ui.px(17)).h(ui.px(17));
-    const chat_btn = try ui.button(a, "");
-    _ = chat_btn.relative().w(ui.px(32)).h(ui.px(32)).flexShrink(0).rounded(999).colorHex(icon_color)
-        .hover_of(&.{ .{ .bg = ui.rgba(button_hover_bg) }, .{ .color = ui.rgb(icon_hover_color) } })
-        .children(&.{ chat_on, chat_icon })
-        .on_click_fn(TopBar.onChat, bar_state);
+    const chat_btn = try toggleButton(a, chat_svg, &bar_state.chat_shown, TopBar.onChat, bar_state);
 
     const pill = try ui.div(a);
-    _ = pill.absolute().top(3).right(8).z(90).flex().itemsCenter().p(3).gap(2).rounded(999)
+    _ = pill.flexShrink(0).flex().itemsCenter().p(3).gap(2).rounded(999)
         .bgColor(ui.rgba(pill_bg)).with(.{ .shadow = pill_shadow })
         .children(&.{ chat_btn, divider, minimize_btn, fullscreen_btn, close_btn })
         .on_click_fn(TopBar.onPill, null);
-    return pill;
+
+    const slides_btn = try toggleButton(a, slides_svg, &bar_state.strip_shown, TopBar.onSlides, bar_state);
+    const slides_chip = try ui.div(a);
+    _ = slides_chip.flexShrink(0).flex().itemsCenter().p(3).rounded(999)
+        .bgColor(ui.rgba(pill_bg)).with(.{ .shadow = pill_shadow })
+        .children(&.{slides_btn})
+        .on_click_fn(TopBar.onPill, null);
+    try ui.displayStore(a, slides_chip, slides_mode, .flex, .none);
+
+    const bar = try ui.div(a);
+    switch (slides_side) {
+        .right => {
+            _ = bar.absolute().top(3).right(8).z(90).flex().itemsCenter().gap(8)
+                .children(&.{ slides_chip, pill });
+            return bar;
+        },
+        .left => {
+            const spacer = try ui.div(a);
+            _ = spacer.flex1().h(ui.px(1)).with(.{ .pointer = false });
+            _ = bar.absolute().top(3).left(8).right(8).z(90).flex().itemsCenter()
+                .children(&.{ slides_chip, spacer, pill });
+            return bar;
+        },
+    }
 }

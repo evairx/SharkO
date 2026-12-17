@@ -8,6 +8,7 @@ const slide_shapes = @import("slide_shapes.zig");
 const topbar = @import("topbar.zig");
 const slide_deck = @import("slide_deck.zig");
 const slide_strip = @import("slide_strip.zig");
+const panel_anim = @import("panel_anim.zig");
 const ui = motor.ui;
 const AppState = app_state.AppState;
 const Shape = slide_shapes.Shape;
@@ -265,8 +266,9 @@ pub fn buildSlideEditor(a: std.mem.Allocator, state: *AppState) !*ui.Element {
     _ = editor.flex1().hFull().minW(ui.px(0)).flexCol().itemsCenter().justifyCenter()
         .gap(toolbar_gap).p4(editor_pad + topbar.height, editor_side_pad, editor_pad, editor_side_pad).children(&.{ slide, toolbar });
     const strip = try slide_strip.build(a, state);
+    const strip_slot = try panel_anim.slot(a, &state.top_bar.strip_panel, strip, slide_strip.strip_w, true, state.top_bar.strip_shown.get());
     const row = try ui.div(a);
-    _ = row.flex1().hFull().minW(ui.px(0)).flex().children(&.{ strip, editor });
+    _ = row.flex1().hFull().minW(ui.px(0)).flex().children(&.{ strip_slot, editor });
     return row;
 }
 

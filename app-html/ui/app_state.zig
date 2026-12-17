@@ -255,6 +255,7 @@ pub const AppState = struct {
         self.is_ppt.set(false);
         self.type_label.set("Documento");
         self.menu_open.set(false);
+        if (self.top_bar.strip_shown.get()) self.top_bar.showChat(true);
         wakeEffects(self);
     }
 
@@ -265,6 +266,7 @@ pub const AppState = struct {
         self.is_board.set(true);
         self.type_label.set("Planificación");
         self.menu_open.set(false);
+        if (self.top_bar.strip_shown.get()) self.top_bar.showChat(true);
         wakeEffects(self);
     }
 
@@ -313,7 +315,9 @@ pub const AppState = struct {
         self.ocean.pointerLeft();
         self.ocean_mutex.unlock();
         self.top_bar.enterWorkspace();
-        self.top_bar.chat_shown.set(!self.is_docx.get());
+        self.top_bar.showChat(!self.is_docx.get());
+        self.top_bar.chat_panel.jump(self.top_bar.chat_shown.get());
+        self.top_bar.strip_panel.jump(self.top_bar.strip_shown.get());
         self.view_workspace.set(true);
         self.transition_active.set(true);
     }

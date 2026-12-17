@@ -9,6 +9,7 @@ const slide = @import("slide.zig");
 const board = @import("board.zig");
 const doc = @import("doc.zig");
 const topbar = @import("topbar.zig");
+const panel_anim = @import("panel_anim.zig");
 const agents = @import("agents.zig");
 const ui_file = @import("../ui.zig");
 const ui = motor.ui;
@@ -377,18 +378,19 @@ pub fn buildWorkspaceView(a: std.mem.Allocator, state: *AppState) !*ui.Element {
         .with(.{ .shadow = .{ .offset_x = -6, .offset_y = 0, .blur = 24, .spread = -4, .color = .{ .r = 0, .g = 0.02, .b = 0.05, .a = 0.3 } } })
         .flexCol().children(&.{ chat_area, chat_footer });
 
+    state.top_bar.init(a);
     const editor = try slide.buildSlideEditor(a, state);
     try ui.displayStore(a, editor, &state.is_ppt, .flex, .none);
     const doc_view = try doc.buildDocView(a, &state.doc);
     try ui.displayStore(a, doc_view, &state.is_docx, .flex, .none);
     const board_view = try board.buildBoardView(a, &state.board);
     try ui.displayStore(a, board_view, &state.is_board, .flex, .none);
-    const top_bar = try topbar.buildTopBar(a, &state.top_bar);
-    try ui.displayStore(a, sidebar, &state.top_bar.chat_shown, .flex, .none);
+    const top_bar = try topbar.buildTopBar(a, &state.top_bar, &state.is_ppt);
+    const sidebar_slot = try panel_anim.slot(a, &state.top_bar.chat_panel, sidebar, 400, false, state.top_bar.chat_shown.get());
 
     const body = try ui.div(a);
     _ = body.relative().wFull().flex1().minH(ui.px(0)).flex()
-        .children(&.{ editor, doc_view, board_view, sidebar });
+        .children(&.{ editor, doc_view, board_view, sidebar_slot });
 
     const status_bar = try scene.buildStatusBar(a, state);
     ui.hud.anchor_fn = scene.hudAnchor;
