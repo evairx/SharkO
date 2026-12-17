@@ -165,7 +165,7 @@ pub fn build(a: std.mem.Allocator, state: *AppState) !*ui.Element {
         .children(&.{ head, canvas, footer, tip_box });
 
     const side = try ui.div(a);
-    _ = side.flexShrink(0).hFull().p4(topbar.height + 6, 0, 16, 14).children(&.{panel});
+    _ = side.flexShrink(0).hFull().p4(topbar.height + 6, 0, 40, 14).children(&.{panel});
     d.syncStores();
     return side;
 }
