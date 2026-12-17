@@ -3,6 +3,11 @@ const w = @import("win32.zig");
 const r = @import("renderer.zig");
 const d3d11 = @import("d3d11_backend.zig");
 
+comptime {
+    _ = @import("d3d11_backend/tests.zig");
+    _ = @import("d3d11_backend/tests_effects.zig");
+}
+
 fn testWindowProc(hwnd: w.HWND, message: u32, wparam: w.WPARAM, lparam: w.LPARAM) callconv(.winapi) w.LRESULT {
     return w.DefWindowProcW(hwnd, message, wparam, lparam);
 }
@@ -32,14 +37,10 @@ test "DX11 initializes, draws and resizes against a hidden window" {
 
     var backend = try d3d11.Backend.init(std.testing.allocator, hwnd, 64, 64);
     defer backend.deinit();
-    // The F1 HUD shows the feature level as the API and the graphics card by name.
     const info = backend.info();
     try std.testing.expect(std.mem.startsWith(u8, info.api, "Direct3D"));
     try std.testing.expect(info.device.len > 0 and !std.mem.eql(u8, info.device, "GPU"));
     try std.testing.expect(std.unicode.utf8ValidateSlice(info.device));
-    // It also reads the RAM Task Manager shows and counts start times from the process start.
-    // That RAM is the private working set: the part of the working set no other process shares,
-    // read at its documented place in PROCESS_MEMORY_COUNTERS_EX2 (96 bytes on x64).
     try std.testing.expectEqual(@as(usize, 96), @sizeOf(w.PROCESS_MEMORY_COUNTERS_EX2));
     try std.testing.expectEqual(@as(usize, 80), @offsetOf(w.PROCESS_MEMORY_COUNTERS_EX2, "PrivateWorkingSetSize"));
     var counters = w.PROCESS_MEMORY_COUNTERS_EX2{ .cb = @sizeOf(w.PROCESS_MEMORY_COUNTERS_EX2) };

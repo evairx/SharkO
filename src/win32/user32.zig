@@ -1,0 +1,98 @@
+const std = @import("std");
+const types = @import("types.zig");
+const constants = @import("constants.zig");
+const HINSTANCE = types.HINSTANCE;
+const HWND = types.HWND;
+const HDC = types.HDC;
+const HCURSOR = types.HCURSOR;
+const HMENU = types.HMENU;
+const HANDLE = types.HANDLE;
+const WPARAM = types.WPARAM;
+const LPARAM = types.LPARAM;
+const LRESULT = types.LRESULT;
+const RECT = types.RECT;
+const WNDCLASSEXW = types.WNDCLASSEXW;
+const MSG = types.MSG;
+const PAINTSTRUCT = types.PAINTSTRUCT;
+const TRACKMOUSEEVENT = types.TRACKMOUSEEVENT;
+const HMONITOR = types.HMONITOR;
+const MONITORINFO = types.MONITORINFO;
+const MONITORINFOEXW = types.MONITORINFOEXW;
+const WINDOWPLACEMENT = types.WINDOWPLACEMENT;
+const MONITOR_DEFAULTTONEAREST = constants.MONITOR_DEFAULTTONEAREST;
+
+pub extern "user32" fn RegisterClassExW(*const WNDCLASSEXW) callconv(.winapi) u16;
+pub extern "user32" fn UnregisterClassW([*:0]const u16, ?HINSTANCE) callconv(.winapi) i32;
+pub extern "user32" fn CreateWindowExW(u32, [*:0]const u16, [*:0]const u16, u32, i32, i32, i32, i32, ?HWND, ?HMENU, ?HINSTANCE, ?*anyopaque) callconv(.winapi) ?HWND;
+pub extern "user32" fn DestroyWindow(HWND) callconv(.winapi) i32;
+pub extern "user32" fn DefWindowProcW(HWND, u32, WPARAM, LPARAM) callconv(.winapi) LRESULT;
+pub extern "user32" fn ShowWindow(HWND, i32) callconv(.winapi) i32;
+pub extern "user32" fn UpdateWindow(HWND) callconv(.winapi) i32;
+pub extern "user32" fn GetMessageW(*MSG, ?HWND, u32, u32) callconv(.winapi) i32;
+pub extern "user32" fn PeekMessageW(*MSG, ?HWND, u32, u32, u32) callconv(.winapi) i32;
+pub extern "user32" fn TranslateMessage(*const MSG) callconv(.winapi) i32;
+pub extern "user32" fn DispatchMessageW(*const MSG) callconv(.winapi) LRESULT;
+pub extern "user32" fn PostQuitMessage(i32) callconv(.winapi) void;
+pub extern "user32" fn PostMessageW(HWND, u32, WPARAM, LPARAM) callconv(.winapi) i32;
+pub extern "user32" fn LoadCursorW(?HINSTANCE, usize) callconv(.winapi) ?HCURSOR;
+pub extern "user32" fn SetCursor(?HCURSOR) callconv(.winapi) ?HCURSOR;
+pub extern "user32" fn GetClientRect(HWND, *RECT) callconv(.winapi) i32;
+pub extern "user32" fn GetActiveWindow() callconv(.winapi) ?HWND;
+pub extern "user32" fn GetForegroundWindow() callconv(.winapi) ?HWND;
+pub extern "user32" fn GetWindowThreadProcessId(HWND, ?*u32) callconv(.winapi) u32;
+pub extern "user32" fn IsWindowVisible(HWND) callconv(.winapi) i32;
+pub extern "user32" fn IsWindow(?HWND) callconv(.winapi) i32;
+pub extern "user32" fn EnumThreadWindows(u32, *const fn (HWND, LPARAM) callconv(.winapi) i32, LPARAM) callconv(.winapi) i32;
+pub extern "user32" fn GetDC(HWND) callconv(.winapi) ?HDC;
+pub extern "user32" fn ReleaseDC(HWND, HDC) callconv(.winapi) i32;
+pub extern "user32" fn BeginPaint(HWND, *PAINTSTRUCT) callconv(.winapi) ?HDC;
+pub extern "user32" fn EndPaint(HWND, *const PAINTSTRUCT) callconv(.winapi) i32;
+pub extern "user32" fn InvalidateRect(HWND, ?*const RECT, i32) callconv(.winapi) i32;
+pub extern "user32" fn SetWindowPos(HWND, ?HWND, i32, i32, i32, i32, u32) callconv(.winapi) i32;
+pub extern "user32" fn MonitorFromWindow(HWND, u32) callconv(.winapi) ?HMONITOR;
+pub extern "user32" fn GetMonitorInfoW(HMONITOR, *MONITORINFO) callconv(.winapi) i32;
+pub extern "user32" fn EnumDisplaySettingsW(?[*:0]const u16, u32, *[220]u8) callconv(.winapi) i32;
+
+pub fn monitorRefreshHz(hwnd: HWND) u32 {
+    const mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) orelse return 60;
+    var mi = MONITORINFOEXW{};
+    if (GetMonitorInfoW(mon, @ptrCast(&mi)) == 0) return 60;
+    mi.szDevice[31] = 0;
+    var dm = [_]u8{0} ** 220;
+    std.mem.writeInt(u16, dm[68..70], 220, .little);
+    if (EnumDisplaySettingsW(@ptrCast(&mi.szDevice), 0xFFFFFFFF, &dm) == 0) return 60;
+    const hz = std.mem.readInt(u32, dm[184..188], .little);
+    if (hz <= 1) return 60;
+    return switch (hz) {
+        23, 29, 47, 59, 71, 74, 89, 99, 119, 143, 164, 179, 239 => hz + 1,
+        else => hz,
+    };
+}
+
+pub extern "user32" fn SetWindowLongPtrW(HWND, i32, isize) callconv(.winapi) isize;
+pub extern "user32" fn GetWindowLongPtrW(HWND, i32) callconv(.winapi) isize;
+pub extern "user32" fn SetWindowTextW(HWND, [*:0]const u16) callconv(.winapi) i32;
+pub extern "user32" fn AdjustWindowRectEx(*RECT, u32, i32, u32) callconv(.winapi) i32;
+pub extern "user32" fn SetCapture(HWND) callconv(.winapi) ?HWND;
+pub extern "user32" fn ReleaseCapture() callconv(.winapi) i32;
+pub extern "user32" fn TrackMouseEvent(*TRACKMOUSEEVENT) callconv(.winapi) i32;
+pub extern "user32" fn GetDpiForWindow(HWND) callconv(.winapi) u32;
+pub extern "user32" fn GetDpiForSystem() callconv(.winapi) u32;
+pub extern "user32" fn SetProcessDpiAwarenessContext(isize) callconv(.winapi) i32;
+pub extern "user32" fn MessageBoxW(?HWND, [*:0]const u16, [*:0]const u16, u32) callconv(.winapi) i32;
+pub extern "user32" fn GetKeyState(i32) callconv(.winapi) i16;
+pub extern "user32" fn OpenClipboard(?HWND) callconv(.winapi) i32;
+pub extern "user32" fn CloseClipboard() callconv(.winapi) i32;
+pub extern "user32" fn EmptyClipboard() callconv(.winapi) i32;
+pub extern "user32" fn GetClipboardData(u32) callconv(.winapi) ?HANDLE;
+pub extern "user32" fn SetClipboardData(u32, HANDLE) callconv(.winapi) ?HANDLE;
+pub extern "user32" fn GetSystemMenu(HWND, i32) callconv(.winapi) ?HMENU;
+pub extern "user32" fn DeleteMenu(HMENU, u32, u32) callconv(.winapi) i32;
+pub extern "user32" fn GetWindowPlacement(HWND, *WINDOWPLACEMENT) callconv(.winapi) i32;
+pub extern "user32" fn SetWindowPlacement(HWND, *const WINDOWPLACEMENT) callconv(.winapi) i32;
+pub extern "user32" fn IsZoomed(HWND) callconv(.winapi) i32;
+pub extern "user32" fn IsIconic(HWND) callconv(.winapi) i32;
+pub extern "user32" fn SetTimer(?HWND, usize, u32, ?*const anyopaque) callconv(.winapi) usize;
+pub extern "user32" fn KillTimer(?HWND, usize) callconv(.winapi) i32;
+pub extern "user32" fn SetLayeredWindowAttributes(HWND, u32, u8, u32) callconv(.winapi) i32;
+pub extern "user32" fn AttachThreadInput(u32, u32, i32) callconv(.winapi) i32;

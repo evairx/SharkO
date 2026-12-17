@@ -1,8 +1,6 @@
 const std = @import("std");
 const model3d = @import("../model3d.zig");
 
-/// The sample shark lives outside the repo; tests skip when it is missing so CI
-/// stays green on machines without the asset.
 fn loadShark(alloc: std.mem.Allocator) !?[]u8 {
     const path = "C:\\Users\\akong\\OneDrive\\Escritorio\\shark-cute\\shark.glb";
     const file = std.fs.openFileAbsolute(path, .{}) catch return null;
@@ -48,11 +46,8 @@ test "loads the sample shark glb and animates it" {
     while (i < model.out_bgra.len) : (i += 4) {
         if (model.out_bgra[i] > 128) opaque_pixels += 1;
     }
-    // The shark should cover a healthy chunk of the frame.
     try std.testing.expect(opaque_pixels > 1500);
 
-    // Rendering at another animation time changes the silhouette but keeps the
-    // buffer stable (no per-frame allocation growth).
     const img_b = model.render(model3d.Mat4.identity(), cam, model.duration * 0.5, 192, 160) orelse return error.NoRender;
     try std.testing.expect(img_b.w == 192);
     try std.testing.expect(model.out_bgra.len == 192 * 160 * 4);

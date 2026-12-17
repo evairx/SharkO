@@ -1,8 +1,3 @@
-//! Length parsing and the Style union.
-//!
-//! Zig has no `any` or closures, so where golayout used `func(*props)` the
-//! Style type is a tagged union applied by `apply`. Element methods wrap the
-//! Style constructors below.
 const std = @import("std");
 const layout = @import("../layout.zig");
 const gpu = @import("../renderer.zig");
@@ -35,7 +30,6 @@ pub const root_font_size: f32 = 16;
 
 pub const Unit = enum { auto, px, pct, vw, vh };
 
-/// A width/height written the way the user wrote it.
 pub const Dim = struct {
     unit: Unit = .auto,
     v: f32 = 0,
@@ -51,7 +45,6 @@ pub const Dim = struct {
         return out;
     }
 
-    /// Resolves against the current window logical size.
     pub fn resolve(self: Dim, view_w: f32, view_h: f32) layout.Dim {
         return switch (self.unit) {
             .px => .{ .unit = .px, .v = self.v + self.offset },
@@ -74,7 +67,6 @@ pub fn hasSpaceOrTab(s: []const u8) bool {
     return false;
 }
 
-/// Splits on ASCII whitespace and returns the i-th field.
 pub const Fields = struct {
     s: []const u8,
     i: usize = 0,
@@ -126,8 +118,6 @@ pub fn parseDimStr(s: []const u8) ParseError!Dim {
     return parseUnit(t);
 }
 
-/// Reads a px/rem length (no % or viewport units). Used for padding, margin,
-/// gap and radii.
 pub fn parseSpaceInt(v: i32) f32 {
     return @floatFromInt(v);
 }
@@ -153,8 +143,6 @@ pub fn parseFontSizeStr(s: []const u8) ParseError!f32 {
     return d.v;
 }
 
-/// CSS shorthand: 1 value all sides, 2 vertical/horizontal, 3 top/horiz/bottom,
-/// 4 top/right/bottom/left.
 pub fn edges4(v: [4]f32) layout.Edges {
     return .{ .top = v[0], .right = v[1], .bottom = v[2], .left = v[3] };
 }
@@ -165,18 +153,15 @@ pub fn edges2(vert: f32, horiz: f32) layout.Edges {
     return .{ .top = vert, .right = horiz, .bottom = vert, .left = horiz };
 }
 
-/// A style property. Options carry their payloads.
 pub const Style = union(enum) {
     bg: color.Rgba,
     color: color.Rgba,
     placeholder_color: color.Rgba,
     scrollbar_color: color.Rgba,
     font_size: f32,
-    /// Font weight, 400, 700 or 900; 0 inherits the parent's.
     font_weight: u16,
     line_height: LineHeight,
     scale: f32,
-    /// Opacity of the element and everything inside it, 0..1 (boxes, shadows, text, images).
     opacity: f32,
     padding: layout.Edges,
     margin: layout.Edges,
@@ -317,8 +302,6 @@ pub fn apply(p: *Props, s: Style) void {
         },
     }
 }
-
-// ---- constructors used by the element methods ----
 
 pub fn bgInt(hex: u32) !Style {
     const r: f32 = @floatFromInt((hex >> 16) & 0xFF);

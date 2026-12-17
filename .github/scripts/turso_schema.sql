@@ -1,5 +1,3 @@
--- Versions database (Turso). turso_record.py runs this before each record; every statement is
--- IF NOT EXISTS, so it only creates what is missing.
 CREATE TABLE IF NOT EXISTS environments (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   code TEXT NOT NULL UNIQUE
@@ -30,8 +28,6 @@ CREATE TABLE IF NOT EXISTS note_categories (
   code TEXT NOT NULL UNIQUE
 );
 
--- A version belongs to one environment: dev and prod count on their own, so both can have a 0.0.1,
--- each with its own artifacts.
 CREATE TABLE IF NOT EXISTS versions (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   tag TEXT NOT NULL,
@@ -118,9 +114,6 @@ CREATE INDEX IF NOT EXISTS idx_deployment_status_logs_deployment_date ON deploym
 CREATE INDEX IF NOT EXISTS idx_deployment_status_logs_status_id ON deployment_status_logs (status_id);
 CREATE INDEX IF NOT EXISTS idx_deployment_status_logs_actor_id ON deployment_status_logs (actor_id);
 
--- The contracts of a version (src/launcher/abi.zig), which the Worker publishes with it: the exe's
--- host contract it was built with, the oldest exe its core runs on, the engine's contract and the
--- oldest engine its core runs with.
 CREATE TABLE IF NOT EXISTS version_contracts (
   version_id INTEGER PRIMARY KEY,
   exe_contract INTEGER NOT NULL,

@@ -1,10 +1,9 @@
-//! Interaction: pointer hit-testing (respecting overlay blocking), hover and
-//! active state, and completed clicks.
 const std = @import("std");
 const layout = @import("../layout.zig");
 const gpu = @import("../renderer.zig");
 const w = @import("../win32.zig");
 const element = @import("element.zig");
+const hit_test = @import("interact/hit_test.zig");
 
 pub const Xform = struct {
     k: f32 = 1,
@@ -24,128 +23,10 @@ pub const DirtyItem = struct {
     ch: element.Change,
 };
 
-fn contains(list: []const *element.Element, target: *element.Element) bool {
-    for (list) |e| if (e == target) return true;
-    return false;
-}
-
-/// Finds the topmost element under (x, y) in logical px, appending it and its
-/// ancestors to chain, leaf first. Honors CSS stacking contexts and z-index in
-/// exact reverse paint order (zPos high-to-low, normal flow, zNeg high-to-low,
-/// then the element itself).
-pub fn hit(e: *element.Element, x: f32, y: f32, xf: Xform, chain: *std.ArrayListUnmanaged(*element.Element), a: std.mem.Allocator) bool {
-    if (e.hidden) return false;
-    const b = e.node.getRect();
-    var xform = xf;
-    if (e.scale != 1) xform = xform.scaled(e.scale, b);
-    if (xform.k == 0) return false;
-    if (e.has_z_subtree) {
-        return hitZ(e, x, y, xform, chain, a);
-    }
-    var i = e.kids.items.len;
-    while (i > 0) {
-        i -= 1;
-        if (hit(e.kids.items[i], x, y, xform, chain, a)) {
-            chain.append(a, e) catch {};
-            return true;
-        }
-    }
-    const lx = (x - xform.tx) / xform.k;
-    const ly = (y - xform.ty) / xform.k;
-    if (lx >= b.x and lx < b.x + b.w and ly >= b.y and ly < b.y + b.h) {
-        chain.append(a, e) catch {};
-        return true;
-    }
-    return false;
-}
-
-fn hitZ(e: *element.Element, x: f32, y: f32, xf: Xform, chain: *std.ArrayListUnmanaged(*element.Element), a: std.mem.Allocator) bool {
-    e.syncZLayers();
-    var i = e.z_pos.items.len;
-    while (i > 0) {
-        i -= 1;
-        const d = e.z_pos.items[i];
-        if (hit(d, x, y, xf, chain, a)) {
-            appendAncestors(chain, d.parent, e, a);
-            return true;
-        }
-    }
-    i = e.kids.items.len;
-    while (i > 0) {
-        i -= 1;
-        if (hitFlow(e.kids.items[i], x, y, xf, chain, a)) {
-            chain.append(a, e) catch {};
-            return true;
-        }
-    }
-    i = e.z_neg.items.len;
-    while (i > 0) {
-        i -= 1;
-        const d = e.z_neg.items[i];
-        if (hit(d, x, y, xf, chain, a)) {
-            appendAncestors(chain, d.parent, e, a);
-            return true;
-        }
-    }
-    const b = e.node.getRect();
-    const lx = (x - xf.tx) / xf.k;
-    const ly = (y - xf.ty) / xf.k;
-    if (lx >= b.x and lx < b.x + b.w and ly >= b.y and ly < b.y + b.h) {
-        chain.append(a, e) catch {};
-        return true;
-    }
-    return false;
-}
-
-fn hitFlow(e: *element.Element, x: f32, y: f32, xf: Xform, chain: *std.ArrayListUnmanaged(*element.Element), a: std.mem.Allocator) bool {
-    if (e.hidden or e.has_z) return false;
-    if (e.scale != 1 or e.opacity != 1) return hit(e, x, y, xf, chain, a);
-    var i = e.kids.items.len;
-    while (i > 0) {
-        i -= 1;
-        if (hitFlow(e.kids.items[i], x, y, xf, chain, a)) {
-            chain.append(a, e) catch {};
-            return true;
-        }
-    }
-    const b = e.node.getRect();
-    const lx = (x - xf.tx) / xf.k;
-    const ly = (y - xf.ty) / xf.k;
-    if (lx >= b.x and lx < b.x + b.w and ly >= b.y and ly < b.y + b.h) {
-        chain.append(a, e) catch {};
-        return true;
-    }
-    return false;
-}
-
-fn appendAncestors(chain: *std.ArrayListUnmanaged(*element.Element), from: ?*element.Element, stop: *element.Element, a: std.mem.Allocator) void {
-    var cur = from;
-    while (cur) |p| : (cur = p.parent) {
-        if (p == stop) break;
-        chain.append(a, p) catch {};
-    }
-    chain.append(a, stop) catch {};
-}
-
-fn containingBlockRect(e: *const element.Element) layout.Rect {
-    if (e.node.style.position == .fixed) {
-        return .{ .x = 0, .y = 0, .w = element.viewW, .h = element.viewH };
-    }
-    var cur = e.parent;
-    while (cur) |p| : (cur = p.parent) {
-        if (p.node.style.position != .static or p.parent == null) {
-            return p.node.getRect();
-        }
-    }
-    return .{ .x = 0, .y = 0, .w = element.viewW, .h = element.viewH };
-}
-
-fn pointInOverlays(x: f32, y: f32, overlays: []const layout.Rect) bool {
-    for (overlays) |o| {
-        if (o.w > 0 and o.h > 0 and x >= o.x and x < o.x + o.w and y >= o.y and y < o.y + o.h) return true;
-    }
-    return false;
-}
+const contains = hit_test.contains;
+pub const hit = hit_test.hit;
+const containingBlockRect = hit_test.containingBlockRect;
+const pointInOverlays = hit_test.pointInOverlays;
 
 pub const Interaction = struct {
     a: std.mem.Allocator,
@@ -273,7 +154,6 @@ pub const Interaction = struct {
 
         if (e.drag_collide) {
             if (e.parent) |parent| {
-                // 1. Resolve swept AABB collision on X axis.
                 for (parent.kids.items) |sib| {
                     if (sib == e or !sib.solid_obstacle or sib.hidden) continue;
                     const sr = sib.node.getRect();
@@ -293,7 +173,6 @@ pub const Interaction = struct {
                 }
                 pos_x = target_x;
 
-                // 2. Resolve swept AABB collision on Y axis using updated pos_x.
                 for (parent.kids.items) |sib| {
                     if (sib == e or !sib.solid_obstacle or sib.hidden) continue;
                     const sr = sib.node.getRect();
@@ -338,8 +217,6 @@ pub const Interaction = struct {
         return ch;
     }
 
-    /// Applies the pointer state to the tree and returns combined change flags.
-    /// Calls on_click for completed clicks and drives draggable elements.
     pub fn update(self: *Interaction, root: *element.Element, m: gpu.Mouse, s: f32, overlays: []const layout.Rect) element.Change {
         self.dirty.clearRetainingCapacity();
         self.input_pointer_ev = null;
@@ -413,7 +290,6 @@ pub const Interaction = struct {
             self.held.clearRetainingCapacity();
             self.held.appendSlice(self.a, self.scratch.items) catch {};
 
-            // Focus/unfocus `.input_text` on pointer press (updates `:focus` & `:focus-within`).
             var hit_input: ?*element.Element = null;
             for (self.scratch.items) |e| {
                 if (e.kind == .input_text) {
@@ -442,7 +318,6 @@ pub const Interaction = struct {
                 self.click_count = 0;
             }
 
-            // Start drag on the topmost draggable element under the pointer.
             for (self.scratch.items) |e| {
                 if (e.is_draggable) {
                     const p_rect = containingBlockRect(e);

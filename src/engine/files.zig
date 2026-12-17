@@ -1,6 +1,3 @@
-//! Files and folders of the app's sets, shared by the launcher exe and engine.dll: UTF-16 paths
-//! in fixed buffers, SHA-256 of a file, and the manifest that marks a set folder (latest\,
-//! update\) complete. Win32 calls only: std.fs on Windows returns 64 KB path buffers by value.
 const std = @import("std");
 const w = @import("win32");
 const api = @import("engine_api");
@@ -8,7 +5,6 @@ const api = @import("engine_api");
 pub const max_path = 32768;
 const Sha256 = std.crypto.hash.sha2.Sha256;
 
-/// A UTF-16 path with room to append to it. Keep these in globals: each holds 64 KB.
 pub const Path = struct {
     buf: [max_path:0]u16 = undefined,
     len: usize = 0,
@@ -30,7 +26,6 @@ pub const Path = struct {
         try self.appendUtf16(std.unicode.utf8ToUtf16LeStringLiteral(ascii));
     }
 
-    /// Appends ASCII known only at run time (file names of a set).
     pub fn appendAscii(self: *Path, ascii: []const u8) !void {
         if (self.len + ascii.len >= max_path) return error.PathTooLong;
         for (ascii, 0..) |c, i| self.buf[self.len + i] = c;
@@ -45,14 +40,12 @@ pub const Path = struct {
         self.buf[self.len] = 0;
     }
 
-    /// `dir\name` into self.
     pub fn join(self: *Path, dir: *const Path, name: []const u8) !void {
         try self.set(dir.slice());
         try self.append("\\");
         try self.appendAscii(name);
     }
 
-    /// The path as UTF-8, for logs.
     pub fn show(self: *const Path, out: []u8) []const u8 {
         var n: usize = 0;
         var it = std.unicode.Wtf16LeIterator.init(self.buf[0..self.len]);
@@ -66,7 +59,6 @@ pub const Path = struct {
     }
 };
 
-/// Size and write time of a file. All zero when it is missing.
 pub const Stamp = struct {
     exists: bool = false,
     size: u64 = 0,
@@ -89,7 +81,7 @@ pub fn exists(path: [*:0]const u16) bool {
 }
 
 pub fn openRead(path: [*:0]const u16) ?w.HANDLE {
-    const raw = w.CreateFileW(path, w.GENERIC_READ, w.FILE_SHARE_READ | 0x4, null, w.OPEN_EXISTING, w.FILE_ATTRIBUTE_NORMAL, null); // | FILE_SHARE_DELETE
+    const raw = w.CreateFileW(path, w.GENERIC_READ, w.FILE_SHARE_READ | 0x4, null, w.OPEN_EXISTING, w.FILE_ATTRIBUTE_NORMAL, null);
     if (raw == w.INVALID_HANDLE_VALUE) return null;
     return @ptrFromInt(@as(usize, @bitCast(raw)));
 }
@@ -105,7 +97,6 @@ var read_lock: std.Thread.Mutex = .{};
 
 pub const Hashed = struct { size: u64, sha: [32]u8 };
 
-/// Size and SHA-256 of the file at `path`; null when it can't be read. Thread-safe.
 pub fn hash(path: [*:0]const u16) ?Hashed {
     const h = openRead(path) orelse return null;
     defer _ = w.CloseHandle(h);
@@ -147,17 +138,14 @@ pub fn writeAll(h: w.HANDLE, bytes: []const u8) bool {
 const MOVEFILE_REPLACE_EXISTING: u32 = 0x1;
 const MOVEFILE_WRITE_THROUGH: u32 = 0x8;
 
-/// Moves `from` onto `to`, replacing it, through to the disk.
 pub fn moveReplace(from: [*:0]const u16, to: [*:0]const u16) bool {
     return w.MoveFileExW(from, to, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
 }
 
-/// Renames a file or folder that `to` doesn't name yet.
 pub fn rename(from: [*:0]const u16, to: [*:0]const u16) bool {
     return w.MoveFileExW(from, to, MOVEFILE_WRITE_THROUGH) != 0;
 }
 
-/// Writes `bytes` to `path` through `<path>.part`, so the file is either whole or absent.
 pub fn writeWhole(path: *const Path, part: *Path, bytes: []const u8) bool {
     part.set(path.slice()) catch return false;
     part.append(".part") catch return false;
@@ -172,11 +160,9 @@ pub fn writeWhole(path: *const Path, part: *Path, bytes: []const u8) bool {
 }
 
 pub fn makeDir(path: [*:0]const u16) bool {
-    return w.CreateDirectoryW(path, null) != 0 or w.GetLastError() == 183; // ERROR_ALREADY_EXISTS
+    return w.CreateDirectoryW(path, null) != 0 or w.GetLastError() == 183;
 }
 
-/// Deletes every file in `dir` (one level; sets have no subfolders) and then `dir` itself when
-/// `remove` is set. False when something stayed (a file in use).
 pub fn clearDir(dir: *const Path, scratch: *Path, remove: bool) bool {
     scratch.set(dir.slice()) catch return false;
     scratch.append("\\*") catch return false;
@@ -204,8 +190,6 @@ pub fn clearDir(dir: *const Path, scratch: *Path, remove: bool) bool {
     }
     return ok;
 }
-
-// --- Manifests.
 
 pub const max_entries = 4;
 pub const set_files = [_][]const u8{ api.engine_file, api.core_file, api.pak_file, api.exe_file };
@@ -256,7 +240,6 @@ pub const Manifest = struct {
     }
 };
 
-/// Reads `dir\manifest`. Null when it is missing or can't be read.
 pub fn readManifest(dir: *const Path, scratch: *Path) ?Manifest {
     scratch.join(dir, api.manifest_file) catch return null;
     const h = openRead(scratch.z()) orelse return null;
@@ -267,7 +250,6 @@ pub fn readManifest(dir: *const Path, scratch: *Path) ?Manifest {
     return Manifest.parse(buf[0..got]);
 }
 
-/// True when every file `m` lists is in `dir` with its size and SHA-256.
 pub fn verifySet(dir: *const Path, m: *const Manifest, scratch: *Path) bool {
     for (set_files, m.entries) |name, e| {
         if (!e.present) continue;

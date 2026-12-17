@@ -2,54 +2,33 @@ const std = @import("std");
 const abi = @import("src/launcher/abi.zig");
 
 pub fn build(b: *std.Build) void {
-    // Executables run on other machines than the one that builds them (CI runners have newer
-    // CPUs, AVX-512 among them), so the CPU defaults to the x86-64 baseline instead of `native`.
-    // `-Dcpu=native` still builds for the machine at hand.
     const target = b.standardTargetOptions(.{ .default_target = .{ .cpu_model = .baseline } });
     const optimize = b.standardOptimizeOption(.{});
 
-    // Both release and dev app builds may use -Dgui to avoid a console window.
-    // Release also compiles out HUD/DevTools and performance logging.
     const gui = b.option(bool, "gui", "Build windowed app with no console (Windows subsystem)") orelse false;
     const devtools = b.option(bool, "devtools", "Include F1 HUD and F2 DevTools panel") orelse true;
     const perflog_opt = b.option(bool, "perflog", "Write golayout.log performance log (never in launcher builds)") orelse devtools;
 
-    // Single app target selected by path (directory or .zig entry file).
     const app_path = b.option([]const u8, "app", "App directory or .zig entry file (default: app-zig/main.zig)") orelse "app-zig/main.zig";
     const app_name_opt = b.option([]const u8, "name", "Optional output executable name override");
-    // Launcher mode: `<name>.exe` is only the app's first frame (its window, the still ocean and
-    // "Actualizando", drawn on the CPU); the app is `<name>.dll` and its models `<name>.pak`, which
-    // the exe loads from its folder (src/launcher/main.zig).
     const launcher = b.option(bool, "launcher", "Build the app as <name>.exe (first frame) + <name>.dll + <name>.pak") orelse false;
-    // A launcher build's app runs from %LOCALAPPDATA%\<app>\latest\ and writes no log file there.
     const perflog = perflog_opt and !launcher;
-    // The launcher's window copies the app's: same title and client size (app-html's by default).
     const launcher_title = b.option([]const u8, "launcher_title", "Window title of the launcher exe (the app's)") orelse "Crear un documento";
     const launcher_width = b.option(i32, "launcher_width", "Client width of the launcher window in logical px") orelse 1240;
     const launcher_height = b.option(i32, "launcher_height", "Client height of the launcher window in logical px") orelse 680;
-    // The launcher exe asks this host's Worker "versiones" (worker/versiones/) for the latest
-    // version of its environment and downloads the DLL and pak from it. Empty: no updates.
-    // Local builds (app_version 0.0.0) never update, whatever this says.
     const update_host = b.option([]const u8, "update_host", "Host of the Worker the launcher updates from (empty = no updates)") orelse "versiones.akongamer14.workers.dev";
     const update_env = b.option([]const u8, "update_env", "Environment the launcher asks the Worker for (dev or prod; default dev for -Ddevtools builds, prod otherwise)") orelse (if (devtools) "dev" else "prod");
     const app_version = b.option([]const u8, "app_version", "Version of a launcher build's DLL and pak, major.minor.patch (CI reads it from the versions database; 0.0.0 = local build)") orelse "0.0.0";
     if (!isVersion(app_version)) std.debug.panic("-Dapp_version must be major.minor.patch, got \"{s}\"", .{app_version});
-    // CI gives the exe the release version in which its code last changed (see
-    // .github/workflows/dev-release.yml); a local build takes the app's.
     const launcher_version = b.option([]const u8, "launcher_version", "Version of the launcher exe, major.minor.patch (default: -Dapp_version)") orelse app_version;
     if (!isVersion(launcher_version)) std.debug.panic("-Dlauncher_version must be major.minor.patch, got \"{s}\"", .{launcher_version});
-    // Contracts (src/launcher/abi.zig; 0 = that file's number). Tests build exes and engines with
-    // other numbers to try the update paths; releases keep the defaults.
     const exe_contract = b.option(u16, "exe_contract", "Host contract the exe runs (0 = abi.zig's)") orelse 0;
     const engine_contract = b.option(u16, "engine_contract", "Contract engine.dll reports (0 = abi.zig's)") orelse 0;
     const min_engine_contract = b.option(u16, "min_engine_contract", "Oldest engine contract the core runs with (0 = abi.zig's)") orelse 0;
-    // Makes engine.dll's bytes different without changing its code (update tests).
     const engine_salt = b.option([]const u8, "engine_salt", "Extra text exported by engine.dll (tests)") orelse "";
-    // How long the engine trusts its cached version before asking the Worker again.
     const cache_ttl_s = b.option(u32, "cache_ttl", "Seconds the cached latest version stays fresh") orelse 3 * 60 * 60;
     const retry_s = b.option(u32, "retry", "Seconds between tries when a check or download fails") orelse 30;
 
-    // HTML -> Zig UI translator options (`zig build html-to-zig` / `zig build emit-html`).
     const html_path = b.option([]const u8, "html", "HTML input file for html-to-zig / emit-html") orelse "app-html/index.html";
     const out_zig = b.option([]const u8, "out", "Zig UI output path for html-to-zig") orelse "app-html/ui.zig";
     const module_only = b.option(bool, "module", "Emit only buildUi(a) without main() in html-to-zig") orelse false;
@@ -61,17 +40,15 @@ pub fn build(b: *std.Build) void {
     opts.addOption(bool, "devtools", devtools);
     opts.addOption(bool, "perflog", perflog);
     opts.addOption(bool, "gui", gui);
-    const d3d11_shader_source = std.fs.cwd().readFileAlloc(
-        b.allocator,
-        "shaders/dx11/d3d11.hlsl",
-        std.math.maxInt(usize),
-    ) catch @panic("unable to read shaders/dx11/d3d11.hlsl");
+    var d3d11_shader_texts: [d3d11_shader_parts.len][]const u8 = undefined;
+    for (d3d11_shader_parts, &d3d11_shader_texts) |part, *text| {
+        text.* = std.fs.cwd().readFileAlloc(b.allocator, part, std.math.maxInt(usize)) catch
+            std.debug.panic("unable to read {s}", .{part});
+    }
+    const d3d11_shader_source = std.mem.join(b.allocator, "\n", &d3d11_shader_texts) catch @panic("OOM");
     opts.addOption([]const u8, "d3d11_shader_source", d3d11_shader_source);
     const build_opts_mod = opts.createModule();
 
-    // The DX11 shaders as bytecode (`@import("d3d11_shaders")`): compiled here once, with the
-    // build host's d3dcompiler_47.dll (src/tools/hlslpack.zig), so the app doesn't compile them at
-    // every start. A host without it leaves them for the app to compile, as before.
     const hlslpack = b.addExecutable(.{
         .name = "hlslpack",
         .root_source_file = b.path("src/tools/hlslpack.zig"),
@@ -80,10 +57,9 @@ pub fn build(b: *std.Build) void {
     });
     const hlsl_run = b.addRunArtifact(hlslpack);
     const hlsl_dir = hlsl_run.addOutputDirectoryArg("d3d11_shaders");
-    hlsl_run.addFileArg(b.path("shaders/dx11/d3d11.hlsl"));
+    hlsl_run.addFileArg(b.addWriteFiles().add("d3d11.hlsl", d3d11_shader_source));
     const shaders_mod = b.createModule(.{ .root_source_file = hlsl_dir.path(b, "shaders.zig") });
 
-    // 1. Shared engine module (`src/`, imported as `@import("motor")`).
     const motor_mod = b.createModule(.{
         .root_source_file = b.path("src/motor.zig"),
         .target = target,
@@ -92,9 +68,6 @@ pub fn build(b: *std.Build) void {
     motor_mod.addImport("build_options", build_opts_mod);
     motor_mod.addImport("d3d11_shaders", shaders_mod);
 
-    // 2. Internal host translator tool (`src/translator/html2zig.zig`).
-    // Never installed into bin/; only invoked by `html-to-zig` / `emit-html`
-    // and cached under `.zig-out/tools/` when translating.
     const html2zig_host = b.addExecutable(.{
         .name = "html2zig",
         .root_source_file = b.path("src/translator/html2zig.zig"),
@@ -107,7 +80,6 @@ pub fn build(b: *std.Build) void {
         .dest_dir = .{ .override = .{ .custom = "tools" } },
     });
 
-    // Step: translate HTML <body> + Tailwind into an editable `.zig` UI file (NO `.exe` in bin/).
     const translate_html = b.addRunArtifact(html2zig_host);
     translate_html.addFileArg(resolvePath(b, html_path));
     translate_html.addArg(out_zig);
@@ -116,15 +88,11 @@ pub fn build(b: *std.Build) void {
     html_to_zig_step.dependOn(&translate_html.step);
     html_to_zig_step.dependOn(&cache_html2zig.step);
 
-    // Step: print translated Zig UI to stdout without writing any file.
     const emit_html = b.addRunArtifact(html2zig_host);
     emit_html.addFileArg(resolvePath(b, html_path));
     appendTranslatorFlags(b, emit_html, module_only, html_title, html_width, html_height);
     b.step("emit-html", "Print translated Zig UI for -Dhtml to stdout").dependOn(&emit_html.step);
 
-    // Internal host model packer (`src/tools/glbpack.zig`): an app with a `models/` folder gets
-    // its .glb files slimmed (only the clips in `models/clips.txt`) and deflated at build time,
-    // embedded through the generated `@import("models")`.
     const glbpack_host = b.addExecutable(.{
         .name = "glbpack",
         .root_source_file = b.path("src/tools/glbpack.zig"),
@@ -135,10 +103,6 @@ pub fn build(b: *std.Build) void {
     glbpack_host.root_module.addImport("font", b.createModule(.{ .root_source_file = b.path("src/font.zig") }));
     configureOptimize(glbpack_host, .ReleaseSafe);
 
-    // Internal host tool (`src/tools/loadertext.zig`): draws the launcher's "Actualizando" label
-    // into src/launcher/loader_text.bin, which the exe embeds. Run `zig build loader-text` after
-    // changing the label's font, size or text. WOFF2 needs a Windows host; elsewhere pass a TTF
-    // with -Dloader_font.
     const loader_font = b.option([]const u8, "loader_font", "Font for zig build loader-text") orelse "app-html/fonts/Lato-Bold.woff2";
     const loadertext_host = b.addExecutable(.{
         .name = "loadertext",
@@ -165,7 +129,6 @@ pub fn build(b: *std.Build) void {
         loader_text_step.dependOn(&draw.step);
     }
 
-    // 3. Selected application executable (ONE app per build).
     const app_step = b.step("app", "Build the selected -Dapp executable");
     const run_step = b.step("run", "Build and run the selected -Dapp");
 
@@ -188,7 +151,6 @@ pub fn build(b: *std.Build) void {
             const install_exe = b.addInstallArtifact(parts.exe, .{});
             const install_dll = b.addInstallArtifact(parts.dll, .{ .implib_dir = .disabled, .pdb_dir = .disabled, .h_dir = .disabled });
             const install_pak = b.addInstallFileWithDir(parts.pak, .bin, b.fmt("{s}.pak", .{resolved.name}));
-            // The exe carries its own copy; this one is what the release uploads.
             const install_engine = b.addInstallFileWithDir(parts.engine.getEmittedBin(), .bin, b.fmt("{s}.engine.dll", .{resolved.name}));
             for ([_]*std.Build.Step{ b.getInstallStep(), app_step }) |step| {
                 step.dependOn(&install_engine.step);
@@ -218,13 +180,11 @@ pub fn build(b: *std.Build) void {
         },
     }
 
-    // Convenience shortcut to preview `app-html/ui.zig` without installing extra binaries.
     const preview_html = addMotorApp(b, "app-html", b.path("app-html/ui.zig"), target, optimize, motor_mod, build_opts_mod, gui);
     addAppModels(b, preview_html.root_module, glbpack_host, "app-html");
     const run_html = b.addRunArtifact(preview_html);
     b.step("run-html", "Build and run app-html/ui.zig").dependOn(&run_html.step);
 
-    // 4. Unit tests (`src/tests.zig`: layout, font, raster, ui, translator).
     const tests = b.addTest(.{
         .root_source_file = b.path("src/tests.zig"),
         .target = target,
@@ -236,7 +196,6 @@ pub fn build(b: *std.Build) void {
     const run_tests = b.addRunArtifact(tests);
     b.step("test", "Run unit tests").dependOn(&run_tests.step);
 
-    // App scene tests (`app-html/ocean.zig`): run with `zig build test-ocean`.
     const ocean_tests = b.addTest(.{
         .root_source_file = b.path("app-html/ocean.zig"),
         .target = target,
@@ -249,7 +208,6 @@ pub fn build(b: *std.Build) void {
     const run_ocean_tests = b.addRunArtifact(ocean_tests);
     b.step("test-ocean", "Run app-html scene tests").dependOn(&run_ocean_tests.step);
 
-    // Optional hardware smoke test; kept separate so unit tests do not require a GPU.
     const dx11_tests = b.addTest(.{
         .root_source_file = b.path("src/d3d11_smoke_test.zig"),
         .target = target,
@@ -262,11 +220,25 @@ pub fn build(b: *std.Build) void {
     b.step("test-d3d11", "Run hidden-window Direct3D 11 smoke test").dependOn(&run_dx11_tests.step);
 }
 
+const d3d11_shader_parts = [_][]const u8{
+    "src/shaders/dx11/resources.hlsl",
+    "src/shaders/dx11/quad_vs.hlsl",
+    "src/shaders/dx11/sdf.hlsl",
+    "src/shaders/dx11/ocean_common.hlsl",
+    "src/shaders/dx11/quad_ps_shapes.hlsl",
+    "src/shaders/dx11/quad_ps_ocean.hlsl",
+    "src/shaders/dx11/quad_ps_swipe.hlsl",
+    "src/shaders/dx11/quad_ps_glass.hlsl",
+    "src/shaders/dx11/quad_ps_shadow_letter.hlsl",
+    "src/shaders/dx11/quad_ps_box.hlsl",
+    "src/shaders/dx11/mesh_vs.hlsl",
+    "src/shaders/dx11/mesh_ps.hlsl",
+};
+
 const ResolvedApp = union(enum) {
     ok: struct {
         name: []const u8,
         entry: std.Build.LazyPath,
-        /// Folder of the app, where an optional `models/` folder lives.
         dir: []const u8,
     },
     err: []const u8,
@@ -389,7 +361,6 @@ const LauncherWindow = struct {
     height: i32,
 };
 
-/// Where the launcher updates from and the contracts it builds with (src/engine/).
 const LauncherUpdate = struct {
     host: []const u8,
     env: []const u8,
@@ -401,14 +372,6 @@ const LauncherUpdate = struct {
     retry_s: u32,
 };
 
-/// The app in three files (src/launcher/abi.zig has the contract between them):
-///   - `<name>.exe` (src/launcher/main.zig): the app's window and first frame, drawn on the CPU,
-///     which loads the other two from its folder; it carries no part of the app;
-///   - `<name>.dll` (src/launcher/app_dll.zig around the app's own entry file): Direct3D 11 and
-///     the whole app;
-///   - `<name>.pak`: the app's models, packed by glbpack, which the DLL reads at startup.
-/// The DLL and the pak carry `app_version`; the exe carries `launcher_version`, which is
-/// `app_version` unless set on its own. Any exe loads any newer DLL and pak (host contract).
 fn addLauncherApp(
     b: *std.Build,
     name: []const u8,
@@ -426,7 +389,6 @@ fn addLauncherApp(
     window: LauncherWindow,
     update: LauncherUpdate,
 ) LauncherApp {
-    // The DLL's options and the exe's are apart, so changing the exe's version rebuilds the exe only.
     const dll_opts = b.addOptions();
     dll_opts.addOption([]const u8, "version", app_version);
     dll_opts.addOption(u16, "min_engine_contract", update.min_engine_contract);
@@ -436,7 +398,6 @@ fn addLauncherApp(
     const launcher_opts = b.addOptions();
     launcher_opts.addOption([]const u8, "app_name", name);
     launcher_opts.addOption([]const u8, "launcher_version", launcher_version);
-    // Local builds (0.0.0) never update.
     launcher_opts.addOption(bool, "update_enabled", update.host.len != 0 and !std.mem.eql(u8, app_version, "0.0.0"));
     launcher_opts.addOption(bool, "devtools", devtools);
     launcher_opts.addOption([]const u8, "window_title", window.title);
@@ -448,8 +409,6 @@ fn addLauncherApp(
     launcher_opts.addOption(u32, "cache_ttl_s", update.cache_ttl_s);
     const launcher_opts_mod = launcher_opts.createModule();
 
-    // One models module for the app and the DLL entry, so the pak the entry installs is the one
-    // the app finds.
     const models_mod = b.createModule(.{ .root_source_file = b.path("src/launcher/pak_models.zig"), .target = target, .optimize = optimize });
     const app_mod = b.createModule(.{ .root_source_file = entry, .target = target, .optimize = optimize });
     app_mod.addImport("motor", motor_mod);
@@ -477,14 +436,10 @@ fn addLauncherApp(
     files_mod.addImport("win32", win32_mod);
     files_mod.addImport("engine_api", api_mod);
     const engine = addEngine(b, target, optimize, win32_mod, api_mod, files_mod, update);
-    // The engine's own tests (Worker answers, manifests, the SQLite cache): `zig build test-engine`
-    // with -Dlauncher=true, on Windows.
     const engine_tests = b.addTest(.{ .root_source_file = b.path("src/engine/engine.zig"), .target = target, .optimize = optimize });
     addEngineDeps(b, engine_tests, win32_mod, api_mod, files_mod, update);
     b.step("test-engine", "Run engine.dll's tests (needs -Dlauncher=true)").dependOn(&b.addRunArtifact(engine_tests).step);
 
-    // The labels the exe draws, packed (src/launcher/blob.zig). It carries no engine.dll: the
-    // first run downloads it.
     const blobpack = b.addExecutable(.{
         .name = "blobpack",
         .root_source_file = b.path("src/tools/blobpack.zig"),
@@ -525,8 +480,6 @@ fn addLauncherApp(
     return .{ .exe = exe, .dll = dll, .engine = engine, .pak = pak };
 }
 
-/// engine.dll (src/engine/engine.zig): the app's local database, built on the official SQLite
-/// amalgamation in third_party/sqlite (the one third-party library, and only in this DLL).
 fn addEngine(
     b: *std.Build,
     target: std.Build.ResolvedTarget,
@@ -569,7 +522,6 @@ fn addEngineDeps(
     step.linkSystemLibrary("kernel32");
 }
 
-/// SQLite's compile options: only what the engine uses (third_party/sqlite/README.md).
 const sqlite_flags = [_][]const u8{
     "-DSQLITE_DQS=0",
     "-DSQLITE_THREADSAFE=1",
@@ -599,7 +551,6 @@ const sqlite_flags = [_][]const u8{
     "-fno-unwind-tables",
 };
 
-/// "major.minor.patch", digits only.
 fn isVersion(text: []const u8) bool {
     var dots: usize = 0;
     var digits: usize = 0;
@@ -616,8 +567,6 @@ fn isVersion(text: []const u8) bool {
     return dots == 2 and digits > 0;
 }
 
-/// The app's `<name>.pak`: its models/*.glb and fonts/*, packed by glbpack. An app without them
-/// gets an empty pak, so the files always ship together.
 fn addAppPak(b: *std.Build, glbpack: *std.Build.Step.Compile, app_dir: []const u8, name: []const u8, version: []const u8) std.Build.LazyPath {
     const found = appModels(b, app_dir);
     const run = b.addRunArtifact(glbpack);
@@ -640,8 +589,6 @@ const AppModels = struct {
     fonts: []const std.Build.LazyPath = &.{},
 };
 
-/// The .glb files of `<app_dir>/models`, sorted, its clips.txt if there is one, and the fonts of
-/// `<app_dir>/fonts`, sorted.
 fn appModels(b: *std.Build, app_dir: []const u8) AppModels {
     const models_dir = std.fs.path.join(b.allocator, &.{ app_dir, "models" }) catch @panic("OOM");
     var found: AppModels = .{ .fonts = appFiles(b, app_dir, "fonts", &.{ ".ttf", ".otf", ".woff", ".woff2" }) };
@@ -657,8 +604,6 @@ fn appModels(b: *std.Build, app_dir: []const u8) AppModels {
     return found;
 }
 
-/// The files of `<app_dir>/<sub>` ending in one of `exts`, sorted (a fixed order keeps the packed
-/// output, and the build cache, stable).
 fn appFiles(b: *std.Build, app_dir: []const u8, sub: []const u8, exts: []const []const u8) []const std.Build.LazyPath {
     const sub_dir = std.fs.path.join(b.allocator, &.{ app_dir, sub }) catch @panic("OOM");
     var dir = (if (std.fs.path.isAbsolute(sub_dir))
@@ -688,9 +633,6 @@ fn appFiles(b: *std.Build, app_dir: []const u8, sub: []const u8, exts: []const [
     return files;
 }
 
-/// When `<app_dir>/models` holds .glb files or `<app_dir>/fonts` holds fonts, packs them with
-/// `glbpack` and adds the generated `@import("models")` to `module`. Apps without either are left
-/// as they are.
 fn addAppModels(b: *std.Build, module: *std.Build.Module, glbpack: *std.Build.Step.Compile, app_dir: []const u8) void {
     const found = appModels(b, app_dir);
     if (found.files.len == 0 and found.fonts.len == 0) return;

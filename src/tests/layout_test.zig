@@ -212,8 +212,6 @@ test "subtree relayout lays out absolute descendants revealed from display none"
     layout.initScratch(std.testing.allocator);
     defer layout.deinitScratch();
 
-    // root > panel (fixed size, the in-place relayout boundary) > box (relative) > overlay
-    // (absolute, left/right 0) > wrapping text. The overlay starts hidden.
     const root = node(a);
     root.style = .{ .display = .flex, .padding = .{ .left = 30, .top = 20 } };
     const panel = node(a);
@@ -240,7 +238,6 @@ test "subtree relayout lays out absolute descendants revealed from display none"
     layout.compute(root, 800, 600);
     try std.testing.expectEqual(@as(f32, 0), overlay.getRect().w);
 
-    // Reveal the overlay and relayout only the panel, as a display store does.
     overlay.style.display = .block;
     overlay.markDirty();
     box.markDirty();
@@ -251,10 +248,8 @@ test "subtree relayout lays out absolute descendants revealed from display none"
     try std.testing.expectEqual(br.x, orr.x);
     try std.testing.expectEqual(br.y, orr.y);
     try std.testing.expectEqual(br.w, orr.w);
-    // Five 40 px words fit on one 380 px line.
     try std.testing.expectEqual(@as(f32, 20), words.getRect().h);
 
-    // Same rects as a full layout of the revealed tree.
     const want_box = br;
     layout.compute(root, 800, 600);
     try std.testing.expectEqual(want_box, box.getRect());

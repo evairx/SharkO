@@ -1,19 +1,8 @@
-//! The far sharks of the launcher's first frame. They are laid out the way the app lays out its
-//! own (app-html/ocean.zig, `Ocean.init`): the same nine depth slots, kinds, sizes, speeds and
-//! starting spread, seen from where the app's camera waits while it loads, and drawn with the
-//! app's own silhouettes (shark_outline.zig). When the app takes the window over it asks where they
-//! are (`snapshot`) and its sharks carry on from there, so nothing jumps.
-//!
-//! Each shark swims straight along its heading at its cruising speed, so where it is is a pure
-//! function of time: the frame thread draws it and the app's thread can ask for it without a
-//! lock. A shark that leaves the view comes back in at the side it started from, out of sight.
 const std = @import("std");
 const outline = @import("shark_outline");
 
 const Kind = outline.Kind;
 
-/// The app's nine slots, back to front: depth, how see-through, and how each picks its kind,
-/// size and speed (`ModelRule` and the ranges are the app's `pickSlot*`).
 const Slot = struct {
     depth_z: f32,
     alpha: f32,
@@ -37,17 +26,12 @@ const slots = [outline.slot_count]Slot{
     .{ .depth_z = 3.2, .alpha = 1.0, .follow = true, .rule = .cute, .size_lo = 0.53, .size_hi = 0.53, .speed_lo = 1.50, .speed_hi = 1.50 },
 };
 
-/// The app's sea between the camera's resting level and the surface and the floor, in scene
-/// units, which bounds where a shark keeps its centre.
 const ocean_surface_height: f32 = 2.4;
 const ocean_floor_depth: f32 = 4.0;
-/// Off-screen margins past which a shark is out of sight, and where it turns back in.
 const shark_margin_x: f32 = 220.0;
 const shark_margin_y: f32 = 185.0;
 const whale_margin_x: f32 = 420.0;
 const whale_margin_y: f32 = 310.0;
-/// The app's `intro_seconds`: before its first frame it moves each shark back along its heading
-/// by most of what it swims during the opening flight.
 const intro_seconds: f32 = 3.6;
 
 const Shark = struct {
@@ -59,23 +43,19 @@ const Shark = struct {
     speed: f32 = 0,
     yaw: f32 = 0,
     pitch: f32 = 0,
-    /// Where it comes in, its velocity in px/s, and how long one crossing takes.
     entry_x: f32 = 0,
     entry_y: f32 = 0,
     vx: f32 = 0,
     vy: f32 = 0,
     period: f32 = 1,
-    /// Seconds since it came in, at time 0; negative while it is still on its way in.
     start: f32 = 0,
 };
 
 var sharks: [outline.slot_count]Shark = undefined;
-/// The view the layout was made for; a resized view moves it as the app's `Ocean.resize` does.
 var layout_w: f32 = 0;
 var layout_h: f32 = 0;
 var ready = std.atomic.Value(bool).init(false);
 
-/// xorshift32, as the app's `Ocean.rand`.
 var rng: u32 = 0xA5A5_1337;
 
 fn rand() f32 {
@@ -89,7 +69,6 @@ fn range(lo: f32, hi: f32) f32 {
     return lo + (hi - lo) * rand();
 }
 
-/// Rows between which a shark `dist` units ahead keeps its centre.
 fn sharkBand(height: f32, lane_z: f32, size: f32) struct { top: f32, bottom: f32 } {
     const dist = outline.cam_z - lane_z;
     const unit_px = height * 0.5 / @tan(outline.cam_fov_y * 0.5) / @max(dist, 1.0);
@@ -98,8 +77,6 @@ fn sharkBand(height: f32, lane_z: f32, size: f32) struct { top: f32, bottom: f32
     return .{ .top = top, .bottom = @max(bottom, top) };
 }
 
-/// Lays the sharks out for a view `width` by `height` px, from `seed`. Called once, from the
-/// frame thread, before the first frame that shows them.
 pub fn init(seed: u64, width: f32, height: f32) void {
     var z = seed *% 0x9E37_79B9_7F4A_7C15;
     z = (z ^ (z >> 30)) *% 0xBF58_476D_1CE4_E5B9;
@@ -110,7 +87,6 @@ pub fn init(seed: u64, width: f32, height: f32) void {
     layout_w = width;
     layout_h = height;
 
-    // A shuffled 3x3 grid of sectors spreads the sharks over the view; neighbours face opposite ways.
     var sectors = [_]usize{ 0, 1, 2, 3, 4, 5, 6, 7, 8 };
     var i: usize = sectors.len;
     while (i > 1) {
@@ -155,7 +131,6 @@ pub fn init(seed: u64, width: f32, height: f32) void {
         const pitch_lim: f32 = if (giant) 0.14 else 0.36;
         const pitch = std.math.clamp(std.math.atan2(-dy, @max(hdist, 80.0)), -pitch_lim, pitch_lim);
 
-        // Back along the heading by most of the opening flight's swim, as the app does.
         const back = speed * intro_seconds * 0.8;
         x += @sin(yaw) * @cos(pitch) * back;
         y += @sin(pitch) * back;
@@ -189,23 +164,18 @@ pub fn isReady() bool {
     return ready.load(.acquire);
 }
 
-/// Where shark `s` is at time `t`, in px of the layout's view.
 fn placeAt(s: *const Shark, t: f32) struct { x: f32, y: f32 } {
     const u = s.start + t;
     const k = if (u < 0) u else @mod(u, s.period);
     return .{ .x = s.entry_x + s.vx * k, .y = s.entry_y + s.vy * k };
 }
 
-/// Where shark `s` is at time `t` in a view `w` by `h` px. A resized view keeps the sharks around
-/// its centre at the scale of its height, as the app's `Ocean.resize` moves its own.
 fn placeIn(s: *const Shark, t: f32, w: f32, h: f32) struct { x: f32, y: f32 } {
     const p = placeAt(s, t);
     const k = h / layout_h;
     return .{ .x = w * 0.5 + (p.x - layout_w * 0.5) * k, .y = h * 0.5 + (p.y - layout_h * 0.5) * k };
 }
 
-/// What the app needs to carry on with the sharks at time `t` in a view `w` by `h` px: one entry
-/// per slot, back to front.
 pub fn snapshot(t: f32, w: f32, h: f32, out: []outline.Snapshot) u32 {
     if (!isReady() or layout_w <= 0 or layout_h <= 0 or w <= 0 or h <= 0) return 0;
     const n = @min(out.len, sharks.len);
@@ -231,8 +201,6 @@ pub const View = struct {
     height: i32,
 };
 
-/// Paints the sharks at time `t` as the app paints its far sharks while it loads: the
-/// silhouette in the colour of the water at its height, `alpha` see-through.
 pub fn draw(v: View, t: f32) void {
     if (!isReady() or v.width <= 0 or v.height <= 0) return;
     const w: f32 = @floatFromInt(v.width);
@@ -261,11 +229,8 @@ pub fn draw(v: View, t: f32) void {
     }
 }
 
-/// Blends a silhouette's coverage into the frame, pixel by pixel as the app's CPU raster blits
-/// the same pixels (raster.zig), so the two frames match.
 const Painter = struct {
     v: View,
-    /// Premultiplied.
     color: [4]f32,
 
     pub fn row(self: *const Painter, y: i32, x0: i32, cov: []const f32) void {
@@ -278,7 +243,6 @@ const Painter = struct {
     }
 };
 
-/// The app's `sharkVisible`: inside the view or its margins, as the camera `pull` back sees it.
 fn visible(s: *const Shark, x: f32, y: f32, w: f32, h: f32, pull: f32) bool {
     const giant = outline.isGiant(s.kind);
     const mx: f32 = if (giant) whale_margin_x else shark_margin_x;
@@ -295,7 +259,6 @@ fn mul255(a: u32, b: u32) u32 {
     return (t + (t >> 8)) >> 8;
 }
 
-/// Premultiplied source over `dst`, as raster.zig blends.
 fn blend(dst: u32, sr: u32, sg: u32, sb: u32, sa: u32) u32 {
     if (sa >= 255) return sr << 16 | sg << 8 | sb;
     if (sa == 0 and (sr | sg | sb) == 0) return dst;

@@ -4,11 +4,9 @@ zig-out/
 bin/
 .claude/
 .commandcode/
-# Local credentials (Turso, R2, Cloudflare): never commit them.
 .env
 .env.*
 *.pem
 *.key
-# Python bytecode
 __pycache__/
 *.pyc

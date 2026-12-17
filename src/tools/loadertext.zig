@@ -1,29 +1,9 @@
-//! Build-time tool (host, never shipped): draws the launcher's "Actualizando" label the way the
-//! app's typesetter draws it (src/ui/text.zig: sub-pixel pen, the same coverage curve) at a few
-//! display scales, and writes the masks to one file the launcher exe embeds
-//! (src/launcher/loader_text.bin). The exe then shows the label in Lato without carrying a font
-//! or a font rasterizer.
-//!
-//! Usage: loadertext <out.bin> <font.ttf|font.woff2> <size_px> <text>
-//! WOFF2 fonts unpack through DirectWrite, so they need a Windows host; a TTF works anywhere.
-//!
-//! File layout (little endian):
-//!   "LTXT" u32 format=1
-//!   f32 width     text advance at <size_px>, logical px
-//!   f32 ascent    ascent at <size_px>, logical px
-//!   f32 line_h    ascent + descent + line gap at <size_px>, logical px
-//!   u32 count
-//!   count x { u16 scale_x100, u16 w, u16 h, i16 left, i16 top, u16 0, w*h coverage bytes }
-//!   `left` is the mask's first column relative to the pen start, `top` its first row relative to
-//!   the baseline, both in device px at that scale.
 const std = @import("std");
 const builtin = @import("builtin");
 const font_mod = @import("font");
 
-/// Display scales the masks are drawn for (Windows' 100 % to 200 % steps).
 const scales = [_]u16{ 100, 125, 150, 175, 200 };
 
-/// Must match src/ui/text.zig.
 const subpixel_bins = 4;
 const coverage_gamma: f32 = 1.25;
 
@@ -91,7 +71,6 @@ const Mask = struct { w: i32, h: i32, left: i32, top: i32, px: []u8 };
 
 const Placed = struct { g: font_mod.Glyph, x: i32, y: i32 };
 
-/// Draws `text` with the pen starting on a whole pixel and the baseline at row 0.
 fn drawLine(a: std.mem.Allocator, font: *const font_mod.Font, text: []const u8, size: f32, lut: *const [256]u8) !Mask {
     var placed = std.ArrayList(Placed).init(a);
     var x0: i32 = std.math.maxInt(i32);
@@ -134,7 +113,6 @@ fn drawLine(a: std.mem.Allocator, font: *const font_mod.Font, text: []const u8, 
                 const src: u32 = p.g.alpha[row * gw + col];
                 if (src == 0) continue;
                 const di: usize = @intCast((p.y - y0 + @as(i32, @intCast(row))) * w + (p.x - x0 + @as(i32, @intCast(col))));
-                // Source-over of two coverages, as the rasterizer blends overlapping glyphs.
                 const dst: u32 = px[di];
                 px[di] = @intCast(src + (dst * (255 - src) + 127) / 255);
             }

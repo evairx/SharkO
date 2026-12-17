@@ -1,6 +1,3 @@
-# Empties the versions database (Turso) and creates its tables again from
-# .github/scripts/turso_schema.sql. Run by hand from the Actions tab: type BORRAR TODO to confirm.
-# The next push to main then starts again at 0.0.1.
 name: Turso reset
 
 on:

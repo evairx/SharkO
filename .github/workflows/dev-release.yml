@@ -5,7 +5,6 @@ on:
     branches: [main]
   workflow_dispatch:
 
-# Read-only by default; only the build job, which publishes the release, can write.
 permissions:
   contents: read
 
@@ -13,22 +12,12 @@ concurrency:
   group: dev-release-${{ github.ref }}
   cancel-in-progress: false
 
-# The release's files. core.dll, engine.dll and assets.pak are one set for every exe; the exe is
-# the only file built per CPU and OS, named app-<arch>-<os>.exe. Only x86_64 Windows is built for
-# now: EXE_TARGET names it. Adding aarch64, Linux or macOS later means building one exe per target
-# and adding its name here and in the upload job's R2 names (R2 and the Worker know one app.exe per
-# version today). The channel (dev, prod) goes only in the release's title and notes, never in a
-# file name. ZIG_VERSION is the compiler every build uses and the "zig-<version>" in the notes.
 env:
   ZIG_VERSION: 0.14.1
   EXE_TARGET: x86_64-windows
   CHANNEL: dev
 
 jobs:
-  # The release's version comes from the versions database (Turso), not from the run number:
-  # one more than the last version deployed to dev (0.0.1 when there is none), counting
-  # 0.0.1 ... 0.0.9, 0.1.0 ... 0.9.9, 1.0.0 and on. Runs never overlap (concurrency above), so two
-  # pushes can't get the same version. A rerun of this run gets the version it already recorded.
   version:
     runs-on: ubuntu-latest
     environment: TURSO
@@ -61,35 +50,26 @@ jobs:
       release_tag: ${{ steps.publish.outputs.release_tag }}
       version: ${{ steps.publish.outputs.version }}
     steps:
-      # Full history and tags: the notes list the commits since the previous dev release.
       - name: Checkout
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
       - name: Setup Zig
-        uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29
         with:
           version: ${{ env.ZIG_VERSION }}
 
-      # app-zig is only built to check it still compiles: it isn't part of the release.
       - name: Build app-zig (dev)
         shell: cmd
         run: call build.bat dev "./app-zig"
 
-      # app-html ships as four files, all with this build's version: app-html-dev.exe (the window,
-      # its first frame and "Actualizando"; the first run downloads the rest), app-html-dev.dll (the
-      # app), app-html-dev.pak (its models) and app-html-dev.engine.dll (the local database). Any exe works with any newer DLL and pak (the DLL accepts every host contract from
-      # abi.min_host_contract up); only the exe's own first frame needs a newer exe to change.
       - name: Build app-html (dev, exe + DLL + pak)
         shell: cmd
         env:
           APP_VERSION: ${{ needs.version.outputs.version }}
         run: call build.bat dev "./app-html" launcher
 
-      # The four released files under their release names: app-<arch>-<os>.exe, core.dll,
-      # engine.dll and assets.pak. The build still names them after the app (app-html-dev.*);
-      # the app finds its files by these same names in %LOCALAPPDATA%, so nothing inside changes.
       - name: Stage release files
         shell: bash
         run: |
@@ -117,7 +97,6 @@ jobs:
           python .github/scripts/release_notes.py release notes.md title.txt
           TITLE="$(cat title.txt)"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            # A rerun of this run: same version, so replace the files, title and notes of its release.
             gh release upload "$TAG" release/* --clobber
             gh release edit "$TAG" --title "$TITLE" --notes-file notes.md
           else
@@ -130,13 +109,6 @@ jobs:
           echo "release_tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
-  # Puts the release's four files in the R2 bucket "storage", under versions/dev/<version>/ as
-  # app.exe, core.dll, assets.pak and engine.dll, where the Worker "versiones" (worker/versiones/)
-  # serves them. Only adds or replaces this version's objects: nothing else in the bucket is touched.
-  # Runs before the record, so Turso never names a version whose files aren't in R2 yet.
-  # Needs the GitHub environment R2 with the secrets R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY
-  # (an R2 API token limited to the bucket storage, Object Read & Write). Without them it only
-  # warns, and the record keeps the GitHub release download as each file's url.
   upload:
     needs: [version, build]
     runs-on: ubuntu-latest
@@ -168,7 +140,6 @@ jobs:
           VERSION: ${{ needs.build.outputs.version }}
         run: |
           if [ -z "$AWS_ACCESS_KEY_ID" ] || [ -z "$AWS_SECRET_ACCESS_KEY" ]; then
-            # Not set up yet: the release still goes to Turso, with its GitHub download as the url.
             echo "::warning::Faltan los secrets R2_ACCESS_KEY_ID y R2_SECRET_ACCESS_KEY del environment R2: esta versión no se sube a R2 y el worker no podrá entregarla."
             echo "uploaded=false" >> "$GITHUB_OUTPUT"
             exit 0
@@ -190,8 +161,6 @@ jobs:
           done
           echo "uploaded=true" >> "$GITHUB_OUTPUT"
 
-  # Records the release in the versions database (Turso): the version, one artifact per released
-  # file (its place in R2), and a deployment to dev. Prod deployments are not made here.
   record:
     needs: [version, build, upload]
     runs-on: ubuntu-latest
@@ -226,9 +195,6 @@ jobs:
           export REASON="Push a ${BRANCH} por ${PUSHER}: $(git log -1 --pretty=%s)"
           python3 .github/scripts/turso_record.py "release/app-${EXE_TARGET}.exe" release/core.dll release/assets.pak release/engine.dll
 
-      # Asks the Worker for the latest dev version, as the exe does, and downloads core.dll through
-      # it. Only a warning when it fails (for example while the Worker has no Turso secrets yet):
-      # the release is already in R2 and Turso.
       - name: Check the Worker serves this version
         if: needs.upload.outputs.uploaded == 'true'
         continue-on-error: true
@@ -252,11 +218,6 @@ jobs:
           CODE="$(curl -sS -o /dev/null -w '%{http_code}' -H 'v: 0.0.0' -H 'env: dev' -H 'f: core.dll' "$WORKER")"
           echo "Una versión antigua responde HTTP $CODE (se espera 410)."
 
-  # Keeps the dev release history short: once this release is published and recorded, only the 4
-  # newest dev releases stay on GitHub (this one and the 3 before it). Older ones are deleted with
-  # their tags. Only prereleases whose tag starts with "dev-" are touched: any other release (prod)
-  # is never deleted. The app doesn't download from GitHub releases (the Worker serves R2), and R2
-  # and Turso keep every version, so this only tidies the repo's Releases and Tags pages.
   prune:
     needs: [build, record]
     runs-on: ubuntu-latest
@@ -268,8 +229,6 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           KEEP: 4
         run: |
-          # Every release, newest first by creation date (not by tag: old tags such as dev-13 or
-          # dev-1.1.4 don't sort like versions).
           : > releases.tsv
           page=1
           while :; do
@@ -279,7 +238,6 @@ jobs:
             cat page.tsv >> releases.tsv
             page=$((page + 1))
           done
-          # Only published dev prereleases count; everything else is left alone.
           awk -F'\t' '$2 ~ /^dev-/ && $3 == "true" && $4 == "false"' releases.tsv | sort -r > dev.tsv
           echo "Releases dev: $(wc -l < dev.tsv)"
           head -n "$KEEP" dev.tsv | cut -f2 > keep.txt
@@ -291,7 +249,6 @@ jobs:
             echo "Borrada $tag (release y tag)"
             deleted=$((deleted + 1))
           done
-          # dev- tags left without a release (none expected) go too.
           : > tags.txt
           page=1
           while :; do

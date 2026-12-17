@@ -1,8 +1,3 @@
-//! CLI tool: translates an HTML `<body>...</body>` with Tailwind CSS classes
-//! into a Zig source file built on `@import("motor").ui`.
-//!
-//! Usage:
-//!   html2zig <input.html> [output.zig] [--module] [--title <t>] [--width <w>] [--height <h>]
 const std = @import("std");
 const builtin = @import("builtin");
 const parser = @import("parser.zig");

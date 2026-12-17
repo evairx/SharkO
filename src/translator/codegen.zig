@@ -1,13 +1,12 @@
-//! Zig source generator: turns a parsed HTML `<body>` document + Tailwind
-//! styles into compilable Zig code built on `@import("motor").ui`.
 const std = @import("std");
 const parser = @import("parser.zig");
 const tw = @import("tailwind.zig");
+const syntax = @import("codegen/syntax.zig");
+const style_expr = @import("codegen/style_expr.zig");
+const style_chain = @import("codegen/style_chain.zig");
 
 pub const Mode = enum {
-    /// Emits a full executable entrypoint (`main`, `buildUi`, `runMain`).
     app,
-    /// Emits only `pub fn buildUi(a: std.mem.Allocator) !*ui.Element`.
     module,
 };
 
@@ -19,7 +18,6 @@ pub const Options = struct {
     height: ?i32 = null,
 };
 
-/// Generates Zig source code owned by the caller (free with `a.free`).
 pub fn generate(a: std.mem.Allocator, doc: *const parser.Document, opts: Options) ![]u8 {
     var out = std.ArrayListUnmanaged(u8){};
     errdefer out.deinit(a);
@@ -35,7 +33,7 @@ pub fn generate(a: std.mem.Allocator, doc: *const parser.Document, opts: Options
     return out.toOwnedSlice(a);
 }
 
-const Generator = struct {
+pub const Generator = struct {
     a: std.mem.Allocator,
     doc: *const parser.Document,
     opts: Options,
@@ -43,17 +41,17 @@ const Generator = struct {
     counter: usize = 0,
     used_names: std.StringHashMapUnmanaged(void) = .{},
 
-    fn deinit(self: *Generator) void {
+    pub fn deinit(self: *Generator) void {
         var it = self.used_names.keyIterator();
         while (it.next()) |k| self.a.free(k.*);
         self.used_names.deinit(self.a);
     }
 
-    fn writer(self: *Generator) std.ArrayListUnmanaged(u8).Writer {
+    pub fn writer(self: *Generator) std.ArrayListUnmanaged(u8).Writer {
         return self.out.writer(self.a);
     }
 
-    fn emitFile(self: *Generator) !void {
+    pub fn emitFile(self: *Generator) !void {
         const w = self.writer();
         const title = self.opts.title orelse self.doc.title orelse "app-html";
         const width = self.opts.width orelse self.doc.width orelse 800;
@@ -133,7 +131,7 @@ const Generator = struct {
         }
     }
 
-    fn reserveName(self: *Generator, candidate: []const u8) ![]u8 {
+    pub fn reserveName(self: *Generator, candidate: []const u8) ![]u8 {
         if (!self.used_names.contains(candidate)) {
             const key = try self.a.dupe(u8, candidate);
             errdefer self.a.free(key);
@@ -156,7 +154,7 @@ const Generator = struct {
         }
     }
 
-    fn nextVarName(self: *Generator, tag: []const u8, id_attr: ?[]const u8) ![]u8 {
+    pub fn nextVarName(self: *Generator, tag: []const u8, id_attr: ?[]const u8) ![]u8 {
         if (id_attr) |raw_id| {
             if (try sanitizeId(self.a, raw_id)) |clean_id| {
                 defer self.a.free(clean_id);
@@ -185,7 +183,7 @@ const Generator = struct {
         }
     }
 
-    fn emitNode(self: *Generator, id: u32, forced_name: ?[]const u8, is_body_root: bool) anyerror![]u8 {
+    pub fn emitNode(self: *Generator, id: u32, forced_name: ?[]const u8, is_body_root: bool) anyerror![]u8 {
         const node = self.doc.nodes.items[id];
         const w = self.writer();
 
@@ -207,7 +205,6 @@ const Generator = struct {
             if (ps.height == null) ps.height = .{ .vh = 100 };
         }
 
-        // Handle `<hr>` with sensible Tailwind-like defaults if unstyled.
         if (std.mem.eql(u8, node.tag, "hr")) {
             if (ps.width == null) ps.width = .{ .pct = 100 };
             if (ps.height == null) ps.height = .{ .px = 1 };
@@ -219,7 +216,6 @@ const Generator = struct {
         const is_textarea = std.mem.eql(u8, node.tag, "textarea");
         const is_input = std.mem.eql(u8, node.tag, "input");
 
-        // Apply HTML width/height attributes on `<img>` when not overridden by Tailwind.
         if (is_img) {
             if (ps.width == null) {
                 if (self.doc.getAttr(id, "width")) |ws| {
@@ -233,14 +229,12 @@ const Generator = struct {
             }
         }
 
-        // Check if this element collapses directly into a `ui.textNode` or `ui.button`.
         const plain_text = try self.collectPlainText(id);
         defer if (plain_text) |pt| self.a.free(pt);
 
         const is_button_leaf = std.mem.eql(u8, node.tag, "button") and plain_text != null;
         const is_text_leaf = !is_body_root and !is_svg and !is_img and !is_textarea and !is_input and isTextTag(node.tag) and plain_text != null and !ps.hasFlexProps();
 
-        // Emit child variables first (bottom-up, matching golayout's `.children(&.{ ... })` style).
         var child_vars = std.ArrayListUnmanaged([]u8){};
         defer {
             for (child_vars.items) |cv| self.a.free(cv);
@@ -361,9 +355,7 @@ const Generator = struct {
         return var_name;
     }
 
-    /// Returns concatenated text if all children of `id` are `.text` or `<br>`,
-    /// or `null` if there is any non-`<br>` element child.
-    fn collectPlainText(self: *Generator, id: u32) !?[]u8 {
+    pub fn collectPlainText(self: *Generator, id: u32) !?[]u8 {
         const node = self.doc.nodes.items[id];
         if (node.children.items.len == 0) {
             if (std.mem.eql(u8, node.tag, "button")) {
@@ -390,636 +382,10 @@ const Generator = struct {
         return try buf.toOwnedSlice(self.a);
     }
 
-    fn emitStyleChain(self: *Generator, ps: *const tw.ParsedStyle) !void {
-        const w = self.writer();
-
-        // Position & insets.
-        if (ps.position) |pos| {
-            switch (pos) {
-                .static => try w.writeAll(".static()"),
-                .relative => try w.writeAll(".relative()"),
-                .absolute => try w.writeAll(".absolute()"),
-                .fixed => try w.writeAll(".fixed()"),
-                .sticky => try w.writeAll(".sticky()"),
-            }
-        }
-        if (ps.top != null and ps.right != null and ps.bottom != null and ps.left != null and
-            ps.top.? == ps.right.? and ps.top.? == ps.bottom.? and ps.top.? == ps.left.?)
-        {
-            try w.writeAll(".inset(");
-            try writeFloat(w, ps.top.?);
-            try w.writeAll(")");
-        } else {
-            if (ps.top != null and ps.bottom != null and ps.top.? == ps.bottom.?) {
-                try w.writeAll(".insetY(");
-                try writeFloat(w, ps.top.?);
-                try w.writeAll(")");
-            } else {
-                if (ps.top) |v| {
-                    try w.writeAll(".top(");
-                    try writeFloat(w, v);
-                    try w.writeAll(")");
-                }
-                if (ps.bottom) |v| {
-                    try w.writeAll(".bottom(");
-                    try writeFloat(w, v);
-                    try w.writeAll(")");
-                }
-            }
-            if (ps.left != null and ps.right != null and ps.left.? == ps.right.?) {
-                try w.writeAll(".insetX(");
-                try writeFloat(w, ps.left.?);
-                try w.writeAll(")");
-            } else {
-                if (ps.left) |v| {
-                    try w.writeAll(".left(");
-                    try writeFloat(w, v);
-                    try w.writeAll(")");
-                }
-                if (ps.right) |v| {
-                    try w.writeAll(".right(");
-                    try writeFloat(w, v);
-                    try w.writeAll(")");
-                }
-            }
-        }
-
-        // Z-index.
-        if (ps.has_z) {
-            if (ps.z) |zv| {
-                try w.print(".z({d})", .{zv});
-            } else {
-                try w.writeAll(".zAuto()");
-            }
-        }
-
-        // Sizing.
-        if (ps.width) |wd| try emitWidth(w, wd);
-        if (ps.height) |ht| try emitHeight(w, ht);
-        if (ps.min_width) |d| {
-            try w.writeAll(".minW(");
-            try emitDimExpr(w, d);
-            try w.writeAll(")");
-        }
-        if (ps.min_height) |d| {
-            try w.writeAll(".minH(");
-            try emitDimExpr(w, d);
-            try w.writeAll(")");
-        }
-        if (ps.max_width) |d| {
-            try w.writeAll(".maxW(");
-            try emitDimExpr(w, d);
-            try w.writeAll(")");
-        }
-        if (ps.max_height) |d| {
-            try w.writeAll(".maxH(");
-            try emitDimExpr(w, d);
-            try w.writeAll(")");
-        }
-        if (ps.aspect_ratio) |ratio| {
-            try w.writeAll(".aspectRatio(");
-            try writeFloat(w, ratio);
-            try w.writeAll(")");
-        }
-        if (ps.shadow_2xl) {
-            try w.writeAll(".with(.{ .shadow = .{ .offset_x = 0, .offset_y = 25, .blur = 50, .spread = -12, .color = ui.rgba(0x40000000) } })");
-        }
-
-        // Flex item sizing (`flex-1`, `grow`, `shrink`, `basis-*`).
-        const is_flex_1 = (ps.flex_grow != null and ps.flex_grow.? == 1) and
-            (ps.flex_shrink != null and ps.flex_shrink.? == 1) and
-            (ps.flex_basis != null and ps.flex_basis.? == .pct and ps.flex_basis.?.pct == 0);
-        if (is_flex_1) {
-            try w.writeAll(".flex1()");
-        } else {
-            if (ps.flex_grow) |g| {
-                try w.writeAll(".flexGrow(");
-                try writeFloat(w, g);
-                try w.writeAll(")");
-            }
-            if (ps.flex_shrink) |sh| {
-                try w.writeAll(".flexShrink(");
-                try writeFloat(w, sh);
-                try w.writeAll(")");
-            }
-            if (ps.flex_basis) |fb| {
-                try w.writeAll(".flexBasis(");
-                try emitDimExpr(w, fb);
-                try w.writeAll(")");
-            }
-        }
-
-        // Display, flex direction, wrap, alignment.
-        if (ps.display == .flex and ps.direction == .column) {
-            try w.writeAll(".flexCol()");
-        } else {
-            if (ps.display) |d| {
-                switch (d) {
-                    .block => try w.writeAll(".with(.{ .display = .block })"),
-                    .flex => try w.writeAll(".flex()"),
-                    .none => try w.writeAll(".hiddenOf()"),
-                    .@"inline" => try w.writeAll(".with(.{ .display = .@\"inline\" })"),
-                }
-            }
-            if (ps.direction) |dir| {
-                switch (dir) {
-                    .row => try w.writeAll(".with(.{ .direction = .row })"),
-                    .column => try w.writeAll(".with(.{ .direction = .column })"),
-                }
-            }
-        }
-        if (ps.wrap) |wr| {
-            try w.print(".with(.{{ .wrap = {} }})", .{wr});
-        }
-        if (ps.justify) |j| {
-            switch (j) {
-                .center => try w.writeAll(".justifyCenter()"),
-                else => try w.print(".with(.{{ .justify = .{s} }})", .{@tagName(j)}),
-            }
-        }
-        if (ps.align_items) |ai| {
-            switch (ai) {
-                .center => try w.writeAll(".itemsCenter()"),
-                .start => try w.writeAll(".itemsStart()"),
-                else => try w.print(".with(.{{ .align_items = .{s} }})", .{@tagName(ai)}),
-            }
-        }
-        if (ps.align_self) |as| {
-            try w.print(".with(.{{ .align_self = .{s} }})", .{@tagName(as)});
-        }
-
-        // Gap, padding, margin.
-        if (ps.gap) |g| {
-            try w.writeAll(".gap(");
-            try writeFloat(w, g);
-            try w.writeAll(")");
-        }
-        if (ps.has_padding) {
-            const p = ps.padding;
-            if (p.top == p.right and p.top == p.bottom and p.top == p.left) {
-                try w.writeAll(".p(");
-                try writeFloat(w, p.top);
-                try w.writeAll(")");
-            } else if (p.top == p.bottom and p.left == p.right) {
-                if (p.top == 0) {
-                    try w.writeAll(".px(");
-                    try writeFloat(w, p.left);
-                    try w.writeAll(")");
-                } else if (p.left == 0) {
-                    try w.writeAll(".py(");
-                    try writeFloat(w, p.top);
-                    try w.writeAll(")");
-                } else {
-                    try w.writeAll(".py(");
-                    try writeFloat(w, p.top);
-                    try w.writeAll(").px(");
-                    try writeFloat(w, p.left);
-                    try w.writeAll(")");
-                }
-            } else {
-                try w.writeAll(".p4(");
-                try writeFloat(w, p.top);
-                try w.writeAll(", ");
-                try writeFloat(w, p.right);
-                try w.writeAll(", ");
-                try writeFloat(w, p.bottom);
-                try w.writeAll(", ");
-                try writeFloat(w, p.left);
-                try w.writeAll(")");
-            }
-        }
-        if (ps.has_margin) {
-            const m = ps.margin;
-            if (m.right == 0 and m.bottom == 0 and m.left == 0 and m.top != 0) {
-                try w.writeAll(".mt(");
-                try writeFloat(w, m.top);
-                try w.writeAll(")");
-            } else if (m.top == 0 and m.right == 0 and m.left == 0 and m.bottom != 0) {
-                try w.writeAll(".mb(");
-                try writeFloat(w, m.bottom);
-                try w.writeAll(")");
-            } else {
-                try w.writeAll(".margin(.{ .top = ");
-                try writeFloat(w, m.top);
-                try w.writeAll(", .right = ");
-                try writeFloat(w, m.right);
-                try w.writeAll(", .bottom = ");
-                try writeFloat(w, m.bottom);
-                try w.writeAll(", .left = ");
-                try writeFloat(w, m.left);
-                try w.writeAll(" })");
-            }
-        }
-
-        // Radius.
-        if (ps.has_radius) {
-            const r = ps.radius;
-            if (r.tl == r.tr and r.tl == r.br and r.tl == r.bl) {
-                if (r.tl == 6) {
-                    try w.writeAll(".roundedMd()");
-                } else {
-                    try w.writeAll(".rounded(");
-                    try writeFloat(w, r.tl);
-                    try w.writeAll(")");
-                }
-            } else {
-                try w.writeAll(".with(.{ .radius = .{ .tl = ");
-                try writeFloat(w, r.tl);
-                try w.writeAll(", .tr = ");
-                try writeFloat(w, r.tr);
-                try w.writeAll(", .br = ");
-                try writeFloat(w, r.br);
-                try w.writeAll(", .bl = ");
-                try writeFloat(w, r.bl);
-                try w.writeAll(" } })");
-            }
-        }
-
-        // Background, text color, font size, scale, outline, cursor.
-        if (ps.bg) |c| {
-            if (c.a == 0) {
-                try w.writeAll(".bgColor(.{ .r = 0, .g = 0, .b = 0, .a = 0 })");
-            } else if (c.a == 255) {
-                try w.print(".bg(0x{X:0>6})", .{c.toHex24()});
-            } else {
-                try w.print(".bg(0x{X:0>8})", .{c.toHex32()});
-            }
-        }
-        if (ps.color) |c| {
-            if (c.a == 0) {
-                try w.writeAll(".colorOf(.{ .r = 0, .g = 0, .b = 0, .a = 0 })");
-            } else if (c.a == 255) {
-                try w.print(".colorHex(0x{X:0>6})", .{c.toHex24()});
-            } else {
-                try w.print(".colorHex(0x{X:0>8})", .{c.toHex32()});
-            }
-        }
-        if (ps.placeholder_color) |c| {
-            if (c.a == 0) {
-                try w.writeAll(".placeholderColor(.{ .r = 0, .g = 0, .b = 0, .a = 0 })");
-            } else if (c.a == 255) {
-                try w.print(".placeholderColorHex(0x{X:0>6})", .{c.toHex24()});
-            } else {
-                try w.print(".placeholderColorHex(0x{X:0>8})", .{c.toHex32()});
-            }
-        }
-        if (ps.font_size) |fs| {
-            try w.writeAll(".fontSize(");
-            try writeFloat(w, fs);
-            try w.writeAll(")");
-        }
-        if (ps.line_height) |lh| {
-            switch (lh) {
-                .mult => |m| {
-                    try w.writeAll(".lineHeightMul(");
-                    try writeFloat(w, m);
-                    try w.writeAll(")");
-                },
-                .px => |px| {
-                    try w.writeAll(".lineHeightPx(");
-                    try writeFloat(w, px);
-                    try w.writeAll(")");
-                },
-            }
-        }
-        if (ps.scrollbar_color) |c| {
-            if (c.a == 255) {
-                try w.print(".scrollbarColorHex(0x{X:0>6})", .{c.toHex24()});
-            } else if (c.a > 0) {
-                try w.print(".scrollbarColorHex(0x{X:0>8})", .{c.toHex32()});
-            }
-        }
-        if (ps.scale) |sc| {
-            try w.writeAll(".scaleBy(");
-            try writeFloat(w, sc);
-            try w.writeAll(")");
-        }
-        if ((ps.border_color != null and ps.border_left_width == null) or
-            (ps.border_width != null and ps.border_width.? > 0))
-        {
-            const bw = ps.border_width orelse 1;
-            const bc = ps.border_color orelse tw.ColorVal.fromHex24(0xE5E7EB);
-            if (bc.a == 0) {
-                try w.writeAll(".borderColor(");
-                try writeFloat(w, bw);
-                try w.writeAll(", .{ .r = 0, .g = 0, .b = 0, .a = 0 })");
-            } else if (bc.a == 255) {
-                try w.writeAll(".border(");
-                try writeFloat(w, bw);
-                try w.print(", 0x{X:0>6})", .{bc.toHex24()});
-            } else {
-                try w.writeAll(".border(");
-                try writeFloat(w, bw);
-                try w.print(", 0x{X:0>8})", .{bc.toHex32()});
-            }
-        }
-        if (ps.border_left_width) |blw| {
-            const bc = ps.border_color orelse tw.ColorVal.fromHex24(0xE5E7EB);
-            if (bc.a == 0) {
-                try w.writeAll(".with(.{ .border_left = .{ .width = ");
-                try writeFloat(w, blw);
-                try w.writeAll(", .color = .{ .r = 0, .g = 0, .b = 0, .a = 0 } } })");
-            } else if (bc.a == 255) {
-                try w.writeAll(".borderLeft(");
-                try writeFloat(w, blw);
-                try w.print(", 0x{X:0>6})", .{bc.toHex24()});
-            } else {
-                try w.writeAll(".borderLeft(");
-                try writeFloat(w, blw);
-                try w.print(", 0x{X:0>8})", .{bc.toHex32()});
-            }
-        }
-        if (ps.outline_color != null or (ps.outline_width != null and ps.outline_width.? > 0)) {
-            const ow = ps.outline_width orelse 1;
-            const oc = ps.outline_color orelse tw.ColorVal.fromHex24(0xE5E7EB);
-            if (oc.a == 0) {
-                try w.writeAll(".with(.{ .outline = .{ .width = ");
-                try writeFloat(w, ow);
-                try w.writeAll(", .color = .{ .r = 0, .g = 0, .b = 0, .a = 0 } } })");
-            } else if (oc.a == 255) {
-                try w.writeAll(".outline(");
-                try writeFloat(w, ow);
-                try w.print(", 0x{X:0>6})", .{oc.toHex24()});
-            } else {
-                try w.writeAll(".outline(");
-                try writeFloat(w, ow);
-                try w.print(", 0x{X:0>8})", .{oc.toHex32()});
-            }
-        }
-        if (ps.cursor) |cur| {
-            switch (cur) {
-                .pointer => try w.writeAll(".cursorPointer()"),
-                .grab => try w.writeAll(".cursorGrab()"),
-                .grabbing => try w.writeAll(".cursorGrabbing()"),
-                .default => try w.writeAll(".with(.{ .cursor = .default })"),
-            }
-        }
-
-        // Hover, focus, focus-within & active states.
-        if (ps.hover.items.len > 0) {
-            try w.writeAll(".hover_of(&.{ ");
-            try emitStateList(w, ps.hover.items);
-            try w.writeAll(" })");
-        }
-        if (ps.focus.items.len > 0) {
-            try w.writeAll(".focus_of(&.{ ");
-            try emitStateList(w, ps.focus.items);
-            try w.writeAll(" })");
-        }
-        if (ps.focus_within.items.len > 0) {
-            try w.writeAll(".focus_within_of(&.{ ");
-            try emitStateList(w, ps.focus_within.items);
-            try w.writeAll(" })");
-        }
-        if (ps.active.items.len > 0) {
-            try w.writeAll(".active_of(&.{ ");
-            try emitStateList(w, ps.active.items);
-            try w.writeAll(" })");
-        }
-    }
+    pub const emitStyleChain = style_chain.emitStyleChain;
 };
 
-fn isHandledTextOverflow(is_textarea: bool, tok: []const u8) bool {
-    return is_textarea and
-        (std.mem.eql(u8, tok, "overflow-y-auto") or std.mem.eql(u8, tok, "overflow-auto"));
-}
-
-fn emitWidth(w: anytype, d: tw.DimVal) !void {
-    switch (d) {
-        .auto => try w.writeAll(".w(.{})"),
-        .pct => |v| {
-            if (v == 100) {
-                try w.writeAll(".wFull()");
-            } else {
-                try w.writeAll(".w(ui.pct(");
-                try writeFloat(w, v);
-                try w.writeAll("))");
-            }
-        },
-        .px => |v| {
-            try w.writeAll(".w(ui.px(");
-            try writeFloat(w, v);
-            try w.writeAll("))");
-        },
-        .rem => |v| {
-            try w.writeAll(".w(ui.rem(");
-            try writeFloat(w, v);
-            try w.writeAll("))");
-        },
-        .vw => |v| {
-            try w.writeAll(".w(ui.vw(");
-            try writeFloat(w, v);
-            try w.writeAll("))");
-        },
-        .vh => |v| {
-            try w.writeAll(".w(ui.vh(");
-            try writeFloat(w, v);
-            try w.writeAll("))");
-        },
-        .vh_offset => |v| {
-            try w.writeAll(".w(ui.vh(");
-            try writeFloat(w, v.percent);
-            try w.writeAll(").offsetPx(");
-            try writeFloat(w, v.px);
-            try w.writeAll("))");
-        },
-    }
-}
-
-fn emitHeight(w: anytype, d: tw.DimVal) !void {
-    switch (d) {
-        .auto => try w.writeAll(".h(.{})"),
-        .pct => |v| {
-            if (v == 100) {
-                try w.writeAll(".hFull()");
-            } else {
-                try w.writeAll(".h(ui.pct(");
-                try writeFloat(w, v);
-                try w.writeAll("))");
-            }
-        },
-        .vh => |v| {
-            if (v == 100) {
-                try w.writeAll(".hScreen()");
-            } else {
-                try w.writeAll(".h(ui.vh(");
-                try writeFloat(w, v);
-                try w.writeAll("))");
-            }
-        },
-        .px => |v| {
-            try w.writeAll(".h(ui.px(");
-            try writeFloat(w, v);
-            try w.writeAll("))");
-        },
-        .rem => |v| {
-            try w.writeAll(".h(ui.rem(");
-            try writeFloat(w, v);
-            try w.writeAll("))");
-        },
-        .vw => |v| {
-            try w.writeAll(".h(ui.vw(");
-            try writeFloat(w, v);
-            try w.writeAll("))");
-        },
-        .vh_offset => |v| {
-            try w.writeAll(".h(ui.vh(");
-            try writeFloat(w, v.percent);
-            try w.writeAll(").offsetPx(");
-            try writeFloat(w, v.px);
-            try w.writeAll("))");
-        },
-    }
-}
-
-fn emitStateList(w: anytype, items: []const tw.StateStyle) !void {
-    for (items, 0..) |st, i| {
-        if (i > 0) try w.writeAll(", ");
-        switch (st) {
-            .bg => |c| {
-                try w.writeAll(".{ .bg = ");
-                try emitColorExpr(w, c);
-                try w.writeAll(" }");
-            },
-            .color => |c| {
-                try w.writeAll(".{ .color = ");
-                try emitColorExpr(w, c);
-                try w.writeAll(" }");
-            },
-            .font_size => |fs| {
-                try w.writeAll(".{ .font_size = ");
-                try writeFloat(w, fs);
-                try w.writeAll(" }");
-            },
-            .scale => |sc| {
-                try w.writeAll(".{ .scale = ");
-                try writeFloat(w, sc);
-                try w.writeAll(" }");
-            },
-            .radius => |r| {
-                try w.writeAll(".{ .radius = .{ .tl = ");
-                try writeFloat(w, r.tl);
-                try w.writeAll(", .tr = ");
-                try writeFloat(w, r.tr);
-                try w.writeAll(", .br = ");
-                try writeFloat(w, r.br);
-                try w.writeAll(", .bl = ");
-                try writeFloat(w, r.bl);
-                try w.writeAll(" } }");
-            },
-            .border => |b| {
-                if (b.color.a == 0) {
-                    try w.writeAll(".{ .border = .{ .width = ");
-                    try writeFloat(w, b.width);
-                    try w.writeAll(", .color = .{ .r = 0, .g = 0, .b = 0, .a = 0 } } }");
-                } else {
-                    try w.writeAll(".{ .border = ui.border(");
-                    try writeFloat(w, b.width);
-                    if (b.color.a == 255) {
-                        try w.print(", 0x{X:0>6}) }}", .{b.color.toHex24()});
-                    } else {
-                        try w.print(", 0x{X:0>8}) }}", .{b.color.toHex32()});
-                    }
-                }
-            },
-            .outline => |o| {
-                if (o.color.a == 0) {
-                    try w.writeAll(".{ .outline = .{ .width = ");
-                    try writeFloat(w, o.width);
-                    try w.writeAll(", .color = .{ .r = 0, .g = 0, .b = 0, .a = 0 } } }");
-                } else {
-                    try w.writeAll(".{ .outline = ui.outline(");
-                    try writeFloat(w, o.width);
-                    if (o.color.a == 255) {
-                        try w.print(", 0x{X:0>6}) }}", .{o.color.toHex24()});
-                    } else {
-                        try w.print(", 0x{X:0>8}) }}", .{o.color.toHex32()});
-                    }
-                }
-            },
-            .width => |d| {
-                try w.writeAll(".{ .width = ");
-                try emitDimExpr(w, d);
-                try w.writeAll(" }");
-            },
-            .height => |d| {
-                try w.writeAll(".{ .height = ");
-                try emitDimExpr(w, d);
-                try w.writeAll(" }");
-            },
-            .gap => |g| {
-                try w.writeAll(".{ .gap = ");
-                try writeFloat(w, g);
-                try w.writeAll(" }");
-            },
-            .z => |zv| {
-                if (zv) |n| {
-                    try w.print(".{{ .z = {d} }}", .{n});
-                } else {
-                    try w.writeAll(".{ .z = null }");
-                }
-            },
-            .cursor => |c| {
-                try w.print(".{{ .cursor = .{s} }}", .{@tagName(c)});
-            },
-            .display => |d| {
-                if (d == .@"inline") {
-                    try w.writeAll(".{ .display = .@\"inline\" }");
-                } else {
-                    try w.print(".{{ .display = .{s} }}", .{@tagName(d)});
-                }
-            },
-        }
-    }
-}
-
-fn emitColorExpr(w: anytype, c: tw.ColorVal) !void {
-    if (c.a == 0) {
-        try w.writeAll(".{ .r = 0, .g = 0, .b = 0, .a = 0 }");
-    } else if (c.a == 255) {
-        try w.print("ui.rgb(0x{X:0>6})", .{c.toHex24()});
-    } else {
-        try w.print("ui.rgba(0x{X:0>8})", .{c.toHex32()});
-    }
-}
-
-fn emitDimExpr(w: anytype, d: tw.DimVal) !void {
-    switch (d) {
-        .auto => try w.writeAll(".{}"),
-        .px => |v| {
-            try w.writeAll("ui.px(");
-            try writeFloat(w, v);
-            try w.writeAll(")");
-        },
-        .pct => |v| {
-            try w.writeAll("ui.pct(");
-            try writeFloat(w, v);
-            try w.writeAll(")");
-        },
-        .rem => |v| {
-            try w.writeAll("ui.rem(");
-            try writeFloat(w, v);
-            try w.writeAll(")");
-        },
-        .vw => |v| {
-            try w.writeAll("ui.vw(");
-            try writeFloat(w, v);
-            try w.writeAll(")");
-        },
-        .vh => |v| {
-            try w.writeAll("ui.vh(");
-            try writeFloat(w, v);
-            try w.writeAll(")");
-        },
-        .vh_offset => |v| {
-            try w.writeAll("ui.vh(");
-            try writeFloat(w, v.percent);
-            try w.writeAll(").offsetPx(");
-            try writeFloat(w, v.px);
-            try w.writeAll(")");
-        },
-    }
-}
+const isHandledTextOverflow = style_expr.isHandledTextOverflow;
 
 fn isTextTag(tag: []const u8) bool {
     const tags = [_][]const u8{
@@ -1033,87 +399,6 @@ fn isTextTag(tag: []const u8) bool {
     return false;
 }
 
-fn sanitizeId(a: std.mem.Allocator, raw: []const u8) !?[]u8 {
-    var buf = std.ArrayListUnmanaged(u8){};
-    errdefer buf.deinit(a);
-    for (raw) |c| {
-        if (std.ascii.isAlphanumeric(c)) {
-            try buf.append(a, std.ascii.toLower(c));
-        } else if (c == '_' or c == '-') {
-            if (buf.items.len > 0 and buf.items[buf.items.len - 1] != '_') {
-                try buf.append(a, '_');
-            }
-        }
-    }
-    while (buf.items.len > 0 and buf.items[buf.items.len - 1] == '_') {
-        _ = buf.pop();
-    }
-    if (buf.items.len == 0) {
-        buf.deinit(a);
-        return null;
-    }
-    if (std.ascii.isDigit(buf.items[0])) {
-        try buf.insertSlice(a, 0, "id_");
-    }
-    if (!isValidIdent(buf.items) or std.mem.eql(u8, buf.items, "root") or std.mem.eql(u8, buf.items, "a") or std.mem.eql(u8, buf.items, "ui") or std.mem.eql(u8, buf.items, "w")) {
-        try buf.appendSlice(a, "_el");
-    }
-    const owned = try buf.toOwnedSlice(a);
-    return owned;
-}
-
-fn isValidIdent(s: []const u8) bool {
-    if (s.len == 0 or !std.ascii.isAlphabetic(s[0])) return false;
-    for (s) |c| {
-        if (!std.ascii.isAlphanumeric(c) and c != '_') return false;
-    }
-    // Avoid Zig keywords that can collide with HTML tags or ids.
-    const keywords = [_][]const u8{
-        "align",     "allowzero", "and",         "anyframe", "anytype",  "asm",         "break",    "catch",
-        "comptime",  "const",     "continue",    "defer",    "else",     "enum",        "errdefer", "error",
-        "export",    "extern",    "false",       "fn",       "for",      "if",          "inline",   "noalias",
-        "nosuspend", "null",      "opaque",      "or",       "orelse",   "packed",      "pub",      "resume",
-        "return",    "struct",    "suspend",     "switch",   "test",     "threadlocal", "true",     "try",
-        "undefined", "union",     "unreachable", "var",      "volatile", "while",
-    };
-    for (keywords) |kw| {
-        if (std.mem.eql(u8, s, kw)) return false;
-    }
-    return true;
-}
-
-fn writeFloat(w: anytype, v: f32) !void {
-    const rounded = @round(v);
-    if (@abs(v - rounded) < 0.0005 and @abs(rounded) < 1e7) {
-        const iv: i32 = @intFromFloat(rounded);
-        try w.print("{d}", .{iv});
-        return;
-    }
-    var buf: [32]u8 = undefined;
-    const s = std.fmt.bufPrint(&buf, "{d:.4}", .{v}) catch return w.print("{d}", .{v});
-    var end = s.len;
-    while (end > 0 and s[end - 1] == '0') end -= 1;
-    if (end > 0 and s[end - 1] == '.') end -= 1;
-    try w.writeAll(s[0..end]);
-}
-
-fn writeZigString(w: anytype, s: []const u8) !void {
-    try w.writeByte('"');
-    for (s) |c| {
-        switch (c) {
-            '"' => try w.writeAll("\\\""),
-            '\\' => try w.writeAll("\\\\"),
-            '\n' => try w.writeAll("\\n"),
-            '\r' => try w.writeAll("\\r"),
-            '\t' => try w.writeAll("\\t"),
-            else => {
-                if (c < 0x20 or c == 0x7F) {
-                    try w.print("\\x{X:0>2}", .{c});
-                } else {
-                    try w.writeByte(c);
-                }
-            },
-        }
-    }
-    try w.writeByte('"');
-}
+const sanitizeId = syntax.sanitizeId;
+const isValidIdent = syntax.isValidIdent;
+const writeZigString = syntax.writeZigString;

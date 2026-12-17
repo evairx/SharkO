@@ -1,5 +1,3 @@
-//! Text typesetting: measure, wrap and draw with one font family in up to three weights
-//! (400, 700, 900), caching glyph bitmaps in the renderer's atlas and quads per element.
 const std = @import("std");
 const font_mod = @import("../font.zig");
 const gpu = @import("../renderer.zig");
@@ -16,11 +14,8 @@ fn glyphKey(g: u16, size: f32, bin: u8, face: u8) GlyphKey {
     return .{ .g = g, .size_bits = @bitCast(size), .bin = bin, .face = face };
 }
 
-/// Glyphs are rasterized at this many horizontal sub-pixel offsets, so letters keep the font's
-/// spacing instead of each snapping to a whole pixel.
 const subpixel_bins = 4;
 
-/// Splits a pen position into the whole pixel a glyph is drawn at and its sub-pixel bin.
 fn penSplit(pen: f32) struct { x: f32, bin: u8 } {
     const whole = @floor(pen);
     const b: i32 = @intFromFloat(@round((pen - whole) * subpixel_bins));
@@ -28,8 +23,6 @@ fn penSplit(pen: f32) struct { x: f32, bin: u8 } {
     return .{ .x = whole, .bin = @intCast(b) };
 }
 
-/// Coverage curve applied to glyph bitmaps: a mild gamma lift keeps thin strokes of small text
-/// solid instead of washed out.
 const coverage_gamma: f32 = 1.25;
 const coverage_lut: [256]u8 = blk: {
     @setEvalBranchQuota(100_000);
@@ -50,7 +43,6 @@ const CachedGlyph = struct {
     atlas_version: i32 = 0,
 };
 
-/// Faces of the family by weight; a missing weight falls back to the regular face.
 pub const Face = enum(u8) { regular = 0, bold = 1, black = 2 };
 
 pub fn faceForWeight(weight: u16) Face {
@@ -61,8 +53,6 @@ pub fn faceForWeight(weight: u16) Face {
 
 pub const Typesetter = struct {
     a: std.mem.Allocator,
-    /// The face measuring and drawing use now: the regular one, except while an element in
-    /// another weight is measured or drawn.
     font: *font_mod.Font,
     faces: [3]?*font_mod.Font = .{ null, null, null },
     face: Face = .regular,
@@ -79,12 +69,10 @@ pub const Typesetter = struct {
         return .{ .a = a, .font = f, .faces = .{ f, null, null } };
     }
 
-    /// Adds the bold (700) or black (900) face of the family.
     pub fn setFace(self: *Typesetter, face: Face, f: *font_mod.Font) void {
         self.faces[@intFromEnum(face)] = f;
     }
 
-    /// Switches to the face of `weight` and returns the face to restore afterwards.
     pub fn useWeight(self: *Typesetter, weight: u16) Face {
         const prev = self.face;
         var face = faceForWeight(weight);
@@ -136,8 +124,6 @@ pub const Typesetter = struct {
         return m.ascent + m.descent + m.line_gap;
     }
 
-    /// Splits the element's text into measured words. Collapses runs of
-    /// spaces and starts a new line at '\n'.
     pub fn prepare(self: *Typesetter, e: *element.Element) void {
         const prev = self.useWeight(e.used_weight);
         defer self.restoreFace(prev);
@@ -342,7 +328,6 @@ pub const Typesetter = struct {
         return .{ .w = w, .h = h };
     }
 
-    /// Draws a text element's lines inside its box, caching quads per element.
     pub fn draw(self: *Typesetter, rr: *gpu.Renderer, e: *element.Element, s: f32, xf: interact.Xform) void {
         const prev = self.useWeight(e.used_weight);
         defer self.restoreFace(prev);
@@ -400,7 +385,6 @@ pub const Typesetter = struct {
         }
     }
 
-    /// Draws a single UTF-8 line at device position `(x, y)` (top-left of line box).
     pub fn drawLine(self: *Typesetter, rr: *gpu.Renderer, s: []const u8, font_sz: f32, x: f32, y: f32, k: f32, col: gpu.Color) void {
         if (s.len == 0) return;
         const size = font_sz * k;
@@ -409,8 +393,6 @@ pub const Typesetter = struct {
         _ = self.drawRun(rr, x, baseline, size, col, s);
     }
 
-    /// Draws a single UTF-8 line inside a CSS line box of logical height `line_h_log`
-    /// with half-leading, clipped to device rect `[cx0, cy0, cx1, cy1]`.
     pub fn drawLineClipped(
         self: *Typesetter,
         rr: *gpu.Renderer,

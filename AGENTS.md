@@ -66,7 +66,7 @@ The user designs static UI visually in HTML + Tailwind (`app-html/index.html`, `
 8. **Language.**
    - Reply to the user in **Spanish**.
    - UI text and user-facing documents are in Spanish.
-   - Code comments, identifiers and this file are in **English**.
+   - Identifiers and this file are in **English**.
 9. **Avoid `std.debug.panic` in release paths.** Release builds disable panics; treat failures as errors and handle them explicitly.
 
 ## Repository map
@@ -80,6 +80,13 @@ docs/                 AI-oriented technical documentation in Markdown
   HTML_TAILWIND.md    html2zig translator and Tailwind CSS class support
   ARQUITECTURA_RENDIMIENTO.md  Engine internals, partial-repaint invariants, memory & tests
 src/                  Zig UI and rendering engine (imported as `@import("motor")`)
+                      A file that outgrew 500 lines is a facade: it keeps its public names and its
+                      parts live in the folder of the same name next to it (layout/, raster/,
+                      renderer/, cpubackend/, d3d11_backend/, model3d/, svg/, media/, font/,
+                      win32/, window/, shark_outline/, ui/{element,store,run,text_input,interact,
+                      render_tree,profiler}/, translator/{parser,tailwind,codegen}/,
+                      tests/{ui_test,raster_test}/; app-html/ocean/ and app-html/ui/). In launcher/
+                      and engine/ the parts are siblings: splash_*.zig, engine_*.zig
   motor.zig           Root module exposing ui, win32, window, layout, font, renderer, raster, cpubackend
   win32.zig           Win32 externs, UTF-16 helpers and the project heap allocator
   window.zig          Window creation, message loop, timers, expose/damage plumbing
@@ -139,13 +146,22 @@ src/                  Zig UI and rendering engine (imported as `@import("motor")
                       into @import("models") or, with --pak, into <app>.pak
     loadertext.zig    Build-time host tool: draws the launcher's label into launcher/loader_text.bin
     blobpack.zig      Build-time host tool: packs the labels the launcher exe embeds (16 levels, empty runs counted)
-    hlslpack.zig      Build-time host tool: compiles shaders/dx11/d3d11.hlsl with the host's
-                      d3dcompiler_47.dll into @import("d3d11_shaders") (bytecode the app embeds)
+    hlslpack.zig      Build-time host tool: compiles the joined src/shaders/dx11/*.hlsl with the
+                      host's d3dcompiler_47.dll into @import("d3d11_shaders") (bytecode the app embeds)
   packed_asset.zig    Inflates those packed models once at startup (std.compress.flate)
   tests/              Unit tests (layout, font, raster, ui, translator)
-shaders/
-  dx11/
-    d3d11.hlsl        Handwritten quad, glyph and image shaders
+  shaders/dx11/       Handwritten HLSL, one part per concern. build.zig joins them with "\n" in the
+                      order of `d3d11_shader_parts` into one source (no #include, so the runtime
+                      fallback compiles the same text):
+    resources.hlsl    Quad instance buffer, glyph atlas, image texture, Frame constants
+    quad_vs.hlsl      vsMain (quads)
+    sdf.hlsl          Rounded-box distance, rotation, analytic box shadow
+    ocean_common.hlsl Underwater palette, still ocean, caustics (shared with psMesh)
+    quad_ps_*.hlsl    psMain in order: shapes (opening + glyph/image/gradients/circle/ellipse),
+                      ocean (+ wake), swipe, glass, shadow_letter (shadow + water letter), box
+                      (rect/radial/edge/ring and the closing brace)
+    mesh_vs.hlsl      Mesh vertex buffer, MeshFrame/MeshMaterial constants, vsMesh
+    mesh_ps.hlsl      acesFilmic, psMesh
 app-zig/
   main.zig            Zig UI demo app using `@import("motor")`
 app-html/
@@ -203,7 +219,7 @@ The renderer produces an immutable frame description; a backend executes it. Kee
 1. **Frame recording (`renderer.zig`)** — emits quads (`24` floats each: rect, padded rect, size/mode, radii, fill, border), glyph atlas uploads and draw/image ops. No backend-specific code here.
 2. **CPU backend (`cpubackend.zig`)** — owns an amortized, preserved DIB and blits only damaged rectangles. Full-frame damage uses a hash-based multiset diff with a perimeter-strip delta; partial-frame mode uses `resolvePartialClips`, which splits overlaps into strictly disjoint rects and never invents pixels outside `paintClipped`.
 3. **Rasterizer (`raster.zig`)** — premultiplied source-over, rounded-box SDF coverage. Keep the existing fast paths: opaque occlusion culling, integer fill for axis-aligned solid rects, bulk fills compiled to vector stores, and horizontal-band parallelism only for large frames.
-4. **Hybrid CPU → DX11** — a worker creates the Direct3D 11 device, shaders and pipeline as soon as the render loop starts, while the CPU draws the first frames; the shaders are bytecode the build compiled (`src/tools/hlslpack.zig`), so nothing is compiled at start (a build host without `d3dcompiler_47.dll` falls back to compiling `shaders/dx11/d3d11.hlsl` at start). The swapchain is created only after the first CPU frame reached the visible window. Switch only at a frame boundary after CPU has presented and DX11 is ready; full-frame DX11 rendering disables partial repaint and releases the CPU DIB/backend, which is recreated on GPU failure. `zig build test-d3d11` runs a hidden-window pixel/readback test; the CPU rasterizer remains the reference path.
+4. **Hybrid CPU → DX11** — a worker creates the Direct3D 11 device, shaders and pipeline as soon as the render loop starts, while the CPU draws the first frames; the shaders are bytecode the build compiled (`src/tools/hlslpack.zig`), so nothing is compiled at start (a build host without `d3dcompiler_47.dll` falls back to compiling `src/shaders/dx11/*.hlsl` at start). The swapchain is created only after the first CPU frame reached the visible window. Switch only at a frame boundary after CPU has presented and DX11 is ready; full-frame DX11 rendering disables partial repaint and releases the CPU DIB/backend, which is recreated on GPU failure. `zig build test-d3d11` runs a hidden-window pixel/readback test; the CPU rasterizer remains the reference path.
 
 Rules for rendering changes:
 
@@ -233,8 +249,9 @@ Rules for rendering changes:
 
 ## Code style
 
-- Follow the existing Zig files: `snake_case` fields, `camelCase` functions, `PascalCase` types, doc comments with `//!` at file top and `///` on public declarations.
-- Comments in English, only where the logic is not self-evident.
+- Follow the existing Zig files: `snake_case` fields, `camelCase` functions, `PascalCase` types.
+- No comments of any kind in code, shaders, scripts or build files (`//`, `///`, `//!`, `#`, `rem`).
+- Keep every source `.zig` file (all but the build script `build.zig`) at 500 lines or fewer. A larger file becomes a facade that keeps its public API and re-exports parts kept in a folder named after it (`src/svg.zig` + `src/svg/`), or in siblings prefixed with its name where that folder would repeat the parent (`src/launcher/splash_draw.zig`).
 - No commented-out code, no dead branches, no compatibility shims.
 - Format with `zig fmt`.
 - Edit files containing non-ASCII text with file-editing tools; shell heredocs can corrupt UTF-8 on this machine.

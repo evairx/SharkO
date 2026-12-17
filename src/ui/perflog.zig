@@ -1,6 +1,3 @@
-//! Event-driven buffered performance log (golayout.log next to the exe,
-//! or GOLAYOUT_LOG). Zero allocations during idle/hot frames.
-//! Compiled out cleanly when build_options.perflog is false.
 const std = @import("std");
 const build_options = @import("build_options");
 const gpu = @import("../renderer.zig");

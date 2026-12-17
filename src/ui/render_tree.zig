@@ -1,5 +1,3 @@
-//! Shared tree helpers: inherited style resolution, layout rect sync,
-//! visual bounds tracking, and full/clipped quad painting.
 const std = @import("std");
 const layout = @import("../layout.zig");
 const gpu = @import("../renderer.zig");
@@ -8,6 +6,7 @@ const color = @import("color.zig");
 const style = @import("style.zig");
 const text = @import("text.zig");
 const interact = @import("interact.zig");
+const paint_impl = @import("render_tree/paint.zig");
 
 pub const default_color = color.Rgba{ .r = 0, .g = 0, .b = 0, .a = 1 };
 pub const default_font_size: f32 = 16;
@@ -141,7 +140,7 @@ fn srcOverPremul(src: gpu.Color, dst: gpu.Color) gpu.Color {
     };
 }
 
-fn drawBox(rr: *gpu.Renderer, e: *element.Element, b: layout.Rect, xf: interact.Xform, s: f32) void {
+pub fn drawBox(rr: *gpu.Renderer, e: *element.Element, b: layout.Rect, xf: interact.Xform, s: f32) void {
     const has_bg = e.bg_color.a > 0;
     const has_border = e.border_width > 0 and e.border_color.a > 0;
     const has_left_border = e.border_left_width > 0 and e.border_left_color.a > 0;
@@ -169,8 +168,6 @@ fn drawBox(rr: *gpu.Renderer, e: *element.Element, b: layout.Rect, xf: interact.
                 rr.rectRounded(ox, oy, ow_px, oh_px, scaleRadii(expandRadii(e.radius, ow), k), ow * k, .{}, e.outline_color.premul());
             }
         } else if (has_border) {
-            // CSS border-box: border sits strictly inside `b`, composited over `bg`
-            // (`background-clip: border-box`).
             const bx = (xf.k * b.x + xf.tx) * s;
             const by = (xf.k * b.y + xf.ty) * s;
             const bw_px = b.w * k;
@@ -349,7 +346,6 @@ fn drawMedia(rr: *gpu.Renderer, e: *element.Element, b: layout.Rect, xf: interac
     const pw: i32 = @max(1, @as(i32, @intFromFloat(@round(dw))));
     const ph: i32 = @max(1, @as(i32, @intFromFloat(@round(dh))));
     const img = ms.ensureImage(pw, ph, e.used_color) orelse return;
-    // Pixel-snap vector SVGs to exact 1:1 texel alignment so small icons stay crisp under scale.
     if (e.kind == .svg) {
         rr.drawImageRounded(@round(dx), @round(dy), @floatFromInt(pw), @floatFromInt(ph), img, scaleRadii(e.radius, k));
     } else {
@@ -365,7 +361,7 @@ fn drawCanvas(rr: *gpu.Renderer, e: *element.Element, b: layout.Rect, xf: intera
     paint_fn(rr, x, y, b.w * k, b.h * k, k, e.canvas_ctx);
 }
 
-fn drawLeafContent(rr: *gpu.Renderer, ts: *text.Typesetter, e: *element.Element, b: layout.Rect, xf: interact.Xform, s: f32) bool {
+pub fn drawLeafContent(rr: *gpu.Renderer, ts: *text.Typesetter, e: *element.Element, b: layout.Rect, xf: interact.Xform, s: f32) bool {
     switch (e.kind) {
         .text => {
             ts.draw(rr, e, s, xf);
@@ -387,135 +383,6 @@ fn drawLeafContent(rr: *gpu.Renderer, ts: *text.Typesetter, e: *element.Element,
     }
 }
 
-pub fn paint(rr: *gpu.Renderer, ts: *text.Typesetter, e: *element.Element, s: f32) void {
-    paintIn(rr, ts, e, s, interact.identity);
-}
-
-fn isLeafKind(e: *const element.Element) bool {
-    return e.kind == .text or e.kind == .svg or e.kind == .image or e.kind == .input_text or e.kind == .canvas;
-}
-
-pub fn paintIn(rr: *gpu.Renderer, ts: *text.Typesetter, e: *element.Element, s: f32, xf_in: interact.Xform) void {
-    if (e.hidden) return;
-    if (e.opacity != 1) {
-        // The element and its subtree are recorded with their colors faded.
-        if (e.opacity <= 0) return;
-        const prev_alpha = rr.alpha_mul;
-        rr.alpha_mul = prev_alpha * e.opacity;
-        defer rr.alpha_mul = prev_alpha;
-        paintInOpaque(rr, ts, e, s, xf_in);
-        return;
-    }
-    paintInOpaque(rr, ts, e, s, xf_in);
-}
-
-fn paintInOpaque(rr: *gpu.Renderer, ts: *text.Typesetter, e: *element.Element, s: f32, xf_in: interact.Xform) void {
-    if (isLeafKind(e)) {
-        const b = e.node.getRect();
-        var xf = xf_in;
-        if (e.scale != 1) xf = xf.scaled(e.scale, b);
-        drawBox(rr, e, b, xf, s);
-        _ = drawLeafContent(rr, ts, e, b, xf, s);
-        return;
-    }
-    const cacheable = e.kids.items.len > 0 and !e.has_image_subtree and (!e.has_z_subtree or e.isStackingContext());
-    var key: element.PaintKey = undefined;
-    var m: usize = 0;
-    if (cacheable) {
-        key = .{ .scale = s, .xf_k = xf_in.k, .xf_tx = xf_in.tx, .xf_ty = xf_in.ty, .atlas = rr.atlasGeneration(), .alpha = rr.alpha_mul };
-        if (e.paint_cache.hit(key)) {
-            rr.replay(e.paint_cache.quads.items);
-            return;
-        }
-        m = rr.mark();
-    }
-    const b = e.node.getRect();
-    var xf = xf_in;
-    if (e.scale != 1) xf = xf.scaled(e.scale, b);
-    drawBox(rr, e, b, xf, s);
-    if (e.has_z_subtree) {
-        e.syncZLayers();
-        for (e.z_neg.items) |d| paintIn(rr, ts, d, s, xf);
-        for (e.kids.items) |c| paintFlow(rr, ts, c, s, xf);
-        for (e.z_pos.items) |d| paintIn(rr, ts, d, s, xf);
-    } else {
-        for (e.kids.items) |c| paintIn(rr, ts, c, s, xf);
-    }
-    if (cacheable) {
-        if (rr.atlasGeneration() == key.atlas) {
-            rr.since(m, &e.paint_cache.quads);
-            e.paint_cache.key = key;
-            e.paint_cache.ok = true;
-        } else {
-            e.paint_cache.ok = false;
-        }
-    }
-}
-
-fn paintFlow(rr: *gpu.Renderer, ts: *text.Typesetter, e: *element.Element, s: f32, xf: interact.Xform) void {
-    if (e.hidden or e.has_z) return;
-    if (e.scale != 1 or e.opacity != 1) {
-        paintIn(rr, ts, e, s, xf);
-        return;
-    }
-    const b = e.node.getRect();
-    drawBox(rr, e, b, xf, s);
-    if (drawLeafContent(rr, ts, e, b, xf, s)) return;
-    for (e.kids.items) |c| paintFlow(rr, ts, c, s, xf);
-}
-
-pub fn paintClipped(rr: *gpu.Renderer, ts: *text.Typesetter, e: *element.Element, s: f32, xf_in: interact.Xform, clips: []const layout.Rect) void {
-    if (e.hidden or !intersectsAny(e.vis_bounds, clips)) return;
-    if (e.opacity != 1) {
-        if (e.opacity <= 0) return;
-        const prev_alpha = rr.alpha_mul;
-        rr.alpha_mul = prev_alpha * e.opacity;
-        defer rr.alpha_mul = prev_alpha;
-        paintClippedOpaque(rr, ts, e, s, xf_in, clips);
-        return;
-    }
-    paintClippedOpaque(rr, ts, e, s, xf_in, clips);
-}
-
-fn paintClippedOpaque(rr: *gpu.Renderer, ts: *text.Typesetter, e: *element.Element, s: f32, xf_in: interact.Xform, clips: []const layout.Rect) void {
-    const b = e.node.getRect();
-    var xf = xf_in;
-    if (e.scale != 1) xf = xf.scaled(e.scale, b);
-    if (isLeafKind(e)) {
-        if (intersectsAny(drawnRect(e, b, xf), clips)) {
-            drawBox(rr, e, b, xf, s);
-            _ = drawLeafContent(rr, ts, e, b, xf, s);
-        }
-        return;
-    }
-    if (intersectsAny(drawnRect(e, b, xf), clips)) {
-        drawBox(rr, e, b, xf, s);
-    }
-    if (e.has_z_subtree) {
-        e.syncZLayers();
-        for (e.z_neg.items) |d| paintClipped(rr, ts, d, s, xf, clips);
-        for (e.kids.items) |c| paintFlowClipped(rr, ts, c, s, xf, clips);
-        for (e.z_pos.items) |d| paintClipped(rr, ts, d, s, xf, clips);
-    } else {
-        for (e.kids.items) |c| paintClipped(rr, ts, c, s, xf, clips);
-    }
-}
-
-fn paintFlowClipped(rr: *gpu.Renderer, ts: *text.Typesetter, e: *element.Element, s: f32, xf: interact.Xform, clips: []const layout.Rect) void {
-    if (e.hidden or e.has_z or !intersectsAny(e.vis_bounds, clips)) return;
-    if (e.scale != 1 or e.opacity != 1) {
-        paintClipped(rr, ts, e, s, xf, clips);
-        return;
-    }
-    const b = e.node.getRect();
-    if (intersectsAny(drawnRect(e, b, xf), clips)) {
-        drawBox(rr, e, b, xf, s);
-    }
-    if (isLeafKind(e)) {
-        if (intersectsAny(drawnRect(e, b, xf), clips)) {
-            _ = drawLeafContent(rr, ts, e, b, xf, s);
-        }
-        return;
-    }
-    for (e.kids.items) |c| paintFlowClipped(rr, ts, c, s, xf, clips);
-}
+pub const paint = paint_impl.paint;
+pub const paintIn = paint_impl.paintIn;
+pub const paintClipped = paint_impl.paintClipped;

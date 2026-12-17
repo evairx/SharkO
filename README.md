@@ -6,7 +6,8 @@ Motor nativo de UI y renderizado 2D para Windows escrito desde cero en **Zig** (
 
 ```text
 /bin          Solo los ejecutables finales compilados (ej. app-html.exe, app-zig.exe)
-/src          Motor en Zig (@import("motor")): Win32, layout, fuente TTF, rasterizador CPU, UI y traductor html2zig
+/src          Motor en Zig (@import("motor")): Win32, layout, fuente TTF, rasterizador CPU, shaders HLSL (src/shaders), UI y traductor html2zig.
+              Cada archivo de más de 500 líneas es una fachada con sus partes en la carpeta del mismo nombre
 /app-zig      Aplicación demo escrita directamente en Zig usando @import("motor")
 /app-html     Flujo UI-en-HTML: maquetado en index.html -> traducción a ui.zig editable -> vida agregada en Zig
 /docs         Documentación técnica en Markdown diseñada para agentes de IA

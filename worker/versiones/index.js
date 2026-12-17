@@ -1,25 +1,3 @@
-// Worker "versiones": serves the app's released files from the R2 bucket `storage`, folder
-// `versions/<env>/<version>/`, and says which version is the latest. Turso (the versions database
-// the release workflow writes) decides what "latest" is: the environment's current deployment.
-//
-// One endpoint, GET /, driven by headers:
-//   v: latest | lastest | <x.y.z>   which version (default latest)
-//   f: core.dll | assets.pak | app.exe | engine.dll   a file of that version to download (none =
-//                                   describe it)
-//   env: dev | prod                 environment (default dev). Each one counts its own versions.
-//   Accept: text/plain              the description as key=value lines (what the exe reads);
-//                                   JSON otherwise.
-// The description also carries the version's contracts (src/launcher/abi.zig), which the engine
-// uses to tell whether this exe and engine can run it: exe_contract, min_exe, engine_contract,
-// min_engine. Older clients ignore lines they don't know.
-// Only the latest version can be downloaded. Older versions answer 410 with the latest one's
-// number: their files stay in R2 and their rows in Turso as history.
-//
-// Secrets: TURSO_URL (libsql:// or https://), TURSO_TOKEN (a read-only token is enough).
-// Bindings: BUCKET (R2 bucket `storage`). Vars: ENVS (comma list of allowed environments).
-
-// Each file by its name in R2 and, for artifacts recorded with their GitHub download, the end of
-// that file's name in the release.
 const FILES = {
   "core.dll": { release: /^(?!.*\.engine\.dll$).*\.dll$/, type: "application/octet-stream" },
   "assets.pak": { release: /\.pak$/, type: "application/octet-stream" },
@@ -30,7 +8,6 @@ const CONTRACTS = ["exe_contract", "min_exe", "engine_contract", "min_engine"];
 const VERSION_RE = /^\d+\.\d+\.\d+$/;
 const CACHE_MS = 15_000;
 
-/** The latest version per environment, kept a few seconds so a burst of clients asks Turso once. */
 const cache = new Map();
 
 export default {
@@ -119,7 +96,6 @@ function describe(request, latest) {
   });
 }
 
-/** The environment's current deployment and its files, from Turso. Null when it has none. */
 async function latestVersion(env, deployEnv) {
   const hit = cache.get(deployEnv);
   if (hit && Date.now() - hit.at < CACHE_MS) return hit.value;
@@ -138,8 +114,6 @@ async function latestVersion(env, deployEnv) {
       if (!r.url) continue;
       const url = String(r.url).split("?")[0].toLowerCase();
       const base = url.slice(url.lastIndexOf("/") + 1);
-      // In R2 the file has its own name; a GitHub download ends like the release's file.
-      // A rerun can add a newer artifact of the same kind: the later row wins.
       const name = FILES[base] && url.startsWith("r2://") ? base
         : Object.keys(FILES).find((n) => FILES[n].release.test(base));
       if (name) value.files[name] = { sha256: r.checksum_sha256, size: Number(r.size_bytes) };
@@ -150,13 +124,11 @@ async function latestVersion(env, deployEnv) {
   return value;
 }
 
-/** The version's contracts, from version_contracts. Empty for versions recorded before it existed. */
 async function versionContracts(env, versionId) {
   let rows;
   try {
     rows = await turso(env, "SELECT exe_contract, min_exe, engine_contract, min_engine FROM version_contracts WHERE version_id = ?", [versionId]);
   } catch (err) {
-    // The table comes with the first release that records it.
     if (String(err && err.message).includes("no such table")) return {};
     throw err;
   }
@@ -164,7 +136,6 @@ async function versionContracts(env, versionId) {
   return Object.fromEntries(CONTRACTS.map((k) => [k, rows[0][k] == null ? null : Number(rows[0][k])]));
 }
 
-/** One read query on Turso's HTTP API (Hrana over HTTP, /v2/pipeline). */
 async function turso(env, sql, args) {
   if (!env.TURSO_URL || !env.TURSO_TOKEN) throw new Error("faltan los secrets TURSO_URL y TURSO_TOKEN");
   let base = env.TURSO_URL.trim().replace(/\/+$/, "");

@@ -1,7 +1,3 @@
-//! HTTP for the engine: one GET of `/` on the Worker "versiones", driven by headers (`v`, `f`,
-//! `env`). WinHTTP (winhttp.dll, a system DLL) is loaded on first use; the body streams through a
-//! fixed buffer into a sink, nothing is allocated. The host is `name.workers.dev` (HTTPS, port
-//! 443) or, for local tests, `http://127.0.0.1:<port>`.
 const std = @import("std");
 
 const HINTERNET = *anyopaque;
@@ -49,7 +45,6 @@ const WINHTTP_QUERY_STATUS_CODE: u32 = 19;
 const WINHTTP_QUERY_FLAG_NUMBER: u32 = 0x20000000;
 
 pub const Error = error{
-    /// No connection to the Worker (no network, DNS, timeout): the only error that means offline.
     Offline,
     HttpUnavailable,
     Gone,
@@ -63,7 +58,6 @@ pub const Error = error{
 
 pub var last_status: u32 = 0;
 
-/// Where the Worker is, from the configured host.
 pub const Target = struct {
     host: [256:0]u16 = undefined,
     port: u16 = 443,
@@ -93,8 +87,6 @@ pub const Target = struct {
 
 var chunk: [64 * 1024]u8 = undefined;
 
-/// One GET of `/` on `target` with `headers` (CRLF-separated ASCII). Streams the body into
-/// `sink.write(bytes)`.
 pub fn get(target: *const Target, agent: [*:0]const u16, headers: []const u8, sink: anytype) (Error || @TypeOf(sink.*).WriteError)!void {
     const a = loadApi() orelse return error.HttpUnavailable;
     var hw: [512]u16 = undefined;
@@ -104,7 +96,6 @@ pub fn get(target: *const Target, agent: [*:0]const u16, headers: []const u8, si
     const session = a.open(agent, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, null, null, 0) orelse
         a.open(agent, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, null, null, 0) orelse return error.Offline;
     defer _ = a.close_handle(session);
-    // Name resolution, connect, send and each receive: a dead network must not hold the launch.
     _ = a.set_timeouts(session, 5_000, 5_000, 10_000, 20_000);
     const conn = a.connect(session, @ptrCast(&target.host), target.port, 0) orelse return error.Offline;
     defer _ = a.close_handle(conn);
@@ -128,7 +119,6 @@ pub fn get(target: *const Target, agent: [*:0]const u16, headers: []const u8, si
     }
     while (true) {
         var got: u32 = 0;
-        // A connection that breaks mid-body is a broken download, not offline.
         if (a.read_data(req, &chunk, chunk.len, &got) == 0) return error.SizeMismatch;
         if (got == 0) break;
         try sink.write(chunk[0..got]);

@@ -1,18 +1,5 @@
-//! Build-time tool (host, never shipped): packs the text labels the launcher exe embeds
-//! (LTXT files from src/tools/loadertext.zig) and writes a Zig file that names them with their
-//! size and SHA-256 (src/launcher/blob.zig unpacks them).
-//!
-//! Each label keeps its headers as they are; its coverage masks are stored at 16 levels (the
-//! eye can't tell them from 256 on 13 px text), two pixels a byte, with runs of empty pixels
-//! counted instead of stored. That makes them a third of their size without a general
-//! decompressor in the exe.
-//!
-//! Usage: blobpack <out_dir> <name> <file> [<name> <file> ...]
-//! Writes <out_dir>/blobs.zig and <out_dir>/<name>.lpk for each file.
 const std = @import("std");
 
-/// A token below this is a literal: (token + 1) pixels follow, two a byte, low half first.
-/// From it up, a run of (token - literal_tokens + min_run) empty pixels.
 pub const literal_tokens = 128;
 pub const min_run = 3;
 pub const max_run = 256 - literal_tokens + min_run - 1;
@@ -36,11 +23,9 @@ pub fn main() !void {
     while (i < args.len) : (i += 2) {
         const name = args[i];
         const raw = try std.fs.cwd().readFileAlloc(a, args[i + 1], 64 << 20);
-        // What the exe gets back: the label with its masks at 16 levels.
         const levels = try a.dupe(u8, raw);
         var out = std.ArrayList(u8).init(a);
         try pack(raw, levels, &out);
-        // The exe's unpacking (src/launcher/blob.zig) must give back exactly `levels`.
         const back = try a.alloc(u8, raw.len);
         try unpackCheck(out.items, back);
         if (!std.mem.eql(u8, back, levels)) return error.PackRoundTripFailed;
@@ -56,7 +41,6 @@ pub fn main() !void {
     try out_dir.writeFile(.{ .sub_path = "blobs.zig", .data = zig.items });
 }
 
-/// Packs LTXT `raw` into `out`; `levels` (a copy of `raw`) gets the masks as the exe will see them.
 fn pack(raw: []const u8, levels: []u8, out: *std.ArrayList(u8)) !void {
     if (raw.len < 24 or !std.mem.eql(u8, raw[0..4], "LTXT")) return error.NotALabel;
     const count = std.mem.readInt(u32, raw[20..24], .little);
@@ -79,7 +63,6 @@ fn pack(raw: []const u8, levels: []u8, out: *std.ArrayList(u8)) !void {
     if (at != raw.len) return error.BadLabel;
 }
 
-/// 0..255 to the nearest of 16 levels.
 fn level(v: u8) u8 {
     return @intCast((@as(u32, v) * 15 + 127) / 255);
 }
@@ -115,7 +98,6 @@ fn literals(px: []const u8, out: *std.ArrayList(u8)) !void {
     }
 }
 
-/// The exe's unpacking, to check every packed label at build time.
 fn unpackCheck(src: []const u8, dst: []u8) !void {
     @memcpy(dst[0..24], src[0..24]);
     const count = std.mem.readInt(u32, src[20..24], .little);

@@ -30,8 +30,7 @@ src/
     perflog.zig       Log buffered sin asignaciones (se compila fuera con `-Dperflog=false`)
   translator/         Traductor HTML `<body>` + Tailwind -> `.zig` UI (`html2zig`)
   tests/              Tests unitarios (layout, font, raster, ui, translator)
-shaders/dx11/
-  d3d11.hlsl          Shaders HLSL propios para quads, texto y medios
+  shaders/dx11/       Shaders HLSL propios, una parte por tema; build.zig las une en orden
 ```
 
 ## Frontera de renderizado e invariantes críticos
@@ -42,7 +41,7 @@ shaders/dx11/
    - Modos solo-GPU (el rasterizador CPU los salta): 12 (`mode_wake`), 15 (`mode_water_letter`) y 16 (`panSwipe`/`panSwipeLight`, barrido del paneo de cámara). La op `.backdrop` copia el back buffer a una textura y dibuja un quad que la muestrea (vidrio, modo 13, y pasada de imagen del barrido: desenfoque de movimiento con 10 muestras, oleaje del agua, onda-lente que dobla la imagen al paso de la hoja de luz, franjas cromáticas, viñeta). La pasada de luz del barrido (estelas de nieve marina en tres profundidades, burbujas, cintas cáusticas y hoja de luz) se suma con alfa 0 sobre lo ya dibujado, sin copia (test `DX11 pan swipe smears the picture drawn before it along the pan`). El modo 15 (`waterLetterPulse`, onda de cada letra escrita) recibe en `radii` los bordes del quad recortado y se desvanece cerca de ellos, así no deja cortes rectos (test `DX11 typed-letter ripple shows a ring, fades at the cut edge and ends clean`).
    - El brillo de borde (`edgeGlow`, modo 4) solo ilumina un anillo de `ring_width` junto al borde: el rasterizador salta en cada fila el interior donde su opacidad es exactamente 0. Debe seguir siendo bit-idéntico a evaluar todos los píxeles (test `edge glow skips only the dark interior` en `src/tests/raster_test.zig`).
 2. **Arranque híbrido CPU → DX11**:
-   - La ventana permanece oculta hasta que el CPU renderiza el primer frame. Después se muestra y se repinta desde el DIB en respuesta a `WM_PAINT`; solo entonces un hilo crea el dispositivo/swapchain DX11 y compila `shaders/dx11/d3d11.hlsl`.
+   - La ventana permanece oculta hasta que el CPU renderiza el primer frame. Después se muestra y se repinta desde el DIB en respuesta a `WM_PAINT`; solo entonces un hilo crea el dispositivo/swapchain DX11 y compila `src/shaders/dx11/*.hlsl`.
    - El cambio ocurre en el límite de un frame solo después de confirmar el primer frame CPU y la disponibilidad de DX11. Cambiar/resetear el atlas solicita un repintado completo. Si falla, la ventana vuelve al backend CPU.
    - El runtime y el compilador HLSL se cargan desde System32; el compilador se descarga tras compilar los shaders. Tras el primer present DX11 se libera el DIB/backend CPU y se reconstruye solo si GPU falla. El atlas no se borra en bloque: solo se muestrean regiones subidas en el frame. Cada draw fija el quad base en el cbuffer porque `SV_InstanceID` vuelve a cero en cada llamada. `zig build test-d3d11` verifica píxeles de lotes de quads e imágenes, además de init/resize, con una ventana oculta.
    - **Resize en vivo (esquina/borde):** DWM estira el frame anterior hasta que el cliente nuevo está presentado, y Windows además copia los bits viejos al nuevo tamaño (`SWP_NOCOPYBITS` en `WM_WINDOWPOSCHANGING` lo impide). El hilo de ventana no vuelve de `WM_SIZE` durante `WM_ENTERSIZEMOVE` hasta que el hilo de render presenta ese tamaño (timeout 50 ms). En ese tramo el present DX11 va con intervalo 0, no hay `DwmFlush`, y el swap chain es flip-discard con `DXGI_SCALING_NONE` (si falla, cae al bitblt legacy). Un frame cuyo tamaño ya no coincide con el cliente no se presenta.

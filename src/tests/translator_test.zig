@@ -28,7 +28,6 @@ test "parser extracts body from bare fragment and full html document" {
     const txt_id = doc1.nodes.items[p_id].children.items[0];
     try std.testing.expectEqualStrings("Hola desde APP", doc1.nodes.items[txt_id].text);
 
-    // Full HTML document ignores head/script/style/comments and captures title.
     const full =
         \\<!DOCTYPE html>
         \\<html>

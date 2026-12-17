@@ -1,8 +1,5 @@
-//! Inflates assets the build packed with `src/tools/glbpack.zig` (raw deflate, std.compress.flate).
-//! Runs once at startup; the caller frees the returned bytes when it has read them.
 const std = @import("std");
 
-/// Inflates `data` into a new buffer of exactly `size` bytes.
 pub fn inflate(a: std.mem.Allocator, data: []const u8, size: usize) ![]u8 {
     const out = try a.alloc(u8, size);
     errdefer a.free(out);

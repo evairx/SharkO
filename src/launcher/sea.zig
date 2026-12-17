@@ -1,15 +1,7 @@
-//! The light motion of the launcher's first frame, drawn on the CPU over the still ocean
-//! (ocean_backdrop.zig) every frame: the surface's light rippling, motes drifting up and kelp
-//! swaying at the sides (the far sharks are sharks.zig). All of it is flat 2D and cheap: a table
-//! look-up per pixel in the lit band under the surface, and spans of a few pixels for the rest,
-//! so a frame costs a few milliseconds even on a low-end CPU (Ryzen 3 3200G class).
-//!
-//! Pixels are 0x00RRGGBB rows of `width` pixels; `t` is seconds since the window opened.
 const std = @import("std");
 
 const tau: f32 = 6.28318530718;
 
-/// One period of the surface light along a row: thin bright lines, the look of caustics.
 var wave: [1024]u8 = undefined;
 var wave_ready = false;
 
@@ -27,7 +19,6 @@ pub const View = struct {
     px: []u32,
     width: i32,
     height: i32,
-    /// Device pixels per logical pixel.
     scale: f32,
 };
 
@@ -39,14 +30,9 @@ pub fn draw(v: View, t: f32) void {
     for (kelp) |k| kelpStalk(v, k, t);
 }
 
-// ---- the surface's light -------------------------------------------------------------------
-
-/// Two sets of wavy light lines running opposite ways across the top of the view; where they
-/// cross they light up most, like the caustic net of the app's live water.
 fn surfaceLight(v: View, t: f32) void {
     const hf: f32 = @floatFromInt(v.height);
     const band: i32 = @intFromFloat(hf * 0.46);
-    // The pattern keeps its size on screen whatever the DPI.
     const step: u32 = @intFromFloat(std.math.clamp(256.0 / v.scale, 64.0, 512.0));
     var y: i32 = 0;
     while (y < band) : (y += 1) {
@@ -66,7 +52,6 @@ fn surfaceLight(v: View, t: f32) void {
             const ib = (((x +% bo) *% step) >> 8) & 1023;
             const wa: u32 = wave[ia];
             const wb: u32 = wave[ib];
-            // Each set alone glows faintly; where they cross, brightly.
             const lit = ((wa * wb) >> 8) + ((wa + wb) >> 3);
             if (lit == 0) continue;
             const l = (lit * kq) >> 8;
@@ -82,8 +67,6 @@ fn addLight(dst: u32, l: u32) u32 {
     return (r << 16) | (g << 8) | b;
 }
 
-// ---- motes ---------------------------------------------------------------------------------
-
 const mote_count = 36;
 
 fn hash(i: u32) f32 {
@@ -94,7 +77,6 @@ fn hash(i: u32) f32 {
     return @as(f32, @floatFromInt(x & 0xFFFF)) / 65535.0;
 }
 
-/// Specks in the water, rising slowly and drifting from side to side.
 fn motes(v: View, t: f32) void {
     const wf: f32 = @floatFromInt(v.width);
     const hf: f32 = @floatFromInt(v.height);
@@ -131,7 +113,6 @@ fn dot(v: View, cx: f32, cy: f32, r: f32, alpha: f32, rgb: [3]u32) void {
     }
 }
 
-/// `dst` moved toward `rgb` by `a`/256.
 fn mix(dst: u32, rgb: [3]u32, a: u32) u32 {
     const ia: u32 = 256 - @min(a, 256);
     const r = (((dst >> 16) & 0xFF) * ia + rgb[0] * a) >> 8;
@@ -145,14 +126,9 @@ fn smooth(e0: f32, e1: f32, x: f32) f32 {
     return k * k * (3.0 - 2.0 * k);
 }
 
-// ---- kelp ----------------------------------------------------------------------------------
-
 const Kelp = struct {
-    /// Root across the view (0..1).
     x: f32,
-    /// Height as a share of the view's height.
     h: f32,
-    /// Stem width in logical px.
     w: f32,
     phase: f32,
     alpha: f32,
@@ -168,7 +144,6 @@ const kelp = [_]Kelp{
 
 const kelp_rgb = [3]u32{ 5, 38, 40 };
 
-/// A stalk from the bottom edge, swaying more toward its tip, with leaves along it.
 fn kelpStalk(v: View, k: Kelp, t: f32) void {
     const wf: f32 = @floatFromInt(v.width);
     const hf: f32 = @floatFromInt(v.height);
@@ -184,7 +159,6 @@ fn kelpStalk(v: View, k: Kelp, t: f32) void {
         const bend = std.math.pow(f32, s, 1.6);
         const cx = root_x + sway * bend * @sin(t * 0.75 + k.phase - s * 2.4);
         const leaf = @max(0.0, @sin(s * 15.0 + k.phase));
-        // Thin toward the tip, with leaves; the last tenth rounds off.
         const hw = base_w * (1.0 - 0.45 * s) * (0.45 + 0.9 * @sqrt(leaf)) * (1.0 - smooth(0.88, 1.0, s));
         if (hw <= 0.05) continue;
         const x0: i32 = @max(0, @as(i32, @intFromFloat(@floor(cx - hw))));

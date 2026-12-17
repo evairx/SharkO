@@ -1,20 +1,3 @@
-//! Build-time packer for an app's `models/*.glb` and `fonts/*` (host tool, never shipped).
-//!
-//! Usage: glbpack <out_dir> [--clips <clips.txt>] [--pak <out.pak> <major.minor.patch>] <model.glb|font>...
-//!
-//! A font (.ttf, .otf, .woff, .woff2) is stored as plain TrueType/OpenType, deflated, under its
-//! file name without the extension: WOFF2 is unpacked here (DirectWrite, so on a Windows host)
-//! and checked with the app's own font parser, so the app never needs DirectWrite to read it.
-//!
-//! For each model it:
-//!   1. keeps only the animation clips listed in `clips.txt` (all of them when there is no list),
-//!   2. drops the accessors and buffer views nothing uses any more and repacks the binary chunk,
-//!   3. deflates the result (std.compress.flate, best level) into `<out_dir>/<name>.deflate`.
-//! Then it writes `<out_dir>/models.zig`, which embeds the packed files; the app imports it as
-//! `@import("models")` and inflates each model once at startup with `motor.packed_asset`.
-//! With `--pak` it also writes the packed models into one `.pak` file (src/launcher/pak.zig) with
-//! that version, which a launcher build ships beside the app DLL instead of embedding them.
-//! The models in the repo stay untouched, so a fresh Blender export just replaces them.
 const std = @import("std");
 const pak = @import("pak");
 const font = @import("font");
@@ -110,7 +93,6 @@ fn isFont(path: []const u8) bool {
     return false;
 }
 
-/// The font as plain TrueType/OpenType, checked with the app's parser.
 fn plainFont(a: std.mem.Allocator, raw: []const u8, path: []const u8) ![]const u8 {
     const plain = if (font.isWoffContainer(raw)) font.unpackWoff(a, raw) catch |err| {
         std.debug.print("glbpack: can't unpack {s} ({s}); WOFF/WOFF2 needs a Windows host\n", .{ path, @errorName(err) });
@@ -137,7 +119,6 @@ fn usage() !void {
     return error.InvalidArguments;
 }
 
-/// One clip name per line; blank lines and lines starting with '#' are ignored.
 fn readClipList(a: std.mem.Allocator, path: []const u8) ![]const []const u8 {
     const text = try std.fs.cwd().readFileAlloc(a, path, 1024 * 1024);
     var names = std.ArrayList([]const u8).init(a);
@@ -154,7 +135,6 @@ fn deflate(a: std.mem.Allocator, bytes: []const u8) ![]u8 {
     var out = std.ArrayList(u8).init(a);
     var in = std.io.fixedBufferStream(bytes);
     try std.compress.flate.compress(in.reader(), out.writer(), .{ .level = .best });
-    // Checks the round trip here rather than at startup on someone's laptop.
     const back = try a.alloc(u8, bytes.len);
     var packed_in = std.io.fixedBufferStream(out.items);
     var back_out = std.io.fixedBufferStream(back);
@@ -163,11 +143,10 @@ fn deflate(a: std.mem.Allocator, bytes: []const u8) ![]u8 {
     return out.items;
 }
 
-const glb_magic: u32 = 0x46546C67; // "glTF"
+const glb_magic: u32 = 0x46546C67;
 const chunk_json: u32 = 0x4E4F534A;
 const chunk_bin: u32 = 0x004E4942;
 
-/// Returns the model with unused clips and their data removed, as a valid .glb.
 pub fn slimGlb(a: std.mem.Allocator, raw: []const u8, keep: ?[]const []const u8) ![]u8 {
     if (raw.len < 20 or std.mem.readInt(u32, raw[0..4], .little) != glb_magic) return error.NotGlb;
     const json_len = std.mem.readInt(u32, raw[12..16], .little);
@@ -180,7 +159,6 @@ pub fn slimGlb(a: std.mem.Allocator, raw: []const u8, keep: ?[]const []const u8)
     if (bin_header + 8 + bin_len > raw.len) return error.TruncatedGlb;
     const bin = raw[bin_header + 8 .. bin_header + 8 + bin_len];
 
-    // Numbers stay as written, so floats are copied back byte for byte.
     const parsed = try std.json.parseFromSlice(Value, a, json_bytes, .{ .parse_numbers = false });
     var root = parsed.value;
     if (root != .object) return error.BadGlb;
@@ -204,7 +182,6 @@ pub fn slimGlb(a: std.mem.Allocator, raw: []const u8, keep: ?[]const []const u8)
     const accessors = if (root.object.getPtr("accessors")) |v| v.array.items else &[_]Value{};
     const views = if (root.object.getPtr("bufferViews")) |v| v.array.items else &[_]Value{};
 
-    // Marks what is still referenced.
     const acc_used = try a.alloc(bool, accessors.len);
     @memset(acc_used, false);
     const view_used = try a.alloc(bool, views.len);
@@ -227,11 +204,9 @@ pub fn slimGlb(a: std.mem.Allocator, raw: []const u8, keep: ?[]const []const u8)
         }
     }
 
-    // New indices for what stays.
     const acc_map = try remap(a, acc_used);
     const view_map = try remap(a, view_used);
 
-    // Repacks the binary chunk, every view 4-byte aligned as glTF asks for vertex data.
     var new_bin = std.ArrayList(u8).init(a);
     var new_views = std.json.Array.init(a);
     for (views, 0..) |view, i| {
@@ -321,8 +296,6 @@ fn padTo4(list: *std.ArrayList(u8), byte: u8) !void {
     while (list.items.len % 4 != 0) try list.append(byte);
 }
 
-/// Every place a glTF file names an accessor: mesh attributes, morph targets and indices,
-/// skin inverse bind matrices and animation sampler inputs and outputs.
 fn accessorRefs(a: std.mem.Allocator, root: *Value) ![]*Value {
     var list = std.ArrayList(*Value).init(a);
     const obj = &root.object;

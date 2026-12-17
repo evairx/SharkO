@@ -1,13 +1,3 @@
-//! A thin wrapper over SQLite (third_party/sqlite, the official amalgamation, compiled into
-//! engine.dll) and the cache database the engine keeps in `data\cache.db`:
-//!   - version_cache: the Worker's last answer per environment and when it came;
-//!   - update_block: the lowest exe and engine contracts the latest version needs, so a launch
-//!     knows it is blocked without asking the network;
-//!   - file_stamps: size, write time and SHA-256 of the files in latest\, so an unchanged file
-//!     isn't hashed again at every launch.
-//! WAL journal: a crash mid-write never leaves a broken database, and a reader never waits for a
-//! writer. A database that can't be opened or read is deleted and made again (it only holds a
-//! cache).
 const std = @import("std");
 
 const sqlite3 = opaque {};
@@ -37,12 +27,10 @@ const SQLITE_DONE = 101;
 const SQLITE_OPEN_READWRITE = 0x02;
 const SQLITE_OPEN_CREATE = 0x04;
 const SQLITE_OPEN_FULLMUTEX = 0x10000;
-/// SQLITE_TRANSIENT: SQLite copies the bound bytes.
 const transient: isize = -1;
 
 pub const Error = error{ Open, Sql };
 
-/// Bumped when the tables change; an older database is dropped and made again.
 const schema_version = 1;
 const schema =
     \\PRAGMA journal_mode=WAL;
@@ -72,7 +60,6 @@ pub const Db = struct {
         return std.mem.span(sqlite3_libversion());
     }
 
-    /// Opens `path` (UTF-8), creating it and its tables when missing.
     pub fn open(self: *Db, path: [*:0]const u8) Error!void {
         _ = sqlite3_initialize();
         var h: ?*sqlite3 = null;
@@ -82,7 +69,6 @@ pub const Db = struct {
         }
         self.h = h;
         errdefer self.close();
-        // Another instance of the app may be writing: wait for it instead of failing.
         _ = sqlite3_busy_timeout(h.?, 3000);
         var v: i64 = 0;
         {
@@ -130,7 +116,6 @@ pub const Statement = struct {
     pub fn int64(self: Statement, idx: c_int, v: i64) Error!void {
         if (sqlite3_bind_int64(self.st, idx, v) != SQLITE_OK) return error.Sql;
     }
-    /// Next row: true when there is one.
     pub fn row(self: Statement) Error!bool {
         return switch (sqlite3_step(self.st)) {
             SQLITE_ROW => true,
@@ -144,7 +129,6 @@ pub const Statement = struct {
     pub fn int(self: Statement, col: c_int) i64 {
         return sqlite3_column_int64(self.st, col);
     }
-    /// Column bytes, valid until the next step or `done`.
     pub fn bytes(self: Statement, col: c_int) []const u8 {
         const p = sqlite3_column_blob(self.st, col) orelse return "";
         const n = sqlite3_column_bytes(self.st, col);
@@ -154,8 +138,6 @@ pub const Statement = struct {
         _ = sqlite3_finalize(self.st);
     }
 };
-
-// --- The cache.
 
 pub const CachedVersion = struct {
     body: [4096]u8 = undefined,
@@ -224,7 +206,6 @@ pub fn putBlock(db: *Db, env: []const u8, version: []const u8, min_exe: u16, min
     try st.run();
 }
 
-/// The SHA-256 recorded for `name` when its size and write time still match.
 pub fn getStamp(db: *Db, name: []const u8, size: u64, mtime: u64) Error!?[32]u8 {
     var st = try db.prepare("SELECT sha FROM file_stamps WHERE name=?1 AND size=?2 AND mtime=?3");
     defer st.done();

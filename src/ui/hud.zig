@@ -1,7 +1,3 @@
-//! F1 HUD overlay, three lines only: frames per second, time per frame in ms
-//! and the render API. Dev builds open with it shown.
-//! Keeps its last snapshot cached when the app is idle.
-//! Compiled out cleanly when build_options.devtools is false.
 const std = @import("std");
 const build_options = @import("build_options");
 const layout = @import("../layout.zig");
@@ -159,7 +155,6 @@ pub const Hud = if (!build_options.devtools) struct {
         if (!self.visible) return false;
         self.prev_visible = true;
 
-        // The API changes when the window moves from CPU drawing to Direct3D 11.
         const g = rr.atlasGeneration();
         if (!self.started or g != self.gen) {
             self.gen = g;

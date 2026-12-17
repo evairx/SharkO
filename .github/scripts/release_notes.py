@@ -1,35 +1,10 @@
 #!/usr/bin/env python3
-"""Writes the title and the Markdown notes of a GitHub release.
-
-Used by .github/workflows/dev-release.yml before it publishes a release.
-  - Title: the version alone for prod ("0.1.8"), with "-dev" after it for dev ("0.1.8-dev").
-    The channel goes only in the title and the notes, never in the released files' names.
-  - Notes: "Novedades" (the commits since the previous release of the same channel, one line
-    each), "Cambios" (the same commits with their hash, author and date, and the comparison with
-    that release), "Información" (version, channel, tag, commit, language with its version) and
-    "Archivos" (each released file, what it is for, its size and SHA-256).
-The previous release of the channel is the newest published release whose tag starts with
-"<channel>-" and isn't this one. When there is none (or its tag isn't in this clone), only this
-commit is listed.
-
-Environment:
-  VERSION        e.g. 0.1.8
-  CHANNEL        dev or prod
-  TAG            this release's tag, e.g. dev-0.1.8
-  ZIG_VERSION    e.g. 0.14.1 (shown as zig-0.14.1)
-  GITHUB_REPOSITORY, GITHUB_SHA, GITHUB_SERVER_URL
-Arguments: the folder with the released files, the file to write the notes to, and the file to
-write the title to.
-"""
 import hashlib
 import json
 import os
 import subprocess
 import sys
 
-# Who each released file is for. The exe is the only file built per OS and CPU
-# (app-<arch>-<os>.exe); core, engine and pak are the same for every exe. The table lists the
-# files in this order: exe first, then engine, core and pak.
 SHARED = ["engine.dll", "core.dll", "assets.pak"]
 ARCH_NAMES = {"x86_64": "x86_64 (64 bits)", "aarch64": "ARM64"}
 OS_NAMES = {"windows": "Windows", "linux": "Linux", "macos": "macOS"}
@@ -55,7 +30,6 @@ def order(name):
 
 
 def previous_tag(repo, channel, tag):
-    """The newest published release of the channel that isn't this one, by creation date."""
     releases = []
     page = 1
     while True:
@@ -73,7 +47,7 @@ def previous_tag(repo, channel, tag):
             run("git", "rev-parse", "--verify", "--quiet", r["tag_name"] + "^{commit}")
             return r["tag_name"]
         except subprocess.CalledProcessError:
-            continue  # tag not in this clone: try an older one
+            continue
     return None
 
 
@@ -82,7 +56,7 @@ def commits(since, sha):
     out = run("git", "log", "--no-merges", "--pretty=format:%H%x1f%an%x1f%ad%x1f%s",
               "--date=short", *rng.split())
     rows = [line.split("\x1f") for line in out.splitlines() if line.strip()]
-    if not rows:  # rerun on the same commit as the previous release
+    if not rows:
         out = run("git", "log", "-1", "--pretty=format:%H%x1f%an%x1f%ad%x1f%s", "--date=short", sha)
         rows = [out.split("\x1f")]
     return rows

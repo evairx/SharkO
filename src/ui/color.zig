@@ -1,5 +1,3 @@
-//! Color parsing and formatting without pulling in fmt.
-//! Accepts #RGB, #RGBA, #RRGGBB, #RRGGBBAA, rgb(r,g,b) and rgba(r,g,b,a).
 const std = @import("std");
 
 pub const Rgba = struct {
@@ -54,7 +52,6 @@ fn parseHex(h_in: []const u8) ?Rgba {
     }
     if (h.len == 6) {
         if (n == 6) {
-            // h already aliases buf; extend in place.
             buf[6] = 'f';
             buf[7] = 'f';
             h = buf[0..8];
@@ -126,7 +123,6 @@ fn parseU8(s_in: []const u8) ?u8 {
     return @intCast(v);
 }
 
-/// Parses a color string. Returns error.InvalidColor on malformed input.
 pub fn parse(s_in: []const u8) !Rgba {
     const s = trim(s_in);
     if (s.len > 0 and s[0] == '#') {

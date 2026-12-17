@@ -1,5 +1,3 @@
-// Worker "versiones" (deployed at https://versiones.akongamer14.workers.dev).
-// Secrets, set in Cloudflare (never in this file): TURSO_URL, TURSO_TOKEN.
 {
   "name": "versiones",
   "main": "index.js",

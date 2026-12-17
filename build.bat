@@ -17,7 +17,6 @@ set "BUILD_MODE=release"
 set "LAUNCHER=0"
 set "TARGET_PATH="
 
-rem Arguments in any order: one app path, plus the words dev and/or launcher.
 :parse_args
 if "%~1"=="" goto parse_done
 if /i "%~1"=="dev" (
@@ -118,10 +117,8 @@ set "OUT_NAME=%APP_NAME%"
 if /i "%BUILD_MODE%"=="dev" set "OUT_NAME=%APP_NAME%-dev"
 set "DEV_FLAGS=-Ddevtools=false -Dperflog=false"
 if /i "%BUILD_MODE%"=="dev" set "DEV_FLAGS=-Ddevtools=true -Dperflog=true"
-rem APP_VERSION (major.minor.patch; CI reads it from the versions database) is the version launcher builds carry.
 set "VERSION_FLAG="
 if defined APP_VERSION set "VERSION_FLAG=-Dapp_version=%APP_VERSION%"
-rem LAUNCHER_VERSION sets the exe's version on its own (default: APP_VERSION, as CI releases do).
 if defined LAUNCHER_VERSION set "VERSION_FLAG=%VERSION_FLAG% -Dlauncher_version=%LAUNCHER_VERSION%"
 if "%LAUNCHER%"=="1" goto build_launcher
 
@@ -132,8 +129,6 @@ if errorlevel 1 exit /b %errorlevel%
 for %%F in ("bin\%OUT_NAME%.exe") do echo %%~F: %%~zF bytes
 exit /b 0
 
-rem Launcher: bin\<name>.exe is the first frame, bin\<name>.dll the app, bin\<name>.pak its models,
-rem bin\<name>.engine.dll the local database.
 :build_launcher
 "%ZIG%" build -Dapp="%ZIG_APP%" -Dname="%OUT_NAME%" -Dlauncher=true %VERSION_FLAG% -Doptimize=ReleaseSmall -Dgui %DEV_FLAGS% --prefix .zig-out
 if errorlevel 1 exit /b %errorlevel%
@@ -143,7 +138,6 @@ copy /y ".zig-out\bin\%OUT_NAME%.dll" "bin\%OUT_NAME%.dll" >nul
 if errorlevel 1 exit /b %errorlevel%
 copy /y ".zig-out\bin\%OUT_NAME%.pak" "bin\%OUT_NAME%.pak" >nul
 if errorlevel 1 exit /b %errorlevel%
-rem The exe carries no engine.dll: it copies this one into latest\ (releases download it instead).
 copy /y ".zig-out\bin\%OUT_NAME%.engine.dll" "bin\%OUT_NAME%.engine.dll" >nul
 if errorlevel 1 exit /b %errorlevel%
 for %%F in ("bin\%OUT_NAME%.exe" "bin\%OUT_NAME%.dll" "bin\%OUT_NAME%.pak" "bin\%OUT_NAME%.engine.dll") do echo %%~F: %%~zF bytes
@@ -252,7 +246,6 @@ if not errorlevel 1 (
     set "ZIG=zig"
     exit /b 0
 )
-rem Zig 0.14.1 toolchain installed in the LOCALAPPDATA zig-toolchain folder.
 for %%P in (
     ".zig\zig.exe"
     "C:\Tools\zig\zig.exe"

@@ -1,15 +1,9 @@
-//! Text labels the exe carries packed (build.zig packs them with src/tools/blobpack.zig into the
-//! `launcher_blobs` module): headers as they are, masks at 16 levels with runs of empty pixels
-//! counted. Unpacked on demand into memory from the process heap.
 const std = @import("std");
 const w = @import("win32");
 
-/// The same numbers as src/tools/blobpack.zig.
 const literal_tokens = 128;
 const min_run = 3;
 
-/// Unpacks `b` (`.size`, `.sha256`, `.data`) and checks its SHA-256. The caller frees it with
-/// `free`.
 pub fn unpack(comptime b: anytype) ![]u8 {
     const buf = try w.heap_allocator.alloc(u8, b.size);
     errdefer w.heap_allocator.free(buf);
@@ -67,7 +61,6 @@ fn unpackInto(src: []const u8, dst: []u8) !void {
 }
 
 test "a packed label comes back with its headers and its masks at 16 levels" {
-    // One 5x2 mask: a run of 3 empty pixels, then 7 literals.
     const header = "LTXT" ++ [_]u8{ 1, 0, 0, 0 } ++ [_]u8{0} ** 12 ++ [_]u8{ 1, 0, 0, 0 };
     const mask_header = [_]u8{ 100, 0, 5, 0, 2, 0, 0, 0, 0, 0, 0, 0 };
     const src = header ++ mask_header ++ [_]u8{ 128, 6, 0xF1, 0x52, 0x0A, 0x03 };

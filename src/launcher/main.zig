@@ -1,32 +1,3 @@
-//! Launcher exe: the app's first frame and nothing else. It opens the app's window, draws the
-//! animated ocean and the loader on the CPU (splash.zig), and starts the app in that same
-//! window from its set in %LOCALAPPDATA%\<app>\latest\ (not next to the exe, which may sit on the
-//! Desktop):
-//!   - `engine.dll`: the app's engine (src/engine/), loaded first. It owns the local database
-//!     (data\cache.db: version cache and update block) and brings the set up to date;
-//!   - `core.dll`: Direct3D 11 and the whole app;
-//!   - `assets.pak`: the app's 3D models and their textures, which the core loads.
-//! The exe carries none of them: on the first run (latest\ without engine.dll) its watcher thread
-//! downloads engine.dll from the Worker, checked against the size and SHA-256 the Worker gives, and
-//! the engine brings the rest. Folders and updates: sets.zig.
-//!
-//! At launch, before the window: a complete set waiting in update\ becomes latest\ (and the old
-//! one old\); when it brings a new exe, the new exe starts and this one ends. Then engine.dll
-//! loads and looks at latest\ (`peek`, no network): when latest\ holds a whole set this exe may
-//! run, the first frame shows only the spinner and the watcher thread loads the core at once,
-//! whatever the age of the engine's cache; the engine checks the Worker in the background once the
-//! app runs and leaves a new version in update\ for the next launch. Otherwise (the first run, or
-//! a set that isn't whole) the first frame says "Actualizando" and the watcher asks the engine what
-//! to do (src/engine/api.zig, `Plan`): load the core, move a set it just downloaded into latest\
-//! and ask again, wait (download failed, or this exe can't run the latest version and the new one
-//! isn't here yet), or ask for a restart with a "Reiniciar" button.
-//! A build's `<app>.dll`, `<app>.pak` and `<app>.engine.dll` next to the exe are copied into
-//! latest\ when it has none (and, in local builds, which never update, whenever they change).
-//! Dev builds open the dev console first and report every step there (no log file); the app keeps
-//! writing to the same console.
-//!
-//! Files are handled with Win32 calls on UTF-16 paths: std.fs on Windows returns 64 KB path
-//! buffers by value, which put ~200 KB of zeros into the exe.
 const std = @import("std");
 const builtin = @import("builtin");
 const w = @import("win32");
@@ -42,22 +13,18 @@ const sets = @import("sets.zig");
 pub const panic = if (builtin.mode == .ReleaseSmall) std.debug.no_panic else std.debug.FullPanic(std.debug.defaultPanic);
 
 comptime {
-    // The core reads the engine's table through abi.EngineHead.
     if (@offsetOf(api.Api, "size") != @offsetOf(abi.EngineHead, "size") or
         @offsetOf(api.Api, "contract") != @offsetOf(abi.EngineHead, "contract")) @compileError("engine table and EngineHead differ");
 }
 
-/// The same files as a build leaves them next to the exe.
 const beside_dll_name = opts.app_name ++ ".dll";
 const beside_pak_name = opts.app_name ++ ".pak";
 const beside_engine_name = opts.app_name ++ ".engine.dll";
 const poll_ms: u32 = 2000;
-/// Between tries to download engine.dll on the first run.
 const engine_retry_ms: u32 = 5000;
 
 const Path = files.Path;
 
-// Globals, so the 64 KB path buffers live in .bss and not on the stack or in the file.
 var beside_dll: Path = .{};
 var beside_pak: Path = .{};
 var beside_engine: Path = .{};
@@ -69,29 +36,20 @@ var show_buf: [4096]u8 = undefined;
 
 const version = abi.parse(opts.launcher_version);
 
-/// What the watcher thread hands to the main thread once the app's files are there and fit.
 const Ready = struct {
     module: w.HINSTANCE,
     run_fn: abi.RunFn,
 };
 var ready: Ready = undefined;
-/// Set by the watcher with `ready`; the main thread takes it and starts the app.
 var start_pending = std.atomic.Value(bool).init(false);
-/// Wakes the main thread when it has no window whose messages it waits on.
 var start_event: ?w.HANDLE = null;
-/// Set by the main thread when the app refused to start: the watcher frees the DLL and keeps
-/// looking. `refused_code` says why.
 var refused_event: ?w.HANDLE = null;
 var refused_code: i32 = 0;
 var window: ?w.HWND = null;
 
-/// engine.dll, loaded from latest\.
 var engine_module: ?w.HINSTANCE = null;
 var engine: ?*const api.Api = null;
-/// The exe on disk was replaced by a newer one during this run.
 var exe_replaced = false;
-/// The engine's cache said, before the first frame, that latest\ is the latest version: the
-/// watcher loads the core without asking the engine again.
 var cache_says_load = false;
 
 pub fn main() void {
@@ -104,17 +62,13 @@ pub fn main() void {
     sets.deleteOldLogs();
     sets.migrateFlat();
     findFiles() catch |err| fail(err);
-    // A set the engine left in update\ (the app was open then) becomes latest\ now, before
-    // anything of it is loaded. With a new exe in it, the new exe takes it from here.
     if (sets.apply().exe_replaced) sets.relaunch();
 
-    // engine.dll and its cache come first, before the first frame: they decide what it says.
     importBeside();
     cache_says_load = checkCache();
     splash.setMode(if (cache_says_load) .loading else .updating);
     console.print("[launcher] Primer cuadro: {s}.", .{if (cache_says_load) "solo el spinner, latest\\ está completo" else "\"Actualizando\""});
 
-    // Per-monitor v2 DPI awareness, as the app's window uses.
     _ = w.SetProcessDpiAwarenessContext(@as(isize, -4));
     window = splash.open();
     if (window == null) console.print("[launcher] Sigo sin mi ventana: la app abrirá la suya al cargar.", .{});
@@ -123,15 +77,9 @@ pub fn main() void {
     const t = w.CreateThread(null, 0, watchMain, null, 0, null) orelse fail(error.NoThread);
     _ = w.CloseHandle(t);
 
-    // The main thread owns the window: it pumps its messages while the watcher prepares the
-    // files, then starts the app here, which takes the window over and runs its own loop.
     if (window != null) {
         var msg: w.MSG = undefined;
         while (w.GetMessageW(&msg, null, 0, 0) > 0) {
-            // The app starts on the start message itself, taken by this loop: never inside one of
-            // Windows' own loops (a drag of the window, its system menu), and with no start message
-            // left in the queue for the app to find once the window is its own. One that such a
-            // loop takes instead is dropped (splash.zig), and the watcher posts it again.
             if (msg.message == splash.WM_START) {
                 if (start_pending.swap(false, .acq_rel)) startApp();
                 continue;
@@ -148,8 +96,6 @@ pub fn main() void {
     }
 }
 
-/// Runs the app from `ready`. Exits the process with the app's code once its window closes;
-/// returns only when the app refused to start (it then never touched the window).
 fn startApp() void {
     console.print("[launcher] Abro la app en esta misma ventana: dibuja ahí apenas tenga su primer cuadro.", .{});
     const host: abi.Host = .{
@@ -168,9 +114,6 @@ fn startApp() void {
         abi.exit_needs_restart => console.print("[launcher] El core necesita un engine más nuevo que el cargado: hace falta reiniciar.", .{}),
         else => {
             console.print("[launcher] La app se cerró (código {d}).", .{code});
-            // Ends here, without the DLLs' own goodbyes: a driver's or WinHTTP's that waits on a
-            // thread ExitProcess already stopped would leave the process, and the dev console,
-            // open with no window.
             _ = w.TerminateProcess(w.GetCurrentProcess(), @bitCast(code));
             w.ExitProcess(@bitCast(code));
         },
@@ -188,9 +131,6 @@ fn findFiles() !void {
     try sets.inLatest(&engine_path, api.engine_file);
 }
 
-/// Copies a build's `<app>.dll`, `<app>.pak` and `<app>.engine.dll` from next to the exe into
-/// latest\: when it has none, and in local builds (which never update) whenever they differ. The
-/// copy keeps the file's write time, so an unchanged file isn't copied again.
 fn importBeside() void {
     importOne(&beside_dll, &dll_path, beside_dll_name, api.core_file);
     importOne(&beside_pak, &pak_path, beside_pak_name, api.pak_file);
@@ -205,7 +145,6 @@ fn importOne(src: *const Path, dst: *const Path, comptime src_name: []const u8, 
     _ = files.makeDir(sets.latest.z());
     part.set(dst.slice()) catch return;
     part.append(".part") catch return;
-    // Copied beside the target first, then put in place, so the folder never holds half a file.
     if (w.CopyFileW(src.z(), part.z(), 0) == 0 or !files.moveReplace(part.z(), dst.z())) {
         _ = w.DeleteFileW(part.z());
         console.print("[launcher] No pude copiar " ++ src_name ++ " a latest\\.", .{});
@@ -214,11 +153,6 @@ fn importOne(src: *const Path, dst: *const Path, comptime src_name: []const u8, 
     console.print("[launcher] Copié " ++ src_name ++ " de junto al exe como latest\\" ++ dst_name ++ ".", .{});
 }
 
-// --- engine.dll.
-
-/// Loads latest\engine.dll; on the first run (none there, or one that doesn't load) downloads the
-/// latest version's engine first. False when there is no engine yet: the caller shows
-/// "Actualizando" and tries again later.
 fn loadEngine() bool {
     if (openEngine()) return true else |err| {
         if (files.Stamp.of(engine_path.z()).exists) console.print("[launcher] latest\\engine.dll no sirve: {s}.", .{describe(err)});
@@ -239,10 +173,8 @@ fn loadEngine() bool {
     }
 }
 
-/// The last try to reach the Worker for engine.dll failed for lack of connection.
 var offline = false;
 
-/// Collects a short text answer (the Worker's description of a version).
 const TextSink = struct {
     buf: [4096]u8 = undefined,
     len: usize = 0,
@@ -255,7 +187,6 @@ const TextSink = struct {
     }
 };
 
-/// Writes a download to its file and hashes it on the way.
 const FileSink = struct {
     h: w.HANDLE,
     hasher: std.crypto.hash.sha2.Sha256 = std.crypto.hash.sha2.Sha256.init(.{}),
@@ -273,8 +204,6 @@ const FileSink = struct {
 
 const agent = std.unicode.utf8ToUtf16LeStringLiteral(opts.app_name ++ "-exe");
 
-/// Asks the Worker for the latest version and downloads its engine.dll into latest\ through
-/// `.part`, checked against the size and SHA-256 the Worker gives.
 fn downloadEngine() !void {
     const target = net.Target.parse(opts.update_host) orelse return error.BadHost;
     console.print("[launcher] Primera vez: pido engine.dll al servidor de versiones ({s})...", .{opts.update_env});
@@ -308,7 +237,6 @@ fn downloadEngine() !void {
     console.print("[launcher] Bajé engine.dll de la versión {s} ({d} KB) a latest\\.", .{ m.ver(), e.size / 1024 });
 }
 
-/// The number after `<key>=` on a line of the Worker's answer.
 fn contractIn(text: []const u8, comptime key: []const u8) ?u16 {
     var lines = std.mem.splitScalar(u8, text, '\n');
     while (lines.next()) |raw| {
@@ -342,9 +270,6 @@ fn openEngine() !void {
     engine = e;
 }
 
-/// Loads latest\engine.dll and asks it, without the network, whether the core can load now.
-/// False when there is no engine yet (the first run: the watcher downloads it) or latest\ can't
-/// start the app as it is.
 fn checkCache() bool {
     openEngine() catch return false;
     const e = engine orelse return false;
@@ -360,9 +285,6 @@ fn unloadEngine() void {
     engine_module = null;
 }
 
-// --- The watcher.
-
-/// Sleeps `ms`, waking early when latest\'s core or pak change (a local rebuild).
 fn nap(ms: u32) void {
     const before = [2]files.Stamp{ files.Stamp.of(dll_path.z()), files.Stamp.of(pak_path.z()) };
     var left = ms;
@@ -373,22 +295,18 @@ fn nap(ms: u32) void {
         if (!opts.update_enabled) importBeside();
         const now = [2]files.Stamp{ files.Stamp.of(dll_path.z()), files.Stamp.of(pak_path.z()) };
         if (!std.meta.eql(before, now)) {
-            // Wait until a file still being copied holds still.
             w.Sleep(poll_ms);
             return;
         }
     }
 }
 
-/// Stays on the restart screen until the button relaunches the exe.
 fn parkOnRestart() noreturn {
     splash.setMode(.restart);
     console.print("[launcher] Pido reiniciar: el botón \"Reiniciar\" abre la app de nuevo.", .{});
     while (true) w.Sleep(w.INFINITE);
 }
 
-/// The watcher thread: asks the engine what to do until the app starts, and again whenever it
-/// refuses.
 fn watchMain(_: ?*anyopaque) callconv(.winapi) u32 {
     var apply_failed = false;
     var from_cache = cache_says_load;
@@ -400,7 +318,6 @@ fn watchMain(_: ?*anyopaque) callconv(.winapi) u32 {
             continue;
         }
         var plan: api.Plan = .{};
-        // Only the first time round: anything after that asks the engine again.
         if (from_cache) {
             from_cache = false;
         } else {
@@ -417,8 +334,6 @@ fn watchMain(_: ?*anyopaque) callconv(.winapi) u32 {
                     if (!a.applied) apply_failed = true;
                     continue;
                 }
-                // update\ can't become latest\ in this run (another window of the app holds it):
-                // go on with latest\ unless this exe can't run the new version.
                 if (plan.exe_required != 0) {
                     splash.setMode(.updating);
                     nap(retry_ms);
@@ -434,17 +349,11 @@ fn watchMain(_: ?*anyopaque) callconv(.winapi) u32 {
                 continue;
             },
         }
-        // Nothing to update (any more): only the spinner stays while the core loads, as the app's
-        // own loader shows it.
         splash.setMode(.loading);
         if (prepare()) {
-            // The engine keeps checking in the background while the app runs.
             engine.?.watch();
             start_pending.store(true, .release);
             if (window) |h| _ = w.PostMessageW(h, splash.WM_START, 0, 0) else _ = w.SetEvent(start_event.?);
-            // The app runs on the main thread; this returns only if it refused to start. While
-            // the start is still pending (a drag of the window took the start message), post it
-            // again every 2 s.
             while (w.WaitForSingleObject(refused_event.?, poll_ms) != 0) {
                 if (window) |h| {
                     if (start_pending.load(.acquire)) _ = w.PostMessageW(h, splash.WM_START, 0, 0);
@@ -460,8 +369,6 @@ fn watchMain(_: ?*anyopaque) callconv(.winapi) u32 {
     }
 }
 
-/// Checks the app's files and loads the core into `ready`. False when the exe should stay on
-/// "Actualizando".
 fn prepare() bool {
     const dll_st = files.Stamp.of(dll_path.z());
     const pak_st = files.Stamp.of(pak_path.z());
@@ -475,7 +382,6 @@ fn prepare() bool {
         return false;
     };
     const run_fn: abi.RunFn = @ptrCast(w.GetProcAddress(module, abi.run_symbol) orelse return unload(module, error.NotAnApp));
-    // The core's version, for the console only.
     if (w.GetProcAddress(module, abi.version_symbol)) |p| {
         const version_fn: abi.VersionFn = @ptrCast(p);
         var v: abi.SemVer = .{ .major = 0, .minor = 0, .patch = 0 };
@@ -493,12 +399,9 @@ fn unload(module: w.HINSTANCE, err: anyerror) bool {
 }
 
 fn load(path: *const Path) !w.HINSTANCE {
-    // A file that isn't a valid DLL makes Windows show a "Bad Image" box and block until someone
-    // closes it. Turn those boxes off while loading so the failure comes back as an error we log.
     var old_mode: u32 = 0;
-    _ = w.SetThreadErrorMode(0x0001 | 0x8000, &old_mode); // SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX
+    _ = w.SetThreadErrorMode(0x0001 | 0x8000, &old_mode);
     defer _ = w.SetThreadErrorMode(old_mode, null);
-    // LOAD_WITH_ALTERED_SEARCH_PATH: the DLL's own dependencies resolve from its folder, then System32.
     return w.LoadLibraryExW(path.z(), null, 0x00000008) orelse lastError();
 }
 

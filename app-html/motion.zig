@@ -1,8 +1,3 @@
-//! Time-based tweens with GSAP-style easing curves, written from scratch.
-//!
-//! A `Tween` animates one f32 from where it is now to a target over a duration with an
-//! easing curve. Retargeting mid-flight starts the new tween from the current value
-//! (GSAP's `overwrite: "auto"`), so a menu closed half-way back does not jump.
 const std = @import("std");
 
 pub const Ease = enum {
@@ -14,15 +9,11 @@ pub const Ease = enum {
     power4_out,
     power2_in_out,
     expo_out,
-    /// Overshoots a little past the target and settles (`back.out(1.7)`).
     back_out,
-    /// A softer overshoot for large surfaces (`back.out(1.2)`).
     back_out_soft,
-    /// Springs past the target and rings out (`elastic.out(1, 0.45)`).
     elastic_out,
 };
 
-/// Eased progress for `t` in 0..1.
 pub fn ease(kind: Ease, t_raw: f32) f32 {
     const t = std.math.clamp(t_raw, 0, 1);
     return switch (kind) {
@@ -75,7 +66,6 @@ pub const Tween = struct {
         return .{ .value = v, .from = v, .to = v };
     }
 
-    /// Starts a tween from the current value to `to`. Does nothing when already heading there.
     pub fn animate(self: *Tween, to: f32, duration_ms: f32, kind: Ease, now: i64) void {
         self.animateDelayed(to, duration_ms, 0, kind, now);
     }
@@ -91,7 +81,6 @@ pub const Tween = struct {
         self.active = true;
     }
 
-    /// Plays from `from` to `to` even when already there (a pulse or a replay).
     pub fn play(self: *Tween, from: f32, to: f32, duration_ms: f32, kind: Ease, now: i64) void {
         self.value = from;
         self.to = from;
@@ -99,7 +88,6 @@ pub const Tween = struct {
         self.animate(to, duration_ms, kind, now);
     }
 
-    /// Jumps to `v` with no animation.
     pub fn set(self: *Tween, v: f32) void {
         self.value = v;
         self.from = v;
@@ -107,7 +95,6 @@ pub const Tween = struct {
         self.active = false;
     }
 
-    /// Advances to `now`. Returns true while the value is still changing.
     pub fn update(self: *Tween, now: i64) bool {
         if (!self.active) return false;
         const elapsed = now - self.start_ns - self.delay_ns;

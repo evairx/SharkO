@@ -1,4 +1,3 @@
-//! Public root module for the native Zig UI and rendering engine (`@import("motor")`).
 pub const ui = @import("ui/ui.zig");
 pub const win32 = @import("win32.zig");
 pub const window = @import("window.zig");

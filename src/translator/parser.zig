@@ -1,9 +1,5 @@
-//! Minimal HTML parser that extracts `<body>...</body>` into a flat AST.
-//!
-//! Accepts either a bare `<body>...</body>` fragment or a full HTML document
-//! (ignoring `<head>`, `<script>`, `<style>`, `<!DOCTYPE>`, and comments while
-//! optionally capturing `<title>`).
 const std = @import("std");
+const text_impl = @import("parser/text.zig");
 
 pub const ParseError = error{
     MissingBodyTag,
@@ -68,7 +64,7 @@ pub const Document = struct {
         return null;
     }
 
-    fn ownSlice(self: *Document, s: []const u8) ![]const u8 {
+    pub fn ownSlice(self: *Document, s: []const u8) ![]const u8 {
         const dup = try self.a.dupe(u8, s);
         errdefer self.a.free(dup);
         try self.owned_bufs.append(self.a, dup);
@@ -92,7 +88,6 @@ pub const Document = struct {
     }
 };
 
-/// Parses HTML input and returns a `Document` rooted at `<body>`.
 pub fn parse(a: std.mem.Allocator, src: []const u8) ParseError!Document {
     var doc = Document{ .a = a };
     errdefer doc.deinit();
@@ -108,7 +103,6 @@ const Parser = struct {
     doc: *Document,
 
     fn parseDocument(self: *Parser) ParseError!void {
-        // Scan until we find `<body...>` while optionally capturing `<title>`.
         while (self.pos < self.src.len) {
             const lt = std.mem.indexOfScalarPos(u8, self.src, self.pos, '<') orelse break;
             self.pos = lt;
@@ -127,7 +121,7 @@ const Parser = struct {
             }
 
             const saved = self.pos;
-            self.pos += 1; // skip '<'
+            self.pos += 1;
             const raw_tag = self.readName();
             if (raw_tag.len == 0) {
                 self.pos = saved + 1;
@@ -171,7 +165,6 @@ const Parser = struct {
                 return;
             }
 
-            // Skip unrelated opening tags outside `<body>` (such as `<html>`, `<head>`).
             self.skipUntilGt();
         }
 
@@ -211,8 +204,6 @@ const Parser = struct {
 
         const attrs_len: u32 = @intCast(self.doc.attrs.items.len - attrs_start);
 
-        // Capture `<svg ...>...</svg>` verbatim as raw markup on the svg node
-        // instead of expanding child `<path>`/`<g>` tags into UI divs.
         if (std.mem.eql(u8, tag_lower, "svg")) {
             if (!self_closing) {
                 try self.skipToMatchingClose("svg");
@@ -239,7 +230,6 @@ const Parser = struct {
             return node_id;
         }
 
-        // Parse children until matching `</tag>`.
         while (self.pos < self.src.len) {
             if (self.src[self.pos] == '<') {
                 if (self.startsWith("<!--")) {
@@ -266,9 +256,8 @@ const Parser = struct {
                     continue;
                 }
 
-                // Child element.
                 const child_lt = self.pos;
-                self.pos += 1; // skip '<'
+                self.pos += 1;
                 const child_raw = self.readName();
                 if (child_raw.len == 0) return ParseError.InvalidTag;
 
@@ -443,175 +432,8 @@ const Parser = struct {
     }
 };
 
-fn compactSvgMarkup(doc: *Document, raw: []const u8) ![]const u8 {
-    var out = std.ArrayListUnmanaged(u8){};
-    errdefer out.deinit(doc.a);
-
-    var quote: u8 = 0;
-    var pending_space = false;
-    var i: usize = 0;
-    while (i < raw.len) : (i += 1) {
-        const c = raw[i];
-        if (quote != 0) {
-            if (c == quote) quote = 0;
-            if (c == '\r' or c == '\n' or c == '\t') {
-                try out.append(doc.a, ' ');
-            } else {
-                try out.append(doc.a, c);
-            }
-            continue;
-        }
-        if (isSpace(c)) {
-            pending_space = true;
-            continue;
-        }
-        if (pending_space and out.items.len > 0 and out.items[out.items.len - 1] != '>' and c != '<' and c != '>') {
-            try out.append(doc.a, ' ');
-        }
-        pending_space = false;
-        if (c == '"' or c == '\'') quote = c;
-        try out.append(doc.a, c);
-    }
-
-    const slice = try out.toOwnedSlice(doc.a);
-    errdefer doc.a.free(slice);
-    try doc.owned_bufs.append(doc.a, slice);
-    return slice;
-}
-
-fn isSpace(c: u8) bool {
-    return c == ' ' or c == '\t' or c == '\r' or c == '\n';
-}
-
-fn isVoidTag(tag: []const u8) bool {
-    const voids = [_][]const u8{
-        "area",  "base", "br",   "col",   "embed",  "hr",    "img",
-        "input", "link", "meta", "param", "source", "track", "wbr",
-    };
-    for (voids) |v| {
-        if (std.mem.eql(u8, tag, v)) return true;
-    }
-    return false;
-}
-
-fn decodeEntitiesOnly(doc: *Document, raw: []const u8) ![]const u8 {
-    if (std.mem.indexOfScalar(u8, raw, '&') == null) {
-        return doc.ownSlice(raw);
-    }
-    var out = std.ArrayListUnmanaged(u8){};
-    errdefer out.deinit(doc.a);
-
-    var i: usize = 0;
-    while (i < raw.len) {
-        if (raw[i] == '&') {
-            if (decodeOneEntity(raw[i..])) |res| {
-                try out.appendSlice(doc.a, res.bytes[0..res.len]);
-                i += res.consumed;
-                continue;
-            }
-        }
-        try out.append(doc.a, raw[i]);
-        i += 1;
-    }
-
-    const slice = try out.toOwnedSlice(doc.a);
-    errdefer doc.a.free(slice);
-    try doc.owned_bufs.append(doc.a, slice);
-    return slice;
-}
-
-fn decodeEntitiesAndCollapse(doc: *Document, raw: []const u8, trim_both: bool) ![]const u8 {
-    var out = std.ArrayListUnmanaged(u8){};
-    errdefer out.deinit(doc.a);
-
-    var i: usize = 0;
-    var in_space = false;
-    var started = false;
-
-    while (i < raw.len) {
-        if (isSpace(raw[i])) {
-            in_space = true;
-            i += 1;
-            continue;
-        }
-        if (in_space and started) {
-            try out.append(doc.a, ' ');
-        }
-        in_space = false;
-        started = true;
-
-        if (raw[i] == '&') {
-            if (decodeOneEntity(raw[i..])) |res| {
-                try out.appendSlice(doc.a, res.bytes[0..res.len]);
-                i += res.consumed;
-                continue;
-            }
-        }
-        try out.append(doc.a, raw[i]);
-        i += 1;
-    }
-
-    _ = trim_both;
-    const trimmed = std.mem.trim(u8, out.items, " ");
-    if (trimmed.len == 0) {
-        out.deinit(doc.a);
-        return "";
-    }
-    const owned = try doc.ownSlice(trimmed);
-    out.deinit(doc.a);
-    return owned;
-}
-
-const EntityResult = struct {
-    bytes: [4]u8 = undefined,
-    len: usize = 0,
-    consumed: usize = 0,
-};
-
-fn decodeOneEntity(s: []const u8) ?EntityResult {
-    const semi = std.mem.indexOfScalar(u8, s, ';') orelse return null;
-    if (semi < 2 or semi > 12) return null;
-    const name = s[1..semi];
-    var res = EntityResult{ .consumed = semi + 1 };
-
-    if (std.mem.eql(u8, name, "amp")) {
-        res.bytes[0] = '&';
-        res.len = 1;
-        return res;
-    }
-    if (std.mem.eql(u8, name, "lt")) {
-        res.bytes[0] = '<';
-        res.len = 1;
-        return res;
-    }
-    if (std.mem.eql(u8, name, "gt")) {
-        res.bytes[0] = '>';
-        res.len = 1;
-        return res;
-    }
-    if (std.mem.eql(u8, name, "quot")) {
-        res.bytes[0] = '"';
-        res.len = 1;
-        return res;
-    }
-    if (std.mem.eql(u8, name, "apos")) {
-        res.bytes[0] = '\'';
-        res.len = 1;
-        return res;
-    }
-    if (std.mem.eql(u8, name, "nbsp")) {
-        res.bytes[0] = ' ';
-        res.len = 1;
-        return res;
-    }
-    if (name.len >= 2 and name[0] == '#') {
-        const cp: u21 = if (name[1] == 'x' or name[1] == 'X')
-            std.fmt.parseInt(u21, name[2..], 16) catch return null
-        else
-            std.fmt.parseInt(u21, name[1..], 10) catch return null;
-        const n = std.unicode.utf8Encode(cp, &res.bytes) catch return null;
-        res.len = n;
-        return res;
-    }
-    return null;
-}
+const compactSvgMarkup = text_impl.compactSvgMarkup;
+const isSpace = text_impl.isSpace;
+const isVoidTag = text_impl.isVoidTag;
+const decodeEntitiesOnly = text_impl.decodeEntitiesOnly;
+const decodeEntitiesAndCollapse = text_impl.decodeEntitiesAndCollapse;

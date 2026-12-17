@@ -27,7 +27,6 @@ test "parse system font and rasterize 'A'" {
     try std.testing.expect(gl.w > 0 and gl.h > 0);
     try std.testing.expectEqual(@as(usize, gl.w * gl.h), gl.alpha.len);
 
-    // Some ink must be present.
     var ink: u64 = 0;
     for (gl.alpha) |c| ink += c;
     try std.testing.expect(ink > 0);

@@ -28,7 +28,6 @@ fn runMain() !void {
     };
     const a = if (builtin.mode == .Debug) gpa.allocator() else w.heap_allocator;
 
-    // 1. Fixed top bar: pinned to viewport top, stretches left(0)..right(0), always on top (z(999)).
     const top_title = try ui.textNode(a, "golayout · z(1..999) + fixed() / absolute() / relative() / sticky() / static()");
     _ = top_title.colorHex(0xFFFFFF);
     const top_bar = try ui.div(a);
@@ -36,7 +35,6 @@ fn runMain() !void {
         .flex().itemsCenter().px(16).bg(0x1E1E2E)
         .children(&.{top_title});
 
-    // 2. Fixed floating badge pinned to bottom-right of viewport (stays anchored on resize).
     const badge_txt = try ui.textNode(a, "fixed() · bottom(16) right(16) · z(999)");
     _ = badge_txt.colorHex(0xFFFFFF).fontSize(13);
     const fixed_badge = try ui.div(a);
@@ -44,7 +42,6 @@ fn runMain() !void {
         .py(8).px(14).rounded(8).bg(0x1E1E2E)
         .children(&.{badge_txt});
 
-    // 3. Left sidebar showcasing sticky(), static(), relative() + nested absolute() badge.
     const sticky_hdr = try ui.div(a);
     _ = sticky_hdr.sticky().top(0).z(50).p(10).rounded(6).bg(0x313244)
         .children(&.{(try ui.textNode(a, "sticky() · top(0) · z(50)")).colorHex(0xA6E3A1).fontSize(13)});
@@ -69,8 +66,6 @@ fn runMain() !void {
         .flexCol().gap(10).p(14).bg(0x181825)
         .children(&.{ sticky_hdr, static_item, rel_card });
 
-    // 4. Right canvas (absolute full remaining workspace): overlapping cards declared
-    //    in REVERSE z order so z(20) > z(10) > z(1) is proven visually, plus solid walls at z(15).
     const wall_v = try ui.div(a);
     _ = wall_v.absolute().left(480).top(90).w(ui.px(28)).h(ui.px(320)).bg(0x2C3E50).z(15).solid();
 

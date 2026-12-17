@@ -1,9 +1,3 @@
-//! Media state backing `ui.svg` and `ui.image` elements.
-//!
-//! Inline SVG, local files, and base64/data URIs load synchronously so they are
-//! ready on frame 0. HTTP/HTTPS URLs fetch on a worker thread and signal the
-//! existing `store.Binding` wake pipeline when ready, with clean cancellation
-//! on `deinit`.
 const std = @import("std");
 const gpu = @import("../renderer.zig");
 const media = @import("../media.zig");
@@ -62,14 +56,11 @@ const AsyncFetch = struct {
     }
 };
 
-/// Decoded media: an SVG document, a premultiplied BGRA bitmap, or nothing when decoding failed.
 const Decoded = struct {
     svg_doc: ?svg_mod.SvgDoc = null,
     bitmap: ?media.DecodedBitmap = null,
 };
 
-/// Decodes SVG or raster `bytes`. `thumb_side` > 0 keeps a raster image only as a square
-/// thumbnail of that many pixels.
 fn decodeBytes(a: std.mem.Allocator, bytes: []const u8, try_svg: bool, thumb_side: u32) Decoded {
     if (try_svg or media.looksLikeSvgBytes(bytes)) {
         if (svg_mod.parse(a, bytes)) |doc| return .{ .svg_doc = doc } else |_| {}
@@ -81,15 +72,11 @@ fn decodeBytes(a: std.mem.Allocator, bytes: []const u8, try_svg: bool, thumb_sid
     return if (bitmap) |bmp| .{ .bitmap = bmp } else |_| .{};
 }
 
-/// A local source read and decoded without touching any element, so a worker thread can do the
-/// slow part. `MediaState.adopt` shows it on the UI thread; until then it owns its memory.
 pub const Prepared = struct {
     a: std.mem.Allocator,
     source: []u8 = &.{},
     content: Decoded = .{},
 
-    /// Reads a file path, data URI or inline SVG and decodes it. `thumb_side` > 0 keeps a
-    /// raster image only as a square thumbnail of that many pixels.
     pub fn load(a: std.mem.Allocator, source: []const u8, prefer_svg: bool, thumb_side: u32) !Prepared {
         if (media.classifySource(source) == .http_url) return error.DynamicHttpSourceUnsupported;
         const loaded = try media.loadBytes(a, source, null);
@@ -102,7 +89,6 @@ pub const Prepared = struct {
         };
     }
 
-    /// True when the source decoded to an SVG document or a bitmap.
     pub fn decoded(self: *const Prepared) bool {
         return self.content.svg_doc != null or self.content.bitmap != null;
     }
@@ -151,9 +137,7 @@ pub const MediaState = struct {
             if (media.loadBytes(a, source, null)) |loaded| {
                 defer a.free(loaded.data);
                 _ = ms.show(decodeBytes(a, loaded.data, loaded.is_svg or prefer_svg, 0));
-            } else |_| {
-                // Invalid/missing media degrades gracefully without panicking.
-            }
+            } else |_| {}
         }
         return ms;
     }
@@ -187,8 +171,6 @@ pub const MediaState = struct {
         return self.load(source, 0);
     }
 
-    /// Like `setSource`, but a raster image is kept only as a `side` pixel square
-    /// thumbnail (centre crop, box-filtered). SVG sources stay vector.
     pub fn setThumbnail(self: *MediaState, source: []const u8, side: u32) !bool {
         return self.load(source, @max(side, 1));
     }
@@ -203,8 +185,6 @@ pub const MediaState = struct {
         return self.adopt(&prepared);
     }
 
-    /// Shows `prepared`, taking over its memory, which must come from this state's allocator.
-    /// Returns true when the natural size changed.
     pub fn adopt(self: *MediaState, prepared: *Prepared) bool {
         std.debug.assert(prepared.a.ptr == self.a.ptr and prepared.a.vtable == self.a.vtable);
         if (self.source.len > 0) self.a.free(self.source);
@@ -215,14 +195,10 @@ pub const MediaState = struct {
         return size_changed;
     }
 
-    /// Shows what `other` shows and leaves `other` empty: the decoded pixels change hands
-    /// without a copy. Both states must share an allocator. Returns true when the natural size
-    /// changed.
     pub fn takeFrom(self: *MediaState, other: *MediaState) bool {
         var content: Decoded = .{};
         if (other.svg_doc) |doc| {
             content.svg_doc = doc;
-            // An SVG's pixels are only its raster cache, redrawn by the new owner.
             if (other.owned_bgra.len > 0) other.a.free(other.owned_bgra);
         } else if (other.owned_bgra.len > 0) {
             content.bitmap = .{ .w = other.img.w, .h = other.img.h, .bgra = other.owned_bgra };
@@ -239,8 +215,6 @@ pub const MediaState = struct {
         return self.adopt(&prepared);
     }
 
-    /// Replaces what is shown by `content`, taking over its memory. Returns true when the
-    /// natural size changed.
     fn show(self: *MediaState, content: Decoded) bool {
         const old_w = self.nat_w;
         const old_h = self.nat_h;
@@ -322,8 +296,6 @@ pub const MediaState = struct {
         return .{ .paint = true, .layout = size_changed };
     }
 
-    /// Returns a ready-to-draw `gpu.Image` for `(pixel_w, pixel_h)` and `current_color`.
-    /// Reuses the BGRA buffer in place when dimensions match (zero allocations on hover).
     pub fn ensureImage(self: *MediaState, pixel_w: i32, pixel_h: i32, current_color: color.Rgba) ?*gpu.Image {
         if (self.svg_doc) |*doc| {
             const w = @max(1, @min(pixel_w, 4096));

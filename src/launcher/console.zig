@@ -1,6 +1,3 @@
-//! Dev builds: the console the launcher reports every step to, each line with the time since the
-//! process started ("[+1234 ms]"). The app finds it open and keeps writing there with the same
-//! clock (src/devtrace.zig). Nothing is written to a file. Release builds compile it out.
 const std = @import("std");
 const w = @import("win32");
 const opts = @import("launcher_options");
@@ -12,7 +9,6 @@ pub fn open() void {
     const allocated = w.AllocConsole() != 0;
     const raw = w.CreateFileW(w.utf16z("CONOUT$"), w.GENERIC_READ | w.GENERIC_WRITE, w.FILE_SHARE_READ | w.FILE_SHARE_WRITE, null, w.OPEN_EXISTING, 0, null);
     if (raw != w.INVALID_HANDLE_VALUE) out = @ptrFromInt(@as(usize, @bitCast(raw)));
-    // Room for the whole startup: a console may keep only a screenful.
     if (out) |h| {
         var info: w.CONSOLE_SCREEN_BUFFER_INFO = undefined;
         if (w.GetConsoleScreenBufferInfo(h, &info) != 0 and info.dwSize.Y < 3000)
@@ -20,15 +16,12 @@ pub fn open() void {
     }
     if (!allocated) return;
     _ = w.SetConsoleTitleW(w.utf16z(opts.app_name ++ " · consola dev"));
-    // Ctrl+C or the close button of a console end its process, and this console is the app's.
     _ = w.SetConsoleCtrlHandler(null, 1);
     const hwnd = w.GetConsoleWindow() orelse return;
     if (w.GetSystemMenu(hwnd, 0)) |menu| _ = w.DeleteMenu(menu, w.SC_CLOSE, w.MF_BYCOMMAND);
-    // Behind every other window, without taking the focus: the app opens in front of it.
     _ = w.SetWindowPos(hwnd, w.HWND_BOTTOM, 0, 0, 0, 0, w.SWP_NOMOVE | w.SWP_NOSIZE | w.SWP_NOACTIVATE);
 }
 
-/// One line on the console. Safe from any thread (one WriteConsoleW call per line).
 pub fn print(comptime fmt: []const u8, args: anytype) void {
     if (!opts.devtools) return;
     var buf: [2048]u8 = undefined;
@@ -36,12 +29,10 @@ pub fn print(comptime fmt: []const u8, args: anytype) void {
     line(text);
 }
 
-/// Milliseconds since the process started, the clock of every console line.
 pub fn sinceStartMs() i64 {
     return @divTrunc(w.clockNow() - w.processStartClockNs(), std.time.ns_per_ms);
 }
 
-/// engine.dll's messages (src/engine/api.zig, `LogFn`).
 pub fn engineLog(text: [*]const u8, len: usize) callconv(.c) void {
     if (!opts.devtools) return;
     var buf: [2048]u8 = undefined;

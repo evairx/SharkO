@@ -1,41 +1,4 @@
 #!/usr/bin/env python3
-"""Records a release in the versions database (Turso), then reads it back.
-
-Used by .github/workflows/dev-release.yml after each push to main. One transaction:
-  - creates the tables if they are missing (turso_schema.sql, all IF NOT EXISTS);
-  - adds the lookup rows it uses (environments, sources, statuses, platforms, the actor) if missing;
-  - the version (its tag) and one artifact per released file (URL, sha256, size, platform);
-  - the version's contracts (version_contracts), read from src/launcher/abi.zig;
-  - a deployment of that version to the environment, with its git ref (commit, branch, CI run),
-    an "active" status entry, a "superseded" entry for the deployment it replaces, and the
-    environment's current deployment.
-A rerun of the same CI run adds no second deployment. Nothing is printed of the URL or the token.
-Each environment has its own versions: dev's 0.0.1 and prod's 0.0.1 are two rows, each with its
-own artifacts.
-
-`--next` instead prints the version the next build of DEPLOY_ENV gets, read from the database: one
-more than the highest version deployed to that environment, 0.0.1 when it has none. Each
-environment counts on its own. Minor and patch go 0 to 9 and then carry, so 0.0.9 is followed by
-0.1.0, 0.9.9 by 1.0.0, and the major has no limit. A rerun of a CI run that already has a deployment
-gets that deployment's version back.
-
-`--reset` empties the database and creates the tables again from turso_schema.sql: it drops every
-table of that schema (children first) and prints how many rows each had. It runs only with
-RESET_CONFIRM="BORRAR TODO". Tables that are not part of the schema are listed and left alone.
-
-Environment:
-  TURSO_URL, TURSO_TOKEN   the database (libsql://... or https://...) and its token
-  DEPLOY_ENV               environment code, default "dev"
-  CI_RUN_ID                the GitHub Actions run (both modes)
-  VERSION_TAG              e.g. 0.0.7 (the one --next printed)
-  RELEASE_TAG              e.g. dev-0.0.7 (the GitHub release the files are attached to)
-  R2_BUCKET                when set, the files are in that R2 bucket under versions/<env>/<version>/
-                           (app.exe, core.dll, assets.pak, engine.dll) and each artifact's url
-                           says so
-  GITHUB_REPOSITORY, COMMIT_SHA, BRANCH, REASON
-Arguments: the released files, `--next` or `--reset`. `--sqlite <db>` first uses a local SQLite file instead
-(dry run).
-"""
 import re
 import hashlib
 import json
@@ -63,10 +26,6 @@ class QueryError(Exception):
     pass
 
 
-# The database's address and token in every form the script uses them. Anything printed through
-# fail() has them replaced, because GitHub masks only the secret exactly as stored: the https://
-# form of the URL or its bare host (which an error from Turso or the network can repeat) would
-# show in the log.
 SECRETS = []
 
 
@@ -80,8 +39,6 @@ def fail(msg):
     print(f"ERROR: {redact(str(msg))}", file=sys.stderr)
     sys.exit(1)
 
-
-# --- Database access: Turso's HTTP API (Hrana over HTTP, /v2/pipeline) or a local SQLite file.
 
 def to_arg(v):
     if v is None:
@@ -146,8 +103,6 @@ class Turso:
         return self._rows(res["response"]["result"])
 
     def transaction(self, stmts):
-        """Runs `stmts` in one transaction: each step runs only if the one before it worked, and
-        the whole batch rolls back on the first error."""
         steps = [{"stmt": {"sql": "BEGIN"}}]
         for i, (sql, args) in enumerate(stmts):
             steps.append({"stmt": {"sql": sql, "args": [to_arg(a) for a in args]},
@@ -169,7 +124,6 @@ class Turso:
 
 
 class Local:
-    """Same interface on a local SQLite file, to try the statements without Turso."""
 
     def __init__(self, path):
         self.db = sqlite3.connect(path, isolation_level=None)
@@ -192,9 +146,6 @@ class Local:
         self.db.execute("COMMIT")
 
 
-# --- The record.
-
-# The schema's tables, children before the tables they point to (the order --reset drops them in).
 SCHEMA_TABLES = [
     "version_contracts", "environment_current_deployments", "deployment_status_logs", "deployment_git_refs", "deployments",
     "artifacts", "version_notes", "versions", "note_categories", "platforms", "statuses", "actors",
@@ -209,15 +160,11 @@ def schema_statements():
     return [(s.strip(), ()) for s in "\n".join(lines).split(";") if s.strip()]
 
 
-# Names of the released files in R2 (versions/<env>/<version>/<name>), by their name in the
-# release (app-x86_64-windows.exe, core.dll, engine.dll, assets.pak; older releases named them
-# app-html-dev.exe, .dll, .engine.dll, .pak). The release workflow uploads them under these names
-# and the Worker "versiones" serves them. The first match wins, so engine.dll comes before core.dll.
 R2_NAMES = [(".engine.dll", "engine.dll"), (".exe", "app.exe"), (".dll", "core.dll"), (".pak", "assets.pak")]
 
 
 def r2_name(name):
-    low = "." + name.lower()  # so "engine.dll" ends with ".engine.dll" too
+    low = "." + name.lower()
     for end, r2 in R2_NAMES:
         if low.endswith(end):
             return r2
@@ -228,7 +175,6 @@ ABI = os.path.join(HERE, "..", "..", "src", "launcher", "abi.zig")
 
 
 def contracts():
-    """The contracts this commit's files were built with (src/launcher/abi.zig)."""
     with open(ABI, encoding="utf-8") as f:
         text = f.read()
     found = dict(re.findall(r"^pub const (\w+_contract): u16 = (\d+);", text, re.M))
@@ -261,13 +207,10 @@ def file_info(path, repo, release_tag, r2_base=None):
     }
 
 
-# --- Versions: major.minor.patch, minor and patch from 0 to 9.
-
 VERSION_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
 
 
 def version_number(tag):
-    """0.0.1 -> 1, 0.1.0 -> 10, 1.0.0 -> 100; None for a tag that is not major.minor.patch."""
     m = VERSION_RE.match(tag or "")
     if not m:
         return None
@@ -280,14 +223,13 @@ def version_tag(n):
 
 
 def run_version(db, run_id, deploy_env):
-    """The version this CI run already deployed to the environment, if it did."""
     try:
         rows = db.query(
             "SELECT v.tag FROM deployment_git_refs g JOIN deployments d ON d.id = g.deployment_id "
             "JOIN versions v ON v.id = d.version_id JOIN environments e ON e.id = d.environment_id "
             "WHERE g.ci_run_id = ? AND e.code = ? ORDER BY d.id DESC LIMIT 1", (run_id, deploy_env))
     except QueryError:
-        return None  # the tables don't exist yet
+        return None
     return rows[0]["tag"] if rows else None
 
 
@@ -317,7 +259,6 @@ def next_version(db, run_id, deploy_env):
 
 
 def check_schema(db):
-    """Fails when versions is still the old table without environment_id."""
     cols = [r["name"] for r in db.query("SELECT name FROM pragma_table_info('versions')")]
     if cols and "environment_id" not in cols:
         fail("la tabla versions es del esquema viejo (sin environment_id): vacía la base con --reset")
@@ -396,16 +337,12 @@ def main():
     db = open_db(sqlite_path)
     check_schema(db)
 
-    # A version goes to an environment once. Two runs never get the same one (the workflow runs one
-    # at a time and each asks --next after the last was recorded), so this only stops a mistake.
     again = run_version(db, run_id, deploy_env)
     if again and again != tag:
         fail(f"la corrida {run_id} ya desplegó {again} en {deploy_env}, no {tag}")
     if not again and tag in deployed_tags(db, deploy_env):
         fail(f"{tag} ya está desplegada en {deploy_env} por otra corrida: pide la versión con --next")
 
-    # With R2_BUCKET set, each artifact's url is where the release workflow put the file in R2
-    # (r2://<bucket>/versions/<env>/<version>/<name>); otherwise its GitHub release download.
     r2_base = None
     if env.get("R2_BUCKET"):
         r2_base = f"r2://{env['R2_BUCKET']}/versions/{deploy_env}/{tag}"
@@ -438,7 +375,6 @@ def main():
         "engine_contract = excluded.engine_contract, min_engine = excluded.min_engine",
         (con["exe_contract"], con["min_exe"], con["engine_contract"], con["min_engine"], tag, deploy_env)))
 
-    # One deployment per CI run: a rerun of the same run only fills in what is missing above.
     if again:
         print(f"La corrida {run_id} ya tiene su despliegue de {tag} en {deploy_env}: no agrego otro.")
     else:
@@ -467,7 +403,6 @@ def main():
     db.transaction(stmts)
     print(f"Escribí {len(stmts)} sentencias en una transacción.")
 
-    # Read back what the database now says, and check it is this release.
     cur = db.query(
         "SELECT v.tag, d.id AS deployment, e.code AS env, s.code AS source, a.identifier AS actor, d.reason, "
         "d.deployed_at, g.commit_sha, g.branch, g.ci_run_id "
@@ -503,7 +438,6 @@ def main():
         if (f["sha256"], f["size"]) not in have:
             fail(f"falta el artefacto {f['name']} en la base de datos")
     if again and row["tag"] != tag:
-        # A rerun of an older run: its deployment is there, a newer one is current.
         print(f"OK: {tag} ya estaba desplegada en {deploy_env} por esta corrida; la actual es {row['tag']}.")
         return
     if row["tag"] != tag or row["commit_sha"] != commit:
