@@ -3,6 +3,8 @@ const motor = @import("motor");
 const ui = motor.ui;
 const frame = motor.window.frame;
 const panel_anim = @import("panel_anim.zig");
+const fx = @import("fx.zig");
+const motion = @import("../motion.zig");
 
 pub const bar_top: f32 = 12;
 pub const height: f32 = bar_top + 38 + 6;
@@ -116,23 +118,39 @@ fn iconButton(a: std.mem.Allocator, svg_src: []const u8, hover_bg: u32, f: *cons
     _ = icon.w(ui.px(17)).h(ui.px(17));
     const button = try ui.button(a, "");
     _ = button.relative().w(ui.px(32)).h(ui.px(32)).flexShrink(0).rounded(999).colorHex(icon_color)
-        .hover_of(&.{ .{ .bg = ui.rgba(hover_bg) }, .{ .color = ui.rgb(icon_hover_color) } })
         .children(&.{icon})
         .on_click_fn(f, ctx);
+    _ = try fx.hover(a, button, .{
+        .hover_bg = hover_bg,
+        .fg = 0xFF000000 | icon_color,
+        .hover_fg = 0xFF000000 | icon_hover_color,
+        .hover_scale = 1.08,
+        .press_scale = 0.86,
+    });
     return button;
 }
 
 fn toggleButton(a: std.mem.Allocator, svg_src: []const u8, on: *ui.Store(bool), f: *const fn (?*anyopaque) void, ctx: ?*anyopaque) !*ui.Element {
     const on_bg = try ui.div(a);
     _ = on_bg.absolute().inset(2).rounded(999).bgColor(ui.rgba(chat_on_bg)).with(.{ .pointer = false });
-    try ui.displayStore(a, on_bg, on, .block, .none);
+    // The "on" disc grows out of the icon with a little bounce and shrinks
+    // back into it when turned off.
+    _ = try fx.presence(a, on_bg, on, .block, .{ .from_scale = 0.4, .enter = motion.springs.bouncy, .exit = motion.SpringConfig.of(0.2, 0) });
     const icon = try ui.svg(a, svg_src);
     _ = icon.w(ui.px(17)).h(ui.px(17));
     const button = try ui.button(a, "");
     _ = button.relative().w(ui.px(32)).h(ui.px(32)).flexShrink(0).rounded(999).colorHex(icon_color)
-        .hover_of(&.{ .{ .bg = ui.rgba(button_hover_bg) }, .{ .color = ui.rgb(icon_hover_color) } })
         .children(&.{ on_bg, icon })
         .on_click_fn(f, ctx);
+    _ = try fx.hover(a, button, .{
+        .hover_bg = button_hover_bg,
+        .fg = 0xFF000000 | icon_color,
+        .hover_fg = 0xFF000000 | icon_hover_color,
+        .on_fg = 0xFF000000 | icon_hover_color,
+        .hover_scale = 1.08,
+        .press_scale = 0.86,
+        .on = on,
+    });
     return button;
 }
 
@@ -161,7 +179,8 @@ pub fn buildTopBar(a: std.mem.Allocator, bar_state: *TopBar, slides_mode: *ui.St
         .bgColor(ui.rgba(pill_bg)).with(.{ .shadow = pill_shadow })
         .children(&.{slides_btn})
         .on_click_fn(TopBar.onPill, null);
-    try ui.displayStore(a, slides_chip, slides_mode, .flex, .none);
+    // Appears with PPT mode: pops in from smaller, leaves quickly.
+    _ = try fx.presence(a, slides_chip, slides_mode, .flex, .{ .from_scale = 0.7, .enter = motion.springs.bouncy, .exit = motion.SpringConfig.of(0.18, 0) });
 
     const bar = try ui.div(a);
     switch (slides_side) {
