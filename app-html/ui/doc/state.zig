@@ -2,6 +2,7 @@ const std = @import("std");
 const motor = @import("motor");
 const model = @import("model.zig");
 const layout = @import("layout.zig");
+const anim_mod = @import("anim.zig");
 const ui = motor.ui;
 const Attr = model.Attr;
 const Pos = model.Pos;
@@ -58,6 +59,10 @@ pub const DocState = struct {
     align_on: [3]ui.Store(bool) = undefined,
     size_label: ui.Store([]const u8) = undefined,
     remove_ok: ui.Store(bool) = undefined,
+    /// `remove_ok` turned around, for the dimmed "Quitar hoja".
+    remove_off: ui.Store(bool) = undefined,
+    /// Page and caret motion.
+    anim: anim_mod.Anim = .{},
     kind_ctx: [4]KindCtx = undefined,
     align_ctx: [3]AlignCtx = undefined,
 
@@ -72,6 +77,7 @@ pub const DocState = struct {
         for (&self.align_on, 0..) |*st, i| st.* = ui.stores(bool, a, i == 0);
         self.size_label = ui.stores([]const u8, a, size_names[16]);
         self.remove_ok = ui.stores(bool, a, false);
+        self.remove_off = ui.stores(bool, a, true);
         for (&self.kind_ctx, 0..) |*c, i| c.* = .{ .state = self, .kind = @enumFromInt(i) };
         for (&self.align_ctx, 0..) |*c, i| c.* = .{ .state = self, .alignment = @enumFromInt(i) };
         self.inited = true;
@@ -97,6 +103,7 @@ pub const DocState = struct {
         for (&self.align_on) |*st| st.deinit();
         self.size_label.deinit();
         self.remove_ok.deinit();
+        self.remove_off.deinit();
         self.inited = false;
     }
 
@@ -311,13 +318,25 @@ pub const DocState = struct {
     }
 
     pub fn refreshPageButtons(self: *DocState) void {
-        self.remove_ok.set(self.emptyPage() != null);
+        const ok = self.emptyPage() != null and self.anim.removing == null;
+        self.remove_ok.set(ok);
+        self.remove_off.set(!ok);
     }
 
+    /// Starts taking out an empty page: it fades and shrinks first, then
+    /// `paint` calls `removePageAt` and the pages below close the gap.
     pub fn removePage(self: *DocState) void {
         self.ensureLayout();
+        if (self.anim.removing != null) return;
         const page = self.emptyPage() orelse return;
-        const r = self.lay.pageBlocks(page) orelse return;
+        self.anim.startRemove(page, self.doc.version);
+    }
+
+    /// Removes `page` now if it is still empty. True when it was removed.
+    pub fn removePageAt(self: *DocState, page: u32) bool {
+        self.ensureLayout();
+        if (page >= self.lay.pages or !self.lay.pageEmpty(page)) return false;
+        const r = self.lay.pageBlocks(page) orelse return false;
         self.doc.removeBlocks(r[0], r[1]);
         const p: Pos = if (r[0] > 0) .{ .block = r[0] - 1, .off = self.doc.block(r[0] - 1).len() } else .{};
         self.caret = p;
@@ -326,6 +345,7 @@ pub const DocState = struct {
         self.goal_x = null;
         self.touch();
         self.syncToolbar();
+        return true;
     }
 
     pub fn addImage(self: *DocState, bmp: motor.media.DecodedBitmap) void {

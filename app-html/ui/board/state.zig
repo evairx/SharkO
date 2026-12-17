@@ -3,6 +3,7 @@ const motor = @import("motor");
 const model = @import("model.zig");
 const file_mod = @import("file.zig");
 const export_mod = @import("export.zig");
+const anim_mod = @import("anim.zig");
 const ui = motor.ui;
 const Item = model.Item;
 const Vec = model.Vec;
@@ -46,7 +47,7 @@ pub const Tip = struct {
     text: []const u8,
 };
 
-pub const Drawer = enum(u8) { none, images, boards };
+pub const Drawer = anim_mod.Drawer;
 
 pub const BoardImage = struct {
     img: motor.renderer.Image,
@@ -108,6 +109,8 @@ pub const BoardState = struct {
     drawer_scroll: f32 = 0,
     boards: ?[][]u8 = null,
     library_scanned: bool = false,
+    /// Motion of the painted content (selection, drawer, grid, new images).
+    anim: anim_mod.Anim = .{},
 
     export_mutex: std.Thread.Mutex = .{},
     export_thread: ?std.Thread = null,
@@ -823,7 +826,8 @@ pub const BoardState = struct {
             .image = index,
             .selected = true,
         };
-        _ = self.scene.add(self.a, item) catch {};
+        const added = self.scene.add(self.a, item) catch null;
+        if (added) |it| self.anim.landed(it.id);
         self.commit(before);
         self.tool = .select;
         self.sync();

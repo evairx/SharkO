@@ -5,6 +5,8 @@ const state_mod = @import("state.zig");
 const input = @import("input.zig");
 const paint = @import("paint.zig");
 const app_view = @import("../view.zig");
+const fx = @import("../fx.zig");
+const motion = @import("../../motion.zig");
 const ui = motor.ui;
 const DocState = state_mod.DocState;
 
@@ -13,6 +15,36 @@ const button_h: f32 = 30;
 const bar_text: u32 = 0xE8F4FA;
 const active_bg: u32 = 0xFF1F5C8E;
 const divider: u32 = 0xFF2B5F88;
+
+// ---- motion --------------------------------------------------------------
+// Same feel as the board's toolbar: buttons lift on hover, sink on press and
+// bounce back; "on" layers pop in; tints and icon colors move on springs.
+
+fn buttonStyle(on: ?*ui.Store(bool)) fx.HoverStyle {
+    return .{
+        .hover_bg = 0xFF000000 | app_view.chat_attach_hover_bg,
+        .press_bg = 0xFF163F62,
+        .fg = 0xFF000000 | bar_text,
+        .hover_fg = 0xFFFFFFFF,
+        .on_fg = 0xFFFFFFFF,
+        .hover_scale = 1.06,
+        .press_scale = 0.9,
+        .on = on,
+    };
+}
+
+const indicator_pop: fx.PresenceOpts = .{
+    .from_scale = 0.6,
+    .enter = motion.springs.bouncy,
+    .exit = motion.SpringConfig.of(0.16, 0),
+};
+
+/// The live and the dimmed "Quitar hoja" cross-fade in one slot.
+const swap_in: fx.PresenceOpts = .{
+    .from_scale = 0.94,
+    .enter = motion.SpringConfig.of(0.3, 0.2),
+    .exit = motion.SpringConfig.of(0.16, 0),
+};
 
 const svg_head = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\" />";
 
@@ -79,8 +111,14 @@ fn onRemovePage(ctx: ?*anyopaque) void {
 
 fn barButton(a: std.mem.Allocator, content: *ui.Element, active: ?*ui.Store(bool), wide: bool) !*ui.Element {
     const button = try ui.button(a, "");
-    _ = button.relative().h(ui.px(button_h)).rounded(8).colorHex(bar_text).keepFocus()
-        .hover_of(&.{.{ .bg = ui.rgba(app_view.chat_attach_hover_bg) }});
+    _ = button.relative().h(ui.px(button_h)).rounded(8).colorHex(bar_text).keepFocus();
+    // Wide buttons fill the bar's width: a smaller lift keeps them inside it.
+    var style = buttonStyle(active);
+    if (wide) {
+        style.hover_scale = 1.025;
+        style.press_scale = 0.96;
+    }
+    _ = try fx.hover(a, button, style);
     if (wide) {
         _ = button.px(10);
     } else {
@@ -89,7 +127,7 @@ fn barButton(a: std.mem.Allocator, content: *ui.Element, active: ?*ui.Store(bool
     if (active) |store| {
         const on = try ui.div(a);
         _ = on.absolute().inset(0).rounded(8).bgColor(ui.rgba(active_bg)).with(.{ .pointer = false });
-        try ui.displayStore(a, on, store, .block, .none);
+        _ = try fx.presence(a, on, store, .block, indicator_pop);
         _ = button.children(&.{ on, content });
     } else {
         _ = button.children(&.{content});
@@ -178,8 +216,16 @@ pub fn build(a: std.mem.Allocator, s: *DocState) !*ui.Element {
         _ = t.fontSize(13).fontWeight(700);
         _ = remove_off.children(&.{ ic, t });
     }
-    try ui.displayStore(a, remove_page, &s.remove_ok, .flex, .none);
-    try ui.displayStore(a, remove_off, &s.remove_ok, .none, .flex);
+    // The button already carries its hover motion, so its presence goes on
+    // a wrapper (one motion per element).
+    const remove_live = try ui.div(a);
+    _ = remove_live.absolute().inset(0).flex().children(&.{remove_page});
+    _ = remove_off.absolute().inset(0);
+    _ = try fx.presence(a, remove_live, &s.remove_ok, .flex, swap_in);
+    _ = try fx.presence(a, remove_off, &s.remove_off, .flex, swap_in);
+    // Both live in one fixed slot, so the bar never changes height.
+    const remove_slot = try ui.div(a);
+    _ = remove_slot.relative().wFull().h(ui.px(button_h)).flexShrink(0).children(&.{ remove_off, remove_live });
 
     const bar = try ui.div(a);
     _ = bar.flexShrink(0).w(ui.px(bar_w)).p(8).flex().flexCol().gap(2).rounded(12)
@@ -190,7 +236,7 @@ pub fn build(a: std.mem.Allocator, s: *DocState) !*ui.Element {
         kinds[3],                                        try sep(a),  try iconRow(a, &.{ bold, italic, underline }),
         try iconRow(a, &.{ smaller, size_box, bigger }), try sep(a),  try iconRow(a, &.{ aligns[0], aligns[1], aligns[2] }),
         try sep(a),                                      photo,       try sep(a),
-        add_page,                                        remove_page, remove_off,
+        add_page,                                        remove_slot,
     });
 
     const canvas = try ui.canvas(a);

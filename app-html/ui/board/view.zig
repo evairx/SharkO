@@ -5,6 +5,8 @@ const input = @import("input.zig");
 const paint = @import("paint.zig");
 const app_view = @import("../view.zig");
 const topbar = @import("../topbar.zig");
+const fx = @import("../fx.zig");
+const motion = @import("../../motion.zig");
 const ui = motor.ui;
 const BoardState = state_mod.BoardState;
 
@@ -15,6 +17,60 @@ const active_bg: u32 = 0xFF1F5C8E;
 const divider: u32 = 0xFF2B5F88;
 const panel_label: u32 = 0x9CC3DD;
 const ring: u32 = 0xFF4FB3E8;
+
+// ---- motion --------------------------------------------------------------
+// Buttons lift a little under the pointer, sink when pressed and spring
+// back with a small bounce; their tint and icon color follow on springs.
+// "On" indicators pop in, panels and hints fade and grow from just under
+// full size, and leave the layout only once they have faded out.
+
+/// Hover and press feel of every toolbar button.
+fn buttonStyle(on: ?*ui.Store(bool)) fx.HoverStyle {
+    return .{
+        .hover_bg = 0xFF000000 | app_view.chat_attach_hover_bg,
+        .press_bg = 0xFF163F62,
+        .fg = 0xFF000000 | bar_text,
+        .hover_fg = 0xFFFFFFFF,
+        .on_fg = 0xFFFFFFFF,
+        .hover_scale = 1.07,
+        .press_scale = 0.88,
+        .on = on,
+    };
+}
+
+/// The tinted square behind a chosen tool: pops in with a bounce, slips out fast.
+const indicator_pop: fx.PresenceOpts = .{
+    .from_scale = 0.55,
+    .enter = motion.springs.bouncy,
+    .exit = motion.SpringConfig.of(0.16, 0),
+};
+
+/// The ring around a chosen colour: closes in on the chip from outside.
+const ring_pop: fx.PresenceOpts = .{
+    .from_scale = 1.35,
+    .enter = motion.SpringConfig.of(0.34, 0.35),
+    .exit = motion.SpringConfig.of(0.14, 0),
+};
+
+/// The style panel and the selection info box.
+const panel_in: fx.PresenceOpts = .{
+    .from_scale = 0.96,
+    .enter = motion.SpringConfig.of(0.34, 0.12),
+    .exit = motion.SpringConfig.of(0.2, 0),
+    .instant_first = true,
+};
+
+/// Hover hints: smaller and quicker than panels.
+const tip_in: fx.PresenceOpts = .{
+    .from_scale = 0.9,
+    .enter = motion.SpringConfig.of(0.22, 0.2),
+    .exit = motion.SpringConfig.of(0.12, 0),
+};
+
+/// Shows the "on" layer `on` while `store` is true, with a pop.
+fn indicator(a: std.mem.Allocator, on: *ui.Element, store: *ui.Store(bool), opts: fx.PresenceOpts) !void {
+    _ = try fx.presence(a, on, store, .block, opts);
+}
 
 fn head(comptime width: []const u8) []const u8 {
     return "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"" ++ width ++ "\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\" />";
@@ -79,8 +135,8 @@ const font_labels = [_][]const u8{ "S", "M", "L", "XL" };
 
 fn barButton(a: std.mem.Allocator, content: *ui.Element, active: ?*ui.Store(bool), wide: bool) !*ui.Element {
     const button = try ui.button(a, "");
-    _ = button.relative().h(ui.px(button_h)).rounded(8).colorHex(bar_text).keepFocus()
-        .hover_of(&.{.{ .bg = ui.rgba(app_view.chat_attach_hover_bg) }});
+    _ = button.relative().h(ui.px(button_h)).rounded(8).colorHex(bar_text).keepFocus();
+    _ = try fx.hover(a, button, buttonStyle(active));
     if (wide) {
         _ = button.px(10);
     } else {
@@ -89,7 +145,7 @@ fn barButton(a: std.mem.Allocator, content: *ui.Element, active: ?*ui.Store(bool
     if (active) |store| {
         const on = try ui.div(a);
         _ = on.absolute().inset(0).rounded(8).bgColor(ui.rgba(active_bg)).with(.{ .pointer = false });
-        try ui.displayStore(a, on, store, .block, .none);
+        try indicator(a, on, store, indicator_pop);
         _ = button.children(&.{ on, content });
     } else {
         _ = button.children(&.{content});
@@ -130,11 +186,11 @@ fn toolButton(a: std.mem.Allocator, s: *BoardState, i: usize) !*ui.Element {
     const key = try ui.textNode(a, tool_keys[i]);
     _ = key.fontSize(9).fontWeight(700).colorHex(panel_label).absolute().right(3).bottom(1);
     const button = try ui.button(a, "");
-    _ = button.relative().w(ui.px(button_h + 2)).h(ui.px(button_h + 2)).rounded(8).colorHex(bar_text).keepFocus()
-        .hover_of(&.{.{ .bg = ui.rgba(app_view.chat_attach_hover_bg) }});
+    _ = button.relative().w(ui.px(button_h + 2)).h(ui.px(button_h + 2)).rounded(8).colorHex(bar_text).keepFocus();
+    _ = try fx.hover(a, button, buttonStyle(&s.tool_on[i]));
     const on = try ui.div(a);
     _ = on.absolute().inset(0).rounded(8).bgColor(ui.rgba(active_bg)).with(.{ .pointer = false });
-    try ui.displayStore(a, on, &s.tool_on[i], .block, .none);
+    try indicator(a, on, &s.tool_on[i], indicator_pop);
     _ = button.children(&.{ on, ic, key });
     _ = button.on_click_fn(input.onPick, &s.tool_ctx[i]);
     return tip(a, s, button, tool_tips[i]);
@@ -167,11 +223,14 @@ fn swatch(a: std.mem.Allocator, argb: u32, active: *ui.Store(bool), ctx: *state_
     }
     const on = try ui.div(a);
     _ = on.absolute().inset(0).rounded(7).border(2, ring).with(.{ .pointer = false });
-    try ui.displayStore(a, on, active, .block, .none);
+    try indicator(a, on, active, ring_pop);
     const button = try ui.button(a, "");
     _ = button.relative().w(ui.px(26)).h(ui.px(26)).rounded(7).flex().itemsCenter().justifyCenter().keepFocus()
-        .hover_of(&.{.{ .bg = ui.rgba(app_view.chat_attach_hover_bg) }})
         .children(&.{ on, chip });
+    var style = buttonStyle(null);
+    style.hover_scale = 1.12;
+    style.press_scale = 0.84;
+    _ = try fx.hover(a, button, style);
     _ = button.on_click_fn(input.onPick, ctx);
     return button;
 }
@@ -233,8 +292,7 @@ fn buildPanel(a: std.mem.Allocator, s: *BoardState) !*ui.Element {
     const del = try tip(a, s, try iconButton(a, trash_svg, null), "Eliminar  ·  Supr o Retroceso");
     _ = del.on_click_fn(input.onDelete, s);
 
-    const p = try panelShell(a);
-    _ = p.absolute().top(12).left(12).w(ui.px(206)).p(12).flexCol().gap(12).z(5).children(&.{
+    const sections = [_]*ui.Element{
         try section(a, "Trazo", try row(a, &strokes)),
         try section(a, "Fondo", try row(a, &fills)),
         try section(a, "Grosor", try row(a, &widths)),
@@ -242,8 +300,21 @@ fn buildPanel(a: std.mem.Allocator, s: *BoardState) !*ui.Element {
         try section(a, "Bordes", try row(a, &edges)),
         try section(a, "Tamaño del texto", try row(a, &fonts)),
         try section(a, "Capas y acciones", try row(a, &.{ back, front, copy, dup, del })),
-    });
-    try ui.displayStore(a, p, &s.panel_shown, .flex, .none);
+    };
+    // The rows cascade in after the panel, top to bottom (a GSAP-style
+    // stagger on an eased curve). They leave a little after the panel, so
+    // it never shrinks while it is still on screen.
+    for (sections, 0..) |sec, i| {
+        _ = try fx.presence(a, sec, &s.panel_shown, .flex, .{
+            .from_scale = 0.97,
+            .enter = motion.SpringConfig.of(0.36, 0.1),
+            .exit = motion.SpringConfig.of(0.3, 0),
+            .delay_s = 0.04 + motion.stagger(i, sections.len, 26, .start, .power1_out) / 1000,
+        });
+    }
+    const p = try panelShell(a);
+    _ = p.absolute().top(12).left(12).w(ui.px(206)).p(12).flexCol().gap(12).z(5).children(&sections);
+    _ = try fx.presence(a, p, &s.panel_shown, .flex, panel_in);
     return p;
 }
 
@@ -349,7 +420,7 @@ pub fn build(a: std.mem.Allocator, s: *BoardState) !*ui.Element {
     const tip_box = try ui.div(a);
     _ = tip_box.absolute().left(12).bottom(64).px(12).py(7).rounded(9).z(6).bgColor(ui.rgba(0xF0061B2E))
         .with(.{ .pointer = false }).children(&.{tip_text});
-    try ui.displayStore(a, tip_box, &s.tip_shown, .flex, .none);
+    _ = try fx.presence(a, tip_box, &s.tip_shown, .flex, tip_in);
 
     const info_text = try ui.textStore([]const u8, a, &s.info_label, "", "");
     _ = info_text.fontSize(13).fontWeight(700).colorHex(bar_text);
@@ -357,7 +428,7 @@ pub fn build(a: std.mem.Allocator, s: *BoardState) !*ui.Element {
     _ = info_hint.fontSize(11).colorHex(panel_label);
     const info = try panelShell(a);
     _ = info.absolute().right(12).bottom(12).px(14).py(9).flexCol().gap(3).z(5).children(&.{ info_text, info_hint });
-    try ui.displayStore(a, info, &s.info_shown, .flex, .none);
+    _ = try fx.presence(a, info, &s.info_shown, .flex, panel_in);
 
     const canvas = try ui.canvas(a);
     _ = canvas.absolute().inset(0)

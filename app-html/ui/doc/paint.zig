@@ -4,6 +4,7 @@ const model = @import("model.zig");
 const layout = @import("layout.zig");
 const state_mod = @import("state.zig");
 const image = @import("image.zig");
+const anim_mod = @import("anim.zig");
 const ui = motor.ui;
 const gpu = motor.renderer;
 const DocState = state_mod.DocState;
@@ -26,7 +27,18 @@ const Frame = struct {
     zk: f32,
     left: f32,
     top: f32,
+    an: *const anim_mod.Anim,
 };
+
+/// `c` faded to `a` (colors here are premultiplied).
+fn faded(c: gpu.Color, a: f32) gpu.Color {
+    return .{ .r = c.r * a, .g = c.g * a, .b = c.b * a, .a = c.a * a };
+}
+
+/// Screen y of document y `v` on `page`, with the page's animated shift.
+fn pyp(f: *const Frame, v: f32, page: u32) f32 {
+    return f.top + (v + f.an.pageDy(page)) * f.zk;
+}
 
 fn rect(f: *const Frame, x: f32, y: f32, w: f32, h: f32, col: gpu.Color) void {
     const x0 = @max(x, f.clip.x0);
@@ -56,6 +68,17 @@ pub fn paint(rr: *gpu.Renderer, ts: *ui.Typesetter, x: f32, y: f32, w: f32, h: f
     s.zoom = @round(std.math.clamp(fit, 0.4, 1.0) * 64) / 64;
     s.ensureLayout();
     if (s.lay.lines.items.len == 0) return;
+    s.anim.tick(motor.win32.clockNow());
+    // A removed page is taken out only once it has faded; the pages under
+    // it then glide up from where they were.
+    if (s.anim.removeDue(s.doc.version, s.lay.pages)) |pg| {
+        if (s.removePageAt(pg)) {
+            s.ensureLayout();
+            s.anim.closeGap(pg);
+        }
+        if (s.lay.lines.items.len == 0) return;
+    }
+    s.anim.pages(s.lay.pages);
     s.refreshPageButtons();
     const z = s.zoom;
     if (s.reveal) {
@@ -75,6 +98,7 @@ pub fn paint(rr: *gpu.Renderer, ts: *ui.Typesetter, x: f32, y: f32, w: f32, h: f
         .zk = zk,
         .left = @round(x + (w - layout.page_w * zk) / 2),
         .top = y - s.scroll * zk,
+        .an = &s.anim,
     };
     drawPages(&f, s);
     drawSelection(&f, s);
@@ -89,16 +113,23 @@ fn drawPages(f: *const Frame, s: *DocState) void {
     const ph = layout.page_h * f.zk;
     var i: u32 = 0;
     while (i < s.lay.pages) : (i += 1) {
-        const top = py(f, layout.pageTop(i));
-        if (top > f.clip.y1 or top + ph + 8 < f.clip.y0) continue;
-        rect(f, f.left - 2, top + 1, pw + 4, ph + 5, .{ .a = 0.05 });
-        rect(f, f.left - 1, top, pw + 2, ph + 2, .{ .a = 0.08 });
-        rect(f, f.left, top, pw, ph, page_color);
+        const a = f.an.pageAlpha(i);
+        if (a <= 0.002) continue;
+        // A leaving page shrinks toward its centre.
+        const sc = f.an.pageScale(i);
+        const w = pw * sc;
+        const h = ph * sc;
+        const left = f.left + (pw - w) / 2;
+        const top = pyp(f, layout.pageTop(i), i) + (ph - h) / 2;
+        if (top > f.clip.y1 or top + h + 8 < f.clip.y0) continue;
+        rect(f, left - 2, top + 1, w + 4, h + 5, .{ .a = 0.05 * a });
+        rect(f, left - 1, top, w + 2, h + 2, .{ .a = 0.08 * a });
+        rect(f, left, top, w, h, faded(page_color, a));
     }
 }
 
 fn visible(f: *const Frame, ln: layout.Line) bool {
-    const top = py(f, ln.y);
+    const top = pyp(f, ln.y, ln.page);
     return !(top > f.clip.y1 or top + ln.h * f.zk < f.clip.y0);
 }
 
@@ -116,7 +147,7 @@ fn drawSelection(f: *const Frame, s: *DocState) void {
         var x1 = if (b_off == ln.end and !ln.last) ln.x + ln.w else ln.x + s.lay.x(ln.block, b_off);
         if (ln.last and r[1].block > ln.block) x1 += 6;
         if (x1 <= x0) continue;
-        rect(f, px(f, x0), py(f, ln.y), (x1 - x0) * f.zk, ln.h * f.zk, sel_color);
+        rect(f, px(f, x0), pyp(f, ln.y, ln.page), (x1 - x0) * f.zk, ln.h * f.zk, faded(sel_color, f.an.pageAlpha(ln.page)));
     }
 }
 
@@ -129,7 +160,10 @@ fn drawText(f: *const Frame, s: *DocState) void {
         if (!visible(f, ln)) continue;
         const b = s.doc.block(ln.block);
         const t = b.text.items;
-        const top = py(f, ln.y);
+        const top = pyp(f, ln.y, ln.page);
+        const la = f.an.pageAlpha(ln.page);
+        if (la <= 0.002) continue;
+        const ink = faded(text_color, la);
         const baseline = @round(top + ln.ascent * f.zk);
         var i: usize = ln.start;
         while (i < ln.end) {
@@ -139,7 +173,7 @@ fn drawText(f: *const Frame, s: *DocState) void {
             if (t[i] == model.image_char) {
                 if (s.image(at.img)) |im| {
                     const iy = top + (ln.ascent - 4 - im.h) * f.zk;
-                    f.rr.drawImageClipped(cx, iy, im.w * f.zk, im.h * f.zk, &im.img, f.clip.x0, f.clip.y0, f.clip.x1, f.clip.y1);
+                    f.rr.drawImageClippedAlpha(cx, iy, im.w * f.zk, im.h * f.zk, &im.img, f.clip.x0, f.clip.y0, f.clip.x1, f.clip.y1, la);
                 }
                 i += l;
                 continue;
@@ -152,12 +186,12 @@ fn drawText(f: *const Frame, s: *DocState) void {
             const cp = std.unicode.utf8Decode(t[i .. i + l]) catch 0xFFFD;
             const g = ts.glyphIndex(cp);
             const cg = ts.cachedStyled(f.rr, g, size, at.italic);
-            if (cg.w > 0) f.rr.glyphClipped(@round(cx - cg.shift) + cg.left, baseline + cg.top, cg.region, text_color, f.clip.x0, f.clip.y0, f.clip.x1, f.clip.y1);
+            if (cg.w > 0) f.rr.glyphClipped(@round(cx - cg.shift) + cg.left, baseline + cg.top, cg.region, ink, f.clip.x0, f.clip.y0, f.clip.x1, f.clip.y1);
             if (at.underline) {
                 const nx = px(f, ln.x + s.lay.x(ln.block, @min(i + l, t.len)));
                 const ex = if (i + l >= ln.end and !ln.last) cx + ts.font.advance(g, size) else nx;
                 const th = @max(1, @round(size / 15));
-                rect(f, cx, baseline + @round(size * 0.12), ex - cx, th, text_color);
+                rect(f, cx, baseline + @round(size * 0.12), ex - cx, th, ink);
             }
             i += l;
         }
@@ -168,7 +202,7 @@ fn drawHint(f: *const Frame, s: *DocState) void {
     const ln = s.lay.lines.items[0];
     const ts = f.ts;
     const size = 16 * f.zk;
-    const baseline = @round(py(f, ln.y) + ln.ascent * f.zk);
+    const baseline = @round(pyp(f, ln.y, ln.page) + ln.ascent * f.zk);
     var pen = px(f, ln.x);
     var view = std.unicode.Utf8View.init(hint_text) catch return;
     var it = view.iterator();
@@ -182,16 +216,19 @@ fn drawHint(f: *const Frame, s: *DocState) void {
 
 fn drawCaret(f: *const Frame, s: *DocState) void {
     if (!s.focused or s.hasSel()) return;
-    const now = motor.win32.clockNow();
-    if (@mod(@divTrunc(now - s.blink_ns, blink_ns), 2) == 1) return;
     const c = s.lay.caret(s.caret);
     const ln = s.lay.lines.items[c.line];
     const at = s.currentAttr();
     const size: f32 = @floatFromInt(at.size);
     const ch = @min(ln.h, size * 1.25);
-    const cy = ln.y + ln.ascent - size * 1.0;
+    const cy = ln.y + ln.ascent - size * 1.0 + s.anim.pageDy(ln.page);
+    // The caret glides to its new place; it stays lit while it travels.
+    const at_xy = s.anim.caretAt(.{ c.x, cy });
+    const now = motor.win32.clockNow();
+    if (!s.anim.caretMoving() and @mod(@divTrunc(now - s.blink_ns, blink_ns), 2) == 1) return;
     const cw = @max(1.5, @round(1.5 * f.zk));
-    rect(f, @round(px(f, c.x)), py(f, cy), cw, ch * f.zk, caret_color);
+    const sx = px(f, at_xy[0]);
+    rect(f, if (s.anim.caretMoving()) sx else @round(sx), py(f, at_xy[1]), cw, ch * f.zk, faded(caret_color, s.anim.pageAlpha(ln.page)));
 }
 
 fn drawScrollbar(f: *const Frame, s: *DocState, max_scroll: f32) void {
