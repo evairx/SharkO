@@ -5,6 +5,9 @@ const layout = @import("layout.zig");
 const state_mod = @import("state.zig");
 const image = @import("image.zig");
 const anim_mod = @import("anim.zig");
+const fontpick = @import("fontpick.zig");
+const find = @import("find.zig");
+const toc = @import("toc.zig");
 const ui = motor.ui;
 const gpu = motor.renderer;
 const DocState = state_mod.DocState;
@@ -17,6 +20,9 @@ const caret_color = gpu.Color{ .r = 0.145, .g = 0.388, .b = 0.922, .a = 1 };
 const page_color = gpu.Color{ .r = 1, .g = 1, .b = 1, .a = 1 };
 const thumb_color = gpu.Color{ .r = 0.55, .g = 0.7, .b = 0.82, .a = 0.55 };
 const hint_text = "Escribe aquí tu documento";
+const match_color = gpu.Color{ .r = 0.98 * 0.35, .g = 0.8 * 0.35, .b = 0.08 * 0.35, .a = 0.35 };
+const current_color = gpu.Color{ .r = 0.98 * 0.6, .g = 0.55 * 0.6, .b = 0.1 * 0.6, .a = 0.6 };
+const leader_color = gpu.Color{ .r = 0.6, .g = 0.65, .b = 0.72, .a = 1 };
 
 const Clip = struct { x0: f32, y0: f32, x1: f32, y1: f32 };
 
@@ -101,8 +107,10 @@ pub fn paint(rr: *gpu.Renderer, ts: *ui.Typesetter, x: f32, y: f32, w: f32, h: f
         .an = &s.anim,
     };
     drawPages(&f, s);
+    drawMatches(&f, s);
     drawSelection(&f, s);
     drawText(&f, s);
+    drawExtras(&f, s);
     if (s.doc.blocks.items.len == 1 and s.doc.block(0).len() == 0 and !s.focused) drawHint(&f, s);
     drawCaret(&f, s);
     drawScrollbar(&f, s, max_scroll);
@@ -133,10 +141,10 @@ fn visible(f: *const Frame, ln: layout.Line) bool {
     return !(top > f.clip.y1 or top + ln.h * f.zk < f.clip.y0);
 }
 
-fn drawSelection(f: *const Frame, s: *DocState) void {
-    if (!s.hasSel()) return;
-    const r = s.sel();
-    for (s.lay.lines.items) |ln| {
+fn drawRange(f: *const Frame, s: *DocState, r: [2]model.Pos, col: gpu.Color) void {
+    const first = s.lay.lineOf(.{ .block = r[0].block, .off = 0 });
+    for (s.lay.lines.items[first..]) |ln| {
+        if (ln.block > r[1].block) break;
         if (!visible(f, ln)) continue;
         const ls = model.Pos{ .block = ln.block, .off = ln.start };
         const le = model.Pos{ .block = ln.block, .off = ln.end };
@@ -147,7 +155,101 @@ fn drawSelection(f: *const Frame, s: *DocState) void {
         var x1 = if (b_off == ln.end and !ln.last) ln.x + ln.w else ln.x + s.lay.x(ln.block, b_off);
         if (ln.last and r[1].block > ln.block) x1 += 6;
         if (x1 <= x0) continue;
-        rect(f, px(f, x0), pyp(f, ln.y, ln.page), (x1 - x0) * f.zk, ln.h * f.zk, faded(sel_color, f.an.pageAlpha(ln.page)));
+        rect(f, px(f, x0), pyp(f, ln.y, ln.page), (x1 - x0) * f.zk, ln.h * f.zk, faded(col, f.an.pageAlpha(ln.page)));
+    }
+}
+
+fn drawSelection(f: *const Frame, s: *DocState) void {
+    if (!s.hasSel()) return;
+    drawRange(f, s, s.sel(), sel_color);
+}
+
+fn drawMatches(f: *const Frame, s: *DocState) void {
+    if (!s.find.isOpen()) return;
+    find.refresh(s);
+    const cur = s.find.currentMatch();
+    for (s.find.matches.items) |m| {
+        const is_cur = if (cur) |c| c[0].eql(m[0]) else false;
+        drawRange(f, s, m, if (is_cur) current_color else match_color);
+    }
+}
+
+fn inkOf(at: model.Attr, la: f32) gpu.Color {
+    if (at.color == 0) return faded(text_color, la);
+    const c: u32 = at.color;
+    return faded(.{ .r = @as(f32, @floatFromInt((c >> 16) & 0xFF)) / 255, .g = @as(f32, @floatFromInt((c >> 8) & 0xFF)) / 255, .b = @as(f32, @floatFromInt(c & 0xFF)) / 255, .a = 1 }, la);
+}
+
+fn stringWidth(ts: *ui.Typesetter, text: []const u8, size: f32) f32 {
+    var w: f32 = 0;
+    var view = std.unicode.Utf8View.init(text) catch return 0;
+    var it = view.iterator();
+    while (it.nextCodepoint()) |cp| w += ts.font.advance(ts.glyphIndex(cp), size);
+    return w;
+}
+
+fn drawString(f: *const Frame, x: f32, baseline: f32, text: []const u8, size: f32, col: gpu.Color) void {
+    const ts = f.ts;
+    var pen = x;
+    var view = std.unicode.Utf8View.init(text) catch return;
+    var it = view.iterator();
+    while (it.nextCodepoint()) |cp| {
+        const g = ts.glyphIndex(cp);
+        const cg = ts.cachedStyled(f.rr, g, size, false);
+        if (cg.w > 0) f.rr.glyphClipped(@round(pen - cg.shift) + cg.left, baseline + cg.top, cg.region, col, f.clip.x0, f.clip.y0, f.clip.x1, f.clip.y1);
+        pen += ts.font.advance(g, size);
+    }
+}
+
+fn listNumber(s: *DocState, bi: usize) usize {
+    const b = s.doc.block(bi);
+    var n: usize = 1;
+    var j = bi;
+    while (j > 0) {
+        j -= 1;
+        const p = s.doc.block(j);
+        if (p.list == .none and p.indent <= b.indent) break;
+        if (p.indent < b.indent) break;
+        if (p.indent == b.indent) {
+            if (p.list != .number) break;
+            n += 1;
+        }
+    }
+    return n;
+}
+
+fn drawExtras(f: *const Frame, s: *DocState) void {
+    const ts = f.ts;
+    const base_face = ts.useWeight(400);
+    defer ts.restoreFace(base_face);
+    var buf: [16]u8 = undefined;
+    for (s.lay.lines.items) |ln| {
+        if (!visible(f, ln)) continue;
+        const b = s.doc.block(ln.block);
+        if (b.list == .none and b.toc == 0) continue;
+        const la = f.an.pageAlpha(ln.page);
+        if (la <= 0.002) continue;
+        const at = if (b.len() > 0) b.attrs.items[0] else s.doc.attrAt(.{ .block = ln.block, .off = 0 });
+        const size = @as(f32, @floatFromInt(at.size)) * f.zk;
+        const baseline = @round(pyp(f, ln.y, ln.page) + ln.ascent * f.zk);
+        if (b.list != .none and ln.start == 0) {
+            const label = if (b.list == .bullet) "•" else std.fmt.bufPrint(&buf, "{d}.", .{listNumber(s, ln.block)}) catch "";
+            const lx = layout.margin + @as(f32, @floatFromInt(b.indent)) * layout.indent_step;
+            const wv = stringWidth(ts, label, size);
+            const right = px(f, lx + layout.list_pad - 8);
+            drawString(f, @round(right - wv), baseline, label, size, inkOf(at, la));
+        }
+        if (b.toc > 0 and ln.last) {
+            const page = toc.targetPage(s, ln.block) orelse continue;
+            const label = std.fmt.bufPrint(&buf, "{d}", .{page + 1}) catch continue;
+            const wv = stringWidth(ts, label, size);
+            const right = px(f, layout.margin + layout.content_w);
+            drawString(f, @round(right - wv), baseline, label, size, inkOf(at, la));
+            var dx = px(f, ln.x + ln.w) + 8 * f.zk;
+            const stop = right - wv - 6 * f.zk;
+            const dot = @max(1, @round(1.6 * f.zk));
+            while (dx + dot < stop) : (dx += 6 * f.zk) rect(f, @round(dx), baseline - dot, dot, dot, faded(leader_color, la));
+        }
     }
 }
 
@@ -155,7 +257,6 @@ fn drawText(f: *const Frame, s: *DocState) void {
     const ts = f.ts;
     const base_face = ts.useWeight(400);
     defer ts.restoreFace(base_face);
-    var weight: u16 = 400;
     for (s.lay.lines.items) |ln| {
         if (!visible(f, ln)) continue;
         const b = s.doc.block(ln.block);
@@ -163,7 +264,6 @@ fn drawText(f: *const Frame, s: *DocState) void {
         const top = pyp(f, ln.y, ln.page);
         const la = f.an.pageAlpha(ln.page);
         if (la <= 0.002) continue;
-        const ink = faded(text_color, la);
         const baseline = @round(top + ln.ascent * f.zk);
         var i: usize = ln.start;
         while (i < ln.end) {
@@ -178,20 +278,21 @@ fn drawText(f: *const Frame, s: *DocState) void {
                 i += l;
                 continue;
             }
-            if (at.weightValue() != weight) {
-                weight = at.weightValue();
-                _ = ts.useWeight(weight);
-            }
             const size = @as(f32, @floatFromInt(at.size)) * f.zk;
+            const ink = inkOf(at, la);
             const cp = std.unicode.utf8Decode(t[i .. i + l]) catch 0xFFFD;
-            const g = ts.glyphIndex(cp);
-            const cg = ts.cachedStyled(f.rr, g, size, at.italic);
-            if (cg.w > 0) f.rr.glyphClipped(@round(cx - cg.shift) + cg.left, baseline + cg.top, cg.region, ink, f.clip.x0, f.clip.y0, f.clip.x1, f.clip.y1);
-            if (at.underline) {
+            const cg = fontpick.glyph(&s.fonts, ts, f.rr, cp, at, size);
+            if (cg.w > 0) {
+                const gx = @round(cx - cg.shift) + cg.left;
+                f.rr.glyphClipped(gx, baseline + cg.top, cg.region, ink, f.clip.x0, f.clip.y0, f.clip.x1, f.clip.y1);
+                if (cg.bold_dx > 0) f.rr.glyphClipped(gx + cg.bold_dx, baseline + cg.top, cg.region, ink, f.clip.x0, f.clip.y0, f.clip.x1, f.clip.y1);
+            }
+            if (at.underline or at.strike) {
                 const nx = px(f, ln.x + s.lay.x(ln.block, @min(i + l, t.len)));
-                const ex = if (i + l >= ln.end and !ln.last) cx + ts.font.advance(g, size) else nx;
+                const ex = if (i + l >= ln.end and !ln.last) cx + cg.advance else nx;
                 const th = @max(1, @round(size / 15));
-                rect(f, cx, baseline + @round(size * 0.12), ex - cx, th, ink);
+                if (at.underline) rect(f, cx, baseline + @round(size * 0.12), ex - cx, th, ink);
+                if (at.strike) rect(f, cx, baseline - @round(size * 0.3), ex - cx, th, ink);
             }
             i += l;
         }
