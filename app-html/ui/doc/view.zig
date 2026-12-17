@@ -8,7 +8,7 @@ const app_view = @import("../view.zig");
 const ui = motor.ui;
 const DocState = state_mod.DocState;
 
-const bar_h: f32 = 40;
+const bar_w: f32 = 140;
 const button_h: f32 = 30;
 const bar_text: u32 = 0xE8F4FA;
 const active_bg: u32 = 0xFF1F5C8E;
@@ -31,6 +31,8 @@ const align_svgs = [_][]const u8{
 const minus_svg = icon("<path d=\"M5 12l14 0\" />");
 const plus_svg = icon("<path d=\"M12 5l0 14\" /><path d=\"M5 12l14 0\" />");
 const photo_svg = icon("<path d=\"M15 8h.01\" /><path d=\"M3 6a3 3 0 0 1 3 -3h12a3 3 0 0 1 3 3v12a3 3 0 0 1 -3 3h-12a3 3 0 0 1 -3 -3v-12z\" /><path d=\"M3 16l5 -5c.928 -.893 2.072 -.893 3 0l5 5\" /><path d=\"M14 14l1 -1c.928 -.893 2.072 -.893 3 0l3 3\" />");
+const page_plus_svg = icon("<path d=\"M14 3v4a1 1 0 0 0 1 1h4\" /><path d=\"M17 21h-10a2 2 0 0 1 -2 -2v-14a2 2 0 0 1 2 -2h7l5 5v11a2 2 0 0 1 -2 2z\" /><path d=\"M12 11l0 6\" /><path d=\"M9 14l6 0\" />");
+const page_minus_svg = icon("<path d=\"M14 3v4a1 1 0 0 0 1 1h4\" /><path d=\"M17 21h-10a2 2 0 0 1 -2 -2v-14a2 2 0 0 1 2 -2h7l5 5v11a2 2 0 0 1 -2 2z\" /><path d=\"M9 14l6 0\" />");
 const kind_labels = [_][]const u8{ "Normal", "Título 1", "Título 2", "Título 3" };
 
 fn stateOf(ctx: ?*anyopaque) *DocState {
@@ -67,6 +69,14 @@ fn onBigger(ctx: ?*anyopaque) void {
     stateOf(ctx).stepSize(true);
 }
 
+fn onAddPage(ctx: ?*anyopaque) void {
+    stateOf(ctx).addPage();
+}
+
+fn onRemovePage(ctx: ?*anyopaque) void {
+    stateOf(ctx).removePage();
+}
+
 fn barButton(a: std.mem.Allocator, content: *ui.Element, active: ?*ui.Store(bool), wide: bool) !*ui.Element {
     const button = try ui.button(a, "");
     _ = button.relative().h(ui.px(button_h)).rounded(8).colorHex(bar_text).keepFocus()
@@ -96,14 +106,34 @@ fn iconButton(a: std.mem.Allocator, svg: []const u8, active: ?*ui.Store(bool)) !
 fn textButton(a: std.mem.Allocator, label: []const u8, active: ?*ui.Store(bool)) !*ui.Element {
     const t = try ui.textNode(a, label);
     _ = t.fontSize(13).fontWeight(700).relative();
-    return barButton(a, t, active, true);
+    const b = try barButton(a, t, active, true);
+    _ = b.wFull().with(.{ .justify = .start });
+    return b;
+}
+
+fn labelButton(a: std.mem.Allocator, svg: []const u8, label: []const u8) !*ui.Element {
+    const ic = try ui.svg(a, svg);
+    _ = ic.w(ui.px(18)).h(ui.px(18)).flexShrink(0);
+    const t = try ui.textNode(a, label);
+    _ = t.fontSize(13).fontWeight(700);
+    const row = try ui.div(a);
+    _ = row.flex().itemsCenter().gap(7).relative().children(&.{ ic, t });
+    const b = try barButton(a, row, null, true);
+    _ = b.wFull().with(.{ .justify = .start });
+    return b;
+}
+
+fn iconRow(a: std.mem.Allocator, kids: []const *ui.Element) !*ui.Element {
+    const r = try ui.div(a);
+    _ = r.wFull().flex().itemsCenter().justifyCenter().gap(4).children(kids);
+    return r;
 }
 
 fn sep(a: std.mem.Allocator) !*ui.Element {
     const line = try ui.div(a);
-    _ = line.w(ui.px(1)).h(ui.px(22)).bgColor(ui.rgba(divider));
+    _ = line.wFull().h(ui.px(1)).bgColor(ui.rgba(divider));
     const d = try ui.div(a);
-    _ = d.w(ui.px(9)).flexShrink(0).flex().justifyCenter().children(&.{line});
+    _ = d.wFull().h(ui.px(11)).flexShrink(0).flex().itemsCenter().px(4).children(&.{line});
     return d;
 }
 
@@ -133,33 +163,45 @@ pub fn build(a: std.mem.Allocator, s: *DocState) !*ui.Element {
         al.* = try iconButton(a, align_svgs[i], &s.align_on[i]);
         _ = al.*.on_click_fn(onAlign, &s.align_ctx[i]);
     }
-    const photo_icon = try ui.svg(a, photo_svg);
-    _ = photo_icon.w(ui.px(18)).h(ui.px(18));
-    const photo_text = try ui.textNode(a, "Imagen");
-    _ = photo_text.fontSize(13).fontWeight(700);
-    const photo_row = try ui.div(a);
-    _ = photo_row.flex().itemsCenter().gap(6).relative().children(&.{ photo_icon, photo_text });
-    const photo = try barButton(a, photo_row, null, true);
+    const photo = try labelButton(a, photo_svg, "Imagen");
     _ = photo.on_click_fn(input.onPickImage, s);
+    const add_page = try labelButton(a, page_plus_svg, "Agregar hoja");
+    _ = add_page.on_click_fn(onAddPage, s);
+    const remove_page = try labelButton(a, page_minus_svg, "Quitar hoja");
+    _ = remove_page.on_click_fn(onRemovePage, s);
+    const remove_off = try ui.div(a);
+    _ = remove_off.wFull().h(ui.px(button_h)).px(10).flex().itemsCenter().gap(7).opacityBy(0.4).colorHex(bar_text);
+    {
+        const ic = try ui.svg(a, page_minus_svg);
+        _ = ic.w(ui.px(18)).h(ui.px(18)).flexShrink(0);
+        const t = try ui.textNode(a, "Quitar hoja");
+        _ = t.fontSize(13).fontWeight(700);
+        _ = remove_off.children(&.{ ic, t });
+    }
+    try ui.displayStore(a, remove_page, &s.remove_ok, .flex, .none);
+    try ui.displayStore(a, remove_off, &s.remove_ok, .none, .flex);
 
     const bar = try ui.div(a);
-    _ = bar.flexShrink(0).h(ui.px(bar_h)).px(6).flex().itemsCenter().gap(2).rounded(12)
+    _ = bar.flexShrink(0).w(ui.px(bar_w)).p(8).flex().flexCol().gap(2).rounded(12)
         .bgColor(ui.rgba(app_view.chat_attach_bg)).border(1, app_view.chat_attach_border).keepFocus()
         .with(.{ .shadow = .{ .offset_x = 0, .offset_y = 8, .blur = 22, .spread = -6, .color = ui.rgba(0x8C010810) } })
         .children(&.{
-        kinds[0],  kinds[1],   kinds[2],   kinds[3],   try sep(a),
-        bold,      italic,     underline,  try sep(a), smaller,
-        size_box,  bigger,     try sep(a), aligns[0],  aligns[1],
-        aligns[2], try sep(a), photo,
+        kinds[0],                                        kinds[1],    kinds[2],
+        kinds[3],                                        try sep(a),  try iconRow(a, &.{ bold, italic, underline }),
+        try iconRow(a, &.{ smaller, size_box, bigger }), try sep(a),  try iconRow(a, &.{ aligns[0], aligns[1], aligns[2] }),
+        try sep(a),                                      photo,       try sep(a),
+        add_page,                                        remove_page, remove_off,
     });
 
     const canvas = try ui.canvas(a);
-    _ = canvas.wFull().flex1().minH(ui.px(0)).cursorIbeam()
+    _ = canvas.hFull().flex1().minW(ui.px(0)).cursorIbeam()
         .paintCanvasText(paint.paint, s, true)
         .textSink(input.sink(s));
 
+    const side = try ui.div(a);
+    _ = side.flexShrink(0).hFull().p4(12, 0, 0, 12).children(&.{bar});
+
     const root = try ui.div(a);
-    _ = root.flex1().hFull().minW(ui.px(0)).flexCol().itemsCenter().gap(10).p4(12, 0, 0, 0)
-        .children(&.{ bar, canvas });
+    _ = root.flex1().hFull().minW(ui.px(0)).flex().children(&.{ side, canvas });
     return root;
 }

@@ -8,7 +8,7 @@ pub const page_h: f32 = 1056;
 pub const margin: f32 = 96;
 pub const content_w: f32 = page_w - 2 * margin;
 pub const page_gap: f32 = 28;
-pub const top_pad: f32 = 24;
+pub const top_pad: f32 = 12;
 pub const bottom_pad: f32 = 40;
 
 pub const Metrics = struct { ascent: f32, descent: f32 };
@@ -84,6 +84,11 @@ pub const Layout = struct {
             const base: usize = self.xs.items.len;
             try self.xs.appendNTimes(self.a, 0, b.len() + 1);
             const xs = self.xs.items[base..];
+            if (b.page_break and bi > 0) {
+                page += 1;
+                y = pageTop(page) + margin;
+                first_on_page = true;
+            }
             if (!first_on_page) y += spaceBefore(b.kind);
             const t = b.text.items;
             var start: usize = 0;
@@ -159,6 +164,27 @@ pub const Layout = struct {
         self.pages = page + 1;
         self.height = pageTop(self.pages) - page_gap + bottom_pad;
         self.version = doc.version;
+    }
+
+    pub fn pageEmpty(self: *const Layout, page: u32) bool {
+        var any = false;
+        for (self.lines.items) |ln| {
+            if (ln.page != page) continue;
+            any = true;
+            if (ln.end > ln.start) return false;
+        }
+        return any;
+    }
+
+    pub fn pageBlocks(self: *const Layout, page: u32) ?[2]usize {
+        var first: ?usize = null;
+        var last: usize = 0;
+        for (self.lines.items) |ln| {
+            if (ln.page != page) continue;
+            if (first == null) first = ln.block;
+            last = ln.block;
+        }
+        return if (first) |f| .{ f, last } else null;
     }
 
     pub fn lineOf(self: *const Layout, pos: Pos) usize {
@@ -322,4 +348,21 @@ test "pagination" {
     for (lay.lines.items) |ln| {
         try std.testing.expect(ln.y + ln.h <= pageTop(ln.page) + page_h - margin + 0.01);
     }
+}
+
+test "page break starts a new page" {
+    const a = std.testing.allocator;
+    var d = try model.Doc.init(a);
+    defer d.deinit();
+    const p = try d.insertPlain(.{}, "uno", .{});
+    _ = try d.insertPageBreak(p);
+    _ = try d.appendPage();
+    var lay = Layout{ .a = a };
+    defer lay.deinit();
+    try lay.build(&d, test_measure);
+    try std.testing.expectEqual(@as(u32, 3), lay.pages);
+    try std.testing.expect(!lay.pageEmpty(0));
+    try std.testing.expect(lay.pageEmpty(2));
+    const r = lay.pageBlocks(2).?;
+    try std.testing.expectEqual(@as(usize, 2), r[0]);
 }

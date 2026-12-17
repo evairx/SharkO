@@ -57,6 +57,7 @@ pub const DocState = struct {
     kind_on: [4]ui.Store(bool) = undefined,
     align_on: [3]ui.Store(bool) = undefined,
     size_label: ui.Store([]const u8) = undefined,
+    remove_ok: ui.Store(bool) = undefined,
     kind_ctx: [4]KindCtx = undefined,
     align_ctx: [3]AlignCtx = undefined,
 
@@ -70,6 +71,7 @@ pub const DocState = struct {
         for (&self.kind_on, 0..) |*st, i| st.* = ui.stores(bool, a, i == 0);
         for (&self.align_on, 0..) |*st, i| st.* = ui.stores(bool, a, i == 0);
         self.size_label = ui.stores([]const u8, a, size_names[16]);
+        self.remove_ok = ui.stores(bool, a, false);
         for (&self.kind_ctx, 0..) |*c, i| c.* = .{ .state = self, .kind = @enumFromInt(i) };
         for (&self.align_ctx, 0..) |*c, i| c.* = .{ .state = self, .alignment = @enumFromInt(i) };
         self.inited = true;
@@ -94,6 +96,7 @@ pub const DocState = struct {
         for (&self.kind_on) |*st| st.deinit();
         for (&self.align_on) |*st| st.deinit();
         self.size_label.deinit();
+        self.remove_ok.deinit();
         self.inited = false;
     }
 
@@ -272,6 +275,55 @@ pub const DocState = struct {
     pub fn setAlign(self: *DocState, al: model.Align) void {
         const r = self.blockRange();
         self.doc.setAlign(r[0], r[1], al);
+        self.touch();
+        self.syncToolbar();
+    }
+
+    pub fn addPage(self: *DocState) void {
+        const p = self.doc.appendPage() catch return;
+        self.caret = p;
+        self.anchor = p;
+        self.typing = null;
+        self.goal_x = null;
+        self.touch();
+        self.syncToolbar();
+    }
+
+    pub fn pageBreak(self: *DocState) void {
+        _ = self.deleteSel();
+        const p = self.doc.insertPageBreak(self.caret) catch return;
+        self.caret = p;
+        self.anchor = p;
+        self.goal_x = null;
+        self.touch();
+    }
+
+    fn emptyPage(self: *DocState) ?u32 {
+        if (self.lay.pages < 2 or self.lay.lines.items.len == 0) return null;
+        const mine = self.lay.lines.items[self.lay.lineOf(self.caret)].page;
+        if (self.lay.pageEmpty(mine)) return mine;
+        var p = self.lay.pages;
+        while (p > 0) {
+            p -= 1;
+            if (self.lay.pageEmpty(p)) return p;
+        }
+        return null;
+    }
+
+    pub fn refreshPageButtons(self: *DocState) void {
+        self.remove_ok.set(self.emptyPage() != null);
+    }
+
+    pub fn removePage(self: *DocState) void {
+        self.ensureLayout();
+        const page = self.emptyPage() orelse return;
+        const r = self.lay.pageBlocks(page) orelse return;
+        self.doc.removeBlocks(r[0], r[1]);
+        const p: Pos = if (r[0] > 0) .{ .block = r[0] - 1, .off = self.doc.block(r[0] - 1).len() } else .{};
+        self.caret = p;
+        self.anchor = p;
+        self.typing = null;
+        self.goal_x = null;
         self.touch();
         self.syncToolbar();
     }

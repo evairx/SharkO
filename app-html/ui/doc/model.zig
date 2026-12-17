@@ -41,6 +41,7 @@ pub const Align = enum { left, center, right };
 pub const Block = struct {
     kind: Kind = .normal,
     alignment: Align = .left,
+    page_break: bool = false,
     text: std.ArrayListUnmanaged(u8) = .{},
     attrs: std.ArrayListUnmanaged(Attr) = .{},
 
@@ -222,6 +223,26 @@ pub const Doc = struct {
         return .{ .block = pos.block + 1, .off = 0 };
     }
 
+    pub fn insertPageBreak(self: *Doc, pos: Pos) !Pos {
+        const q = try self.split(pos);
+        self.block(q.block).page_break = true;
+        return q;
+    }
+
+    pub fn appendPage(self: *Doc) !Pos {
+        try self.blocks.append(self.a, .{ .page_break = true });
+        self.version += 1;
+        return .{ .block = self.blocks.items.len - 1, .off = 0 };
+    }
+
+    pub fn removeBlocks(self: *Doc, b0: usize, b1: usize) void {
+        if (b1 < b0 or b1 - b0 + 1 >= self.blocks.items.len) return;
+        var i = b0;
+        while (i <= b1) : (i += 1) self.blocks.items[i].deinit(self.a);
+        self.blocks.replaceRange(self.a, b0, b1 - b0 + 1, &.{}) catch {};
+        self.version += 1;
+    }
+
     pub fn remove(self: *Doc, p0_in: Pos, p1_in: Pos) !Pos {
         const r = ordered(p0_in, p1_in);
         const p0 = r[0];
@@ -398,4 +419,19 @@ test "heading split makes normal paragraph" {
     d.setKind(0, 0, .h1);
     const q = try d.split(p);
     try std.testing.expectEqual(Kind.normal, d.block(q.block).kind);
+}
+
+test "page break and remove blocks" {
+    const a = std.testing.allocator;
+    var d = try Doc.init(a);
+    defer d.deinit();
+    const p = try d.insertPlain(.{}, "uno", .{});
+    const q = try d.insertPageBreak(p);
+    try std.testing.expect(d.block(q.block).page_break);
+    const r = try d.appendPage();
+    try std.testing.expectEqual(@as(usize, 2), r.block);
+    d.removeBlocks(1, 2);
+    try std.testing.expectEqual(@as(usize, 1), d.blocks.items.len);
+    d.removeBlocks(0, 0);
+    try std.testing.expectEqual(@as(usize, 1), d.blocks.items.len);
 }

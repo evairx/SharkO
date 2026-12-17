@@ -56,6 +56,7 @@ pub fn paint(rr: *gpu.Renderer, ts: *ui.Typesetter, x: f32, y: f32, w: f32, h: f
     s.zoom = @round(std.math.clamp(fit, 0.4, 1.0) * 64) / 64;
     s.ensureLayout();
     if (s.lay.lines.items.len == 0) return;
+    s.refreshPageButtons();
     const z = s.zoom;
     if (s.reveal) {
         s.reveal = false;

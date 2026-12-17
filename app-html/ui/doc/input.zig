@@ -178,6 +178,7 @@ fn onKey(s: *DocState, k: motor.window.KeyEvent) void {
             s.touch();
         },
         w.VK_RETURN => {
+            if (k.ctrl) return s.pageBreak();
             const attr = s.currentAttr();
             _ = s.deleteSel();
             const was = s.doc.block(s.caret.block).kind;
