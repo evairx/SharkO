@@ -121,10 +121,16 @@ pub const Window = struct {
     font_bytes: ?[]const u8 = null,
     bold_font_bytes: ?[]const u8 = null,
     black_font_bytes: ?[]const u8 = null,
+    maximized: bool = false,
 
     pub fn size(self: *Window, width: i32, height: i32) *Window {
         self.width = width;
         self.height = height;
+        return self;
+    }
+
+    pub fn maximize(self: *Window) *Window {
+        self.maximized = true;
         return self;
     }
 
@@ -143,6 +149,7 @@ pub const Window = struct {
         var app = try run_mod.App.initWithFont(a, root, self.title, self.width, self.height, self.font_bytes);
         defer app.deinit();
         app.ends_process = true;
+        app.maximized = self.maximized;
         if (self.bold_font_bytes) |b| app.addFace(.bold, b);
         if (self.black_font_bytes) |b| app.addFace(.black, b);
         try app.run();

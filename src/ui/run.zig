@@ -42,6 +42,7 @@ pub const App = struct {
     enable_profiler: bool = build_options.devtools,
     enable_perflog: bool = true,
     ends_process: bool = false,
+    maximized: bool = false,
     external_copy_fn: ?CopyCallback = null,
     external_copy_ctx: ?*anyopaque = null,
     window_created_fn: ?*const fn (w.HWND, ?*anyopaque) void = null,
@@ -191,6 +192,7 @@ pub const App = struct {
             .on_input = onInput,
             .input_ctx = self,
             .ends_process = self.ends_process,
+            .maximized = self.maximized,
         }, frameThunk, self);
         self.main_renderer.store(0, .release);
         try run_result;

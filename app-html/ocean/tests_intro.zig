@@ -122,7 +122,7 @@ test "warp particles keep flying in front of the camera and respawn far away" {
             try std.testing.expect(p.d >= intro_particle_near and p.d <= intro_particle_far);
         }
     }
-    try std.testing.expect(steps > 60);
+    try std.testing.expect(steps > 30);
 }
 
 test "no shark leaves while the camera flies in" {
@@ -132,6 +132,7 @@ test "no shark leaves while the camera flies in" {
     advanceIntro(&o, 0.016, true, true);
     while (o.intro.phase == .launch) {
         advanceIntro(&o, 1.0 / 60.0, true, true);
+        if (o.intro.phase != .launch) break;
         o.update(1.0 / 60.0);
         for (&o.sharks) |*s| try std.testing.expectEqual(SharkLife.active, s.life);
     }

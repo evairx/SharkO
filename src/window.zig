@@ -48,6 +48,7 @@ pub const Options = struct {
     on_input: ?*const fn (InputEvent, ?*anyopaque) void = null,
     input_ctx: ?*anyopaque = null,
     ends_process: bool = false,
+    maximized: bool = false,
 };
 
 pub const Launcher = struct {
@@ -93,6 +94,7 @@ pub const Window = struct {
     on_input: ?*const fn (InputEvent, ?*anyopaque) void = null,
     input_ctx: ?*anyopaque = null,
     ends_process: bool = false,
+    maximized: bool = false,
 
     quit: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
     invalid: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
@@ -244,6 +246,7 @@ pub fn run(a: std.mem.Allocator, opts: Options, paint: *const fn (*r.Renderer, ?
         .on_input = opts.on_input,
         .input_ctx = opts.input_ctx,
         .ends_process = opts.ends_process,
+        .maximized = opts.maximized,
     };
     wndproc.cur_win = &win;
     win.present_event = w.CreateEventW(null, 0, 0, null);
@@ -279,6 +282,7 @@ pub fn run(a: std.mem.Allocator, opts: Options, paint: *const fn (*r.Renderer, ?
         _ = w.SetWindowLongPtrW(hwnd, w.GWLP_WNDPROC, @bitCast(@intFromPtr(&wndProc)));
         _ = w.SetWindowTextW(hwnd, title_z);
         applyTheme(hwnd);
+        if (opts.maximized and w.IsZoomed(hwnd) == 0) _ = w.ShowWindow(hwnd, w.SW_MAXIMIZE);
         if (win.on_created) |f| f(hwnd, win.created_ctx);
     } else {
         const cursor = w.LoadCursorW(null, w.IDC_ARROW);
@@ -310,17 +314,20 @@ pub fn run(a: std.mem.Allocator, opts: Options, paint: *const fn (*r.Renderer, ?
 
         const dpi = w.GetDpiForSystem();
         const os = outerSize(opts.width, opts.height, dpi);
-        const hwnd = w.CreateWindowExW(0, class_name, title_z, w.WS_OVERLAPPEDWINDOW, w.CW_USEDEFAULT, w.CW_USEDEFAULT, os.w, os.h, null, null, hinst, null) orelse return error.CreateWindow;
+        const style = w.WS_OVERLAPPEDWINDOW | (if (opts.maximized) w.WS_MAXIMIZE else 0);
+        const hwnd = w.CreateWindowExW(0, class_name, title_z, style, w.CW_USEDEFAULT, w.CW_USEDEFAULT, os.w, os.h, null, null, hinst, null) orelse return error.CreateWindow;
         win.hwnd = hwnd;
         win.has_hwnd.store(true, .release);
         applyTheme(hwnd);
         if (win.on_created) |f| f(hwnd, win.created_ctx);
 
-        if (windowDPI(hwnd) != dpi) {
-            const os2 = outerSize(opts.width, opts.height, windowDPI(hwnd));
-            _ = w.SetWindowPos(hwnd, null, 0, 0, os2.w, os2.h, w.SWP_NOMOVE | w.SWP_NOZORDER | w.SWP_NOACTIVATE);
+        if (!opts.maximized) {
+            if (windowDPI(hwnd) != dpi) {
+                const os2 = outerSize(opts.width, opts.height, windowDPI(hwnd));
+                _ = w.SetWindowPos(hwnd, null, 0, 0, os2.w, os2.h, w.SWP_NOMOVE | w.SWP_NOZORDER | w.SWP_NOACTIVATE);
+            }
+            fitToWorkArea(hwnd, outerSize(opts.width, opts.height, windowDPI(hwnd)));
         }
-        fitToWorkArea(hwnd, outerSize(opts.width, opts.height, windowDPI(hwnd)));
     }
 
     win.render_thread = try std.Thread.spawn(.{}, renderLoop, .{&win});

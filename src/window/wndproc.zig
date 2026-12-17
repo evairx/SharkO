@@ -48,7 +48,10 @@ pub fn wndProc(hwnd: w.HWND, msg: u32, wparam: w.WPARAM, lparam: w.LPARAM) callc
     switch (msg) {
         WM_SHOW_WINDOW => {
             win.visible.store(true, .release);
-            if (!win.adopted) _ = w.ShowWindow(hwnd, w.SW_SHOW);
+            if (!win.adopted) {
+                _ = w.ShowWindow(hwnd, if (win.maximized) w.SW_SHOWMAXIMIZED else w.SW_SHOW);
+                if (win.maximized and w.IsZoomed(hwnd) == 0) _ = w.ShowWindow(hwnd, w.SW_MAXIMIZE);
+            }
             _ = w.InvalidateRect(hwnd, null, 0);
             return 0;
         },

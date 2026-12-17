@@ -193,7 +193,7 @@ fn runApp(console: DevConsole) !void {
     defer if (lato_black) |f| a.free(f);
 
     var win = ui.window("Crear un documento");
-    _ = win.size(1240, 680).fontWeightBytes(lato_bold, lato_black);
+    _ = win.size(1240, 680).maximize().fontWeightBytes(lato_bold, lato_black);
     if (lato_regular) |f| _ = win.fontBytes(f);
     try win.run(a, root);
 }

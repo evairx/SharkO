@@ -147,8 +147,10 @@ fn create() bool {
         _ = w.SetWindowPos(h, null, 0, 0, os2.w, os2.h, w.SWP_NOMOVE | w.SWP_NOZORDER | w.SWP_NOACTIVATE);
     }
     fitToWorkArea(h, outerSize(wdpi));
+    _ = w.ShowWindow(h, w.SW_SHOWMAXIMIZED);
+    if (w.IsZoomed(h) == 0) _ = w.ShowWindow(h, w.SW_MAXIMIZE);
     lock.lock();
-    const built = rebuild(h);
+    const built = mem_dc != null or rebuild(h);
     lock.unlock();
     if (!built) {
         console.print("[launcher] ERROR: no pude crear la imagen de la ventana.", .{});
@@ -156,7 +158,6 @@ fn create() bool {
         hwnd = null;
         return false;
     }
-    _ = w.ShowWindow(h, w.SW_SHOW);
     _ = w.UpdateWindow(h);
     return true;
 }
