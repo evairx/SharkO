@@ -181,7 +181,7 @@ pub fn relaunch() noreturn {
     } else {
         console.print("[launcher] No pude abrir el exe de nuevo (código {d}).", .{w.GetLastError()});
     }
-    w.ExitProcess(0);
+    console.exitNow(0, "reinicio");
 }
 
 pub fn waitForParent() void {

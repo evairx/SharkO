@@ -48,6 +48,7 @@ pub const App = struct {
     window_created_fn: ?*const fn (w.HWND, ?*anyopaque) void = null,
     window_created_ctx: ?*anyopaque = null,
     main_renderer: std.atomic.Value(usize) = std.atomic.Value(usize).init(0),
+    main_renderer_mu: std.Thread.Mutex = .{},
     inspector_thread: ?std.Thread = null,
     inspector_running: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
     inspector_hwnd: std.atomic.Value(usize) = std.atomic.Value(usize).init(0),
@@ -193,9 +194,19 @@ pub const App = struct {
             .input_ctx = self,
             .ends_process = self.ends_process,
             .maximized = self.maximized,
+            .on_render_exit = renderExitThunk,
+            .render_exit_ctx = self,
         }, frameThunk, self);
         self.main_renderer.store(0, .release);
         try run_result;
+    }
+
+    fn renderExitThunk(ctx: ?*anyopaque) void {
+        const app: *App = @ptrCast(@alignCast(ctx.?));
+        app.store_queue.setWake(null, null);
+        app.main_renderer_mu.lock();
+        app.main_renderer.store(0, .release);
+        app.main_renderer_mu.unlock();
     }
 
     fn onInput(ev: win_mod.InputEvent, ctx: ?*anyopaque) void {

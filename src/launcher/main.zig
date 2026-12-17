@@ -88,7 +88,7 @@ pub fn main() void {
             _ = w.TranslateMessage(&msg);
             _ = w.DispatchMessageW(&msg);
         }
-        w.ExitProcess(0);
+        console.exitNow(0, "la ventana terminó su bucle de mensajes");
     }
     while (true) {
         _ = w.WaitForSingleObject(start_event.?, w.INFINITE);
@@ -115,8 +115,7 @@ fn startApp() void {
         abi.exit_needs_restart => console.print("[launcher] El core necesita un engine más nuevo que el cargado: hace falta reiniciar.", .{}),
         else => {
             console.print("[launcher] La app se cerró (código {d}).", .{code});
-            _ = w.TerminateProcess(w.GetCurrentProcess(), @bitCast(code));
-            w.ExitProcess(@bitCast(code));
+            console.exitNow(@bitCast(code), "la app volvió al exe");
         },
     }
     refused_code = code;

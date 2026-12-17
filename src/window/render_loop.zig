@@ -115,6 +115,10 @@ pub fn renderLoop(win: *Window) void {
     var renderer = r.Renderer.init(win.a);
     defer renderer.deinit();
     win.renderer = &renderer;
+    defer {
+        if (win.on_render_exit) |f| f(win.render_exit_ctx);
+        win.renderer = null;
+    }
 
     win.backend = cpubackend.Backend.init(win.a, win.hwnd) catch |e| {
         win.err = e;

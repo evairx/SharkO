@@ -210,8 +210,7 @@ fn wndProc(h: w.HWND, msg: u32, wparam: w.WPARAM, lparam: w.LPARAM) callconv(.wi
         },
         WM_RESTART => return 0,
         w.WM_CLOSE => {
-            console.print("[launcher] Cerraste la ventana antes de que abriera la app: salgo.", .{});
-            w.ExitProcess(0);
+            console.exitNow(0, "cerraste la ventana antes de que abriera la app");
         },
         else => {},
     }

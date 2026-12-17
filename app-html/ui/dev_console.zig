@@ -9,6 +9,7 @@ pub fn devPanic(msg: []const u8, first_trace_addr: ?usize) noreturn {
     crash_console.write("\nLa app se cerró por un error: ");
     crash_console.write(msg);
     crash_console.write("\n");
+    if (motor.window.exit.closing()) motor.window.exit.now(0, "error mientras la app se cerraba");
     crash_console.waitForEnter();
     w.ExitProcess(3);
 }
@@ -151,6 +152,7 @@ pub fn onCrash(info: *w.EXCEPTION_POINTERS) callconv(.winapi) i32 {
         crash_console.hex(at);
     }
     crash_console.write("\n");
+    if (motor.window.exit.closing()) motor.window.exit.now(0, "error mientras la app se cerraba");
     crash_console.waitForEnter();
     return w.EXCEPTION_EXECUTE_HANDLER;
 }

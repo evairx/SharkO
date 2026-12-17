@@ -9,6 +9,7 @@ const wndproc = @import("window/wndproc.zig");
 const pacing = @import("window/pacing.zig");
 const render_loop = @import("window/render_loop.zig");
 const gpu_prewarm = @import("window/gpu_prewarm.zig");
+pub const exit = @import("window/exit.zig");
 
 pub const prewarmGpu = gpu_prewarm.start;
 pub const takePrewarmedGpu = gpu_prewarm.take;
@@ -51,6 +52,8 @@ pub const Options = struct {
     key_ctx: ?*anyopaque = null,
     on_input: ?*const fn (InputEvent, ?*anyopaque) void = null,
     input_ctx: ?*anyopaque = null,
+    on_render_exit: ?*const fn (?*anyopaque) void = null,
+    render_exit_ctx: ?*anyopaque = null,
     ends_process: bool = false,
     maximized: bool = false,
 };
@@ -97,6 +100,9 @@ pub const Window = struct {
     created_ctx: ?*anyopaque = null,
     on_input: ?*const fn (InputEvent, ?*anyopaque) void = null,
     input_ctx: ?*anyopaque = null,
+    on_render_exit: ?*const fn (?*anyopaque) void = null,
+    render_exit_ctx: ?*anyopaque = null,
+    close_source: ?[]const u8 = null,
     ends_process: bool = false,
     maximized: bool = false,
 
@@ -224,21 +230,6 @@ fn fitToWorkArea(hwnd: w.HWND, os: OuterSize) void {
     _ = w.SetWindowPos(hwnd, null, x, y, nw, nh, w.SWP_NOZORDER | w.SWP_NOACTIVATE);
 }
 
-const exit_grace_ms = 3000;
-
-pub fn armExitWatchdog() void {
-    devtrace.mark("ventana cerrada: cierro la app.", .{});
-    const t = w.CreateThread(null, 64 * 1024, exitWatchdog, null, 0, null) orelse return;
-    _ = w.CloseHandle(t);
-}
-
-fn exitWatchdog(_: ?*anyopaque) callconv(.winapi) u32 {
-    w.Sleep(exit_grace_ms);
-    devtrace.mark("ERROR: la app sigue abierta {d} s después de cerrar la ventana; la termino.", .{exit_grace_ms / 1000});
-    _ = w.TerminateProcess(w.GetCurrentProcess(), 0);
-    return 0;
-}
-
 pub fn run(a: std.mem.Allocator, opts: Options, paint: *const fn (*r.Renderer, ?*anyopaque) void, ctx: ?*anyopaque) !void {
     var win = Window{
         .a = a,
@@ -252,6 +243,8 @@ pub fn run(a: std.mem.Allocator, opts: Options, paint: *const fn (*r.Renderer, ?
         .input_ctx = opts.input_ctx,
         .ends_process = opts.ends_process,
         .maximized = opts.maximized,
+        .on_render_exit = opts.on_render_exit,
+        .render_exit_ctx = opts.render_exit_ctx,
     };
     wndproc.cur_win = &win;
     win.present_event = w.CreateEventW(null, 0, 0, null);

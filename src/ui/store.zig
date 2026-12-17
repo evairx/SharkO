@@ -58,25 +58,19 @@ pub const BindingQueue = struct {
 
     pub fn endFrame(self: *BindingQueue) void {
         self.mu.lock();
+        defer self.mu.unlock();
         self.in_frame = false;
-        const pending = self.list.items.len > 0;
-        const wf = self.wake_fn;
-        const wc = self.wake_ctx;
-        self.mu.unlock();
-        if (pending) {
-            if (wf) |f| f(wc);
+        if (self.list.items.len > 0) {
+            if (self.wake_fn) |f| f(self.wake_ctx);
         }
     }
 
     pub fn push(self: *BindingQueue, b: *Binding) void {
         self.mu.lock();
+        defer self.mu.unlock();
         self.list.append(w.heap_allocator, b) catch {};
-        const wake = !self.in_frame;
-        const wf = self.wake_fn;
-        const wc = self.wake_ctx;
-        self.mu.unlock();
-        if (wake) {
-            if (wf) |f| f(wc);
+        if (!self.in_frame) {
+            if (self.wake_fn) |f| f(self.wake_ctx);
         }
     }
 

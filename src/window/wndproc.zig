@@ -4,7 +4,7 @@ const r = @import("../renderer.zig");
 const window = @import("../window.zig");
 const Key = window.Key;
 const Window = window.Window;
-const armExitWatchdog = window.armExitWatchdog;
+const exit = window.exit;
 const setLiveResize = window.setLiveResize;
 
 pub const WM_APP: u32 = 0x8000;
@@ -252,9 +252,23 @@ pub fn wndProc(hwnd: w.HWND, msg: u32, wparam: w.WPARAM, lparam: w.LPARAM) callc
             win.signal();
             return 0;
         },
+        w.WM_SYSCOMMAND => {
+            if ((wparam & 0xFFF0) == w.SC_CLOSE) win.close_source = closeSource(hwnd, lparam);
+        },
         w.WM_CLOSE => {
+            if (win.ends_process) {
+                exit.begin(win.close_source orelse "mensaje WM_CLOSE de otro programa");
+                _ = w.ShowWindow(hwnd, w.SW_HIDE);
+            }
             win.quit.store(true, .monotonic);
             win.signal();
+            return 0;
+        },
+        w.WM_ENDSESSION => {
+            if (wparam != 0 and win.ends_process) {
+                exit.begin("Windows cierra la sesión o se apaga");
+                exit.now(0, "fin de sesión de Windows");
+            }
             return 0;
         },
         WM_RENDER_DONE => {
@@ -266,7 +280,7 @@ pub fn wndProc(hwnd: w.HWND, msg: u32, wparam: w.WPARAM, lparam: w.LPARAM) callc
             return 0;
         },
         w.WM_DESTROY => {
-            if (win.ends_process) armExitWatchdog();
+            if (win.ends_process) exit.begin(win.close_source orelse "la ventana se destruyó");
             win.quit.store(true, .monotonic);
             win.has_hwnd.store(false, .release);
             win.signal();
@@ -276,6 +290,12 @@ pub fn wndProc(hwnd: w.HWND, msg: u32, wparam: w.WPARAM, lparam: w.LPARAM) callc
         else => {},
     }
     return w.DefWindowProcW(hwnd, msg, wparam, lparam);
+}
+
+fn closeSource(hwnd: w.HWND, lparam: w.LPARAM) []const u8 {
+    if (lparam == 0) return "Alt+F4, teclado o barra de tareas";
+    if (w.DefWindowProcW(hwnd, w.WM_NCHITTEST, 0, lparam) == w.HTCLOSE) return "botón X";
+    return "barra de tareas o menú de la ventana";
 }
 
 fn mouseMove(win: *Window, hwnd: w.HWND, lparam: w.LPARAM) void {

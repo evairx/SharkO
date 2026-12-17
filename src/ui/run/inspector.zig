@@ -7,6 +7,8 @@ const App = run.App;
 
 pub fn wakeMainThunk(ctx: ?*anyopaque) void {
     const app: *App = @ptrCast(@alignCast(ctx.?));
+    app.main_renderer_mu.lock();
+    defer app.main_renderer_mu.unlock();
     const raw = app.main_renderer.load(.acquire);
     if (raw != 0) {
         const rr: *gpu.Renderer = @ptrFromInt(raw);

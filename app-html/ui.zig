@@ -96,6 +96,7 @@ fn runMain() !void {
     defer console.close();
     console.watchCrashes();
     runApp(console) catch |err| {
+        if (motor.window.exit.closing()) motor.window.exit.now(0, "la app terminó con un error al cerrarse");
         if (dev_console) {
             console.write("\nLa app no pudo iniciar: ");
             console.write(@errorName(err));
