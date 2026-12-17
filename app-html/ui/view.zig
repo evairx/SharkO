@@ -281,7 +281,7 @@ pub fn buildWorkspaceView(a: std.mem.Allocator, state: *AppState) !*ui.Element {
     state.chat_rows = rows;
 
     const chat_list = try ui.div(a);
-    _ = chat_list.absolute().inset(0).p4(24, 20, chat_list_pad_bottom, 20).flexCol().gap(18)
+    _ = chat_list.absolute().inset(0).p4(24, 20, chat_list_pad_bottom, 20).flexCol().gap(8)
         .children(&rows);
 
     const chat_area = try ui.div(a);
