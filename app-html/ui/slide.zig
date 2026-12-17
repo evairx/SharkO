@@ -6,6 +6,8 @@ const slide_image = @import("slide_image.zig");
 const slide_place = @import("slide_place.zig");
 const slide_shapes = @import("slide_shapes.zig");
 const topbar = @import("topbar.zig");
+const slide_deck = @import("slide_deck.zig");
+const slide_strip = @import("slide_strip.zig");
 const ui = motor.ui;
 const AppState = app_state.AppState;
 const Shape = slide_shapes.Shape;
@@ -14,6 +16,7 @@ pub const text_slots = 12;
 pub const image_slots = 8;
 pub const shape_slots = 12;
 pub const shape_kinds = slide_shapes.all.len;
+pub const colors_count = slide_shapes.colors.len;
 
 pub const ratio: f32 = 16.0 / 9.0;
 pub const editor_pad: f32 = 28;
@@ -48,6 +51,7 @@ pub const Item = struct {
     shown: ui.Store(bool) = undefined,
     pos: ui.Store([2]f32) = undefined,
     z: i32 = 0,
+    input: ?*ui.Element = null,
 };
 
 pub const ShapeChoice = struct {
@@ -69,6 +73,7 @@ pub const SlideState = struct {
     added: u32 = 0,
     top_z: i32 = 0,
     picked: ?ui.PreparedImage = null,
+    deck: slide_deck.Deck = .{},
 
     pub fn groups(self: *SlideState) [shape_kinds + 2][]Item {
         var out: [shape_kinds + 2][]Item = undefined;
@@ -78,7 +83,8 @@ pub const SlideState = struct {
         return out;
     }
 
-    pub fn init(self: *SlideState, a: std.mem.Allocator) void {
+    pub fn init(self: *SlideState, a: std.mem.Allocator) !void {
+        try self.deck.init(a);
         self.menu_open = ui.stores(bool, a, false);
         for (self.groups()) |group| {
             for (group) |*item| {
@@ -90,6 +96,7 @@ pub const SlideState = struct {
     }
 
     pub fn deinit(self: *SlideState) void {
+        self.deck.deinit();
         self.menu_open.deinit();
         for (self.groups()) |group| {
             for (group) |*item| {
@@ -134,6 +141,7 @@ fn textItem(a: std.mem.Allocator, item: *Item) !*ui.Element {
         .bgColor(.{ .r = 0, .g = 0, .b = 0, .a = 0 }).colorHex(text_color)
         .placeholderColorHex(text_placeholder).fontSize(text_size).lineHeightMul(1.3)
         .scrollbarColorHex(grip_color).submitOnEnter(false);
+    item.input = input;
     const frame = try ui.div(a);
     _ = frame.w(ui.px(text_w)).p4(6, 10, 10, 10).flexCol().itemsCenter().gap(4).rounded(6)
         .focus_within_of(&focus_styles)
@@ -255,7 +263,10 @@ pub fn buildSlideEditor(a: std.mem.Allocator, state: *AppState) !*ui.Element {
     const editor = try ui.div(a);
     _ = editor.flex1().hFull().minW(ui.px(0)).flexCol().itemsCenter().justifyCenter()
         .gap(toolbar_gap).p4(editor_pad + topbar.height, editor_pad, editor_pad, editor_pad).children(&.{ slide, toolbar });
-    return editor;
+    const strip = try slide_strip.build(a, state);
+    const row = try ui.div(a);
+    _ = row.flex1().hFull().minW(ui.px(0)).flex().children(&.{ strip, editor });
+    return row;
 }
 
 pub fn firstHidden(group: []Item) ?*Item {
