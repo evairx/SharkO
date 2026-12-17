@@ -124,6 +124,7 @@ pub const AppState = struct {
     agent_page_motion: [agents.page_count]ui.Store(ui.Motion),
     agent_page_visible: [agents.page_count]ui.Store(bool),
     agent_arrow_motion: [2]ui.Store(ui.Motion),
+    agent_arrow_visible: [2]ui.Store(bool),
     agent_dot_motion: [agents.page_count]ui.Store(ui.Motion),
 
     pub fn deinit(self: *AppState) void {
@@ -191,6 +192,7 @@ pub const AppState = struct {
         for (&self.agent_page_motion) |*m| m.deinit();
         for (&self.agent_page_visible) |*v| v.deinit();
         for (&self.agent_arrow_motion) |*m| m.deinit();
+        for (&self.agent_arrow_visible) |*v| v.deinit();
         for (&self.agent_dot_motion) |*m| m.deinit();
         self.slide.deinit();
         self.ocean_mutex.lock();
