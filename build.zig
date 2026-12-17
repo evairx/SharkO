@@ -391,6 +391,7 @@ fn addLauncherApp(
 ) LauncherApp {
     const dll_opts = b.addOptions();
     dll_opts.addOption([]const u8, "version", app_version);
+    dll_opts.addOption([]const u8, "channel", update.env);
     dll_opts.addOption(u16, "min_engine_contract", update.min_engine_contract);
     dll_opts.addOption(u16, "host_contract", update.exe_contract);
     const dll_opts_mod = dll_opts.createModule();

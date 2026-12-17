@@ -62,6 +62,9 @@ pub var label_mask: ?*const Mask = null;
 pub var label_x: i32 = 0;
 pub var label_y: i32 = 0;
 var opened_at: i64 = 0;
+pub const label_fade_ns: i64 = 280 * std.time.ns_per_ms;
+pub var label_on = std.atomic.Value(bool).init(true);
+pub var label_since = std.atomic.Value(i64).init(0);
 
 pub fn open() ?w.HWND {
     label = unpackLabel(blobs.loader_text);
@@ -97,6 +100,12 @@ pub fn release() callconv(.c) void {
 pub fn setMode(m: Mode) void {
     lock.lock();
     const changed = mode.swap(@intFromEnum(m), .acq_rel) != @intFromEnum(m);
+    const on = m == .updating;
+    if (label_on.swap(on, .acq_rel) != on) {
+        const now = w.clockNow();
+        const faded = now - label_since.load(.acquire) >= label_fade_ns;
+        label_since.store(if (frame.len == 0) now - label_fade_ns else if (faded) now else now - (label_fade_ns - (now - label_since.load(.acquire))), .release);
+    }
     if (changed and frame.len != 0) {
         layoutLoader();
         drawFrame();

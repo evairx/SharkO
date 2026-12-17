@@ -27,6 +27,11 @@ fn appSemver(out: *abi.SemVer) callconv(.c) void {
     out.* = version;
 }
 
+const version_label = blk: {
+    if (std.mem.eql(u8, build.channel, "prod")) break :blk "v" ++ build.version;
+    break :blk "v" ++ build.version ++ "-" ++ build.channel;
+};
+
 fn appRun(host: *const abi.Host) callconv(.c) i32 {
     motor.devtrace.mark("app_run: el core arranca.", .{});
     if (host.host_contract < abi.min_host_contract or host.host_contract > build.host_contract or
@@ -46,7 +51,7 @@ fn appRun(host: *const abi.Host) callconv(.c) i32 {
     motor.devtrace.mark("assets.pak leído y comprobado ({d} KB).", .{pak_bytes.len / 1024});
 
     motor.window.from_launcher = host.window != null;
-    motor.window.app_version = "v" ++ build.version;
+    motor.window.app_version = version_label;
     motor.window.launcher = .{
         .hwnd = @ptrCast(host.window),
         .release = host.release_window,

@@ -31,11 +31,10 @@ pub fn drawFrame() void {
     sea.draw(.{ .px = splash.frame, .width = splash.width, .height = splash.height, .scale = splash.scale }, t);
     sharks.draw(.{ .px = splash.frame, .width = splash.width, .height = splash.height }, t);
     switch (currentMode()) {
-        .updating => {
-            drawLabel();
+        .updating, .loading => {
+            drawLabel(now);
             drawSpinner();
         },
-        .loading => drawSpinner(),
         .offline => drawMask(splash.text2, label_rgb),
         .restart => {
             drawMask(splash.text2, label_rgb);
@@ -75,10 +74,8 @@ pub fn layoutLoader() void {
             return;
         },
     }
-    const with_label = currentMode() == .updating;
-    const row_h = if (with_label) @max(spinner_size, splash.label.line_h) else spinner_size;
-    const row_w = if (with_label) spinner_size + loader_gap + splash.label.width else spinner_size;
-    const left = lw - loader_right - row_w;
+    const row_h = @max(spinner_size, splash.label.line_h);
+    const left = lw - loader_right - spinner_size;
     const top = lh - loader_bottom - row_h;
     const sy = top + (row_h - spinner_size) * 0.5;
     splash.spin_left = left;
@@ -91,10 +88,10 @@ pub fn layoutLoader() void {
     };
     clampBox(&splash.spin_box);
 
-    splash.label_mask = if (with_label) pickMask() else null;
+    splash.label_mask = pickMask();
     const m = splash.label_mask orelse return;
     const k = @as(f32, @floatFromInt(m.pct)) / 100.0;
-    const text_x = left + spinner_size + loader_gap;
+    const text_x = left - loader_gap - splash.label.width;
     const text_y = top + (row_h - splash.label.line_h) * 0.5;
     const pen: i32 = @intFromFloat(@round(text_x * splash.scale));
     const baseline: i32 = @intFromFloat(@round(text_y * splash.scale + splash.label.ascent * k));
@@ -110,11 +107,20 @@ pub fn place(l: *const Label, x: f32, y: f32) Placed {
     return .{ .mask = m, .x = pen + m.left, .y = baseline + m.top };
 }
 
-fn drawLabel() void {
-    drawMask(.{ .mask = splash.label_mask, .x = splash.label_x, .y = splash.label_y }, label_rgb);
+fn drawLabel(now: i64) void {
+    const since = now - splash.label_since.load(.acquire);
+    const k = clamp01(@as(f32, @floatFromInt(since)) / @as(f32, @floatFromInt(splash.label_fade_ns)));
+    const eased = k * k * (3 - 2 * k);
+    const a = if (splash.label_on.load(.acquire)) eased else 1 - eased;
+    if (a <= 0) return;
+    drawMaskA(.{ .mask = splash.label_mask, .x = splash.label_x, .y = splash.label_y }, label_rgb, a);
 }
 
 fn drawMask(p: Placed, rgb: [3]f32) void {
+    drawMaskA(p, rgb, 1);
+}
+
+fn drawMaskA(p: Placed, rgb: [3]f32, alpha: f32) void {
     const m = p.mask orelse return;
     const ox = p.x;
     const oy = p.y;
@@ -129,7 +135,7 @@ fn drawMask(p: Placed, rgb: [3]f32) void {
             const cov = m.px[@intCast(row * m.w + col)];
             if (cov == 0) continue;
             const i: usize = @intCast(y * splash.width + x);
-            const a = @as(f32, @floatFromInt(cov)) / 255.0;
+            const a = alpha * @as(f32, @floatFromInt(cov)) / 255.0;
             splash.frame[i] = blend(splash.frame[i], rgb, a);
         }
     }
