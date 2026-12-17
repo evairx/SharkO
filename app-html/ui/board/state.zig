@@ -125,6 +125,14 @@ pub const BoardState = struct {
     drawer_scroll: f32 = 0,
     boards: ?[][]u8 = null,
     library_scanned: bool = false,
+    /// Tab the side panel shows when it opens again.
+    side_tab: Drawer = .boards,
+    /// Inline rename of a page in the side panel.
+    renaming: bool = false,
+    rename_buf: [80]u8 = undefined,
+    rename_len: usize = 0,
+    rename_from: [80]u8 = undefined,
+    rename_from_len: usize = 0,
     /// Motion of the painted content (selection, drawer, grid, new images).
     anim: anim_mod.Anim = .{},
 
@@ -159,6 +167,9 @@ pub const BoardState = struct {
     board_label: ui.Store([]const u8) = undefined,
     drawer_images: ui.Store(bool) = undefined,
     drawer_boards: ui.Store(bool) = undefined,
+    /// Side panel open (top bar button lit) and its painted width so far.
+    side_on: ui.Store(bool) = undefined,
+    side_w: ui.Store(f32) = undefined,
     tip_label: ui.Store([]const u8) = undefined,
     props_shown: ui.Store(bool) = undefined,
     font_shown: ui.Store(bool) = undefined,
@@ -198,6 +209,8 @@ pub const BoardState = struct {
         self.board_label = ui.stores([]const u8, a, "Pizarra 1");
         self.drawer_images = ui.stores(bool, a, false);
         self.drawer_boards = ui.stores(bool, a, false);
+        self.side_on = ui.stores(bool, a, false);
+        self.side_w = ui.stores(f32, a, 0);
         self.tip_label = ui.stores([]const u8, a, "");
         self.props_shown = ui.stores(bool, a, false);
         self.font_shown = ui.stores(bool, a, false);
@@ -268,6 +281,8 @@ pub const BoardState = struct {
         self.board_label.deinit();
         self.drawer_images.deinit();
         self.drawer_boards.deinit();
+        self.side_on.deinit();
+        self.side_w.deinit();
         self.tip_label.deinit();
         self.props_shown.deinit();
         self.font_shown.deinit();
@@ -375,6 +390,86 @@ pub const BoardState = struct {
         if (self.drawer == .boards) self.refreshBoards();
         self.drawer_images.set(self.drawer == .images);
         self.drawer_boards.set(self.drawer == .boards);
+        if (self.drawer != .none) self.side_tab = self.drawer;
+        self.side_on.set(self.drawer != .none);
+        if (self.drawer != .boards) self.renaming = false;
+    }
+
+    /// Top bar button: opens the side panel on its last tab, or closes it.
+    pub fn toggleSide(self: *BoardState) void {
+        self.toggleDrawer(if (self.drawer == .none) self.side_tab else self.drawer);
+    }
+
+    /// Switches the open side panel to `d` (a click on its tab).
+    pub fn showTab(self: *BoardState, d: Drawer) void {
+        if (self.drawer == d) return;
+        self.toggleDrawer(d);
+    }
+
+    pub fn renameText(self: *const BoardState) []const u8 {
+        return self.rename_buf[0..self.rename_len];
+    }
+
+    pub fn renamingName(self: *const BoardState) []const u8 {
+        return self.rename_from[0..self.rename_from_len];
+    }
+
+    /// Starts editing a page name in the side panel.
+    pub fn startRename(self: *BoardState, name: []const u8) void {
+        self.blink_ns = motor.win32.clockNow();
+        const n = @min(name.len, self.rename_buf.len);
+        @memcpy(self.rename_buf[0..n], name[0..n]);
+        @memcpy(self.rename_from[0..n], name[0..n]);
+        self.rename_len = n;
+        self.rename_from_len = n;
+        self.renaming = true;
+    }
+
+    pub fn renameType(self: *BoardState, bytes: []const u8) void {
+        self.blink_ns = motor.win32.clockNow();
+        if (self.rename_len + bytes.len > 60) return;
+        @memcpy(self.rename_buf[self.rename_len..][0..bytes.len], bytes);
+        self.rename_len += bytes.len;
+    }
+
+    pub fn renameBack(self: *BoardState) void {
+        self.blink_ns = motor.win32.clockNow();
+        var n = self.rename_len;
+        if (n == 0) return;
+        n -= 1;
+        while (n > 0 and (self.rename_buf[n] & 0xC0) == 0x80) n -= 1;
+        self.rename_len = n;
+    }
+
+    /// Ends the rename; with `commit` the board file takes the new name.
+    pub fn finishRename(self: *BoardState, keep: bool) void {
+        if (!self.renaming) return;
+        self.renaming = false;
+        if (!keep) return;
+        const new = std.mem.trim(u8, self.renameText(), " ");
+        const old = self.renamingName();
+        if (new.len == 0 or std.mem.eql(u8, new, old)) return;
+        const current = std.mem.eql(u8, old, self.boardName());
+        if (current and self.dirty) {
+            file_mod.save(self) catch {};
+            self.dirty = false;
+        }
+        file_mod.renameBoard(self.a, old, new) catch |err| {
+            self.toast(switch (err) {
+                error.NameTaken => "Ya hay una página con ese nombre",
+                error.BadName => "Ese nombre no sirve: quita \\ / : * ? \" < > |",
+                else => "No pude cambiar el nombre",
+            });
+            return;
+        };
+        if (current) {
+            var tmp: [80]u8 = undefined;
+            const n = @min(new.len, tmp.len);
+            @memcpy(tmp[0..n], new[0..n]);
+            self.setBoardName(tmp[0..n]);
+            file_mod.rememberBoard(self.a, self.boardName());
+        }
+        self.refreshBoards();
     }
 
     /// A short note shown at the bottom of the board for a few seconds.
@@ -466,7 +561,9 @@ pub const BoardState = struct {
     }
 
     pub fn viewCenter(self: *const BoardState) Vec {
-        return self.toWorld(self.view_w / 2, self.view_h / 2);
+        // The side panel covers the left part of the view: centre on the rest.
+        const left = @constCast(&self.side_w).get();
+        return self.toWorld((left + self.view_w) / 2, self.view_h / 2);
     }
 
     // ---- history -----------------------------------------------------

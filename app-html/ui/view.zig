@@ -399,7 +399,12 @@ pub fn buildWorkspaceView(a: std.mem.Allocator, state: *AppState) !*ui.Element {
     _ = try fx.presence(a, doc_view, &state.is_docx, .flex, mode_enter);
     const board_view = try board.buildBoardView(a, &state.board);
     _ = try fx.presence(a, board_view, &state.is_board, .flex, mode_enter);
-    const top_bar = try topbar.buildTopBar(a, &state.top_bar, &state.is_ppt);
+    const top_bar = try topbar.buildTopBar(a, &state.top_bar, &state.is_ppt, .{
+        .on = &state.board.side_on,
+        .shown = &state.is_board,
+        .f = board.onSide,
+        .ctx = &state.board,
+    });
     const sidebar_slot = try panel_anim.slot(a, &state.top_bar.chat_panel, sidebar, 400, false, state.top_bar.chat_shown.get(), .{ .f = topbar.TopBar.closeChat, .ctx = &state.top_bar });
     try chat_fx.attachPanel(a, &state.top_bar.chat_panel, chat_footer);
 

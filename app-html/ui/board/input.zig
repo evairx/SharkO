@@ -132,7 +132,11 @@ fn onPointer(kind: ui.TextPointerKind, x: f32, y: f32, shift: bool, clicks: u8, 
     const s = stateOf(ctx);
     if (!s.inited) return;
     s.mouse = .{ x, y };
-    if (kind == .down and library.click(s, x, y)) return;
+    if (kind == .down and s.renaming) {
+        const in_panel = if (library.frame(s)) |r| r.has(x, y) else false;
+        if (!in_panel) s.finishRename(true);
+    }
+    if (kind == .down and library.click(s, x, y, clicks)) return;
     switch (kind) {
         .down => down(s, x, y, shift, clicks),
         .drag => move(s, x, y, shift),
@@ -535,6 +539,12 @@ fn onInput(ev: motor.window.InputEvent, ctx: ?*anyopaque) void {
 
 fn onChar(s: *BoardState, cp: u21) void {
     if (cp < 0x20 or cp == 0x7F) return;
+    if (s.renaming) {
+        var buf: [4]u8 = undefined;
+        const n = std.unicode.utf8Encode(cp, &buf) catch return;
+        s.renameType(buf[0..n]);
+        return;
+    }
     if (s.edit_id != null) {
         var buf: [4]u8 = undefined;
         const n = std.unicode.utf8Encode(cp, &buf) catch return;
@@ -563,6 +573,15 @@ fn onChar(s: *BoardState, cp: u21) void {
 
 fn onKey(s: *BoardState, k: motor.window.KeyEvent) void {
     const vk = k.vk;
+    if (s.renaming) {
+        switch (vk) {
+            w.VK_BACK => s.renameBack(),
+            w.VK_RETURN => s.finishRename(true),
+            w.VK_ESCAPE => s.finishRename(false),
+            else => {},
+        }
+        return;
+    }
     if (s.edit_id != null) {
         switch (vk) {
             w.VK_BACK => s.backspace(),
@@ -693,12 +712,9 @@ pub fn onTipHover(hovered: bool, ctx: ?*anyopaque) void {
     t.s.tip_shown.set(hovered);
 }
 
-pub fn onImages(ctx: ?*anyopaque) void {
-    stateOf(ctx).toggleDrawer(.images);
-}
-
-pub fn onBoards(ctx: ?*anyopaque) void {
-    stateOf(ctx).toggleDrawer(.boards);
+/// The top bar's panel button: opens or closes the Páginas / Imágenes panel.
+pub fn onSide(ctx: ?*anyopaque) void {
+    stateOf(ctx).toggleSide();
 }
 
 pub fn onFit(ctx: ?*anyopaque) void {

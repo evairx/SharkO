@@ -40,6 +40,19 @@ pub const slides_svg =
     \\<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="icon icon-tabler icons-tabler-outline icon-tabler-layout-sidebar"><path stroke="none" d="M0 0h24v24H0z" fill="none" /><path d="M4 6a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2l0 -12" /><path d="M9 4l0 16" /></svg>
 ;
 
+/// Planificación's pages and images button (tabler stack-2), beside the chat.
+pub const pages_svg =
+    \\<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="icon icon-tabler icons-tabler-outline icon-tabler-stack-2"><path stroke="none" d="M0 0h24v24H0z" fill="none" /><path d="M12 4l-8 4l8 4l8 -4l-8 -4" /><path d="M4 12l8 4l8 -4" /><path d="M4 16l8 4l8 -4" /></svg>
+;
+
+/// An extra toggle in the pill, left of the chat, shown only while `shown` is true.
+pub const PillToggle = struct {
+    on: *ui.Store(bool),
+    shown: *ui.Store(bool),
+    f: *const fn (?*anyopaque) void,
+    ctx: ?*anyopaque,
+};
+
 /// Where the slides chip sits in the top bar. Change here only.
 pub const SlidesSide = enum { left, right };
 pub const slides_side: SlidesSide = .left;
@@ -166,7 +179,8 @@ fn toggleButton(a: std.mem.Allocator, svg_src: []const u8, on: *ui.Store(bool), 
 }
 
 /// `slides_mode` is true while the PPT editor is on screen; the slides chip shows only then.
-pub fn buildTopBar(a: std.mem.Allocator, bar_state: *TopBar, slides_mode: *ui.Store(bool)) !*ui.Element {
+/// `pages` adds Planificación's pages and images button next to the chat.
+pub fn buildTopBar(a: std.mem.Allocator, bar_state: *TopBar, slides_mode: *ui.Store(bool), pages: ?PillToggle) !*ui.Element {
     bar_state.init(a);
 
     const close_btn = try iconButton(a, close_svg, close_hover_bg, TopBar.onClose, null);
@@ -178,10 +192,21 @@ pub fn buildTopBar(a: std.mem.Allocator, bar_state: *TopBar, slides_mode: *ui.St
 
     const chat_btn = try toggleButton(a, chat_svg, &bar_state.chat_shown, TopBar.onChat, bar_state);
 
+    // The pages button slides in left of the chat while the board is open.
+    const pages_hold = try ui.div(a);
+    _ = pages_hold.flexShrink(0).flex().itemsCenter();
+    if (pages) |pg| {
+        const pages_btn = try toggleButton(a, pages_svg, pg.on, pg.f, pg.ctx);
+        _ = pages_hold.children(&.{pages_btn});
+        _ = try fx.presence(a, pages_hold, pg.shown, .flex, .{ .from_scale = 0.5, .enter = motion.springs.bouncy, .exit = motion.SpringConfig.of(0.16, 0) });
+    } else {
+        _ = pages_hold.w(ui.px(0));
+    }
+
     const pill = try ui.div(a);
     _ = pill.flexShrink(0).flex().itemsCenter().p(3).gap(2).rounded(999)
         .bgColor(ui.rgba(pill_bg)).with(.{ .shadow = pill_shadow })
-        .children(&.{ chat_btn, divider, minimize_btn, fullscreen_btn, close_btn })
+        .children(&.{ pages_hold, chat_btn, divider, minimize_btn, fullscreen_btn, close_btn })
         .on_click_fn(TopBar.onPill, null);
 
     const slides_btn = try toggleButton(a, slides_svg, &bar_state.strip_shown, TopBar.onSlides, bar_state);

@@ -223,6 +223,28 @@ pub fn listBoards(a: std.mem.Allocator) ![][]u8 {
     return out;
 }
 
+/// Renames a board's file. Fails when the name is empty, has characters a
+/// file name can't hold, or another board already uses it.
+pub fn renameBoard(a: std.mem.Allocator, old: []const u8, new: []const u8) !void {
+    if (new.len == 0 or new.len > 80) return error.BadName;
+    for (new) |c| {
+        if (c < 0x20 or std.mem.indexOfScalar(u8, "\\/:*?\"<>|", c) != null) return error.BadName;
+    }
+    if (new[new.len - 1] == '.' or new[new.len - 1] == ' ') return error.BadName;
+    const dir_path = try folder(a);
+    defer a.free(dir_path);
+    var dir = try std.fs.openDirAbsolute(dir_path, .{});
+    defer dir.close();
+    const from = try std.fmt.allocPrint(a, "{s}" ++ extension, .{old});
+    defer a.free(from);
+    const to = try std.fmt.allocPrint(a, "{s}" ++ extension, .{new});
+    defer a.free(to);
+    if (!std.ascii.eqlIgnoreCase(from, to)) {
+        if (dir.access(to, .{})) |_| return error.NameTaken else |_| {}
+    }
+    try dir.rename(from, to);
+}
+
 pub fn freeList(a: std.mem.Allocator, list: [][]u8) void {
     for (list) |n| a.free(n);
     a.free(list);

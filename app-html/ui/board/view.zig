@@ -13,8 +13,13 @@ const BoardState = state_mod.BoardState;
 const bar_h: f32 = 44;
 const button_h: f32 = 32;
 const bar_text: u32 = 0xE8F4FA;
-const active_bg: u32 = 0xFF1F5C8E;
-const divider: u32 = 0xFF2B5F88;
+const active_bg: u32 = topbar.chat_on_bg;
+const divider: u32 = 0xFF24496B;
+/// The board's bars and panels share the window pill's navy, with a thin border.
+const shell_bg: u32 = topbar.pill_bg;
+const shell_border: u32 = 0xFF1B3E5C;
+const field_bg: u32 = 0xFF0C2A44;
+const field_border: u32 = 0xFF1E4565;
 const panel_label: u32 = 0x9CC3DD;
 const ring: u32 = 0xFF4FB3E8;
 
@@ -27,8 +32,8 @@ const ring: u32 = 0xFF4FB3E8;
 /// Hover and press feel of every toolbar button.
 fn buttonStyle(on: ?*ui.Store(bool)) fx.HoverStyle {
     return .{
-        .hover_bg = 0xFF000000 | app_view.chat_attach_hover_bg,
-        .press_bg = 0xFF163F62,
+        .hover_bg = topbar.button_hover_bg,
+        .press_bg = 0xFF0E3554,
         .fg = 0xFF000000 | bar_text,
         .hover_fg = 0xFFFFFFFF,
         .on_fg = 0xFFFFFFFF,
@@ -203,6 +208,15 @@ fn textButton(a: std.mem.Allocator, label: []const u8, active: ?*ui.Store(bool))
     return barButton(a, t, active, false);
 }
 
+/// A short line across the vertical tool bar, between groups of buttons.
+fn hsep(a: std.mem.Allocator) !*ui.Element {
+    const line = try ui.div(a);
+    _ = line.h(ui.px(1)).w(ui.px(22)).bgColor(ui.rgba(divider));
+    const d = try ui.div(a);
+    _ = d.h(ui.px(9)).flexShrink(0).flex().itemsCenter().justifyCenter().children(&.{line});
+    return d;
+}
+
 fn sep(a: std.mem.Allocator) !*ui.Element {
     const line = try ui.div(a);
     _ = line.w(ui.px(1)).h(ui.px(22)).bgColor(ui.rgba(divider));
@@ -267,19 +281,19 @@ fn propField(a: std.mem.Allocator, s: *BoardState, prop: state_mod.Prop, width: 
     const name = try ui.textNode(a, prop_labels[i]);
     _ = name.fontSize(10).fontWeight(700).colorHex(panel_label).flexShrink(0);
     const field = try ui.inputText(a);
-    _ = field.multiline(false).rows(1).flex1().minW(ui.px(0)).h(ui.px(24)).px(2).bg(0x0F3A5E).colorHex(bar_text).fontSize(12)
+    _ = field.multiline(false).rows(1).flex1().minW(ui.px(0)).h(ui.px(24)).px(2).bg(field_bg & 0xFFFFFF).colorHex(bar_text).fontSize(12)
         .on_change_fn(input.onPropChange, &s.prop_ctx[i])
         .on_submit_fn(input.onPropSubmit, &s.prop_ctx[i]);
     try ui.inputValueStore(a, field, &s.prop_store[i]);
     const box = try ui.div(a);
-    _ = box.w(ui.px(width)).h(ui.px(26)).flexShrink(0).flex().itemsCenter().gap(4).padding(.{ .top = 0, .right = 3, .bottom = 0, .left = 7 }).rounded(7).bgColor(ui.rgba(0xFF0F3A5E))
-        .border(1, 0xFF2B5F88).children(&.{ name, field });
+    _ = box.w(ui.px(width)).h(ui.px(26)).flexShrink(0).flex().itemsCenter().gap(4).padding(.{ .top = 0, .right = 3, .bottom = 0, .left = 7 }).rounded(7).bgColor(ui.rgba(field_bg))
+        .border(1, field_border).children(&.{ name, field });
     return tip(a, s, box, prop_tips[i]);
 }
 
 fn panelShell(a: std.mem.Allocator) !*ui.Element {
     const p = try ui.div(a);
-    _ = p.rounded(12).bgColor(ui.rgba(app_view.chat_attach_bg)).border(1, app_view.chat_attach_border).keepFocus()
+    _ = p.rounded(14).bgColor(ui.rgba(shell_bg)).border(1, shell_border).keepFocus()
         .with(.{ .shadow = .{ .offset_x = 0, .offset_y = 8, .blur = 22, .spread = -6, .color = ui.rgba(0x8C010810) } });
     return p;
 }
@@ -355,7 +369,7 @@ fn buildPanel(a: std.mem.Allocator, s: *BoardState) !*ui.Element {
         });
     }
     const p = try panelShell(a);
-    _ = p.absolute().top(12).left(12).w(ui.px(206)).p(12).flexCol().gap(10).z(5).children(&sections);
+    _ = p.absolute().top(12).right(12).w(ui.px(206)).p(12).flexCol().gap(10).z(5).children(&sections);
     _ = try fx.presence(a, p, &s.panel_shown, .flex, panel_in);
     return p;
 }
@@ -372,11 +386,7 @@ fn labelBox(a: std.mem.Allocator, store: *ui.Store([]const u8), width: f32) !*ui
 fn gridButton(a: std.mem.Allocator, s: *BoardState) !*ui.Element {
     const ic = try ui.svg(a, grid_svg);
     _ = ic.w(ui.px(16)).h(ui.px(16)).relative();
-    const t = try ui.textNode(a, "Cuadrícula");
-    _ = t.fontSize(12).fontWeight(700).colorHex(bar_text).relative();
-    const inner = try ui.div(a);
-    _ = inner.flex().itemsCenter().gap(5).relative().children(&.{ ic, t });
-    return barButton(a, inner, &s.grid_store, true);
+    return barButton(a, ic, &s.grid_store, false);
 }
 
 /// An icon and a word that opens one of the side drawers; lit while it is open.
@@ -405,28 +415,33 @@ pub fn build(a: std.mem.Allocator, s: *BoardState) !*ui.Element {
     for (&tools, 0..) |*e, i| e.* = try toolButton(a, s, i);
     const lock = try tip(a, s, try iconButton(a, lock_svg, &s.lock_on), "Mantener la herramienta después de dibujar  ·  Q");
     _ = lock.on_click_fn(input.onLock, s);
-    const grid = try tip(a, s, try gridButton(a, s), "Prender o apagar la cuadrícula  ·  Ctrl+'");
+    const grid = try tip(a, s, try gridButton(a, s), "Cuadrícula: prender o apagar  ·  Ctrl+'");
     _ = grid.on_click_fn(input.onGrid, s);
-    const grid_less = try tip(a, s, try iconButton(a, minus_svg, null), "Celdas más chicas");
+    const grid_less = try tip(a, s, try iconButton(a, minus_svg, null), "Celdas de la cuadrícula más chicas");
     _ = grid_less.on_click_fn(input.onGridSmaller, s);
-    const grid_more = try tip(a, s, try iconButton(a, plus_svg, null), "Celdas más grandes");
+    const grid_more = try tip(a, s, try iconButton(a, plus_svg, null), "Celdas de la cuadrícula más grandes");
     _ = grid_more.on_click_fn(input.onGridBigger, s);
+    const grid_text = try ui.textStore([]const u8, a, &s.grid_label, "", "");
+    _ = grid_text.fontSize(10).fontWeight(700).colorHex(panel_label);
+    const grid_size = try ui.div(a);
+    _ = grid_size.w(ui.px(button_h + 2)).h(ui.px(18)).flex().itemsCenter().justifyCenter().children(&.{grid_text});
+
+    // The tools stand in one column on the left, like Figma's, in the
+    // window pill's navy with a thin border and even margins all round.
+    const bar = try ui.div(a);
+    _ = bar.absolute().top(12).left(12).w(ui.px(button_h + 14)).p(6).flexCol().itemsCenter().gap(2).rounded(14)
+        .bgColor(ui.rgba(shell_bg)).border(1, shell_border).keepFocus()
+        .with(.{ .shadow = .{ .offset_x = 0, .offset_y = 8, .blur = 22, .spread = -6, .color = ui.rgba(0x8C010810) } })
+        .children(&.{
+        lock,     try hsep(a), tools[0], tools[1],    tools[2],  tools[3],  tools[4],  tools[5],
+        tools[6], tools[7],    tools[8], tools[9],    tools[10], try hsep(a), grid,    grid_more,
+        grid_size, grid_less,
+    });
 
     const export_png = try tip(a, s, try exportButton(a, "PNG"), "Exportar como imagen PNG  ·  Ctrl+Shift+E");
     _ = export_png.on_click_fn(input.onExportPng, s);
     const export_pdf = try tip(a, s, try exportButton(a, "PDF"), "Exportar como PDF  ·  Ctrl+Shift+P");
     _ = export_pdf.on_click_fn(input.onExportPdf, s);
-
-    const bar = try ui.div(a);
-    _ = bar.flexShrink(0).h(ui.px(bar_h)).px(6).flex().itemsCenter().gap(2).rounded(12)
-        .bgColor(ui.rgba(app_view.chat_attach_bg)).border(1, app_view.chat_attach_border).keepFocus()
-        .with(.{ .shadow = .{ .offset_x = 0, .offset_y = 8, .blur = 22, .spread = -6, .color = ui.rgba(0x8C010810) } })
-        .children(&.{
-        lock,                               try sep(a), tools[0],   tools[1],   tools[2],   tools[3],   tools[4], tools[5],
-        tools[6],                           tools[7],   tools[8],   tools[9],   tools[10],  try sep(a), grid,     grid_less,
-        try labelBox(a, &s.grid_label, 44), grid_more,  try sep(a), export_png, export_pdf,
-    });
-
     const zoom_out = try tip(a, s, try iconButton(a, minus_svg, null), "Alejar  ·  Ctrl+−  o  Ctrl+rueda");
     _ = zoom_out.on_click_fn(input.onZoomOut, s);
     const zoom_in = try tip(a, s, try iconButton(a, plus_svg, null), "Acercar  ·  Ctrl++  o  Ctrl+rueda");
@@ -446,22 +461,16 @@ pub fn build(a: std.mem.Allocator, s: *BoardState) !*ui.Element {
     const paste = try tip(a, s, try iconButton(a, paste_svg, null), "Pegar  ·  Ctrl+V");
     _ = paste.on_click_fn(input.onPaste, s);
     const corner = try panelShell(a);
-    _ = corner.absolute().left(12).bottom(12).h(ui.px(bar_h)).px(6).flex().itemsCenter().gap(2).z(5)
-        .children(&.{ zoom_out, zoom_reset, zoom_in, fit, try sep(a), undo, redo, try sep(a), select_all, paste });
-
-    const boards = try tip(a, s, try drawerButton(a, stack_svg, &s.board_label, "", &s.drawer_boards), "Tus pizarras: abrir otra o crear una nueva");
-    _ = boards.on_click_fn(input.onBoards, s);
-    const images = try tip(a, s, try drawerButton(a, photo_svg, null, "Imágenes", &s.drawer_images), "Imágenes que ya importaste: clic para ponerlas otra vez");
-    _ = images.on_click_fn(input.onImages, s);
-    const drawers = try panelShell(a);
-    _ = drawers.absolute().top(topbar.height).right(12).h(ui.px(bar_h)).px(6).flex().itemsCenter().gap(2).z(5)
-        .children(&.{ boards, try sep(a), images });
+    _ = corner.h(ui.px(bar_h)).px(6).flex().itemsCenter().gap(2)
+        .children(&.{ zoom_out, zoom_reset, zoom_in, fit, try sep(a), undo, redo, try sep(a), select_all, paste, try sep(a), export_png, export_pdf });
+    const bottom = try ui.div(a);
+    _ = bottom.absolute().left(0).right(0).bottom(12).flex().justifyCenter().passThrough().children(&.{corner});
 
     const tip_text = try ui.textStore([]const u8, a, &s.tip_label, "", "");
     _ = tip_text.fontSize(12).fontWeight(700).colorHex(0xFFFFFF);
     const tip_box = try ui.div(a);
-    _ = tip_box.absolute().left(12).bottom(64).px(12).py(7).rounded(9).z(6).bgColor(ui.rgba(0xF0061B2E))
-        .with(.{ .pointer = false }).children(&.{tip_text});
+    _ = tip_box.absolute().left(button_h + 38).top(12).px(12).py(7).rounded(9).z(6).bgColor(ui.rgba(0xF0061B2E))
+        .border(1, shell_border).with(.{ .pointer = false }).children(&.{tip_text});
     _ = try fx.presence(a, tip_box, &s.tip_shown, .flex, tip_in);
 
     const info_text = try ui.textStore([]const u8, a, &s.info_label, "", "");
@@ -469,7 +478,7 @@ pub fn build(a: std.mem.Allocator, s: *BoardState) !*ui.Element {
     const info_hint = try ui.textNode(a, "Supr o Retroceso para quitar · Doble clic para editar la etiqueta");
     _ = info_hint.fontSize(11).colorHex(panel_label);
     const info = try panelShell(a);
-    _ = info.absolute().right(12).bottom(12).px(14).py(9).flexCol().gap(3).z(5).children(&.{ info_text, info_hint });
+    _ = info.absolute().right(12).bottom(64).px(14).py(9).flexCol().gap(3).children(&.{ info_text, info_hint });
     _ = try fx.presence(a, info, &s.info_shown, .flex, panel_in);
 
     const canvas = try ui.canvas(a);
@@ -477,11 +486,22 @@ pub fn build(a: std.mem.Allocator, s: *BoardState) !*ui.Element {
         .paintCanvasText(paint.paint, s, true)
         .textSink(input.sink(s));
 
+    // The page and image panel is painted on the canvas, docked to the left
+    // edge. This spacer takes its width, so the tools always sit beside it.
+    const side_space = try ui.div(a);
+    _ = side_space.flexShrink(0).hFull().passThrough();
+    try ui.widthStore(a, side_space, &s.side_w);
+    const area = try ui.div(a);
+    _ = area.relative().flex1().hFull().minW(ui.px(0)).passThrough()
+        .children(&.{ bar, try buildPanel(a, s), bottom, info, tip_box });
+    const overlay = try ui.div(a);
+    _ = overlay.absolute().inset(0).z(5).flex().passThrough().children(&.{ side_space, area });
+
     const stage = try ui.div(a);
-    _ = stage.relative().wFull().flex1().minH(ui.px(0)).rounded(12).children(&.{ canvas, try buildPanel(a, s), corner, info, drawers, tip_box });
+    _ = stage.relative().wFull().flex1().minH(ui.px(0)).rounded(12).children(&.{ canvas, overlay });
 
     const root = try ui.div(a);
-    _ = root.flex1().hFull().minW(ui.px(0)).flexCol().itemsCenter().gap(10).p4(12, 12, 12, 12)
-        .focusTo(canvas).children(&.{ bar, stage });
+    _ = root.flex1().hFull().minW(ui.px(0)).flexCol().p4(topbar.height, 12, 12, 12)
+        .focusTo(canvas).children(&.{stage});
     return root;
 }

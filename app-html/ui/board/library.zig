@@ -1,15 +1,18 @@
-//! Layout of the side drawer drawn on the right of the board: the imported
-//! images (click one to place it again) or the list of saved boards. Shared
-//! by paint (drawing) and input (clicks and wheel), in logical pixels.
+//! Layout of the side panel docked to the left of the board, like a design
+//! tool's sidebar: a "Páginas" tab with the saved boards and an "Imágenes"
+//! tab with the imported pictures. Shared by paint (drawing) and input
+//! (clicks and wheel), in logical pixels.
 const std = @import("std");
 const state_mod = @import("state.zig");
 const BoardState = state_mod.BoardState;
 
-pub const width: f32 = 224;
+pub const width: f32 = 236;
 pub const margin: f32 = 12;
 pub const pad: f32 = 12;
-pub const title_h: f32 = 40;
-pub const tile: f32 = 94;
+pub const title_h: f32 = 84;
+pub const tab_y: f32 = 12;
+pub const tab_h: f32 = 32;
+pub const tile: f32 = 100;
 pub const gap: f32 = 8;
 pub const row_h: f32 = 36;
 
@@ -26,17 +29,25 @@ pub const Rect = struct {
 
 pub fn frame(s: *const BoardState) ?Rect {
     if (s.drawer == .none) return null;
-    const h = s.view_h - 2 * margin - 70;
-    if (h < 120) return null;
-    return .{ .x = s.view_w - margin - width, .y = margin + 44, .w = width, .h = h - 44 };
+    if (s.view_h < 120) return null;
+    return .{ .x = 0, .y = 0, .w = width, .h = s.view_h };
 }
+
+/// The two tabs at the top: 0 pages, 1 images.
+pub fn tabRect(r: Rect, i: usize) Rect {
+    const tw = (r.w - 2 * pad - 4) / 2;
+    const fi: f32 = @floatFromInt(i);
+    return .{ .x = r.x + pad + fi * (tw + 4), .y = r.y + tab_y, .w = tw, .h = tab_h };
+}
+
+
 
 /// The scrolled list area under the title.
 pub fn body(r: Rect) Rect {
     return .{ .x = r.x, .y = r.y + title_h, .w = r.w, .h = r.h - title_h - 6 };
 }
 
-/// Entry 0 is "Importar" / "Nueva pizarra"; the others follow the lists.
+/// Entry 0 is "Importar" / "Nueva página"; the others follow the lists.
 pub fn count(s: *const BoardState) usize {
     return 1 + switch (s.drawer) {
         .images => s.images.items.len,
@@ -72,17 +83,18 @@ pub fn scroll(s: *BoardState, notches: f32) void {
     s.drawer_scroll = std.math.clamp(s.drawer_scroll - notches * 60, 0, max);
 }
 
-pub fn closeRect(r: Rect) Rect {
-    return .{ .x = r.x + r.w - 34, .y = r.y + 8, .w = 26, .h = 26 };
-}
 
 /// Handles a press inside the drawer. Returns false when the point is outside it.
-pub fn click(s: *BoardState, px: f32, py: f32) bool {
+pub fn click(s: *BoardState, px: f32, py: f32, clicks: u8) bool {
     const r = frame(s) orelse return false;
     if (!r.has(px, py)) return false;
-    if (closeRect(r).has(px, py)) {
-        s.toggleDrawer(s.drawer);
-        return true;
+    var t: usize = 0;
+    while (t < 2) : (t += 1) {
+        if (tabRect(r, t).has(px, py)) {
+            s.finishRename(true);
+            s.showTab(if (t == 0) .boards else .images);
+            return true;
+        }
     }
     const b = body(r);
     if (!b.has(px, py)) return true;
@@ -104,9 +116,23 @@ pub fn click(s: *BoardState, px: f32, py: f32) bool {
             },
             .boards => {
                 if (i == 0) {
+                    s.finishRename(true);
                     s.openBoard(null);
                 } else if (s.boards) |l| {
-                    if (i - 1 < l.len) s.openBoard(l[i - 1]);
+                    if (i - 1 >= l.len) return true;
+                    const name = l[i - 1];
+                    // A click on the page being renamed keeps editing it.
+                    if (s.renaming and std.mem.eql(u8, name, s.renamingName())) return true;
+                    s.finishRename(true);
+                    // The list may have been rebuilt by the rename.
+                    const list = s.boards orelse return true;
+                    if (i - 1 >= list.len) return true;
+                    const pick = list[i - 1];
+                    if (clicks >= 2) {
+                        s.startRename(pick);
+                    } else {
+                        s.openBoard(pick);
+                    }
                 }
             },
             .none => {},

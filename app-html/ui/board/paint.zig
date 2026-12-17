@@ -283,6 +283,9 @@ fn stepAnim(s: *BoardState) void {
     _ = an.land.step(an.dt);
     an.gridStep(s.grid_on, s.grid);
     an.drawerStep(s.drawer);
+    // The docked panel's width on screen, so the tools sit beside it.
+    const side: f32 = if (an.drawer != .none) @round(std.math.clamp(an.drawer_t.value(), 0, 1) * library.width) else 0;
+    if (s.side_w.get() != side) s.side_w.set(side);
     an.primed = true;
 }
 
@@ -302,11 +305,20 @@ fn textIn(f: *const Frame, msg: []const u8, x: f32, y: f32, size_l: f32, weight:
     _ = glyphRun(f, shown, f.clip.x0 + f.dx_px + x * f.k, @round(f.clip.y0 + y * f.k + m.ascent), size, color(argb, f.alpha));
 }
 
+// Side panel colours: the window pill's navy, light text.
+const side_bg: u32 = 0xFF071A2B;
+const side_border: u32 = 0xFF1B3E5C;
+const side_text: u32 = 0xFFE8F4FA;
+const side_dim: u32 = 0xFF8FB4CF;
+const side_on: u32 = 0xFF134A72;
+const side_tile: u32 = 0xFF0C2A44;
+const side_accent: u32 = 0xFF4FB3E8;
+
 fn drawDrawer(f0: *const Frame) void {
     const s = f0.s;
     const an = &s.anim;
     if (an.drawer == .none) return;
-    // A closing drawer is painted as the list it was showing until it has faded.
+    // A closing panel is painted as the list it was showing until it has slid out.
     const want = s.drawer;
     s.drawer = an.drawer;
     defer s.drawer = want;
@@ -314,23 +326,43 @@ fn drawDrawer(f0: *const Frame) void {
     const t = an.drawer_t.value();
     const tc = std.math.clamp(t, 0, 1);
     var fr = f0.*;
-    fr.alpha = tc * tc * (3 - 2 * tc);
-    // Slides in from the right edge it is docked to.
-    fr.dx_px = (1 - t) * 26 * f0.k;
+    fr.alpha = std.math.clamp(tc * 1.6, 0, 1);
+    // Slides in from the left edge it is docked to, by its own width.
+    fr.dx_px = -(1 - t) * r.w * f0.k;
     const f = &fr;
     if (fr.alpha <= 0.002) return;
     const k = f.k;
     const ox = f.clip.x0 + f.dx_px;
     const oy = f.clip.y0;
     const a = fr.alpha;
-    boxShape(f, ox + r.x * k, oy + r.y * k, r.w * k, r.h * k, 12 * k, k, color(0xFFFFFFFF, a), color(0xFFD5E3EF, a));
-    const title = if (s.drawer == .images) "Imágenes" else "Pizarras";
-    textIn(f, title, r.x + library.pad, r.y + 12, 14, 700, 0xFF0B2A44, r.w - 60);
-    const close = library.closeRect(r);
-    textIn(f, "×", close.x + 7, close.y + 1, 18, 700, 0xFF5B7A93, 20);
+    boxShape(f, ox + r.x * k, oy + r.y * k, r.w * k, r.h * k, 12 * k, k, color(side_bg, a), color(side_border, a));
+
+    // Tabs.
+    const closing = want == .none;
+    var ti: usize = 0;
+    while (ti < 2) : (ti += 1) {
+        const tr = library.tabRect(r, ti);
+        const on = (ti == 0) == (s.drawer == .boards);
+        const hover = !closing and tr.has(s.mouse[0], s.mouse[1]);
+        if (on) {
+            boxShape(f, ox + tr.x * k, oy + tr.y * k, tr.w * k, tr.h * k, 9 * k, 0, color(side_on, a), .{});
+        } else if (hover) {
+            boxShape(f, ox + tr.x * k, oy + tr.y * k, tr.w * k, tr.h * k, 9 * k, 0, color(0xFF0F304C, a), .{});
+        }
+        const label = if (ti == 0) "Páginas" else "Imágenes";
+        const ts = f.ts;
+        const prev = ts.useWeight(700);
+        const lw = ts.width(label, 13 * k) / k;
+        ts.restoreFace(prev);
+        textIn(f, label, tr.x + (tr.w - lw) / 2, tr.y + 8, 13, 700, if (on) side_text else side_dim, tr.w);
+    }
+    const sec_y = r.y + library.tab_y + library.tab_h + 16;
+    const title = if (s.drawer == .images) "Imágenes importadas" else "Páginas de este equipo";
+    textIn(f, title, r.x + library.pad, sec_y, 11, 700, side_dim, r.w - 2 * library.pad);
+    fillRect(f, ox + (r.x + library.pad) * k, oy + (r.y + library.title_h - 8) * k, (r.w - 2 * library.pad) * k, @max(1, @round(k)), color(side_border, a));
+
     const b = library.body(r);
     const n = library.count(s);
-    const closing = want == .none;
 
     // The highlight glides to the entry under the pointer (content coordinates).
     var target: ?[4]f32 = null;
@@ -365,9 +397,9 @@ fn drawDrawer(f0: *const Frame) void {
                 const hx = ox + (r.x + h[0]) * k;
                 const hy = oy + (r.y + h[1] - s.drawer_scroll) * k;
                 if (s.drawer == .images) {
-                    boxShape(&bf, hx - 2 * k, hy - 2 * k, (h[2] + 4) * k, (h[3] + 4) * k, 12 * k, 2 * k, .{}, color(0xFF2C7BE5, ha * 0.9));
+                    boxShape(&bf, hx - 2 * k, hy - 2 * k, (h[2] + 4) * k, (h[3] + 4) * k, 12 * k, 2 * k, .{}, color(side_accent, ha * 0.9));
                 } else {
-                    boxShape(&bf, hx, hy, h[2] * k, h[3] * k, 9 * k, 0, color(0xFF2C7BE5, ha * 0.08), .{});
+                    boxShape(&bf, hx, hy, h[2] * k, h[3] * k, 8 * k, 0, color(0xFF16466D, ha * 0.55), .{});
                 }
             }
             continue;
@@ -377,7 +409,7 @@ fn drawDrawer(f0: *const Frame) void {
             var e = library.entry(s, r, i);
             if (e.y + e.h < b.y or e.y > b.y + b.h) continue;
             const inside = e.y >= b.y - 0.5 and e.y + e.h <= b.y + b.h + 0.5;
-            // Each entry cascades in after the drawer: fades and rises.
+            // Each entry cascades in after the panel: fades and rises.
             const p = if (closing) 1 else an.entryIn(i);
             const ea = a * p;
             if (ea <= 0.002) continue;
@@ -389,13 +421,13 @@ fn drawDrawer(f0: *const Frame) void {
                     const ex = ox + e.x * k;
                     const ey = oy + e.y * k;
                     if (pass == 0) {
-                        if (inside) boxShape(&ef, ex, ey, e.w * k, e.h * k, 10 * k, k, color(0xFFF3F8FC, ea), color(0xFFD5E3EF, ea));
+                        if (inside) boxShape(&ef, ex, ey, e.w * k, e.h * k, 10 * k, k, color(side_tile, ea), color(side_border, ea));
                         continue;
                     }
                     if (i == 0) {
                         if (inside) {
-                            textIn(&ef, "+", e.x + e.w / 2 - 7, e.y + 18, 28, 400, 0xFF2C7BE5, 20);
-                            textIn(&ef, "Importar", e.x + 20, e.y + 60, 12, 700, 0xFF2C7BE5, e.w - 10);
+                            textIn(&ef, "+", e.x + e.w / 2 - 7, e.y + 20, 28, 400, side_accent, 20);
+                            textIn(&ef, "Importar", e.x + 24, e.y + 64, 12, 700, side_accent, e.w - 10);
                         }
                         continue;
                     }
@@ -412,15 +444,35 @@ fn drawDrawer(f0: *const Frame) void {
                 },
                 else => {
                     if (!inside) continue;
-                    const current = i > 0 and s.boards != null and i - 1 < s.boards.?.len and std.mem.eql(u8, s.boards.?[i - 1], s.boardName());
+                    const name: ?[]const u8 = if (i > 0 and s.boards != null and i - 1 < s.boards.?.len) s.boards.?[i - 1] else null;
+                    const current = if (name) |nm| std.mem.eql(u8, nm, s.boardName()) else false;
+                    const editing = if (name) |nm| s.renaming and std.mem.eql(u8, nm, s.renamingName()) else false;
                     if (pass == 0) {
-                        if (current) boxShape(&ef, ox + e.x * k, oy + e.y * k, e.w * k, e.h * k, 9 * k, 0, color(0xFFDCEEFC, ea), .{});
+                        if (editing) {
+                            boxShape(&ef, ox + e.x * k, oy + e.y * k, e.w * k, e.h * k, 8 * k, k, color(0xFF0C2A44, ea), color(side_accent, ea));
+                        } else if (current) {
+                            boxShape(&ef, ox + e.x * k, oy + e.y * k, e.w * k, e.h * k, 8 * k, 0, color(side_on, ea), .{});
+                        }
                         continue;
                     }
                     if (i == 0) {
-                        textIn(&ef, "+  Nueva pizarra", e.x + 10, e.y + 10, 13, 700, 0xFF2C7BE5, e.w - 20);
-                    } else if (s.boards) |l| {
-                        if (i - 1 < l.len) textIn(&ef, l[i - 1], e.x + 10, e.y + 10, 13, if (current) 700 else 400, 0xFF0B2A44, e.w - 20);
+                        textIn(&ef, "+  Nueva página", e.x + 10, e.y + 10, 13, 700, side_accent, e.w - 20);
+                    } else if (name) |nm| {
+                        if (editing) {
+                            const txt = s.renameText();
+                            textIn(&ef, txt, e.x + 10, e.y + 10, 13, 700, side_text, e.w - 24);
+                            // Blinking caret after the typed text.
+                            const since = motor.win32.clockNow() - s.blink_ns;
+                            if (@mod(@divTrunc(since, 530 * std.time.ns_per_ms), 2) == 0) {
+                                const ts = f.ts;
+                                const prev = ts.useWeight(700);
+                                const tw = @min(ts.width(txt, 13 * k) / k, e.w - 24);
+                                ts.restoreFace(prev);
+                                fillRect(&ef, ox + (e.x + 11 + tw) * k, oy + (e.y + 9) * k, @max(1, @round(1.5 * k)), 18 * k, color(side_text, ea));
+                            }
+                        } else {
+                            textIn(&ef, nm, e.x + 10, e.y + 10, 13, if (current) 700 else 400, if (current) side_text else 0xFFC6DDEE, e.w - 20);
+                        }
                     }
                 },
             }
