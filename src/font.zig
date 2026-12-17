@@ -12,6 +12,7 @@ pub const Glyph = struct {
     h: u32 = 0,
     left: i32 = 0,
     top: i32 = 0,
+    shift: f32 = 0,
     alpha: []u8 = &.{},
 };
 
@@ -167,6 +168,14 @@ pub const Font = struct {
     }
 
     pub fn rasterizeShifted(self: *const Font, a: std.mem.Allocator, g: u16, size: f32, dx: f32) Error!Glyph {
+        return self.rasterizeImpl(a, g, size, dx, false);
+    }
+
+    pub fn rasterizeSnapped(self: *const Font, a: std.mem.Allocator, g: u16, size: f32) Error!Glyph {
+        return self.rasterizeImpl(a, g, size, 0, true);
+    }
+
+    fn rasterizeImpl(self: *const Font, a: std.mem.Allocator, g: u16, size: f32, dx_in: f32, snap: bool) Error!Glyph {
         if (!(size > 0) or size > 1e4 or @as(i32, g) >= self.num_glyphs) return Glyph{};
         var budget: i32 = 256;
         var o = try self.loadOutline(a, g, &budget);
@@ -187,6 +196,7 @@ pub const Font = struct {
             start = end + 1;
         }
         if (segs.items.len == 0) return Glyph{};
+        const dx = if (snap) stemShift(segs.items) else dx_in;
         if (dx != 0) {
             for (segs.items) |*p| p.x += dx;
         }
@@ -220,9 +230,63 @@ pub const Font = struct {
         }
         const alpha = try a.alloc(u8, @as(usize, @intCast(w)) * @as(usize, @intCast(h)));
         acc.coverage(alpha);
-        return .{ .w = @intCast(w), .h = @intCast(h), .left = left, .top = top, .alpha = alpha };
+        return .{ .w = @intCast(w), .h = @intCast(h), .left = left, .top = top, .shift = dx, .alpha = alpha };
     }
 };
+
+const stem_steps = 16;
+const stem_max_cols = 128;
+
+pub fn stemShift(segs: []const Vec2) f32 {
+    var min_x: f32 = std.math.inf(f32);
+    var max_x: f32 = -std.math.inf(f32);
+    for (segs) |p| {
+        min_x = @min(min_x, p.x);
+        max_x = @max(max_x, p.x);
+    }
+    if (!(max_x > min_x) or max_x - min_x > stem_max_cols - 2) return 0;
+    var best: usize = 0;
+    var best_score: f32 = -1;
+    var k: usize = 0;
+    while (k < stem_steps) : (k += 1) {
+        const shift = @as(f32, @floatFromInt(k)) / stem_steps;
+        const score = columnSharpness(segs, @floor(min_x) - 1, shift);
+        if (score > best_score * 1.0001) {
+            best_score = score;
+            best = k;
+        }
+    }
+    return @as(f32, @floatFromInt(best)) / stem_steps;
+}
+
+fn columnSharpness(segs: []const Vec2, origin: f32, shift: f32) f32 {
+    var cols = [_]f32{0} ** stem_max_cols;
+    var i: usize = 0;
+    while (i + 1 < segs.len) : (i += 2) {
+        const p = segs[i];
+        const q = segs[i + 1];
+        if (p.x == q.x) continue;
+        const sign: f32 = if (q.x > p.x) 1 else -1;
+        const lo = if (q.x > p.x) p else q;
+        const hi = if (q.x > p.x) q else p;
+        const x0 = lo.x + shift - origin;
+        const x1 = hi.x + shift - origin;
+        const slope = (hi.y - lo.y) / (x1 - x0);
+        var c: f32 = @floor(x0);
+        while (c < x1) : (c += 1) {
+            const a = @max(x0, c);
+            const b = @min(x1, c + 1);
+            if (b <= a) continue;
+            const ya = lo.y + (a - x0) * slope;
+            const yb = lo.y + (b - x0) * slope;
+            const idx: usize = @intFromFloat(@max(0, @min(c, stem_max_cols - 1)));
+            cols[idx] += sign * (b - a) * (ya + yb) * 0.5;
+        }
+    }
+    var total: f32 = 0;
+    for (cols) |v| total += v * v;
+    return total;
+}
 
 const Vec2 = flatten.Vec2;
 const flattenContour = flatten.flattenContour;

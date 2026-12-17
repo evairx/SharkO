@@ -6,21 +6,29 @@ const element = @import("element.zig");
 const color = @import("color.zig");
 const interact = @import("interact.zig");
 
-pub const Span = struct { start: usize, end: usize, w: f32 };
+pub const Span = struct {
+    start: usize,
+    end: usize,
+    w: f32,
+    head: usize = 0,
+    tail: usize = std.math.maxInt(usize),
 
-const GlyphKey = struct { g: u16, size_bits: u32, bin: u8, face: u8 };
+    pub fn piece(self: Span, words: []const element.Element.Word, wi: usize) []const u8 {
+        const s = words[wi].s;
+        const hi = if (wi + 1 == self.end) @min(self.tail, s.len) else s.len;
+        const lo = if (wi == self.start) @min(self.head, hi) else 0;
+        return s[lo..hi];
+    }
+};
 
-fn glyphKey(g: u16, size: f32, bin: u8, face: u8) GlyphKey {
-    return .{ .g = g, .size_bits = @bitCast(size), .bin = bin, .face = face };
+const GlyphKey = struct { g: u16, size_bits: u32, face: u8 };
+
+fn glyphKey(g: u16, size: f32, face: u8) GlyphKey {
+    return .{ .g = g, .size_bits = @bitCast(size), .face = face };
 }
 
-const subpixel_bins = 4;
-
-fn penSplit(pen: f32) struct { x: f32, bin: u8 } {
-    const whole = @floor(pen);
-    const b: i32 = @intFromFloat(@round((pen - whole) * subpixel_bins));
-    if (b >= subpixel_bins) return .{ .x = whole + 1, .bin = 0 };
-    return .{ .x = whole, .bin = @intCast(b) };
+fn glyphX(pen: f32, shift: f32) f32 {
+    return roundf(pen - shift);
 }
 
 const coverage_gamma: f32 = 1.25;
@@ -38,6 +46,7 @@ const CachedGlyph = struct {
     region: gpu.AtlasRegion = .{},
     left: f32 = 0,
     top: f32 = 0,
+    shift: f32 = 0,
     w: i32 = 0,
     h: i32 = 0,
     atlas_version: i32 = 0,
@@ -266,41 +275,56 @@ pub const Typesetter = struct {
         return in_stretch_flex_row and sz.h == old_nat_h and sz.h + pb_h <= old_h;
     }
 
-    pub fn wrapInto(self: *Typesetter, dst: *std.ArrayListUnmanaged(Span), words: []const element.Element.Word, space: f32, max_w: f32) void {
+    pub fn wrapInto(self: *Typesetter, dst: *std.ArrayListUnmanaged(Span), words: []const element.Element.Word, space: f32, max_w: f32, size: f32) void {
         dst.clearRetainingCapacity();
-        if (words.len == 0) return;
-        var cur = Span{ .start = 0, .end = 0, .w = 0 };
-        for (words, 0..) |wd, i| {
-            if (i > cur.start and (wd.para or cur.w + space + wd.w > max_w)) {
-                dst.append(self.a, cur) catch {};
-                cur = .{ .start = i, .end = i, .w = 0 };
-            }
-            if (cur.end > cur.start) cur.w += space;
-            cur.w += wd.w;
-            cur.end = i + 1;
-        }
-        dst.append(self.a, cur) catch {};
+        _ = self.breakLines(dst, words, space, max_w, size);
     }
 
-    pub fn countLines(self: *Typesetter, words: []const element.Element.Word, space: f32, max_w: f32) i32 {
-        _ = self;
+    pub fn countLines(self: *Typesetter, words: []const element.Element.Word, space: f32, max_w: f32, size: f32) i32 {
+        return self.breakLines(null, words, space, max_w, size);
+    }
+
+    fn emitLine(self: *Typesetter, dst: ?*std.ArrayListUnmanaged(Span), line: Span, count: *i32) void {
+        count.* += 1;
+        if (dst) |list| list.append(self.a, line) catch {};
+    }
+
+    fn breakLines(self: *Typesetter, dst: ?*std.ArrayListUnmanaged(Span), words: []const element.Element.Word, space: f32, max_w: f32, size: f32) i32 {
+        var count: i32 = 0;
         if (words.len == 0) return 0;
-        var lines: i32 = 1;
-        var start: usize = 0;
-        var end: usize = 0;
-        var line_w: f32 = 0;
+        var cur = Span{ .start = 0, .end = 0, .w = 0 };
         for (words, 0..) |wd, i| {
-            if (i > start and (wd.para or line_w + space + wd.w > max_w)) {
-                lines += 1;
-                start = i;
-                end = i;
-                line_w = 0;
+            const has = cur.end > cur.start;
+            if (has and (wd.para or cur.w + space + wd.w > max_w)) {
+                self.emitLine(dst, cur, &count);
+                cur = .{ .start = i, .end = i, .w = 0 };
             }
-            if (end > start) line_w += space;
-            line_w += wd.w;
-            end = i + 1;
+            if (wd.w <= max_w or wd.s.len <= 1 or !(max_w > 0)) {
+                if (cur.end > cur.start) cur.w += space;
+                cur.w += wd.w;
+                cur.end = i + 1;
+                continue;
+            }
+            var lo: usize = 0;
+            var piece_w: f32 = 0;
+            var at: usize = 0;
+            while (at < wd.s.len) {
+                const n = std.unicode.utf8ByteSequenceLength(wd.s[at]) catch 1;
+                const next = @min(wd.s.len, at + n);
+                const cp = std.unicode.utf8Decode(wd.s[at..next]) catch 0xFFFD;
+                const adv = self.charAdvance(cp, size);
+                if (at > lo and piece_w + adv > max_w) {
+                    self.emitLine(dst, .{ .start = i, .end = i + 1, .w = piece_w, .head = lo, .tail = at }, &count);
+                    lo = at;
+                    piece_w = 0;
+                }
+                piece_w += adv;
+                at = next;
+            }
+            cur = .{ .start = i, .end = i + 1, .w = piece_w, .head = lo };
         }
-        return lines;
+        self.emitLine(dst, cur, &count);
+        return count;
     }
 
     pub fn measureElem(self: *Typesetter, e_opt: ?*element.Element, known_w: layout.Opt, known_h: layout.Opt, avail_w: layout.Space) layout.Size {
@@ -318,11 +342,11 @@ pub const Typesetter = struct {
         }
         var h = known_h.v;
         if (!known_h.ok) {
-            if (e.words.items.len <= 1 or (!e.has_break and w >= e.nat_w)) {
+            if (e.words.items.len == 0 or (!e.has_break and w >= e.nat_w)) {
                 h = e.nat_h;
             } else {
                 self.wraps += 1;
-                h = @as(f32, @floatFromInt(self.countLines(e.words.items, e.space_w, w))) * self.lineHeight(e.used_size);
+                h = @as(f32, @floatFromInt(self.countLines(e.words.items, e.space_w, w + 1, e.used_size))) * self.lineHeight(e.used_size);
             }
         }
         return .{ .w = w, .h = h };
@@ -363,7 +387,7 @@ pub const Typesetter = struct {
         const pad_l = st.padding.left + st.border.left;
         const pad_t = st.padding.top + st.border.top;
         const pb_w = pad_l + st.padding.right + st.border.right;
-        self.wrapInto(&self.lines, e.words.items, e.space_w, @max(0, box.w - pb_w) + 1);
+        self.wrapInto(&self.lines, e.words.items, e.space_w, @max(0, box.w - pb_w) + 1, e.used_size);
 
         const k = xf.k * s;
         const x0 = (xf.k * (box.x + pad_l) + xf.tx) * s;
@@ -380,7 +404,7 @@ pub const Typesetter = struct {
             var wi = l.start;
             while (wi < l.end) : (wi += 1) {
                 if (wi > l.start) pen += space;
-                pen = self.drawRun(rr, pen, baseline, size, col, e.words.items[wi].s);
+                pen = self.drawRun(rr, pen, baseline, size, col, l.piece(e.words.items, wi));
             }
         }
     }
@@ -419,9 +443,8 @@ pub const Typesetter = struct {
         var it = view.iterator();
         while (it.nextCodepoint()) |cp| {
             const g = self.glyphIndex(cp);
-            const at = penSplit(pen);
-            const cg = self.cached(rr, g, size, at.bin);
-            if (cg.w > 0) rr.glyphClipped(at.x + cg.left, baseline + cg.top, cg.region, col, cx0, cy0, cx1, cy1);
+            const cg = self.cached(rr, g, size);
+            if (cg.w > 0) rr.glyphClipped(glyphX(pen, cg.shift) + cg.left, baseline + cg.top, cg.region, col, cx0, cy0, cx1, cy1);
             pen += self.font.advance(g, size);
         }
     }
@@ -432,25 +455,23 @@ pub const Typesetter = struct {
         var it = view.iterator();
         while (it.nextCodepoint()) |cp| {
             const g = self.glyphIndex(cp);
-            const at = penSplit(pen);
-            const cg = self.cached(rr, g, size, at.bin);
-            if (cg.w > 0) rr.glyph(at.x + cg.left, baseline + cg.top, cg.region, col);
+            const cg = self.cached(rr, g, size);
+            if (cg.w > 0) rr.glyph(glyphX(pen, cg.shift) + cg.left, baseline + cg.top, cg.region, col);
             pen += self.font.advance(g, size);
         }
         return pen;
     }
 
-    fn cached(self: *Typesetter, rr: *gpu.Renderer, g: u16, size: f32, bin: u8) CachedGlyph {
-        const k = glyphKey(g, size, bin, @intFromEnum(self.face));
+    fn cached(self: *Typesetter, rr: *gpu.Renderer, g: u16, size: f32) CachedGlyph {
+        const k = glyphKey(g, size, @intFromEnum(self.face));
         if (self.glyphs.get(k)) |c| {
             if (c.w == 0 or c.atlas_version == rr.atlasGeneration()) return c;
         }
-        const dx = @as(f32, @floatFromInt(bin)) / subpixel_bins;
-        const bm = self.font.rasterizeShifted(self.a, g, size, dx) catch font_mod.Glyph{};
+        const bm = self.font.rasterizeSnapped(self.a, g, size) catch font_mod.Glyph{};
         for (bm.alpha) |*v| v.* = coverage_lut[v.*];
         defer if (bm.alpha.len > 0) self.a.free(bm.alpha);
         self.rasterized += 1;
-        var c = CachedGlyph{ .left = @floatFromInt(bm.left), .top = @floatFromInt(bm.top) };
+        var c = CachedGlyph{ .left = @floatFromInt(bm.left), .top = @floatFromInt(bm.top), .shift = bm.shift };
         if (bm.w > 0 and bm.h > 0) {
             if (rr.upload(@intCast(bm.w), @intCast(bm.h), bm.alpha)) |region| {
                 c.region = region;

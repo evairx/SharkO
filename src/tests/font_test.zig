@@ -71,3 +71,82 @@ test "unpack and rasterize Lato WOFF2 font" {
         try std.testing.expect(gl.w > 0 and gl.h > 0);
     }
 }
+
+fn columnSharpness(gl: font.Glyph) f32 {
+    var total: f32 = 0;
+    var x: usize = 0;
+    while (x < gl.w) : (x += 1) {
+        var col: f32 = 0;
+        var y: usize = 0;
+        while (y < gl.h) : (y += 1) col += @floatFromInt(gl.alpha[y * gl.w + x]);
+        total += col * col;
+    }
+    return total;
+}
+
+fn loadLato(a: std.mem.Allocator) ![]u8 {
+    const woff2 = std.fs.cwd().readFileAlloc(a, "app-html/fonts/Lato-Regular.woff2", 4 << 20) catch return error.SkipZigTest;
+    defer a.free(woff2);
+    return font.unpackWoff(a, woff2);
+}
+
+test "snapped glyphs put the vertical stems on whole pixels" {
+    const a = std.testing.allocator;
+    const ttf = try loadLato(a);
+    defer a.free(ttf);
+    var f = try font.Font.parse(ttf);
+    defer f.deinit();
+    for ([_]u21{ 'f', 'l', 'd', 'H' }) |cp| {
+        const g = f.glyphIndex(cp);
+        const snapped = try f.rasterizeSnapped(a, g, 15);
+        defer if (snapped.alpha.len > 0) a.free(snapped.alpha);
+        try std.testing.expect(snapped.shift >= 0 and snapped.shift < 1);
+        var sum: f32 = 0;
+        var k: usize = 0;
+        while (k < 8) : (k += 1) {
+            const gl = try f.rasterizeShifted(a, g, 15, @as(f32, @floatFromInt(k)) / 8);
+            defer if (gl.alpha.len > 0) a.free(gl.alpha);
+            sum += columnSharpness(gl);
+        }
+        try std.testing.expect(columnSharpness(snapped) >= sum / 8);
+    }
+}
+
+test "a word wider than the line is split by letter, never drawn past it" {
+    const a = std.testing.allocator;
+    const text = @import("../ui/text.zig");
+    const Word = @import("../ui/element.zig").Element.Word;
+    const ttf = try loadLato(a);
+    defer a.free(ttf);
+    var f = try font.Font.parse(ttf);
+    defer f.deinit();
+    var ts = text.Typesetter.init(a, &f);
+    defer ts.deinit();
+
+    const long = "efsfsdfsdfsdfsdffffffffffffffffffffffffffffffffff";
+    const size: f32 = 15;
+    const words = [_]Word{
+        .{ .s = "hola", .w = ts.width("hola", size), .para = false },
+        .{ .s = long, .w = ts.width(long, size), .para = false },
+        .{ .s = "xd", .w = ts.width("xd", size), .para = false },
+    };
+    const max_w: f32 = 80;
+    var spans = std.ArrayListUnmanaged(text.Span){};
+    defer spans.deinit(a);
+    ts.wrapInto(&spans, &words, ts.width(" ", size), max_w, size);
+    try std.testing.expectEqual(@as(i32, @intCast(spans.items.len)), ts.countLines(&words, ts.width(" ", size), max_w, size));
+    try std.testing.expect(spans.items.len >= 4);
+
+    var joined = std.ArrayListUnmanaged(u8){};
+    defer joined.deinit(a);
+    for (spans.items) |l| {
+        try std.testing.expect(l.w <= max_w);
+        var wi = l.start;
+        while (wi < l.end) : (wi += 1) {
+            const piece = l.piece(&words, wi);
+            try std.testing.expectApproxEqAbs(ts.width(piece, size), if (l.end - l.start == 1) l.w else ts.width(piece, size), 0.01);
+            try joined.appendSlice(a, piece);
+        }
+    }
+    try std.testing.expectEqualStrings("hola" ++ long ++ "xd", joined.items);
+}
