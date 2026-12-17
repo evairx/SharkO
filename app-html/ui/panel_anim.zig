@@ -1,16 +1,19 @@
 //! Shared open/close motion for the side panels (slide strip, chat sidebar),
-//! ported from the slide menu of the user's Astro site:
+//! ported from the cart drawer of the user's store (Preact `CartDesktop`):
 //!
-//! - Open: the slot's width grows 0 -> full over 0.5 s on the Material
-//!   "standard" curve (cubic-bezier(0.4, 0, 0.2, 1), Tailwind's default), so
-//!   the panel is revealed, not pushed in. 100 ms in, the content fades up
-//!   over 0.5 s, and its items fade in while sliding into place one after
-//!   another (80 ms apart, capped so long lists stay quick).
-//! - Close: items fade out sliding back, the content fades and the width
-//!   collapses, all in 0.33 s (closing is quicker than opening).
+//! - One progress drives the panel: it slides in from off screen, by its own
+//!   width, over 450 ms on cubic-bezier(0.25, 0.8, 0.35, 1) (quick start,
+//!   long soft landing), the same curve both ways.
+//! - Its opacity follows the same goal but on its own clock: linear over
+//!   450 ms, starting at once when opening and 120 ms late when closing, so
+//!   on close the panel starts leaving before it fades.
+//! - `look = .card` adds the rest of the drawer: a card inset 20 px from the
+//!   window edges with 20 px corners, over a black 60% dim that fades in
+//!   300 ms and closes the panel when clicked. `.docked` (current) keeps the
+//!   full-height panel that pushes the slide aside.
 //!
-//! Unlike the site, a click mid-way is never ignored: the motion turns
-//! around from where it is, and a partial trip takes part of the time.
+//! A click mid-way turns the motion around from where it is (like CSS
+//! transitions do), and a part trip takes part of the time.
 //! Every number lives here so the feel can be tuned in one place.
 
 const std = @import("std");
@@ -18,60 +21,118 @@ const motor = @import("motor");
 const motion = @import("../motion.zig");
 const ui = motor.ui;
 
-pub const open_s: f32 = 0.5;
-pub const close_s: f32 = 0.33;
-pub const width_ease: motion.Ease = .standard;
+pub const Look = enum { docked, card };
+/// One switch for the store's look: floating rounded card over a dim.
+pub const look: Look = .docked;
 
-pub const content_delay_s: f32 = 0.1;
-pub const content_fade_s: f32 = 0.5;
+pub const slide_s: f32 = 0.45;
+pub const slide_curve = motion.Bezier.init(0.25, 0.8, 0.35, 1);
+pub const fade_s: f32 = 0.45;
+pub const fade_close_delay_s: f32 = 0.12;
 
-pub const item_lead_ms: f32 = 100;
-pub const item_each_ms: f32 = 80;
+pub const dim_s: f32 = 0.3;
+pub const dim_alpha: f32 = 0.6;
+pub const card_inset: f32 = 20;
+pub const card_radius: f32 = 20;
+
+// Items inside (chat messages, slide thumbnails) arrive one after another
+// while the panel lands, and slip back out together when it leaves.
+pub const item_lead_ms: f32 = 90;
+pub const item_each_ms: f32 = 60;
 /// The last item starts at most this long after the first.
-pub const item_spread_max_ms: f32 = 320;
+pub const item_spread_max_ms: f32 = 260;
 pub const item_ms: f32 = 380;
 /// How far an item travels while it fades in (px, toward its resting place).
-pub const item_shift: f32 = 22;
+pub const item_shift: f32 = 18;
 
-/// An item's offset (along the reveal direction, negative = still behind)
+/// An item's offset (along the opening direction, negative = still behind)
 /// and opacity.
 pub const Item = struct { shift: f32 = 0, alpha: f32 = 1 };
 
-/// A panel slot whose width goes from 0 (hidden) to `full_w` (shown).
-pub const Panel = struct {
-    width: ?*ui.Store(f32) = null,
-    content: ?*ui.Store(ui.Motion) = null,
-    full_w: f32 = 0,
-    /// Width progress 0..1 (before easing).
+/// A value going from `from` to `to` over `dur` seconds after `delay`,
+/// shaped by `shape` (null = linear).
+const Track = struct {
     value: f32 = 0,
     from: f32 = 0,
-    target: f32 = 0,
-    elapsed: f32 = 0,
-    duration: f32 = open_s,
+    to: f32 = 0,
+    t: f32 = 0,
+    dur: f32 = 0,
+    delay: f32 = 0,
+    shape: ?motion.Bezier = null,
+
+    fn set(self: *Track, v: f32) void {
+        const shape = self.shape;
+        self.* = .{ .value = v, .from = v, .to = v, .shape = shape };
+    }
+
+    /// Heads for `to` from wherever it is; a part trip takes part of
+    /// `full_s` (CSS's reversing shortening).
+    fn go(self: *Track, to: f32, full_s: f32, delay: f32) void {
+        self.from = self.value;
+        self.to = to;
+        self.t = 0;
+        self.dur = full_s * @max(0.3, @abs(to - self.value));
+        self.delay = delay;
+    }
+
+    fn step(self: *Track, dt: f32) void {
+        if (self.value == self.to) return;
+        self.t += dt;
+        const run = self.t - self.delay;
+        if (run <= 0) return;
+        const p = if (self.dur > 0) run / self.dur else 1;
+        if (p >= 1) {
+            self.value = self.to;
+            return;
+        }
+        const k = if (self.shape) |b| b.at(p) else p;
+        self.value = self.from + (self.to - self.from) * k;
+    }
+
+    fn busy(self: *const Track) bool {
+        return self.value != self.to;
+    }
+};
+
+pub const Panel = struct {
+    /// Docked: the slot's width. Card: the sliding frame's width.
+    width: ?*ui.Store(f32) = null,
+    content: ?*ui.Store(ui.Motion) = null,
+    dim: ?*ui.Store(ui.Motion) = null,
+    mounted: ?*ui.Store(bool) = null,
+    full_w: f32 = 0,
+    /// How far in the panel is, 0..1.
+    slide: Track = .{ .shape = slide_curve },
+    alpha: Track = .{},
+    shade: Track = .{},
+    goal: f32 = 0,
     /// Seconds since the panel last started opening or closing.
     since: f32 = 10,
+    instant: bool = true,
     last_ns: i64 = 0,
     applied: f32 = -1,
     applied_alpha: f32 = -1,
+    applied_dim: f32 = -1,
 
     pub fn jump(self: *Panel, shown: bool) void {
         const v: f32 = if (shown) 1 else 0;
-        self.value = v;
-        self.from = v;
-        self.target = v;
-        self.elapsed = 0;
-        self.duration = 0;
+        self.slide.set(v);
+        self.alpha.set(v);
+        self.shade.set(v);
+        self.goal = v;
         self.since = 10;
+        self.instant = true;
         self.apply();
     }
 
     pub fn opening(self: *const Panel) bool {
-        return self.target == 1;
+        return self.goal == 1;
     }
 
-    /// True while the width or anything inside is still moving.
+    /// True while the panel or anything inside is still moving.
     pub fn moving(self: *const Panel) bool {
-        return self.value != self.target or self.since < content_delay_s + content_fade_s + itemTotalMs(64) / 1000;
+        return self.slide.busy() or self.alpha.busy() or self.shade.busy() or
+            self.since < (item_lead_ms + item_spread_max_ms + item_ms) / 1000;
     }
 
     pub fn step(self: *Panel, shown: bool, now_ns: i64) void {
@@ -82,40 +143,30 @@ pub const Panel = struct {
         }
         self.last_ns = now_ns;
         dt = @min(dt, 0.05);
-        if (goal != self.target) {
-            // Turn around from wherever it is; a part trip takes part of
-            // the time, so a quick re-click feels as fast as the full move.
-            self.from = self.value;
-            self.target = goal;
-            self.elapsed = 0;
-            const full: f32 = if (shown) open_s else close_s;
-            self.duration = full * @max(0.35, @abs(self.target - self.from));
+        if (goal != self.goal) {
+            self.goal = goal;
+            self.slide.go(goal, slide_s, 0);
+            self.alpha.go(goal, fade_s, if (shown) 0 else fade_close_delay_s);
+            self.shade.go(goal, dim_s, 0);
             self.since = 0;
+            self.instant = false;
         }
         if (self.since < 10) self.since += dt;
-        if (self.value != self.target) {
-            self.elapsed += dt;
-            const t = if (self.duration > 0) self.elapsed / self.duration else 1;
-            self.value = if (t >= 1) self.target else self.from + (self.target - self.from) * motion.ease(width_ease, t);
-        }
+        self.slide.step(dt);
+        self.alpha.step(dt);
+        self.shade.step(dt);
         self.apply();
     }
 
-    /// The content's opacity: fades up after a short wait when opening,
-    /// and down with the width when closing.
+    /// The panel's opacity (linear, on its own clock).
     pub fn contentAlpha(self: *const Panel) f32 {
-        if (self.opening()) {
-            if (self.duration == 0) return 1;
-            const t = (self.since - content_delay_s) / content_fade_s;
-            return motion.ease(.power1_out, std.math.clamp(t, 0, 1));
-        }
-        return motion.ease(.power2_in, std.math.clamp(self.value, 0, 1));
+        return std.math.clamp(self.alpha.value, 0, 1);
     }
 
     /// Item `index` (0 = first on screen) of `count` in a list inside the panel.
     pub fn item(self: *const Panel, index: usize, count: usize) Item {
+        if (self.instant) return .{};
         if (self.opening()) {
-            if (self.duration == 0) return .{};
             const ms = self.since * 1000 - item_lead_ms - itemDelayMs(index, count);
             const t = std.math.clamp(ms / item_ms, 0, 1);
             return .{
@@ -123,9 +174,7 @@ pub const Panel = struct {
                 .alpha = motion.ease(.power2_out, t),
             };
         }
-        // Closing: every item slips back out together, over the first part
-        // of the collapse.
-        const t = std.math.clamp(self.since / (close_s * 0.7), 0, 1);
+        const t = std.math.clamp(self.since / (slide_s * 0.6), 0, 1);
         return .{
             .shift = -motion.ease(.power2_in, t) * item_shift,
             .alpha = 1 - motion.ease(.power1_out, t),
@@ -133,61 +182,103 @@ pub const Panel = struct {
     }
 
     fn apply(self: *Panel) void {
+        const open = std.math.clamp(self.slide.value, 0, 1);
         if (self.width) |st| {
-            const width = @round(std.math.clamp(self.value, 0, 1) * self.full_w * 2) / 2;
+            const reach = self.full_w + if (look == .card) 2 * card_inset else 0;
+            const width = @round(open * reach * 2) / 2;
             if (width != self.applied) {
                 self.applied = width;
                 st.set(width);
             }
         }
         if (self.content) |cs| {
-            const alpha = @round(self.contentAlpha() * 255) / 255;
-            if (alpha != self.applied_alpha) {
-                self.applied_alpha = alpha;
-                cs.set(.{ .opacity = alpha });
+            const a = @round(self.contentAlpha() * 255) / 255;
+            if (a != self.applied_alpha) {
+                self.applied_alpha = a;
+                cs.set(.{ .opacity = a });
             }
         }
+        if (self.dim) |ds| {
+            const d = @round(std.math.clamp(self.shade.value, 0, 1) * dim_alpha * 255) / 255;
+            if (d != self.applied_dim) {
+                self.applied_dim = d;
+                ds.set(.{ .opacity = d });
+            }
+        }
+        if (self.mounted) |m| m.set(open > 0 or self.alpha.value > 0 or self.shade.value > 0);
     }
 };
 
-/// Delay of item `index` in a list of `count`: 80 ms apart, squeezed so the
-/// last one never starts more than `item_spread_max_ms` after the first.
+/// Delay of item `index` in a list of `count`, squeezed so the last one
+/// never starts more than `item_spread_max_ms` after the first.
 pub fn itemDelayMs(index: usize, count: usize) f32 {
     const n: f32 = @floatFromInt(@max(count, 1));
     const each = @min(item_each_ms, item_spread_max_ms / @max(n - 1, 1));
     return @as(f32, @floatFromInt(@min(index, count))) * each;
 }
 
-fn itemTotalMs(count: usize) f32 {
-    return item_lead_ms + itemDelayMs(count, count) + item_ms;
-}
+pub const Close = struct {
+    f: *const fn (?*anyopaque) void,
+    ctx: ?*anyopaque,
+};
 
-/// Wraps `panel_el` in a slot whose width animates from 0 to `full_w`.
-/// The panel itself is always laid out at its full width (fixed and
-/// min width, never shrinking), so its text never wraps to the animated
-/// width; the slot only reveals it from the left (`from_left`) or right edge.
+/// Builds the panel's place in the layout. `panel_el` is always laid out at
+/// its full width (fixed and min width), so its text never wraps to an
+/// animated width; it is pinned to the inner edge of a frame whose width
+/// animates, which slides it in from the left (`from_left`) or right edge.
 /// The panel's opacity follows `Panel.contentAlpha`, so `panel_el` must not
-/// have a motion binding of its own.
-pub fn slot(a: std.mem.Allocator, panel: *Panel, panel_el: *ui.Element, full_w: f32, from_left: bool, shown: bool) !*ui.Element {
-    _ = panel_el.absolute().top(0).bottom(0).w(ui.px(full_w)).minW(ui.px(full_w)).flexShrink(0);
-    if (from_left) _ = panel_el.right(0) else _ = panel_el.left(0);
-    const s = try ui.div(a);
-    _ = s.relative().hFull().flexShrink(0).w(ui.px(0)).children(&.{panel_el});
-    const st = try a.create(ui.Store(f32));
-    st.* = ui.Store(f32).init(a, if (shown) full_w else 0);
-    try ui.widthStore(a, s, st);
-    const cs = try a.create(ui.Store(ui.Motion));
-    cs.* = ui.Store(ui.Motion).init(a, .{});
-    try ui.motionStore(a, panel_el, cs);
-    panel.width = st;
-    panel.content = cs;
+/// have a motion binding of its own. `close` runs when the dim is clicked
+/// (card look only). The parent must be `relative()` for the card look.
+pub fn slot(a: std.mem.Allocator, panel: *Panel, panel_el: *ui.Element, full_w: f32, from_left: bool, shown: bool, close: Close) !*ui.Element {
+    _ = panel_el.absolute().w(ui.px(full_w)).minW(ui.px(full_w)).flexShrink(0);
+    const inset: f32 = if (look == .card) card_inset else 0;
+    _ = panel_el.top(inset).bottom(inset);
+    if (from_left) _ = panel_el.right(inset) else _ = panel_el.left(inset);
+    if (look == .card) _ = panel_el.rounded(card_radius);
+
+    const frame = try ui.div(a);
+    const width = try a.create(ui.Store(f32));
+    width.* = ui.Store(f32).init(a, 0);
+    const content = try a.create(ui.Store(ui.Motion));
+    content.* = ui.Store(ui.Motion).init(a, .{});
+    try ui.motionStore(a, panel_el, content);
+    panel.width = width;
+    panel.content = content;
     panel.full_w = full_w;
-    panel.jump(shown);
-    panel.applied = if (shown) full_w else 0;
-    return s;
+
+    switch (look) {
+        .docked => {
+            _ = frame.relative().hFull().flexShrink(0).w(ui.px(0)).children(&.{panel_el});
+            try ui.widthStore(a, frame, width);
+            panel.jump(shown);
+            return frame;
+        },
+        .card => {
+            // Over the content, not beside it: a dim the size of the parent
+            // and a frame along one edge that the card slides in with.
+            _ = frame.absolute().top(0).bottom(0).w(ui.px(0)).children(&.{panel_el});
+            if (from_left) _ = frame.left(0) else _ = frame.right(0);
+            try ui.widthStore(a, frame, width);
+            const dim = try ui.div(a);
+            _ = dim.absolute().inset(0).bgColor(.{ .r = 0, .g = 0, .b = 0, .a = 1 })
+                .on_click_fn(close.f, close.ctx);
+            const dim_store = try a.create(ui.Store(ui.Motion));
+            dim_store.* = ui.Store(ui.Motion).init(a, .{ .opacity = 0 });
+            try ui.motionStore(a, dim, dim_store);
+            const layer = try ui.div(a);
+            _ = layer.absolute().inset(0).z(60).children(&.{ dim, frame });
+            const mounted = try a.create(ui.Store(bool));
+            mounted.* = ui.Store(bool).init(a, shown);
+            try ui.displayStore(a, layer, mounted, .block, .none);
+            panel.dim = dim_store;
+            panel.mounted = mounted;
+            panel.jump(shown);
+            return layer;
+        },
+    }
 }
 
-test "items start 80 ms apart, squeezed for long lists" {
-    try std.testing.expectEqual(@as(f32, 160), itemDelayMs(2, 3));
+test "items start 60 ms apart, squeezed for long lists" {
+    try std.testing.expectEqual(@as(f32, 120), itemDelayMs(2, 3));
     try std.testing.expect(itemDelayMs(59, 60) <= item_spread_max_ms + 0.01);
 }

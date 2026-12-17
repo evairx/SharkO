@@ -71,6 +71,17 @@ pub const TopBar = struct {
         self.chat_shown.set(shown);
     }
 
+    /// For a panel's dim (card look): closes the chat.
+    pub fn closeChat(ctx: ?*anyopaque) void {
+        const self: *TopBar = @ptrCast(@alignCast(ctx.?));
+        self.showChat(false);
+    }
+
+    pub fn closeStrip(ctx: ?*anyopaque) void {
+        const self: *TopBar = @ptrCast(@alignCast(ctx.?));
+        self.showStrip(false);
+    }
+
     pub fn showStrip(self: *TopBar, shown: bool) void {
         if (shown) self.chat_shown.set(false);
         self.strip_shown.set(shown);

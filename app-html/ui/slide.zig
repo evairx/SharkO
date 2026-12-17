@@ -266,9 +266,9 @@ pub fn buildSlideEditor(a: std.mem.Allocator, state: *AppState) !*ui.Element {
     _ = editor.flex1().hFull().minW(ui.px(0)).flexCol().itemsCenter().justifyCenter()
         .gap(toolbar_gap).p4(editor_pad + topbar.height, editor_side_pad, editor_pad, editor_side_pad).children(&.{ slide, toolbar });
     const strip = try slide_strip.build(a, state);
-    const strip_slot = try panel_anim.slot(a, &state.top_bar.strip_panel, strip, slide_strip.strip_w, true, state.top_bar.strip_shown.get());
+    const strip_slot = try panel_anim.slot(a, &state.top_bar.strip_panel, strip, slide_strip.strip_w, true, state.top_bar.strip_shown.get(), .{ .f = topbar.TopBar.closeStrip, .ctx = &state.top_bar });
     const row = try ui.div(a);
-    _ = row.flex1().hFull().minW(ui.px(0)).flex().children(&.{ strip_slot, editor });
+    _ = row.relative().flex1().hFull().minW(ui.px(0)).flex().children(&.{ strip_slot, editor });
     return row;
 }
 
