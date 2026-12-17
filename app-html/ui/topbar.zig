@@ -94,7 +94,7 @@ pub fn buildTopBar(a: std.mem.Allocator, bar_state: *TopBar) !*ui.Element {
     _ = divider.w(ui.px(1)).h(ui.px(18)).flexShrink(0).margin(.{ .left = 4, .right = 4 }).bgColor(ui.rgba(divider_color));
 
     const chat_on = try ui.div(a);
-    _ = chat_on.absolute().inset(0).rounded(999).bgColor(ui.rgba(chat_on_bg)).with(.{ .pointer = false });
+    _ = chat_on.absolute().inset(2).rounded(999).bgColor(ui.rgba(chat_on_bg)).with(.{ .pointer = false });
     try ui.displayStore(a, chat_on, &bar_state.chat_shown, .block, .none);
     const chat_icon = try ui.svg(a, chat_svg);
     _ = chat_icon.w(ui.px(17)).h(ui.px(17));
@@ -105,7 +105,7 @@ pub fn buildTopBar(a: std.mem.Allocator, bar_state: *TopBar) !*ui.Element {
         .on_click_fn(TopBar.onChat, bar_state);
 
     const pill = try ui.div(a);
-    _ = pill.absolute().top(3).right(8).z(90).flex().itemsCenter().p4(3, 8, 3, 8).gap(2).rounded(999)
+    _ = pill.absolute().top(3).right(8).z(90).flex().itemsCenter().p(3).gap(2).rounded(999)
         .bgColor(ui.rgba(pill_bg)).with(.{ .shadow = pill_shadow })
         .children(&.{ chat_btn, divider, minimize_btn, fullscreen_btn, close_btn })
         .on_click_fn(TopBar.onPill, null);

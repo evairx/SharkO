@@ -240,8 +240,6 @@ pub fn glassPanel(e: *ui.Element, radius: f32) *ui.Element {
 }
 
 pub const chat_sidebar_bg: u32 = 0xFF041524;
-pub const sidebar_border: u32 = 0x66245A80;
-pub const sidebar_edge: f32 = 1;
 
 pub const chat_bubble_bg: u32 = 0xFF0E4A6B;
 
@@ -304,7 +302,7 @@ pub fn buildWorkspaceView(a: std.mem.Allocator, state: *AppState) !*ui.Element {
     state.chat_rows = rows;
 
     const chat_list = try ui.div(a);
-    _ = chat_list.absolute().inset(0).p4(24, 20, chat_list_pad_bottom, 20).flexCol().gap(8)
+    _ = chat_list.absolute().inset(0).p4(24 + topbar.height, 20, chat_list_pad_bottom, 20).flexCol().gap(8)
         .children(&rows);
 
     const chat_area = try ui.div(a);
@@ -375,11 +373,8 @@ pub fn buildWorkspaceView(a: std.mem.Allocator, state: *AppState) !*ui.Element {
     _ = chat_footer.wFull().flexShrink(0).p4(8, 16, 16, 16).children(&.{chat_box});
 
     const sidebar = try ui.div(a);
-    _ = sidebar.w(ui.px(400 + sidebar_edge)).flexShrink(0).bgColor(ui.rgba(chat_sidebar_bg))
-        .margin(.{ .top = topbar.height + 2, .bottom = 10, .right = -sidebar_edge })
-        .with(.{ .radius = .{ .tl = 20, .tr = 0, .br = 0, .bl = 20 } })
-        .borderColor(sidebar_edge, ui.rgba(sidebar_border))
-        .with(.{ .shadow = .{ .offset_x = -6, .offset_y = 4, .blur = 24, .spread = -4, .color = .{ .r = 0, .g = 0.02, .b = 0.05, .a = 0.35 } } })
+    _ = sidebar.w(ui.px(400)).hFull().flexShrink(0).bgColor(ui.rgba(chat_sidebar_bg))
+        .with(.{ .shadow = .{ .offset_x = -6, .offset_y = 0, .blur = 24, .spread = -4, .color = .{ .r = 0, .g = 0.02, .b = 0.05, .a = 0.3 } } })
         .flexCol().children(&.{ chat_area, chat_footer });
 
     const editor = try slide.buildSlideEditor(a, state);

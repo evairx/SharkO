@@ -5,6 +5,7 @@ const view = @import("view.zig");
 const slide_image = @import("slide_image.zig");
 const slide_place = @import("slide_place.zig");
 const slide_shapes = @import("slide_shapes.zig");
+const topbar = @import("topbar.zig");
 const ui = motor.ui;
 const AppState = app_state.AppState;
 const Shape = slide_shapes.Shape;
@@ -242,9 +243,9 @@ pub fn buildSlideEditor(a: std.mem.Allocator, state: *AppState) !*ui.Element {
         k += 1;
     }
 
-    const reserved_h = 2 * editor_pad + toolbar_h + toolbar_gap;
+    const reserved_h = 2 * editor_pad + toolbar_h + toolbar_gap + topbar.height + 16;
     const slide = try ui.div(a);
-    _ = slide.relative().z(0).flexShrink(0).w(ui.pct(100))
+    _ = slide.relative().z(0).flexShrink(0).w(ui.pct(92))
         .maxW(ui.vh(100 * ratio).offsetPx(-reserved_h * ratio))
         .aspectRatio(ratio).bg(slide_bg).rounded(6)
         .with(.{ .shadow = .{ .offset_x = 0, .offset_y = 18, .blur = 48, .spread = -8, .color = ui.rgba(0x8C010810) } })
@@ -253,7 +254,7 @@ pub fn buildSlideEditor(a: std.mem.Allocator, state: *AppState) !*ui.Element {
 
     const editor = try ui.div(a);
     _ = editor.flex1().hFull().minW(ui.px(0)).flexCol().itemsCenter().justifyCenter()
-        .gap(toolbar_gap).p(editor_pad).children(&.{ slide, toolbar });
+        .gap(toolbar_gap).p4(editor_pad + topbar.height, editor_pad, editor_pad, editor_pad).children(&.{ slide, toolbar });
     return editor;
 }
 
