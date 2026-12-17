@@ -69,10 +69,10 @@ const whale_margin_y: f32 = 310.0;
 pub const shark_margin_x: f32 = 220.0;
 const shark_margin_y: f32 = 185.0;
 
-pub const intro_seconds: f32 = 1.0;
-pub const intro_ease = Ease{ .accel = 0.08, .brake = 0.60 };
+pub const intro_seconds: f32 = 2.2;
+pub const intro_ease = Ease{ .accel = 0.12, .brake = 0.55 };
 pub const intro_travel: f32 = 30.0;
-pub const intro_still_seconds: f32 = 0.25;
+pub const intro_still_seconds: f32 = 0.45;
 const intro_particle_count = 96;
 pub const intro_particle_near: f32 = 0.8;
 pub const intro_particle_far: f32 = 34.0;
