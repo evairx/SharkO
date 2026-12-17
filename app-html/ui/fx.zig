@@ -193,6 +193,9 @@ pub const PresenceOpts = struct {
     delay_s: f32 = 0,
     /// Show without animating if `shown` is already true when built.
     instant_first: bool = true,
+    /// Leave the layout at once when hidden (for views that share a slot,
+    /// where two mounted at once would split the space).
+    exit_instant: bool = false,
 };
 
 pub const Presence = struct {
@@ -229,6 +232,11 @@ pub const Presence = struct {
                 self.t.setConfig(self.opts.enter);
             } else {
                 self.wait_s = 0;
+                if (self.opts.exit_instant) {
+                    self.t.snap(0);
+                    self.mounted.set(false);
+                    return true;
+                }
                 self.t.setConfig(self.opts.exit);
                 self.t.to(0);
             }

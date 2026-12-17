@@ -78,6 +78,7 @@ pub const chat_attach_bg = view_impl.chat_attach_bg;
 pub const chat_attach_border = view_impl.chat_attach_border;
 pub const chat_attach_icon = view_impl.chat_attach_icon;
 pub const chat_list_pad_bottom = view_impl.chat_list_pad_bottom;
+pub const chat_list_gap = view_impl.chat_list_gap;
 
 pub const moveAttachmentsToChat = chat.moveAttachmentsToChat;
 pub const sendChatMessage = chat.sendChatMessage;

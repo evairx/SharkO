@@ -9,6 +9,9 @@ const slide = @import("slide.zig");
 const board = @import("board.zig");
 const doc = @import("doc.zig");
 const topbar = @import("topbar.zig");
+const chat_fx = @import("chat_fx.zig");
+const fx = @import("fx.zig");
+const motion = @import("../motion.zig");
 const panel_anim = @import("panel_anim.zig");
 const agents = @import("agents.zig");
 const ui_file = @import("../ui.zig");
@@ -269,6 +272,7 @@ pub const chat_send_bg: u32 = 0xFF1583B0;
 pub const chat_send_hover_bg: u32 = 0xFF1B9BD0;
 
 pub const chat_list_pad_bottom: f32 = 14;
+pub const chat_list_gap: f32 = 8;
 
 pub const chat_attach_icon_svg =
     \\<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18.375 12.739l-7.693 7.693a4.5 4.5 0 01-6.364-6.364l10.94-10.94A3 3 0 1119.5 7.372L8.552 18.32m.009-.01l-.01.01m5.699-9.941l-7.81 7.81a1.5 1.5 0 002.112 2.13"/></svg>
@@ -277,6 +281,14 @@ pub const chat_attach_icon_svg =
 pub const chat_send_icon_svg =
     \\<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 10.5L12 3m0 0l7.5 7.5M12 3v18"/></svg>
 ;
+
+/// A mode (PPT, Documento, Planificación) settles in from a hair smaller
+/// while it fades up; the one it replaces leaves at once (they share a slot).
+const mode_enter: fx.PresenceOpts = .{
+    .from_scale = 0.985,
+    .enter = motion.SpringConfig.of(0.42, 0),
+    .exit_instant = true,
+};
 
 pub fn buildWorkspaceView(a: std.mem.Allocator, state: *AppState) !*ui.Element {
     var rows: [chat_slots]*ui.Element = undefined;
@@ -303,8 +315,10 @@ pub fn buildWorkspaceView(a: std.mem.Allocator, state: *AppState) !*ui.Element {
     state.chat_rows = rows;
 
     const chat_list = try ui.div(a);
-    _ = chat_list.absolute().inset(0).p4(24 + topbar.height, 20, chat_list_pad_bottom, 20).flexCol().gap(8)
+    // Placed by left/top so chat_fx can glide it with moveTo (no relayout).
+    _ = chat_list.absolute().left(0).top(0).wFull().hFull().p4(24 + topbar.height, 20, chat_list_pad_bottom, 20).flexCol().gap(chat_list_gap)
         .children(&rows);
+    try chat_fx.init(a, chat_list, &rows);
 
     const chat_area = try ui.div(a);
     _ = chat_area.relative().wFull().flex1().children(&.{chat_list});
@@ -319,14 +333,14 @@ pub fn buildWorkspaceView(a: std.mem.Allocator, state: *AppState) !*ui.Element {
         state.chat_file_context[i] = .{ .state = state, .index = i };
         const remove = try ui.button(a, "");
         _ = remove.w(ui.px(22)).h(ui.px(22)).rounded(999)
-            .hover_of(&.{.{ .bg = ui.rgba(chat_attach_hover_bg) }})
             .children(&.{remove_label})
             .on_click_fn(AppState.onRemoveChatFile, &state.chat_file_context[i]);
+        _ = try fx.hover(a, remove, .{ .hover_bg = chat_attach_hover_bg, .hover_scale = 1.12, .press_scale = 0.82 });
         const chip = try ui.div(a);
         _ = chip.h(ui.px(28)).p4(0, 3, 0, 12).gap(4).flex().itemsCenter().rounded(999)
             .bgColor(ui.rgba(chat_attach_bg)).border(1, chat_attach_border)
             .children(&.{ name, remove });
-        try ui.displayStore(a, chip, &state.chat_file_visible[i], .flex, .none);
+        _ = try fx.presence(a, chip, &state.chat_file_visible[i], .flex, .{ .from_scale = 0.8, .enter = motion.springs.bouncy, .exit = motion.SpringConfig.of(0.18, 0) });
         chips[i] = chip;
     }
     const chips_row = try ui.div(a);
@@ -347,18 +361,18 @@ pub fn buildWorkspaceView(a: std.mem.Allocator, state: *AppState) !*ui.Element {
     const attach_btn = try ui.button(a, "");
     _ = attach_btn.w(ui.px(34)).h(ui.px(34)).flexShrink(0).rounded(999)
         .bgColor(ui.rgba(chat_attach_bg)).border(1, chat_attach_border).colorHex(chat_attach_icon)
-        .hover_of(&.{.{ .bg = ui.rgba(chat_attach_hover_bg) }})
         .children(&.{attach_icon_el})
         .on_click_fn(AppState.onChatAttachClick, state);
+    _ = try fx.hover(a, attach_btn, .{ .bg = chat_attach_bg, .hover_bg = chat_attach_hover_bg, .hover_scale = 1.08, .press_scale = 0.86 });
 
     const send_icon = try ui.svg(a, chat_send_icon_svg);
     _ = send_icon.w(ui.px(17)).h(ui.px(17));
     const send_btn = try ui.button(a, "");
     _ = send_btn.w(ui.px(34)).h(ui.px(34)).flexShrink(0).rounded(999)
         .bgColor(ui.rgba(chat_send_bg)).colorHex(0xFFFFFF)
-        .hover_of(&.{.{ .bg = ui.rgba(chat_send_hover_bg) }})
         .children(&.{send_icon})
         .on_click_fn(AppState.onChatSend, state);
+    _ = try fx.hover(a, send_btn, .{ .bg = chat_send_bg, .hover_bg = chat_send_hover_bg, .hover_scale = 1.1, .press_scale = 0.84 });
 
     const actions = try ui.div(a);
     _ = actions.wFull().flex().itemsCenter().with(.{ .justify = .space_between })
@@ -380,11 +394,11 @@ pub fn buildWorkspaceView(a: std.mem.Allocator, state: *AppState) !*ui.Element {
 
     state.top_bar.init(a);
     const editor = try slide.buildSlideEditor(a, state);
-    try ui.displayStore(a, editor, &state.is_ppt, .flex, .none);
+    _ = try fx.presence(a, editor, &state.is_ppt, .flex, mode_enter);
     const doc_view = try doc.buildDocView(a, &state.doc);
-    try ui.displayStore(a, doc_view, &state.is_docx, .flex, .none);
+    _ = try fx.presence(a, doc_view, &state.is_docx, .flex, mode_enter);
     const board_view = try board.buildBoardView(a, &state.board);
-    try ui.displayStore(a, board_view, &state.is_board, .flex, .none);
+    _ = try fx.presence(a, board_view, &state.is_board, .flex, mode_enter);
     const top_bar = try topbar.buildTopBar(a, &state.top_bar, &state.is_ppt);
     const sidebar_slot = try panel_anim.slot(a, &state.top_bar.chat_panel, sidebar, 400, false, state.top_bar.chat_shown.get());
 

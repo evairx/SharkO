@@ -5,6 +5,7 @@ const app_state = @import("app_state.zig");
 const attachments = @import("attachments.zig");
 const ui_file = @import("../ui.zig");
 const ui = motor.ui;
+const chat_fx = @import("chat_fx.zig");
 const dev_console = build_options.devtools;
 const AppState = app_state.AppState;
 const baseName = attachments.baseName;
@@ -155,6 +156,7 @@ pub fn appendChat(state: *AppState, text: []const u8) void {
     const copy = state.a.dupe(u8, text) catch return;
     var dropped: ?[]u8 = null;
     if (state.chat_count == chat_slots) {
+        chat_fx.shiftUp(oldestRowSpan(state));
         dropped = state.chat_owned[0];
         std.mem.copyForwards(?[]u8, state.chat_owned[0 .. chat_slots - 1], state.chat_owned[1..]);
         state.chat_count -= 1;
@@ -163,10 +165,18 @@ pub fn appendChat(state: *AppState, text: []const u8) void {
     state.chat_owned[state.chat_count] = copy;
     state.chat_count += 1;
     syncChat(state, dropped);
+    chat_fx.popIn(state.chat_count - 1);
+}
+
+/// Height the list loses when its first row leaves: the row plus the gap.
+fn oldestRowSpan(state: *AppState) f32 {
+    const r = state.chat_rows[0].node.getRect();
+    return if (r.h > 0) r.h + ui_file.chat_list_gap else 0;
 }
 
 pub fn dropOldestChat(state: *AppState) void {
     if (state.chat_count == 0) return;
+    chat_fx.shiftUp(oldestRowSpan(state));
     const dropped = state.chat_owned[0];
     std.mem.copyForwards(?[]u8, state.chat_owned[0 .. chat_slots - 1], state.chat_owned[1..]);
     state.chat_owned[chat_slots - 1] = null;
