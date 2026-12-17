@@ -20,6 +20,7 @@ pub const colors_count = slide_shapes.colors.len;
 
 pub const ratio: f32 = 16.0 / 9.0;
 pub const editor_pad: f32 = 28;
+pub const editor_side_pad: f32 = 32;
 pub const toolbar_h: f32 = 36;
 pub const toolbar_gap: f32 = 14;
 
@@ -253,7 +254,7 @@ pub fn buildSlideEditor(a: std.mem.Allocator, state: *AppState) !*ui.Element {
 
     const reserved_h = 2 * editor_pad + toolbar_h + toolbar_gap + topbar.height + 16;
     const slide = try ui.div(a);
-    _ = slide.relative().z(0).flexShrink(0).w(ui.pct(92))
+    _ = slide.relative().z(0).flexShrink(0).w(ui.pct(100))
         .maxW(ui.vh(100 * ratio).offsetPx(-reserved_h * ratio))
         .aspectRatio(ratio).bg(slide_bg).rounded(6)
         .with(.{ .shadow = .{ .offset_x = 0, .offset_y = 18, .blur = 48, .spread = -8, .color = ui.rgba(0x8C010810) } })
@@ -262,7 +263,7 @@ pub fn buildSlideEditor(a: std.mem.Allocator, state: *AppState) !*ui.Element {
 
     const editor = try ui.div(a);
     _ = editor.flex1().hFull().minW(ui.px(0)).flexCol().itemsCenter().justifyCenter()
-        .gap(toolbar_gap).p4(editor_pad + topbar.height, editor_pad, editor_pad, editor_pad).children(&.{ slide, toolbar });
+        .gap(toolbar_gap).p4(editor_pad + topbar.height, editor_side_pad, editor_pad, editor_side_pad).children(&.{ slide, toolbar });
     const strip = try slide_strip.build(a, state);
     const row = try ui.div(a);
     _ = row.flex1().hFull().minW(ui.px(0)).flex().children(&.{ strip, editor });

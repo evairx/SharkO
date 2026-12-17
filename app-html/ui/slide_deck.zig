@@ -32,6 +32,13 @@ pub const Page = struct {
     colors_used: u32 = 0,
 };
 
+/// What a press on the strip started: a thumbnail (select or drag), one of
+/// the buttons drawn on a thumbnail, or the "Nueva diapositiva" tile.
+pub const PressKind = enum { row, duplicate, delete, add };
+
+/// The small white icons drawn on the thumbnails' buttons.
+pub const StripIcon = enum { duplicate, delete };
+
 pub const Deck = struct {
     a: std.mem.Allocator = undefined,
     pages: []Page = &.{},
@@ -43,6 +50,10 @@ pub const Deck = struct {
     can_delete: ui.Store(bool) = undefined,
     tip_shown: ui.Store(bool) = undefined,
     tip_label: ui.Store([]const u8) = undefined,
+    count_store: ui.Store(u32) = undefined,
+    press_kind: PressKind = .row,
+    icons: [2]gpu.Image = [_]gpu.Image{.{}} ** 2,
+    icon_px: [2][]u8 = [_][]u8{&.{}} ** 2,
 
     // Strip view state, owned by slide_strip.zig.
     scroll: f32 = 0,
@@ -71,6 +82,7 @@ pub const Deck = struct {
         self.can_delete = ui.stores(bool, a, false);
         self.tip_shown = ui.stores(bool, a, false);
         self.tip_label = ui.stores([]const u8, a, "");
+        self.count_store = ui.stores(u32, a, 1);
     }
 
     pub fn deinit(self: *Deck) void {
@@ -96,6 +108,11 @@ pub const Deck = struct {
         self.can_delete.deinit();
         self.tip_shown.deinit();
         self.tip_label.deinit();
+        self.count_store.deinit();
+        for (&self.icon_px) |*px| {
+            if (px.len > 0) self.a.free(px.*);
+            px.* = &.{};
+        }
     }
 
     pub fn pageAt(self: *Deck, pos: usize) *Page {
@@ -140,6 +157,7 @@ pub const Deck = struct {
 
     pub fn syncStores(self: *Deck) void {
         self.can_delete.set(self.count > 1);
+        self.count_store.set(@intCast(self.count));
     }
 };
 
@@ -267,6 +285,29 @@ pub fn addSlide(s: *SlideState) void {
     commit(s);
     d.insertAt(d.current + 1, index);
     open(s, d.current + 1);
+}
+
+/// Adds an empty slide at `pos` (0..count) and opens it.
+pub fn addSlideAt(s: *SlideState, pos: usize) void {
+    const d = &s.deck;
+    if (pos > d.count) return;
+    const index = d.freePage() orelse return;
+    d.clearPage(index);
+    commit(s);
+    const at = pos;
+    if (at <= d.current) d.current += 1;
+    d.insertAt(at, index);
+    open(s, at);
+}
+
+pub fn duplicateSlideAt(s: *SlideState, pos: usize) void {
+    select(s, pos);
+    if (s.deck.current == pos) duplicateSlide(s);
+}
+
+pub fn deleteSlideAt(s: *SlideState, pos: usize) void {
+    select(s, pos);
+    if (s.deck.current == pos) deleteSlide(s);
 }
 
 pub fn duplicateSlide(s: *SlideState) void {

@@ -487,6 +487,35 @@ pub const Typesetter = struct {
         self.glyphs.put(self.a, k, c) catch {};
         return c;
     }
+
+    pub const smooth_steps: u8 = 4;
+
+    /// Like `cachedStyled`, but without stem snapping and rasterized at
+    /// `step / smooth_steps` of a pixel to the right, for tiny text placed
+    /// at subpixel pen positions (draw at `@floor(pen) + left`).
+    pub fn cachedSmooth(self: *Typesetter, rr: *gpu.Renderer, g: u16, size: f32, step: u8) CachedGlyph {
+        const q = @min(step, Typesetter.smooth_steps - 1);
+        const k = glyphKey(g, size, @as(u8, @intFromEnum(self.face)) + 16 + @as(u8, q) * 32);
+        if (self.glyphs.get(k)) |c| {
+            if (c.w == 0 or c.atlas_version == rr.atlasGeneration()) return c;
+        }
+        const dx = @as(f32, @floatFromInt(q)) / @as(f32, @floatFromInt(Typesetter.smooth_steps));
+        const bm = self.font.rasterizeShifted(self.a, g, size, dx) catch font_mod.Glyph{};
+        for (bm.alpha) |*v| v.* = coverage_lut[v.*];
+        defer if (bm.alpha.len > 0) self.a.free(bm.alpha);
+        self.rasterized += 1;
+        var c = CachedGlyph{ .left = @floatFromInt(bm.left), .top = @floatFromInt(bm.top), .shift = bm.shift };
+        if (bm.w > 0 and bm.h > 0) {
+            if (rr.upload(@intCast(bm.w), @intCast(bm.h), bm.alpha)) |region| {
+                c.region = region;
+                c.w = @intCast(bm.w);
+                c.h = @intCast(bm.h);
+            }
+            c.atlas_version = rr.atlasGeneration();
+        }
+        self.glyphs.put(self.a, k, c) catch {};
+        return c;
+    }
 };
 
 fn roundf(v: f32) f32 {

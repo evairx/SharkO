@@ -1,9 +1,15 @@
+//! Slide overview: a panel docked to the window's left edge, like the chat
+//! sidebar on the right, with one painted canvas that lists the slides as
+//! thumbnails (click to edit, drag to reorder, buttons on each thumbnail to
+//! duplicate or delete it) and a "Nueva diapositiva" tile at the end.
+
 const std = @import("std");
 const motor = @import("motor");
 const app_state = @import("app_state.zig");
 const slide = @import("slide.zig");
 const slide_deck = @import("slide_deck.zig");
 const slide_shapes = @import("slide_shapes.zig");
+const slide_text = @import("slide_text.zig");
 const view = @import("view.zig");
 const topbar = @import("topbar.zig");
 const ui = motor.ui;
@@ -13,161 +19,87 @@ const w = motor.win32;
 const AppState = app_state.AppState;
 const SlideState = slide.SlideState;
 const Deck = slide_deck.Deck;
+const PressKind = slide_deck.PressKind;
+const StripIcon = slide_deck.StripIcon;
 
-pub const strip_w: f32 = 184;
-const num_w: f32 = 22;
-const row_gap: f32 = 14;
-const top_pad: f32 = 6;
-const side_pad: f32 = 6;
-const button_h: f32 = 32;
+pub const strip_w: f32 = 208;
+pub const head_h: f32 = 40;
+
+// Canvas geometry, in logical pixels.
+const left_pad: f32 = 8;
+const num_w: f32 = 24;
+const thumb_x: f32 = left_pad + num_w;
+const right_pad: f32 = 16;
+const row_gap: f32 = 18;
+const top_pad: f32 = 10;
+const bottom_pad: f32 = 16;
+const add_h: f32 = 46;
+const action_r: f32 = 11;
+const action_inset: f32 = 5;
+const action_gap: f32 = 4;
+const icon_size: f32 = 13;
 const wheel_step: f32 = 60;
 const drag_start: f32 = 6;
 const edge_scroll: f32 = 28;
 const polygon_px: i32 = 72;
 
-const num_color: u32 = 0xFF7FA6C2;
+const head_text: u32 = 0xE8F4FA;
+const num_color: u32 = 0xFF6F93AE;
 const num_current: u32 = 0xFFF2FAFF;
-const ring_current: u32 = 0xFF38BDF8;
-const ring_hover: u32 = 0xFF5B8DB8;
+const accent: u32 = 0xFF38BDF8;
+const row_current_bg: u32 = 0x2238BDF8;
+const row_hover_bg: u32 = 0x10FFFFFF;
+const ring_hover: u32 = 0x995B8DB8;
+const card_shadow: u32 = 0x66000610;
+const action_bg: u32 = 0xC8061B2E;
+const action_hover_bg: u32 = 0xF00E4A6B;
+const add_bg: u32 = 0x08FFFFFF;
+const add_hover_bg: u32 = 0x1A38BDF8;
+const add_border: u32 = 0xFF1B4B72;
+const add_text: u32 = 0xFFB5D3E8;
+const tip_bg: u32 = 0xF2061B2E;
 const insert_color: u32 = 0xFF38BDF8;
 const empty_image: u32 = 0xFFE2E8F0;
-const bar_text: u32 = 0xE8F4FA;
 
-const svg_head = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\" />";
+const svg_head = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\" />";
 
 fn icon(comptime paths: []const u8) []const u8 {
     return svg_head ++ paths ++ "</svg>";
 }
 
-const plus_svg = icon("<path d=\"M12 5l0 14\" /><path d=\"M5 12l14 0\" />");
 const copy_svg = icon("<path d=\"M7 9.667a2.667 2.667 0 0 1 2.667 -2.667h8.666a2.667 2.667 0 0 1 2.667 2.667v8.666a2.667 2.667 0 0 1 -2.667 2.667h-8.666a2.667 2.667 0 0 1 -2.667 -2.667l0 -8.666\" /><path d=\"M4.012 16.737a2.005 2.005 0 0 1 -1.012 -1.737v-10c0 -1.1 .9 -2 2 -2h10c.75 0 1.158 .385 1.5 1\" />");
-const up_svg = icon("<path d=\"M12 5l0 14\" /><path d=\"M18 11l-6 -6\" /><path d=\"M6 11l6 -6\" />");
-const down_svg = icon("<path d=\"M12 5l0 14\" /><path d=\"M18 13l-6 6\" /><path d=\"M6 13l6 6\" />");
 const trash_svg = icon("<path d=\"M4 7l16 0\" /><path d=\"M10 11l0 6\" /><path d=\"M14 11l0 6\" /><path d=\"M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2 -2l1 -12\" /><path d=\"M9 7v-3a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v3\" />");
-
-pub const Tip = struct {
-    deck: *Deck,
-    text: []const u8,
-};
 
 fn slideOf(ctx: ?*anyopaque) *SlideState {
     const state: *AppState = @ptrCast(@alignCast(ctx.?));
     return &state.slide;
 }
 
-fn onNew(ctx: ?*anyopaque) void {
-    slide_deck.addSlide(slideOf(ctx));
-}
-
-fn onDuplicate(ctx: ?*anyopaque) void {
-    slide_deck.duplicateSlide(slideOf(ctx));
-}
-
-fn onDelete(ctx: ?*anyopaque) void {
-    slide_deck.deleteSlide(slideOf(ctx));
-}
-
-fn onUp(ctx: ?*anyopaque) void {
-    const s = slideOf(ctx);
-    if (s.deck.current > 0) slide_deck.moveCurrent(s, s.deck.current - 1);
-}
-
-fn onDown(ctx: ?*anyopaque) void {
-    const s = slideOf(ctx);
-    slide_deck.moveCurrent(s, s.deck.current + 1);
-}
-
-fn onTipHover(hovered: bool, ctx: ?*anyopaque) void {
-    const t: *Tip = @ptrCast(@alignCast(ctx.?));
-    if (hovered) t.deck.tip_label.set(t.text);
-    t.deck.tip_shown.set(hovered);
-}
-
-fn withTip(a: std.mem.Allocator, d: *Deck, el: *ui.Element, text: []const u8) !*ui.Element {
-    const t = try a.create(Tip);
-    t.* = .{ .deck = d, .text = text };
-    return el.on_hover_fn(onTipHover, t);
-}
-
-fn iconButton(a: std.mem.Allocator, svg_src: []const u8) !*ui.Element {
-    const ic = try ui.svg(a, svg_src);
-    _ = ic.w(ui.px(18)).h(ui.px(18));
-    const button = try ui.button(a, "");
-    _ = button.flex1().h(ui.px(button_h)).rounded(8).colorHex(bar_text)
-        .hover_of(&.{.{ .bg = ui.rgba(view.chat_attach_hover_bg) }})
-        .children(&.{ic});
-    return button;
-}
-
 pub fn build(a: std.mem.Allocator, state: *AppState) !*ui.Element {
-    const s = &state.slide;
-    const d = &s.deck;
+    const d = &state.slide.deck;
 
     const title = try ui.textNode(a, "Diapositivas");
-    _ = title.fontSize(13).fontWeight(900).colorHex(bar_text);
+    _ = title.fontSize(13).fontWeight(900).colorHex(head_text);
+    const count = try ui.textStore(u32, a, &d.count_store, "", "");
+    _ = count.fontSize(11).fontWeight(700).colorHex(view.chat_placeholder);
+    const pill = try ui.div(a);
+    _ = pill.flexShrink(0).px(8).py(2).rounded(999).bgColor(ui.rgba(view.chat_attach_bg)).children(&.{count});
     const head = try ui.div(a);
-    _ = head.wFull().flexShrink(0).px(6).py(2).children(&.{title});
+    _ = head.wFull().h(ui.px(head_h)).flexShrink(0).px(16).flex().itemsCenter()
+        .with(.{ .justify = .space_between }).children(&.{ title, pill });
 
     const canvas = try ui.canvas(a);
     _ = canvas.wFull().flex1().minH(ui.px(0))
         .paintCanvasText(paint, state, true)
         .textSink(.{ .on_input = onInput, .on_pointer = onPointer, .on_wheel = onWheel, .on_focus = onFocus, .ctx = state });
 
-    const plus = try ui.svg(a, plus_svg);
-    _ = plus.w(ui.px(18)).h(ui.px(18));
-    const new_text = try ui.textNode(a, "Nueva");
-    _ = new_text.fontSize(13).fontWeight(700);
-    const new_button = try ui.button(a, "");
-    _ = new_button.wFull().h(ui.px(button_h + 2)).gap(6).rounded(9).colorHex(0xFFFFFF)
-        .bgColor(ui.rgba(view.chat_send_bg))
-        .hover_of(&.{.{ .bg = ui.rgba(view.chat_send_hover_bg) }})
-        .children(&.{ plus, new_text })
-        .on_click_fn(onNew, state);
-    _ = try withTip(a, d, new_button, "Nueva diapositiva  ·  Ctrl+M");
-
-    const duplicate = try withTip(a, d, try iconButton(a, copy_svg), "Duplicar  ·  Ctrl+D");
-    _ = duplicate.on_click_fn(onDuplicate, state);
-    const up = try withTip(a, d, try iconButton(a, up_svg), "Subir  ·  Ctrl+↑");
-    _ = up.on_click_fn(onUp, state);
-    const down = try withTip(a, d, try iconButton(a, down_svg), "Bajar  ·  Ctrl+↓");
-    _ = down.on_click_fn(onDown, state);
-    const delete = try withTip(a, d, try iconButton(a, trash_svg), "Eliminar  ·  Supr");
-    _ = delete.on_click_fn(onDelete, state);
-    try ui.displayStore(a, delete, &d.can_delete, .flex, .none);
-    const delete_off = try ui.div(a);
-    {
-        const ic = try ui.svg(a, trash_svg);
-        _ = ic.w(ui.px(18)).h(ui.px(18));
-        _ = delete_off.flex1().h(ui.px(button_h)).flex().itemsCenter().justifyCenter()
-            .opacityBy(0.35).colorHex(bar_text).children(&.{ic});
-    }
-    _ = try withTip(a, d, delete_off, "Eliminar: queda una sola diapositiva");
-    try ui.displayStore(a, delete_off, &d.can_delete, .none, .flex);
-
-    const tools = try ui.div(a);
-    _ = tools.wFull().flex().itemsCenter().gap(2).children(&.{ duplicate, up, down, delete, delete_off });
-
-    const footer = try ui.div(a);
-    _ = footer.wFull().flexShrink(0).flexCol().gap(6).p4(6, 0, 0, 0).children(&.{ tools, new_button });
-
-    const tip_text = try ui.textStore([]const u8, a, &d.tip_label, "", "");
-    _ = tip_text.fontSize(12).fontWeight(700).colorHex(0xFFFFFF);
-    const tip_box = try ui.div(a);
-    _ = tip_box.absolute().left(8).right(8).bottom(button_h * 2 + 26).px(10).py(7).rounded(9).z(6)
-        .bgColor(ui.rgba(0xF0061B2E)).flex().justifyCenter()
-        .with(.{ .pointer = false }).children(&.{tip_text});
-    try ui.displayStore(a, tip_box, &d.tip_shown, .flex, .none);
-
     const panel = try ui.div(a);
-    _ = panel.relative().w(ui.px(strip_w)).hFull().p(8).flexCol().gap(6).rounded(14)
-        .bgColor(ui.rgba(view.chat_attach_bg)).border(1, view.chat_attach_border)
-        .with(.{ .shadow = .{ .offset_x = 0, .offset_y = 10, .blur = 26, .spread = -6, .color = ui.rgba(0x8C010810) } })
-        .children(&.{ head, canvas, footer, tip_box });
-
-    const side = try ui.div(a);
-    _ = side.flexShrink(0).hFull().p4(topbar.height + 6, 0, 40, 14).children(&.{panel});
+    _ = panel.w(ui.px(strip_w)).hFull().flexShrink(0).p4(topbar.height, 0, 0, 0).flexCol()
+        .bgColor(ui.rgba(view.chat_sidebar_bg))
+        .with(.{ .shadow = .{ .offset_x = 6, .offset_y = 0, .blur = 24, .spread = -4, .color = .{ .r = 0, .g = 0.02, .b = 0.05, .a = 0.3 } } })
+        .children(&.{ head, canvas });
     d.syncStores();
-    return side;
+    return panel;
 }
 
 // Geometry, in the canvas's own logical pixels.
@@ -175,7 +107,7 @@ pub fn build(a: std.mem.Allocator, state: *AppState) !*ui.Element {
 const Row = struct { x: f32, y: f32, w: f32, h: f32 };
 
 fn thumbW(d: *const Deck) f32 {
-    return @max(40, d.view_w - num_w - side_pad);
+    return @max(40, d.view_w - thumb_x - right_pad);
 }
 
 fn thumbH(d: *const Deck) f32 {
@@ -187,11 +119,19 @@ fn rowStep(d: *const Deck) f32 {
 }
 
 fn contentH(d: *const Deck) f32 {
-    return top_pad * 2 + @as(f32, @floatFromInt(d.count)) * rowStep(d) - row_gap;
+    return top_pad + @as(f32, @floatFromInt(d.count)) * rowStep(d) + add_h + bottom_pad;
 }
 
 fn rowAt(d: *const Deck, pos: usize) Row {
-    return .{ .x = num_w, .y = top_pad + @as(f32, @floatFromInt(pos)) * rowStep(d) - d.scroll, .w = thumbW(d), .h = thumbH(d) };
+    return .{ .x = thumb_x, .y = top_pad + @as(f32, @floatFromInt(pos)) * rowStep(d) - d.scroll, .w = thumbW(d), .h = thumbH(d) };
+}
+
+fn addTile(d: *const Deck) Row {
+    return .{ .x = thumb_x, .y = top_pad + @as(f32, @floatFromInt(d.count)) * rowStep(d) - d.scroll, .w = thumbW(d), .h = add_h };
+}
+
+fn inside(r: Row, x: f32, y: f32) bool {
+    return x >= r.x and x <= r.x + r.w and y >= r.y and y <= r.y + r.h;
 }
 
 fn hitRow(d: *const Deck, y: f32) ?usize {
@@ -214,6 +154,47 @@ fn clampScroll(d: *Deck) void {
     d.scroll = std.math.clamp(d.scroll, 0, max);
 }
 
+/// Centre of a thumbnail's button, or null when that button isn't shown
+/// (delete is hidden while only one slide is left).
+fn actionCenter(d: *const Deck, pos: usize, which: StripIcon) ?[2]f32 {
+    const r = rowAt(d, pos);
+    const cy = r.y + action_inset + action_r;
+    const right = r.x + r.w - action_inset - action_r;
+    return switch (which) {
+        .delete => if (d.count > 1) .{ right, cy } else null,
+        .duplicate => .{ if (d.count > 1) right - 2 * action_r - action_gap else right, cy },
+    };
+}
+
+fn actionAt(d: *const Deck, pos: usize, x: f32, y: f32) ?StripIcon {
+    for ([_]StripIcon{ .duplicate, .delete }) |which| {
+        const c = actionCenter(d, pos, which) orelse continue;
+        const dx = x - c[0];
+        const dy = y - c[1];
+        if (dx * dx + dy * dy <= (action_r + 1) * (action_r + 1)) return which;
+    }
+    return null;
+}
+
+/// What sits under (x, y): a thumbnail, one of its buttons or the add tile.
+const Hit = struct { kind: PressKind, pos: usize };
+
+fn hitAt(d: *const Deck, x: f32, y: f32) ?Hit {
+    if (inside(addTile(d), x, y)) return .{ .kind = .add, .pos = d.count };
+    const pos = hitRow(d, y) orelse return null;
+    const r = rowAt(d, pos);
+    if (x < left_pad or x > r.x + r.w + right_pad / 2) return null;
+    if (inside(r, x, y)) {
+        if (actionAt(d, pos, x, y)) |which| {
+            return .{ .kind = switch (which) {
+                .duplicate => .duplicate,
+                .delete => .delete,
+            }, .pos = pos };
+        }
+    }
+    return .{ .kind = .row, .pos = pos };
+}
+
 // Input.
 
 fn stateOf(ctx: ?*anyopaque) *SlideState {
@@ -234,13 +215,18 @@ fn onPointer(kind: ui.TextPointerKind, x: f32, y: f32, _: bool, _: u8, ctx: ?*an
     d.mouse = .{ x, y };
     switch (kind) {
         .down => {
-            d.press = hitRow(d, y);
-            d.press_y = y;
             d.dragging = false;
+            d.press_y = y;
             d.drag_y = y;
+            const hit = hitAt(d, x, y) orelse {
+                d.press = null;
+                return;
+            };
+            d.press = hit.pos;
+            d.press_kind = hit.kind;
         },
         .drag => {
-            if (d.press == null) return;
+            if (d.press == null or d.press_kind != .row) return;
             d.drag_y = y;
             if (!d.dragging and @abs(y - d.press_y) > drag_start and d.count > 1) d.dragging = true;
         },
@@ -252,7 +238,14 @@ fn onPointer(kind: ui.TextPointerKind, x: f32, y: f32, _: bool, _: u8, ctx: ?*an
                 slide_deck.moveToGap(s, pressed, gapAt(d, y));
                 return;
             }
-            if (hitRow(d, y) == pressed) slide_deck.select(s, pressed);
+            const hit = hitAt(d, x, y) orelse return;
+            if (hit.kind != d.press_kind or hit.pos != pressed) return;
+            switch (hit.kind) {
+                .row => slide_deck.select(s, pressed),
+                .duplicate => slide_deck.duplicateSlideAt(s, pressed),
+                .delete => slide_deck.deleteSlideAt(s, pressed),
+                .add => slide_deck.addSlideAt(s, d.count),
+            }
         },
     }
 }
@@ -343,52 +336,6 @@ fn ellipse(f: *const Frame, x: f32, y: f32, ew: f32, eh: f32, fill: gpu.Color) v
     const cy = y + ry;
     const pad: f32 = 1.5;
     cq(f, cx - rx - pad, cy - ry - pad, cx + rx + pad, cy + ry + pad, -rx - pad, -ry - pad, rx + pad, ry + pad, .{ rx, ry, 0, gpu.mode_ellipse }, .{ 0, 0, 0, 0 }, fill, .{}, .{ 0, 0, rx, ry });
-}
-
-fn glyphs(f: *const Frame, text: []const u8, x: f32, baseline: f32, size: f32, col: gpu.Color) void {
-    const ts = f.ts;
-    var pen = x;
-    var it = (std.unicode.Utf8View.init(text) catch return).iterator();
-    while (it.nextCodepoint()) |cp| {
-        const g = ts.glyphIndex(cp);
-        const cg = ts.cachedStyled(f.rr, g, size, false);
-        if (cg.w > 0) f.rr.glyphClipped(@round(pen - cg.shift) + cg.left, baseline + cg.top, cg.region, col, f.clip.x0, f.clip.y0, f.clip.x1, f.clip.y1);
-        pen += ts.font.advance(g, size);
-    }
-}
-
-/// Draws `text` wrapped to `max_w` (device px) from the top-left (x, y).
-fn wrapped(f: *const Frame, text: []const u8, x: f32, y: f32, max_w: f32, size: f32, line_h: f32, col: gpu.Color) void {
-    const ts = f.ts;
-    const ascent = ts.font.metrics(size).ascent;
-    var baseline = y + ascent;
-    var lines = std.mem.splitScalar(u8, text, '\n');
-    while (lines.next()) |line| {
-        var rest = line;
-        while (true) {
-            if (baseline - ascent > f.clip.y1) return;
-            var cut = rest.len;
-            if (ts.width(rest, size) > max_w) {
-                var good: usize = 0;
-                var last_space: ?usize = null;
-                var i: usize = 0;
-                while (i < rest.len) {
-                    const n = std.unicode.utf8ByteSequenceLength(rest[i]) catch 1;
-                    const next = @min(rest.len, i + n);
-                    if (ts.width(rest[0..next], size) > max_w) break;
-                    if (rest[i] == ' ') last_space = i;
-                    good = next;
-                    i = next;
-                }
-                cut = if (last_space) |sp| (if (sp > 0) sp else good) else good;
-                if (cut == 0) cut = @min(rest.len, std.unicode.utf8ByteSequenceLength(rest[0]) catch 1);
-            }
-            glyphs(f, rest[0..cut], x, @round(baseline), size, col);
-            baseline += line_h;
-            rest = std.mem.trimLeft(u8, rest[cut..], " ");
-            if (rest.len == 0) break;
-        }
-    }
 }
 
 const Kind = enum { image, shape, text };
@@ -517,10 +464,99 @@ fn drawSlide(f: *const Frame, s: *SlideState, pos: usize, x: f32, y: f32, tw: f3
             .text => {
                 if (dr.text.len == 0) continue;
                 const size = @max(1.5, @round(slide.text_size * sc * 2) / 2);
-                wrapped(f, dr.text, ix + 10 * sc, iy + 14 * sc, @max(4, iw - 20 * sc), size, size * 1.3, color(solid(slide.text_color), 1));
+                slide_text.wrapped(f.rr, f.ts, dr.text, ix + 10 * sc, iy + 14 * sc, @max(4, iw - 20 * sc), size, size * 1.3, color(solid(slide.text_color), 1), .{ f.clip.x0, f.clip.y0, f.clip.x1, f.clip.y1 });
             },
         }
     }
+}
+
+/// The white icon for a thumbnail button, rasterized for the current scale.
+fn iconImage(d: *Deck, which: StripIcon, k: f32) ?*gpu.Image {
+    const i = @intFromEnum(which);
+    const px: i32 = @intFromFloat(std.math.clamp(@round(icon_size * k), 8, 64));
+    const img = &d.icons[i];
+    if (img.w == px and d.icon_px[i].len > 0) return img;
+    var doc = svg.parse(d.a, if (which == .duplicate) copy_svg else trash_svg) catch return null;
+    defer doc.deinit();
+    const n: usize = @intCast(px * px * 4);
+    const buf = d.a.alloc(u8, n) catch return null;
+    @memset(buf, 0);
+    svg.rasterizeInto(&doc, buf, px, px, ui.rgb(0xFFFFFF), 1);
+    if (d.icon_px[i].len > 0) d.a.free(d.icon_px[i]);
+    d.icon_px[i] = buf;
+    img.* = .{ .id = ui.newImageId(), .w = px, .h = px, .bgra = buf };
+    return img;
+}
+
+fn clipOf(c: Clip) [4]f32 {
+    return .{ c.x0, c.y0, c.x1, c.y1 };
+}
+
+fn drawAction(f: *const Frame, d: *Deck, pos: usize, which: StripIcon, hovered: bool) void {
+    const c = actionCenter(d, pos, which) orelse return;
+    const k = f.k;
+    const cx = f.ox + c[0] * k;
+    const cy = f.oy + c[1] * k;
+    const r = action_r * k;
+    ellipse(f, cx - r, cy - r, 2 * r, 2 * r, color(if (hovered) action_hover_bg else action_bg, 1));
+    if (iconImage(d, which, k)) |img| {
+        const s: f32 = @floatFromInt(img.w);
+        f.rr.drawImageClipped(@round(cx - s / 2), @round(cy - s / 2), s, s, img, f.clip.x0, f.clip.y0, f.clip.x1, f.clip.y1);
+    }
+}
+
+fn drawTip(f: *const Frame, d: *Deck, pos: usize, which: StripIcon) void {
+    const c = actionCenter(d, pos, which) orelse return;
+    const k = f.k;
+    const ts = f.ts;
+    const text = if (which == .duplicate) "Duplicar  ·  Ctrl+D" else "Eliminar  ·  Supr";
+    const prev = ts.useWeight(700);
+    defer ts.restoreFace(prev);
+    const size = @round(12 * k);
+    const tw = ts.width(text, size);
+    const bw = tw + 18 * k;
+    const bh = 26 * k;
+    const right = @min(f.ox + (c[0] + action_r) * k, f.clip.x1 - 4 * k);
+    const bx = @max(f.clip.x0 + 4 * k, right - bw);
+    const by = f.oy + (c[1] + action_r + 6) * k;
+    box(f, bx, by, bw, bh, 7 * k, 0, color(tip_bg, 1), .{});
+    slide_text.run(f.rr, ts, text, @round(bx + 9 * k), @round(by + bh / 2 + size * 0.36), size, color(0xFFFFFFFF, 1), clipOf(f.clip));
+}
+
+fn drawAddTile(f: *const Frame, d: *Deck, hovered: bool) void {
+    const r = addTile(d);
+    const k = f.k;
+    const x = f.ox + r.x * k;
+    const y = f.oy + r.y * k;
+    const tw = r.w * k;
+    const th = r.h * k;
+    box(f, x, y, tw, th, 10 * k, 1 * k, color(if (hovered) add_hover_bg else add_bg, 1), color(if (hovered) accent else add_border, 1));
+    const ts = f.ts;
+    const prev = ts.useWeight(700);
+    defer ts.restoreFace(prev);
+    const size = @round(12.5 * k);
+    const label = "Nueva diapositiva";
+    const lw = ts.width(label, size);
+    const plus = 11 * k;
+    const gap = 7 * k;
+    const total = plus + gap + lw;
+    const sx = @round(x + (tw - total) / 2);
+    const cy = y + th / 2;
+    const col = color(if (hovered) 0xFFFFFFFF else add_text, 1);
+    const bar = @max(1.5, @round(2 * k));
+    box(f, sx, @round(cy - bar / 2), plus, bar, bar / 2, 0, col, .{});
+    box(f, @round(sx + plus / 2 - bar / 2), @round(cy - plus / 2), bar, plus, bar / 2, 0, col, .{});
+    slide_text.run(f.rr, ts, label, sx + plus + gap, @round(cy + size * 0.36), size, col, clipOf(f.clip));
+}
+
+fn drawCard(f: *const Frame, s: *SlideState, pos: usize, rx: f32, ry: f32, tw: f32, th: f32, whole: Clip) void {
+    const k = f.k;
+    var g = f.*;
+    g.clip = whole;
+    box(&g, rx - 1 * k, ry + 1 * k, tw + 2 * k, th + 2 * k, 7 * k, 0, color(card_shadow, 1), .{});
+    box(&g, rx, ry, tw, th, 6 * k, 0, color(solid(slide.slide_bg), 1), .{});
+    g.clip = .{ .x0 = @max(rx, whole.x0), .y0 = @max(ry, whole.y0), .x1 = @min(rx + tw, whole.x1), .y1 = @min(ry + th, whole.y1) };
+    if (g.clip.x1 > g.clip.x0 and g.clip.y1 > g.clip.y0) drawSlide(&g, s, pos, rx, ry, tw, th);
 }
 
 pub fn paint(rr: *gpu.Renderer, ts: *ui.Typesetter, x: f32, y: f32, cw: f32, ch: f32, k: f32, ctx: ?*anyopaque) void {
@@ -533,7 +569,7 @@ pub fn paint(rr: *gpu.Renderer, ts: *ui.Typesetter, x: f32, y: f32, cw: f32, ch:
     d.slide_w = size[0];
     d.slide_h = size[1];
     const m = rr.getMouse();
-    d.mouse_in = m.x >= x and m.y >= y and m.x <= x + cw and m.y <= y + ch;
+    d.mouse_in = m.inside and m.x >= x and m.y >= y and m.x <= x + cw and m.y <= y + ch;
     if (d.mouse_in) d.mouse = .{ (m.x - x) / k, (m.y - y) / k };
 
     if (d.dragging) {
@@ -550,46 +586,70 @@ pub fn paint(rr: *gpu.Renderer, ts: *ui.Typesetter, x: f32, y: f32, cw: f32, ch:
 
     const whole = Clip{ .x0 = x, .y0 = y, .x1 = x + cw, .y1 = y + ch };
     var f = Frame{ .rr = rr, .ts = ts, .clip = whole, .k = k, .ox = x, .oy = y };
-    const hover: ?usize = if (d.mouse_in and d.press == null) hitRow(d, d.mouse[1]) else null;
+    const hover: ?Hit = if (d.mouse_in and !d.dragging) hitAt(d, d.mouse[0], d.mouse[1]) else null;
     if (hover != null) rr.setCursorPointer(true);
+    const hover_row: ?usize = if (hover) |h| (if (h.kind != .add) h.pos else null) else null;
 
     for (0..d.count) |pos| {
         const r = rowAt(d, pos);
-        if (r.y + r.h < -4 or r.y > d.view_h + 4) continue;
+        if (r.y + r.h < -12 or r.y > d.view_h + 12) continue;
         const rx = x + r.x * k;
         const ry = y + r.y * k;
         const tw = r.w * k;
         const th = r.h * k;
         const current = pos == d.current;
+        const hovered = hover_row == pos;
         const lifted = d.dragging and d.press == pos;
-
         f.clip = whole;
+
+        rr.alpha_mul = if (lifted) 0.35 else 1;
+        if (current or hovered) {
+            const bg: u32 = if (current) row_current_bg else row_hover_bg;
+            box(&f, x + 6 * k, ry - 8 * k, cw - 12 * k, th + 16 * k, 10 * k, 0, color(bg, 1), .{});
+        }
+
         const prev_face = ts.useWeight(if (current) 900 else 700);
         const num_size = @round(12 * k);
         var num_buf: [8]u8 = undefined;
         const label = std.fmt.bufPrint(&num_buf, "{d}", .{pos + 1}) catch "";
         const lw = ts.width(label, num_size);
-        glyphs(&f, label, @round(x + (num_w - 6) * k - lw), @round(ry + ts.font.metrics(num_size).ascent + 2 * k), num_size, color(if (current) num_current else num_color, 1));
+        slide_text.run(rr, ts, label, @round(x + (thumb_x - 7) * k - lw), @round(ry + th / 2 + num_size * 0.36), num_size, color(if (current) num_current else num_color, 1), clipOf(whole));
         ts.restoreFace(prev_face);
 
-        const alpha: f32 = if (lifted) 0.4 else 1;
-        rr.alpha_mul = alpha;
         if (current) {
-            box(&f, rx - 3 * k, ry - 3 * k, tw + 6 * k, th + 6 * k, 8 * k, 2.5 * k, .{}, color(ring_current, 1));
-        } else if (hover == pos) {
-            box(&f, rx - 3 * k, ry - 3 * k, tw + 6 * k, th + 6 * k, 8 * k, 1.5 * k, .{}, color(ring_hover, 1));
+            box(&f, rx - 4 * k, ry - 4 * k, tw + 8 * k, th + 8 * k, 9 * k, 2 * k, .{}, color(accent, 1));
+        } else if (hovered) {
+            box(&f, rx - 4 * k, ry - 4 * k, tw + 8 * k, th + 8 * k, 9 * k, 1.5 * k, .{}, color(ring_hover, 1));
         }
-        box(&f, rx, ry, tw, th, 5 * k, 0, color(solid(slide.slide_bg), 1), .{});
-        f.clip = .{ .x0 = @max(rx, whole.x0), .y0 = @max(ry, whole.y0), .x1 = @min(rx + tw, whole.x1), .y1 = @min(ry + th, whole.y1) };
-        if (f.clip.x1 > f.clip.x0 and f.clip.y1 > f.clip.y0) drawSlide(&f, s, pos, rx, ry, tw, th);
+        drawCard(&f, s, pos, rx, ry, tw, th, whole);
+        f.clip = whole;
+        if ((current or hovered) and !d.dragging) {
+            const over: ?StripIcon = if (hover) |h| (if (h.pos == pos) switch (h.kind) {
+                .duplicate => StripIcon.duplicate,
+                .delete => StripIcon.delete,
+                else => null,
+            } else null) else null;
+            drawAction(&f, d, pos, .duplicate, over == .duplicate);
+            drawAction(&f, d, pos, .delete, over == .delete);
+        }
         rr.alpha_mul = 1;
     }
 
     f.clip = whole;
+    drawAddTile(&f, d, if (hover) |h| h.kind == .add else false);
+
+    if (hover) |h| {
+        switch (h.kind) {
+            .duplicate => drawTip(&f, d, h.pos, .duplicate),
+            .delete => drawTip(&f, d, h.pos, .delete),
+            else => {},
+        }
+    }
+
     if (d.dragging) {
         const g = gapAt(d, d.drag_y);
         const gy = top_pad + @as(f32, @floatFromInt(g)) * rowStep(d) - row_gap / 2 - d.scroll;
-        box(&f, x + (num_w - 4) * k, y + (gy - 1.5) * k, (thumbW(d) + 8) * k, 3 * k, 1.5 * k, 0, color(insert_color, 1), .{});
+        box(&f, x + (thumb_x - 6) * k, y + (gy - 1.5) * k, (thumbW(d) + 12) * k, 3 * k, 1.5 * k, 0, color(insert_color, 1), .{});
         const r = rowAt(d, 0);
         const lift_y = d.drag_y - thumbH(d) / 2;
         const lx = x + (r.x + 10) * k;
@@ -597,17 +657,16 @@ pub fn paint(rr: *gpu.Renderer, ts: *ui.Typesetter, x: f32, y: f32, cw: f32, ch:
         const lw = (r.w - 20) * k;
         const lh = lw / slide.ratio;
         if (d.press) |pressed| {
-            box(&f, lx, ly, lw, lh, 5 * k, 2 * k, color(solid(slide.slide_bg), 1), color(ring_current, 1));
-            f.clip = .{ .x0 = @max(lx, whole.x0), .y0 = @max(ly, whole.y0), .x1 = @min(lx + lw, whole.x1), .y1 = @min(ly + lh, whole.y1) };
-            if (f.clip.x1 > f.clip.x0 and f.clip.y1 > f.clip.y0) drawSlide(&f, s, pressed, lx, ly, lw, lh);
+            box(&f, lx - 2 * k, ly - 2 * k, lw + 4 * k, lh + 4 * k, 8 * k, 2 * k, .{}, color(accent, 1));
+            drawCard(&f, s, pressed, lx, ly, lw, lh, whole);
         }
     }
 }
 
-test "the strip maps a pointer height to a slide and to the gap between slides" {
+test "the strip maps a pointer to a slide, its buttons, the gaps and the add tile" {
     var d = Deck{};
     d.count = 3;
-    d.view_w = num_w + side_pad + 160;
+    d.view_w = strip_w;
     d.view_h = 400;
     const step = rowStep(&d);
     try std.testing.expectEqual(@as(?usize, 0), hitRow(&d, top_pad + 10));
@@ -616,4 +675,15 @@ test "the strip maps a pointer height to a slide and to the gap between slides" 
     try std.testing.expectEqual(@as(usize, 0), gapAt(&d, 0));
     try std.testing.expectEqual(@as(usize, 1), gapAt(&d, top_pad + step - row_gap / 2));
     try std.testing.expectEqual(@as(usize, 3), gapAt(&d, 2000));
+    const del = actionCenter(&d, 0, .delete).?;
+    try std.testing.expectEqual(PressKind.delete, hitAt(&d, del[0], del[1]).?.kind);
+    const dup = actionCenter(&d, 1, .duplicate).?;
+    const h = hitAt(&d, dup[0], dup[1]).?;
+    try std.testing.expectEqual(PressKind.duplicate, h.kind);
+    try std.testing.expectEqual(@as(usize, 1), h.pos);
+    const t = addTile(&d);
+    try std.testing.expectEqual(PressKind.add, hitAt(&d, t.x + 20, t.y + 10).?.kind);
+    try std.testing.expectEqual(PressKind.row, hitAt(&d, thumb_x + 20, top_pad + 60).?.kind);
+    d.count = 1;
+    try std.testing.expectEqual(@as(?[2]f32, null), actionCenter(&d, 0, .delete));
 }
