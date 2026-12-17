@@ -41,7 +41,8 @@ fn appRun(host: *const abi.Host) callconv(.c) i32 {
         w.heap_allocator.free(pak_bytes);
         return abi.exit_bad_pak;
     }
-    models.install(pak_bytes);
+    motor.window.prewarmGpu();
+    models.install(pak_bytes, w.heap_allocator);
     motor.devtrace.mark("assets.pak leído y comprobado ({d} KB).", .{pak_bytes.len / 1024});
 
     motor.window.from_launcher = host.window != null;

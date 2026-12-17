@@ -147,6 +147,7 @@ fn create() bool {
         _ = w.SetWindowPos(h, null, 0, 0, os2.w, os2.h, w.SWP_NOMOVE | w.SWP_NOZORDER | w.SWP_NOACTIVATE);
     }
     fitToWorkArea(h, outerSize(wdpi));
+    w.cloakWindow(h, true);
     _ = w.ShowWindow(h, w.SW_SHOWMAXIMIZED);
     if (w.IsZoomed(h) == 0) _ = w.ShowWindow(h, w.SW_MAXIMIZE);
     lock.lock();
@@ -159,6 +160,7 @@ fn create() bool {
         return false;
     }
     _ = w.UpdateWindow(h);
+    w.cloakWindow(h, false);
     return true;
 }
 

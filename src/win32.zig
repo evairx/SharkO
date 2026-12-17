@@ -297,6 +297,7 @@ pub const BitBlt = gdi.BitBlt;
 pub const GetStockObject = gdi.GetStockObject;
 pub const DwmFlush = gdi.DwmFlush;
 pub const DwmSetWindowAttribute = gdi.DwmSetWindowAttribute;
+pub const cloakWindow = gdi.cloakWindow;
 pub const RegGetValueW = gdi.RegGetValueW;
 pub const GetOpenFileNameW = gdi.GetOpenFileNameW;
 pub const getClipboardUtf8 = clipboard.getClipboardUtf8;

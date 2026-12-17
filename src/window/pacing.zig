@@ -3,17 +3,32 @@ const w = @import("../win32.zig");
 
 pub const max_fps = 120;
 const background_fps = 30;
-const frame_period_ns: i64 = @divTrunc(std.time.ns_per_s, max_fps);
 const background_frame_period_ns: i64 = @divTrunc(std.time.ns_per_s, background_fps);
+pub const frame_wait_timeout_ms: u32 = 100;
 pub const resize_present_timeout_ns: i64 = 50 * std.time.ns_per_ms;
 
-pub fn framePeriod(hz: u32, size_move: bool) i64 {
-    const fg = w.GetForegroundWindow() orelse return background_frame_period_ns;
+pub fn isForeground() bool {
+    const fg = w.GetForegroundWindow() orelse return false;
     var pid: u32 = 0;
     _ = w.GetWindowThreadProcessId(fg, &pid);
-    if (pid != w.GetCurrentProcessId()) return background_frame_period_ns;
+    return pid == w.GetCurrentProcessId();
+}
+
+pub fn vsyncInterval(hz: u32) u32 {
+    const h = @max(hz, 30);
+    if (h <= max_fps) return 1;
+    return (h + max_fps - 1) / max_fps;
+}
+
+pub fn targetHz(hz: u32) u32 {
+    const h = @max(hz, 30);
+    return h / vsyncInterval(h);
+}
+
+pub fn framePeriod(hz: u32, size_move: bool, foreground: bool) i64 {
+    if (!foreground) return background_frame_period_ns;
     if (size_move) return @divTrunc(std.time.ns_per_s, @as(i64, @min(@max(hz, 30), max_fps)));
-    return frame_period_ns;
+    return @divTrunc(std.time.ns_per_s, @as(i64, targetHz(hz)));
 }
 
 pub const RefreshRate = struct {

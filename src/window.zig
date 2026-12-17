@@ -8,6 +8,10 @@ const shark_outline = @import("shark_outline.zig");
 const wndproc = @import("window/wndproc.zig");
 const pacing = @import("window/pacing.zig");
 const render_loop = @import("window/render_loop.zig");
+const gpu_prewarm = @import("window/gpu_prewarm.zig");
+
+pub const prewarmGpu = gpu_prewarm.start;
+pub const takePrewarmedGpu = gpu_prewarm.take;
 
 pub const Key = enum(u32) {
     f1 = 0x70,
@@ -121,13 +125,14 @@ pub const Window = struct {
     expose: w.RECT = .{ .left = 0, .top = 0, .right = 0, .bottom = 0 },
 
     adopted: bool = false,
+    cloaked: bool = false,
     release_launcher: ?*const fn () callconv(.c) void = null,
 
     render_thread: ?std.Thread = null,
     render_done: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
     err: ?anyerror = null,
 
-    window_color: r.Color = .{ .r = 1, .g = 1, .b = 1, .a = 1 },
+    window_color: r.Color = r.window_background,
 
     pub fn signal(self: *Window) void {
         self.wake_mutex.lock();
@@ -328,6 +333,10 @@ pub fn run(a: std.mem.Allocator, opts: Options, paint: *const fn (*r.Renderer, ?
             }
             fitToWorkArea(hwnd, outerSize(opts.width, opts.height, windowDPI(hwnd)));
         }
+        w.cloakWindow(hwnd, true);
+        win.cloaked = true;
+        _ = w.ShowWindow(hwnd, if (opts.maximized) w.SW_SHOWMAXIMIZED else w.SW_SHOW);
+        if (opts.maximized and w.IsZoomed(hwnd) == 0) _ = w.ShowWindow(hwnd, w.SW_MAXIMIZE);
     }
 
     win.render_thread = try std.Thread.spawn(.{}, renderLoop, .{&win});

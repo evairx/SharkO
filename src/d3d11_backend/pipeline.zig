@@ -33,6 +33,7 @@ const Guid = types.Guid;
 const SwapChainDesc = types.SwapChainDesc;
 const SwapChainDesc1 = types.SwapChainDesc1;
 const Texture2DDesc = types.Texture2DDesc;
+const Box = types.Box;
 const SubresourceData = types.SubresourceData;
 const BufferDesc = types.BufferDesc;
 const BlendTargetDesc = types.BlendTargetDesc;
@@ -44,6 +45,8 @@ const Backend = d3d11_backend.Backend;
 const iid_dxgi_device = com.iid_dxgi_device;
 const iid_dxgi_factory = com.iid_dxgi_factory;
 const iid_dxgi_factory2 = com.iid_dxgi_factory2;
+const iid_dxgi_swap_chain2 = com.iid_dxgi_swap_chain2;
+const dxgi_swap_chain_flag_frame_latency_waitable: u32 = 0x40;
 const queryInterface = com.queryInterface;
 const makeSwapChainDesc = com.makeSwapChainDesc;
 const compileShader = com.compileShader;
@@ -60,6 +63,8 @@ pub fn createSwapChain(self: *Backend, width: i32, height: i32) !void {
     if (get_adapter(dxgi_device, &adapter) < 0) return error.D3D11NoSwapChain;
     defer release(adapter);
     self.readAdapterName(adapter.?);
+    const set_max_latency = method(dxgi_device, 12, *const fn (*anyopaque, u32) callconv(.winapi) i32);
+    _ = set_max_latency(dxgi_device, 1);
 
     const get_parent = method(adapter.?, 6, *const fn (*anyopaque, *const Guid, *?*anyopaque) callconv(.winapi) i32);
     var factory: ?*anyopaque = null;
@@ -69,9 +74,12 @@ pub fn createSwapChain(self: *Backend, width: i32, height: i32) !void {
     }
     defer release(factory);
 
-    if (!self.tryFlipSwapChain(factory.?, width, height)) {
+    if (!self.tryFlipSwapChain(factory.?, width, height, dxgi_swap_chain_flag_frame_latency_waitable) and
+        !self.tryFlipSwapChain(factory.?, width, height, 0))
+    {
         try self.createBitbltSwapChain(factory.?, width, height);
     }
+    self.takeFrameLatencyWait();
     const associate = method(factory.?, 8, *const fn (*anyopaque, w.HWND, u32) callconv(.winapi) i32);
     _ = associate(factory.?, self.hwnd, dxgi_mwa_no_window_changes | dxgi_mwa_no_alt_enter);
 }
@@ -86,7 +94,17 @@ pub fn readAdapterName(self: *Backend, adapter: *anyopaque) void {
     self.adapter_name_len = std.mem.trimRight(u8, self.adapter_name[0..n], " ").len;
 }
 
-pub fn tryFlipSwapChain(self: *Backend, factory: *anyopaque, width: i32, height: i32) bool {
+pub fn takeFrameLatencyWait(self: *Backend) void {
+    if (self.swap_chain_flags & dxgi_swap_chain_flag_frame_latency_waitable == 0) return;
+    const chain2 = queryInterface(self.swap_chain.?, &iid_dxgi_swap_chain2) orelse return;
+    defer release(chain2);
+    const set_latency = method(chain2, 31, *const fn (*anyopaque, u32) callconv(.winapi) i32);
+    if (set_latency(chain2, 1) < 0) return;
+    const get_wait = method(chain2, 33, *const fn (*anyopaque) callconv(.winapi) ?w.HANDLE);
+    self.frame_wait = get_wait(chain2);
+}
+
+pub fn tryFlipSwapChain(self: *Backend, factory: *anyopaque, width: i32, height: i32, flags: u32) bool {
     const desc = SwapChainDesc1{
         .width = @intCast(width),
         .height = @intCast(height),
@@ -98,12 +116,13 @@ pub fn tryFlipSwapChain(self: *Backend, factory: *anyopaque, width: i32, height:
         .scaling = dxgi_scaling_none,
         .swap_effect = dxgi_swap_effect_flip_discard,
         .alpha_mode = dxgi_alpha_mode_ignore,
-        .flags = 0,
+        .flags = flags,
     };
     const create = method(factory, 15, *const fn (*anyopaque, *anyopaque, w.HWND, *const SwapChainDesc1, ?*const anyopaque, ?*anyopaque, *?*anyopaque) callconv(.winapi) i32);
     var swap_chain: ?*anyopaque = null;
     if (create(factory, self.device.?, self.hwnd, &desc, null, null, &swap_chain) < 0) return false;
     self.swap_chain = swap_chain orelse return false;
+    self.swap_chain_flags = flags;
     return true;
 }
 
@@ -275,7 +294,37 @@ pub fn ensureBackdropSurface(self: *Backend) !void {
     self.backdrop_view = view;
 }
 
-pub fn drawGlassOp(self: *Backend, quad_index: u32) !void {
+pub fn backdropBox(self: *const Backend, verts: []const f32, quad_index: u32) ?Box {
+    const at = @as(usize, quad_index) * r.floats_per_quad;
+    if (at + r.floats_per_quad > verts.len) return null;
+    const q = verts[at .. at + r.floats_per_quad];
+    var mx: f32 = 4;
+    var my: f32 = 4;
+    if (q[11] == r.mode_swipe) {
+        mx += @abs(q[10]) * 0.6 + 26;
+    } else {
+        mx += @max(q[28], 1) + 3;
+        my += @max(q[28], 1) + 3;
+    }
+    const vw: f32 = @floatFromInt(self.width);
+    const vh: f32 = @floatFromInt(self.height);
+    const left = std.math.clamp(@floor(@min(q[0], q[2]) - mx), 0, vw);
+    const top = std.math.clamp(@floor(@min(q[1], q[3]) - my), 0, vh);
+    const right = std.math.clamp(@ceil(@max(q[0], q[2]) + mx), 0, vw);
+    const bottom = std.math.clamp(@ceil(@max(q[1], q[3]) + my), 0, vh);
+    if (!(right > left and bottom > top)) return null;
+    return .{
+        .left = @intFromFloat(left),
+        .top = @intFromFloat(top),
+        .front = 0,
+        .right = @intFromFloat(right),
+        .bottom = @intFromFloat(bottom),
+        .back = 1,
+    };
+}
+
+pub fn drawGlassOp(self: *Backend, quad_index: u32, verts: []const f32) !void {
+    const box = backdropBox(self, verts, quad_index) orelse return;
     try self.ensureBackdropSurface();
     const get_buffer = method(self.swap_chain.?, 9, *const fn (*anyopaque, u32, *const Guid, *?*anyopaque) callconv(.winapi) i32);
     const iid = Guid{
@@ -292,8 +341,8 @@ pub fn drawGlassOp(self: *Backend, quad_index: u32) !void {
     const null_view = [1]?*anyopaque{null};
     set_ps_views(self.context.?, 2, 1, &null_view[0]);
 
-    const copy = method(self.context.?, 47, *const fn (*anyopaque, *anyopaque, *anyopaque) callconv(.winapi) void);
-    copy(self.context.?, self.backdrop_texture.?, back_buffer.?);
+    const copy = method(self.context.?, 46, *const fn (*anyopaque, *anyopaque, u32, u32, u32, u32, *anyopaque, u32, *const Box) callconv(.winapi) void);
+    copy(self.context.?, self.backdrop_texture.?, 0, box.left, box.top, 0, back_buffer.?, 0, &box);
 
     const views = [1]?*anyopaque{self.backdrop_view.?};
     set_ps_views(self.context.?, 2, 1, &views[0]);

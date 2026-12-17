@@ -78,6 +78,10 @@ pub const Backend = struct {
     adapter_name: [384]u8 = undefined,
     adapter_name_len: usize = 0,
     vsync: bool = true,
+    swap_chain_flags: u32 = 0,
+    frame_wait: ?w.HANDLE = null,
+    present_interval: u32 = 1,
+    frame_token: bool = false,
 
     pub fn init(a: std.mem.Allocator, hwnd: w.HWND, width: i32, height: i32) !Backend {
         var self = try initDevice(a);
@@ -165,6 +169,7 @@ pub const Backend = struct {
         release(self.render_target);
         release(self.context);
         release(self.device);
+        if (self.frame_wait) |h| _ = w.CloseHandle(h);
         release(self.swap_chain);
         if (self.d3d_dll) |dll| _ = w.FreeLibrary(dll);
         self.* = undefined;
@@ -196,7 +201,7 @@ pub const Backend = struct {
         release(self.render_target);
         self.render_target = null;
         const resize = method(self.swap_chain.?, 13, *const fn (*anyopaque, u32, u32, u32, u32, u32) callconv(.winapi) i32);
-        const hr = resize(self.swap_chain.?, 0, @intCast(width), @intCast(height), 0, 0);
+        const hr = resize(self.swap_chain.?, 0, @intCast(width), @intCast(height), 0, self.swap_chain_flags);
         if (hr < 0) return error.D3D11ResizeFailed;
         self.width = width;
         self.height = height;
@@ -217,10 +222,21 @@ pub const Backend = struct {
         return self.vsync;
     }
 
+    pub fn hasFrameWait(self: *const Backend) bool {
+        return self.frame_wait != null;
+    }
+
+    pub fn waitForFrame(self: *Backend, timeout_ms: u32) void {
+        if (self.frame_token) return;
+        const h = self.frame_wait orelse return;
+        if (w.WaitForSingleObject(h, timeout_ms) == 0) self.frame_token = true;
+    }
+
     pub fn present(self: *Backend, rr: *r.Renderer) !void {
         try self.drawFrame(rr);
         const present_fn = method(self.swap_chain.?, 8, *const fn (*anyopaque, u32, u32) callconv(.winapi) i32);
-        const interval: u32 = if (rr.win.size_move or !self.vsync) 0 else 1;
+        const interval: u32 = if (rr.win.size_move or !self.vsync) 0 else self.present_interval;
+        self.frame_token = false;
         if (present_fn(self.swap_chain.?, interval, 0) < 0) return error.D3D11PresentFailed;
         rr.damaged_px = self.width * self.height;
     }
@@ -272,7 +288,7 @@ pub const Backend = struct {
                         self.restore2DPipeline();
                         pipeline_3d = false;
                     }
-                    try self.drawGlassOp(op.a);
+                    try self.drawGlassOp(op.a, rr.verts.items);
                 },
             }
         }
@@ -288,6 +304,7 @@ pub const Backend = struct {
     pub const createSwapChain = pipeline.createSwapChain;
     pub const readAdapterName = pipeline.readAdapterName;
     pub const tryFlipSwapChain = pipeline.tryFlipSwapChain;
+    pub const takeFrameLatencyWait = pipeline.takeFrameLatencyWait;
     pub const createBitbltSwapChain = pipeline.createBitbltSwapChain;
     pub const createSurface = pipeline.createSurface;
     pub const createEmbeddedShaders = pipeline.createEmbeddedShaders;

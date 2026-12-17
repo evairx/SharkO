@@ -5,6 +5,8 @@ const images = @import("renderer/images.zig");
 
 pub const Color = struct { r: f32 = 0, g: f32 = 0, b: f32 = 0, a: f32 = 0 };
 
+pub const window_background = Color{ .r = 3.0 / 255.0, .g = 21.0 / 255.0, .b = 40.0 / 255.0, .a = 1 };
+
 pub const AtlasRegion = struct { x: i32 = 0, y: i32 = 0, w: i32 = 0, h: i32 = 0 };
 
 pub const ClipRect = struct { x0: i32, y0: i32, x1: i32, y1: i32 };

@@ -35,7 +35,13 @@ const GpuInitState = struct {
             self.ready.store(true, .release);
             self.win.signal();
         }
-        var backend = d3d11.Backend.initDevice(self.a) catch |err| {
+        var backend = if (window.takePrewarmedGpu()) |pre| switch (pre) {
+            .ready => |b| b,
+            .failed => |name| {
+                self.failure = name;
+                return;
+            },
+        } else d3d11.Backend.initDevice(self.a) catch |err| {
             self.failure = @errorName(err);
             return;
         };
@@ -147,7 +153,15 @@ pub fn renderLoop(win: *Window) void {
     while (!win.quit.load(.monotonic)) {
         const size_now = clientSize(win);
         const size_pending = win.size_move.load(.monotonic) and size_now.w > 0 and size_now.h > 0 and !win.presentedMatches(size_now.w, size_now.h);
-        if (!size_pending) pacer.wait(framePeriod(refresh.get(win.hwnd), win.size_move.load(.monotonic)));
+        if (!size_pending) {
+            const hz = refresh.get(win.hwnd);
+            const moving = win.size_move.load(.monotonic);
+            const foreground = pacing.isForeground();
+            if (win.gpu_active) win.gpu_backend.?.present_interval = pacing.vsyncInterval(hz);
+            if (win.gpu_active and foreground and !moving and win.gpu_backend.?.hasFrameWait()) {
+                win.gpu_backend.?.waitForFrame(pacing.frame_wait_timeout_ms);
+            } else pacer.wait(framePeriod(hz, moving, foreground));
+        }
 
         if (win.quit.load(.monotonic)) break;
 

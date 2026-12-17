@@ -16,5 +16,12 @@ pub extern "gdi32" fn BitBlt(HDC, i32, i32, i32, i32, ?HDC, i32, i32, u32) callc
 pub extern "gdi32" fn GetStockObject(i32) callconv(.winapi) ?HGDIOBJ;
 pub extern "dwmapi" fn DwmFlush() callconv(.winapi) i32;
 pub extern "dwmapi" fn DwmSetWindowAttribute(HWND, u32, *const anyopaque, u32) callconv(.winapi) i32;
+
+const dwmwa_cloak: u32 = 13;
+
+pub fn cloakWindow(h: HWND, hidden: bool) void {
+    const v: u32 = if (hidden) 1 else 0;
+    _ = DwmSetWindowAttribute(h, dwmwa_cloak, &v, @sizeOf(u32));
+}
 pub extern "advapi32" fn RegGetValueW(usize, [*:0]const u16, [*:0]const u16, u32, ?*anyopaque, ?*anyopaque, ?*u32) callconv(.winapi) i32;
 pub extern "comdlg32" fn GetOpenFileNameW(*OPENFILENAMEW) callconv(.winapi) i32;

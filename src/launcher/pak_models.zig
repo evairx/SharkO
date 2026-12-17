@@ -7,9 +7,20 @@ pub const Packed = struct {
 };
 
 var bytes: []const u8 = &.{};
+var owner: ?std.mem.Allocator = null;
 
-pub fn install(pak_bytes: []const u8) void {
+pub fn install(pak_bytes: []const u8, allocator: std.mem.Allocator) void {
     bytes = pak_bytes;
+    owner = allocator;
+}
+
+pub fn release() usize {
+    const a = owner orelse return 0;
+    const len = bytes.len;
+    a.free(bytes);
+    bytes = &.{};
+    owner = null;
+    return len;
 }
 
 pub fn find(name: []const u8) ?Packed {

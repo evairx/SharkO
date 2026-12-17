@@ -191,6 +191,10 @@ fn runApp(console: DevConsole) !void {
     defer if (lato_bold) |f| a.free(f);
     const lato_black = latoFace(a, "Lato-Black");
     defer if (lato_black) |f| a.free(f);
+    if (@hasDecl(models, "release")) {
+        const freed = models.release();
+        if (freed > 0) motor.devtrace.mark("assets.pak ya no hace falta: libero {d} KB de RAM.", .{freed / 1024});
+    }
 
     var win = ui.window("Crear un documento");
     _ = win.size(1240, 680).maximize().fontWeightBytes(lato_bold, lato_black);

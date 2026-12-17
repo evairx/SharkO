@@ -1,6 +1,7 @@
 const std = @import("std");
 const pak = @import("pak");
 const font = @import("font");
+const image = @import("glbpack_image.zig");
 
 const Value = std.json.Value;
 
@@ -204,6 +205,21 @@ pub fn slimGlb(a: std.mem.Allocator, raw: []const u8, keep: ?[]const []const u8)
         }
     }
 
+    const swaps = try a.alloc(?[]const u8, views.len);
+    @memset(swaps, null);
+    if (root.object.getPtr("images")) |images| {
+        for (images.array.items) |img| {
+            const mime = field(img, "mimeType") orelse continue;
+            if (mime != .string or !std.mem.eql(u8, mime.string, "image/jpeg")) continue;
+            const vi = try intOf(field(img, "bufferView") orelse continue);
+            if (vi >= views.len) return error.BadGlb;
+            const off: usize = if (field(views[vi], "byteOffset")) |o| try intOf(o) else 0;
+            const len: usize = try intOf(field(views[vi], "byteLength") orelse return error.BadGlb);
+            if (off + len > bin.len) return error.TruncatedGlb;
+            swaps[vi] = try image.shrinkJpeg(a, bin[off .. off + len]);
+        }
+    }
+
     const acc_map = try remap(a, acc_used);
     const view_map = try remap(a, view_used);
 
@@ -219,7 +235,10 @@ pub fn slimGlb(a: std.mem.Allocator, raw: []const u8, keep: ?[]const []const u8)
         copy.object = try view.object.clone();
         try copy.object.put("byteOffset", .{ .integer = @intCast(new_bin.items.len) });
         try copy.object.put("buffer", .{ .integer = 0 });
-        try new_bin.appendSlice(bin[off .. off + len]);
+        if (swaps[i]) |bytes| {
+            try copy.object.put("byteLength", .{ .integer = @intCast(bytes.len) });
+            try new_bin.appendSlice(bytes);
+        } else try new_bin.appendSlice(bin[off .. off + len]);
         try new_views.append(copy);
     }
     try padTo4(&new_bin, 0);

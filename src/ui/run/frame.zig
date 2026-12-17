@@ -12,7 +12,7 @@ const syncDirtyBounds = damage.syncDirtyBounds;
 const collectPartialClips = damage.collectPartialClips;
 const toDevClips = damage.toDevClips;
 const fromDevClips = damage.fromDevClips;
-const window_color = gpu.Color{ .r = 1, .g = 1, .b = 1, .a = 1 };
+const window_color = gpu.window_background;
 const frame_mutex = &run.frame_mutex;
 const App = run.App;
 
