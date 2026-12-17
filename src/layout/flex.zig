@@ -247,6 +247,10 @@ pub fn initFlexItem(it: *flexItem, c: *Node, st: *const Style, inner: optv, pct:
             var sp = spacev{ .{ .kind = .max_content }, .{ .kind = .max_content } };
             sp[main2] = .{ .kind = kind };
             sp[cross2] = it2.cross_avail;
+            if (!k[cross2].ok and it2.hi[cross2].ok and sp[cross2].kind != .min_content) {
+                const cap = @max(it2.hi[cross2].v, it2.pb[cross2]);
+                sp[cross2] = Space.definite(if (sp[cross2].kind == .definite) @min(sp[cross2].v, cap) else cap);
+            }
             return computeNode(cnode, .{ .known = k, .parent = pc, .avail = sp, .content = true })[main2];
         }
     };

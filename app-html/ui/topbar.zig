@@ -101,9 +101,12 @@ pub fn buildTopBar(a: std.mem.Allocator, bar_state: *TopBar) !*ui.Element {
         .children(&.{ chat_on, chat_icon })
         .on_click_fn(TopBar.onChat, bar_state);
 
+    const spacer = try ui.div(a);
+    _ = spacer.flex1().h(ui.px(1));
+
     const bar = try ui.div(a);
     _ = bar.relative().z(90).wFull().h(ui.px(height)).flexShrink(0).flex().itemsCenter().px(8).gap(2)
         .bgColor(ui.rgba(bar_bg)).with(.{ .shadow = bar_shadow })
-        .children(&.{ close_btn, fullscreen_btn, minimize_btn, divider, chat_btn });
+        .children(&.{ spacer, chat_btn, divider, minimize_btn, fullscreen_btn, close_btn });
     return bar;
 }
