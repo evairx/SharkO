@@ -70,7 +70,7 @@ pub const Hud = if (!build_options.devtools) struct {
         _ = panel.p2(5, 10).bg(0xB4000000).children(&.{ l_fps, l_ms, l_api });
 
         const root = try element.Element.create(a, .div);
-        _ = root.flex().itemsStart().p(8).fontSize(13).children(&.{panel});
+        _ = root.flex().itemsStart().p4(48, 8, 8, 8).fontSize(13).children(&.{panel});
 
         rt.resolve(ts, root, rt.default_color, rt.default_font_size);
 

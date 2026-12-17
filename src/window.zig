@@ -10,6 +10,7 @@ const pacing = @import("window/pacing.zig");
 const render_loop = @import("window/render_loop.zig");
 const gpu_prewarm = @import("window/gpu_prewarm.zig");
 pub const exit = @import("window/exit.zig");
+pub const frame = @import("window/frame.zig");
 
 pub const prewarmGpu = gpu_prewarm.start;
 pub const takePrewarmedGpu = gpu_prewarm.take;
@@ -332,6 +333,8 @@ pub fn run(a: std.mem.Allocator, opts: Options, paint: *const fn (*r.Renderer, ?
         if (opts.maximized and w.IsZoomed(hwnd) == 0) _ = w.ShowWindow(hwnd, w.SW_MAXIMIZE);
     }
 
+    frame.attach(win.hwnd);
+    defer frame.detach();
     win.render_thread = try std.Thread.spawn(.{}, renderLoop, .{&win});
     win.signal();
 

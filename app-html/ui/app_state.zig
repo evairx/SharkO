@@ -4,6 +4,7 @@ const motor = @import("motor");
 const ocean_mod = @import("../ocean.zig");
 const slide = @import("slide.zig");
 const ui_file = @import("../ui.zig");
+const topbar = @import("topbar.zig");
 const w = motor.win32;
 const ui = motor.ui;
 const dev_console = build_options.devtools;
@@ -111,8 +112,10 @@ pub const AppState = struct {
     pointer_down_valid: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
     pointer_down_x: f32 = 0,
     pointer_down_y: f32 = 0,
+    top_bar: topbar.TopBar = .{},
 
     pub fn deinit(self: *AppState) void {
+        self.top_bar.deinit();
         for (&self.attachment_names) |*name| name.deinit();
         for (&self.attachment_visible) |*visible| visible.deinit();
         for (&self.card_motion) |*m| m.deinit();
@@ -261,6 +264,7 @@ pub const AppState = struct {
         self.ocean.panTo(1, ocean_mod.pan_after_whale_seconds);
         self.ocean.pointerLeft();
         self.ocean_mutex.unlock();
+        self.top_bar.enterWorkspace();
         self.view_workspace.set(true);
         self.transition_active.set(true);
     }

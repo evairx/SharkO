@@ -5,6 +5,7 @@ const window = @import("../window.zig");
 const Key = window.Key;
 const Window = window.Window;
 const exit = window.exit;
+const frame = window.frame;
 const setLiveResize = window.setLiveResize;
 
 pub const WM_APP: u32 = 0x8000;
@@ -57,6 +58,20 @@ pub fn wndProc(hwnd: w.HWND, msg: u32, wparam: w.WPARAM, lparam: w.LPARAM) callc
             }
             _ = w.InvalidateRect(hwnd, null, 0);
             return 0;
+        },
+        frame.WM_FRAME => {
+            const cmd = frame.command(wparam) orelse return 0;
+            if (cmd == .close) {
+                win.close_source = "botón cerrar de la barra de la app";
+                _ = w.PostMessageW(hwnd, w.WM_CLOSE, 0, 0);
+            } else frame.apply(hwnd, cmd);
+            return 0;
+        },
+        frame.WM_NCCALCSIZE => {
+            if (frame.ncCalcSize(hwnd, wparam, lparam)) |res| return res;
+        },
+        frame.WM_NCHITTEST => {
+            if (frame.ncHitTest(hwnd, lparam)) |res| return res;
         },
         w.WM_PAINT => {
             var ps: w.PAINTSTRUCT = undefined;
