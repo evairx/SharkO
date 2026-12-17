@@ -3,6 +3,8 @@ const motor = @import("motor");
 const app_state = @import("app_state.zig");
 const picker = @import("picker.zig");
 const chat = @import("chat.zig");
+const slide = @import("slide.zig");
+const slide_image = @import("slide_image.zig");
 const ocean_mod = @import("../ocean.zig");
 const w = motor.win32;
 const ui = motor.ui;
@@ -14,7 +16,9 @@ const showPickedAttachments = picker.showPickedAttachments;
 pub fn paintOcean(rr: *gpu.Renderer, x: f32, y: f32, width: f32, height: f32, scale: f32, raw: ?*anyopaque) void {
     const self: *AppState = @ptrCast(@alignCast(raw.?));
     showPickedAttachments(self);
+    slide_image.showPickedImage(self);
     fitChat(self);
+    slide.fitSlide(self);
     self.ocean_mutex.lock();
     defer self.ocean_mutex.unlock();
     self.ocean.mouse_in_composer = self.composer_hovered.load(.acquire);

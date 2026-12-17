@@ -105,7 +105,11 @@ pub fn image(a: std.mem.Allocator, source: []const u8) !*Element {
 pub const PreparedImage = media_elem.Prepared;
 
 pub fn prepareImageThumbnail(a: std.mem.Allocator, source: []const u8, side: u32) !PreparedImage {
-    return media_elem.Prepared.load(a, source, false, @max(side, 1));
+    return media_elem.Prepared.load(a, source, false, @max(side, 1), .square);
+}
+
+pub fn prepareImageFit(a: std.mem.Allocator, source: []const u8, max_side: u32) !PreparedImage {
+    return media_elem.Prepared.load(a, source, false, @max(max_side, 1), .whole);
 }
 
 pub const inputText = primitives.inputText;

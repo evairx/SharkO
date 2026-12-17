@@ -83,7 +83,7 @@ zig build test                                    :: runs every unit test (layou
 
 With `launcher` (how CI builds every dev release), the app ships as four files:
 
-- `<name>.exe`: only the first frame. It opens the app's window (same title and size), draws on the CPU the ocean with a little 2D motion (light under the surface, swaying kelp, distant sharks swimming with their shadow on the seafloor, using the silhouette measured on their 3D models) and the spinner at the bottom right, at the screen's refresh rate up to 120 Hz, and carries nothing of the app. "Actualizando" shows next to the spinner only while it really is looking for or downloading a version.
+- `<name>.exe`: only the first frame. It opens the app's window (same title, maximized), draws on the CPU the ocean with a little 2D motion (light under the surface, swaying kelp, distant sharks swimming with their shadow on the seafloor, using the silhouette measured on their 3D models) and the spinner at the bottom right, at the screen's refresh rate up to 120 Hz, and carries nothing of the app. "Actualizando" shows next to the spinner only while it really is looking for or downloading a version.
 - `<name>.dll`: Direct3D 11 and the whole app.
 - `<name>.pak`: the 3D models with their textures, which the DLL loads at startup.
 - `<name>.engine.dll`: the local database (SQLite) and updates. The exe does not carry it: it downloads it the first time.
@@ -107,7 +107,7 @@ How it starts:
 ## Keys and variables in `dev` mode
 
 - **F1**: on-screen HUD with three lines: FPS, ms per frame and render API.
-- **VSync** is always on: FPS follow the monitor's refresh rate (60 Hz → 60, 75 Hz → 75), capped at 120.
+- **VSync** is always on: FPS follow the monitor's refresh rate (60 Hz → 60, 75 Hz → 75). Monitors faster than 120 Hz (144, 165, 200, 240 Hz) run at 120 FPS.
 - **F2**: separate DevTools-style components window (layout/paint per element).
 - **Log console** (`app-html`): opens behind the app and shows every input submission: first the attached files as `[name.extension](full path)` and then the message.
 - `GOLAYOUT_LOG`: path of the performance log file (by default next to the `.exe`).

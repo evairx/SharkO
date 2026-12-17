@@ -169,6 +169,9 @@ app-html/
   index.html          HTML + Tailwind visual UI (`<body>...</body>` only)
   ui.zig              Editable Zig UI generated from index.html (where AI adds interactivity)
   motion.zig          Tweens and GSAP-style easing curves (written here, no library)
+  ui/slide*.zig       Slide editor on the second screen, left of the chat: a 16:9 slide where
+                      "Texto", "Imagen" and "Cuadrado" add items that are dragged like app-zig's
+                      cards (fixed slots shown with displayStore; slide_place.zig holds the tested math)
   models/             Shark .glb files as exported; clips.txt lists the clips the app plays
   ui.backup.zig       Previous app-html interface preserved before redesign
 README.md             User-facing project overview and quickstart (English)
@@ -211,7 +214,7 @@ Environment variables:
 | `GOLAYOUT_LOG` | Path of the performance log (default: next to the executable). |
 | `GOLAYOUT_PROFILE_CSV` | Writes one CSV row per frame with each phase in ms. |
 
-Keys: **F1** HUD (FPS, ms per frame, render API), **F2** Components panel (React DevTools style). VSync is always on (monitor refresh, capped at 120 FPS).
+Keys: **F1** HUD (FPS, ms per frame, render API), **F2** Components panel (React DevTools style). VSync is always on: FPS follow the monitor refresh (60 Hz → 60, 75 Hz → 75); monitors faster than 120 Hz (144, 165, 200, 240 Hz) run at 120 FPS.
 
 ## Rendering architecture
 
@@ -220,7 +223,7 @@ The renderer produces an immutable frame description; a backend executes it. Kee
 1. **Frame recording (`renderer.zig`)** — emits quads (`24` floats each: rect, padded rect, size/mode, radii, fill, border), glyph atlas uploads and draw/image ops. No backend-specific code here.
 2. **CPU backend (`cpubackend.zig`)** — owns an amortized, preserved DIB and blits only damaged rectangles. Full-frame damage uses a hash-based multiset diff with a perimeter-strip delta; partial-frame mode uses `resolvePartialClips`, which splits overlaps into strictly disjoint rects and never invents pixels outside `paintClipped`.
 3. **Rasterizer (`raster.zig`)** — premultiplied source-over, rounded-box SDF coverage. Keep the existing fast paths: opaque occlusion culling, integer fill for axis-aligned solid rects, bulk fills compiled to vector stores, and horizontal-band parallelism only for large frames.
-4. **Hybrid CPU → DX11** — a worker creates the Direct3D 11 device, shaders and pipeline as soon as the render loop starts, while the CPU draws the first frames; the shaders are bytecode the build compiled (`src/tools/hlslpack.zig`), so nothing is compiled at start (a build host without `d3dcompiler_47.dll` falls back to compiling `src/shaders/dx11/*.hlsl` at start). The swapchain is created only after the first CPU frame reached the visible window. Switch only at a frame boundary after CPU has presented and DX11 is ready; full-frame DX11 rendering disables partial repaint and releases the CPU DIB/backend, which is recreated on GPU failure. `zig build test-d3d11` runs a hidden-window pixel/readback test; the CPU rasterizer remains the reference path.
+4. **Hybrid CPU → DX11** — a worker creates the Direct3D 11 device, shaders and pipeline while the CPU draws the first frames: in launcher builds it starts as soon as the app DLL starts, in parallel with reading the pak (`motor.window.prewarmGpu`), otherwise when the render loop starts; the shaders are bytecode the build compiled (`src/tools/hlslpack.zig`), so nothing is compiled at start (a build host without `d3dcompiler_47.dll` falls back to compiling `src/shaders/dx11/*.hlsl` at start). The swapchain is created only after the first CPU frame reached the visible window. Switch only at a frame boundary after CPU has presented and DX11 is ready; full-frame DX11 rendering disables partial repaint and releases the CPU DIB/backend, which is recreated on GPU failure. `zig build test-d3d11` runs a hidden-window pixel/readback test; the CPU rasterizer remains the reference path.
 
 Rules for rendering changes:
 

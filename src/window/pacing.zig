@@ -14,21 +14,17 @@ pub fn isForeground() bool {
     return pid == w.GetCurrentProcessId();
 }
 
-pub fn vsyncInterval(hz: u32) u32 {
-    const h = @max(hz, 30);
-    if (h <= max_fps) return 1;
-    return (h + max_fps - 1) / max_fps;
-}
-
 pub fn targetHz(hz: u32) u32 {
-    const h = @max(hz, 30);
-    return h / vsyncInterval(h);
+    return std.math.clamp(hz, 30, max_fps);
 }
 
-pub fn framePeriod(hz: u32, size_move: bool, foreground: bool) i64 {
+pub fn framePeriod(hz: u32, foreground: bool) i64 {
     if (!foreground) return background_frame_period_ns;
-    if (size_move) return @divTrunc(std.time.ns_per_s, @as(i64, @min(@max(hz, 30), max_fps)));
     return @divTrunc(std.time.ns_per_s, @as(i64, targetHz(hz)));
+}
+
+pub fn monitorFasterThanCap(hz: u32) bool {
+    return hz > max_fps;
 }
 
 pub const RefreshRate = struct {
@@ -92,3 +88,20 @@ pub const FramePacer = struct {
         std.time.sleep(@intCast(d));
     }
 };
+
+test "frames follow the monitor up to 120 FPS" {
+    try std.testing.expectEqual(@as(u32, 60), targetHz(60));
+    try std.testing.expectEqual(@as(u32, 75), targetHz(75));
+    try std.testing.expectEqual(@as(u32, 100), targetHz(100));
+    try std.testing.expectEqual(@as(u32, 120), targetHz(120));
+    try std.testing.expectEqual(@as(u32, 120), targetHz(144));
+    try std.testing.expectEqual(@as(u32, 120), targetHz(165));
+    try std.testing.expectEqual(@as(u32, 120), targetHz(200));
+    try std.testing.expectEqual(@as(u32, 120), targetHz(240));
+    try std.testing.expectEqual(@as(u32, 30), targetHz(0));
+    try std.testing.expect(!monitorFasterThanCap(120));
+    try std.testing.expect(monitorFasterThanCap(144));
+    try std.testing.expectEqual(@divTrunc(std.time.ns_per_s, @as(i64, 120)), framePeriod(144, true));
+    try std.testing.expectEqual(@divTrunc(std.time.ns_per_s, @as(i64, 75)), framePeriod(75, true));
+    try std.testing.expectEqual(@divTrunc(std.time.ns_per_s, @as(i64, 30)), framePeriod(144, false));
+}

@@ -2,6 +2,7 @@ const std = @import("std");
 const build_options = @import("build_options");
 const motor = @import("motor");
 const ocean_mod = @import("../ocean.zig");
+const slide = @import("slide.zig");
 const ui_file = @import("../ui.zig");
 const w = motor.win32;
 const ui = motor.ui;
@@ -104,6 +105,7 @@ pub const AppState = struct {
     picked_mutex: std.Thread.Mutex = .{},
     picked: [attachment_count]PickedAttachment = undefined,
     picked_count: usize = 0,
+    slide: slide.SlideState = .{},
     ocean: ocean_mod.Ocean = .{},
     ocean_mutex: std.Thread.Mutex = .{},
     pointer_down_valid: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
@@ -169,6 +171,7 @@ pub const AppState = struct {
         self.has_text.deinit();
         self.menu_open.deinit();
         self.is_docx.deinit();
+        self.slide.deinit();
         self.ocean_mutex.lock();
         defer self.ocean_mutex.unlock();
         self.ocean.deinit();

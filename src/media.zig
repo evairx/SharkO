@@ -207,6 +207,8 @@ const fetchHttp = http.fetchHttp;
 
 pub const decodeRasterImage = gdiplus.decodeRasterImage;
 pub const decodeRasterThumbnail = gdiplus.decodeRasterThumbnail;
+pub const decodeRasterFit = gdiplus.decodeRasterFit;
+pub const fitSize = gdiplus.fitSize;
 
 fn startsWithIgnoreCase(s: []const u8, prefix: []const u8) bool {
     if (s.len < prefix.len) return false;

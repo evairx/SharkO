@@ -231,40 +231,77 @@ pub fn decodeRasterThumbnail(a: std.mem.Allocator, bytes: []const u8, side: u32)
 
     const out = try a.alloc(u8, @as(usize, out_side) * out_side * 4);
     errdefer a.free(out);
-    try boxDownscale(a, &bd, crop, out, out_side);
+    try boxDownscale(a, &bd, crop, crop, out, out_side, out_side);
     return .{ .w = @intCast(out_side), .h = @intCast(out_side), .bgra = out };
 }
 
-fn boxDownscale(a: std.mem.Allocator, bd: *const GpBitmapData, n: u32, dst: []u8, m: u32) !void {
-    const V = @Vector(4, f32);
-    const acc = try a.alloc(V, n);
-    defer a.free(acc);
-    const step = @as(f32, @floatFromInt(n)) / @as(f32, @floatFromInt(m));
-    const inv_area: V = @splat(1.0 / (step * step));
-    const last: f32 = @floatFromInt(n);
+pub fn fitSize(sw: u32, sh: u32, max_side: u32) [2]u32 {
+    const long = @max(sw, sh);
+    if (long <= max_side) return .{ sw, sh };
+    const k = @as(f64, @floatFromInt(max_side)) / @as(f64, @floatFromInt(long));
+    const dw: u32 = @intFromFloat(@round(@as(f64, @floatFromInt(sw)) * k));
+    const dh: u32 = @intFromFloat(@round(@as(f64, @floatFromInt(sh)) * k));
+    return .{ @max(dw, 1), @max(dh, 1) };
+}
 
-    for (0..m) |oy| {
+pub fn decodeRasterFit(a: std.mem.Allocator, bytes: []const u8, max_side: u32) !DecodedBitmap {
+    if (max_side == 0) return MediaError.ImageDecodeFailed;
+    var bitmap = try GdipBitmap.open(bytes);
+    defer bitmap.close();
+    try bitmap.applyExifOrientation();
+
+    const sw = bitmap.w;
+    const sh = bitmap.h;
+    const size = fitSize(sw, sh, max_side);
+    var bd: GpBitmapData = undefined;
+    try bitmap.lock(.{ .X = 0, .Y = 0, .Width = @intCast(sw), .Height = @intCast(sh) }, &bd);
+    defer bitmap.unlock(&bd);
+
+    const out = try a.alloc(u8, @as(usize, size[0]) * size[1] * 4);
+    errdefer a.free(out);
+    if (size[0] == sw and size[1] == sh) {
+        const row_bytes: usize = @as(usize, sw) * 4;
+        for (0..sh) |y| {
+            @memcpy(out[y * row_bytes .. (y + 1) * row_bytes], lockedRow(&bd, sh, y)[0..row_bytes]);
+        }
+    } else {
+        try boxDownscale(a, &bd, sw, sh, out, size[0], size[1]);
+    }
+    return .{ .w = @intCast(size[0]), .h = @intCast(size[1]), .bgra = out };
+}
+
+fn boxDownscale(a: std.mem.Allocator, bd: *const GpBitmapData, sw: u32, sh: u32, dst: []u8, dw: u32, dh: u32) !void {
+    const V = @Vector(4, f32);
+    const acc = try a.alloc(V, sw);
+    defer a.free(acc);
+    const step_x = @as(f32, @floatFromInt(sw)) / @as(f32, @floatFromInt(dw));
+    const step_y = @as(f32, @floatFromInt(sh)) / @as(f32, @floatFromInt(dh));
+    const inv_area: V = @splat(1.0 / (step_x * step_y));
+    const last_x: f32 = @floatFromInt(sw);
+    const last_y: f32 = @floatFromInt(sh);
+
+    for (0..dh) |oy| {
         @memset(acc, @splat(0));
-        const y_lo = @as(f32, @floatFromInt(oy)) * step;
-        const y_hi = @min(y_lo + step, last);
+        const y_lo = @as(f32, @floatFromInt(oy)) * step_y;
+        const y_hi = @min(y_lo + step_y, last_y);
         var sy: usize = @intFromFloat(@floor(y_lo));
-        while (sy < n and @as(f32, @floatFromInt(sy)) < y_hi) : (sy += 1) {
+        while (sy < sh and @as(f32, @floatFromInt(sy)) < y_hi) : (sy += 1) {
             const fy = @as(f32, @floatFromInt(sy));
             const weight: V = @splat(@min(fy + 1, y_hi) - @max(fy, y_lo));
-            const row = lockedRow(bd, n, sy);
+            const row = lockedRow(bd, sh, sy);
             for (acc, 0..) |*sum, x| {
                 const px: @Vector(4, u8) = row[x * 4 ..][0..4].*;
                 sum.* += @as(V, @floatFromInt(px)) * weight;
             }
         }
 
-        const out_row = dst[oy * m * 4 ..][0 .. m * 4];
-        for (0..m) |ox| {
-            const x_lo = @as(f32, @floatFromInt(ox)) * step;
-            const x_hi = @min(x_lo + step, last);
+        const out_row = dst[oy * dw * 4 ..][0 .. dw * 4];
+        for (0..dw) |ox| {
+            const x_lo = @as(f32, @floatFromInt(ox)) * step_x;
+            const x_hi = @min(x_lo + step_x, last_x);
             var total: V = @splat(0);
             var sx: usize = @intFromFloat(@floor(x_lo));
-            while (sx < n and @as(f32, @floatFromInt(sx)) < x_hi) : (sx += 1) {
+            while (sx < sw and @as(f32, @floatFromInt(sx)) < x_hi) : (sx += 1) {
                 const fx = @as(f32, @floatFromInt(sx));
                 total += acc[sx] * @as(V, @splat(@min(fx + 1, x_hi) - @max(fx, x_lo)));
             }

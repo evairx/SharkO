@@ -231,6 +231,37 @@ test "image thumbnail: centre square crop, exact box filter, no upscaling" {
     try std.testing.expectEqual(@as(i32, 6), kept.h);
 }
 
+test "image fit: keeps the whole picture and its proportion, exact box filter, no upscaling" {
+    const a = std.testing.allocator;
+    const red = [4]u8{ 0, 0, 255, 255 };
+    const blue = [4]u8{ 255, 0, 0, 255 };
+
+    try std.testing.expectEqual([2]u32{ 640, 360 }, media_mod.fitSize(1920, 1080, 640));
+    try std.testing.expectEqual([2]u32{ 360, 640 }, media_mod.fitSize(1080, 1920, 640));
+    try std.testing.expectEqual([2]u32{ 300, 200 }, media_mod.fitSize(300, 200, 640));
+    try std.testing.expectEqual([2]u32{ 640, 1 }, media_mod.fitSize(5000, 2, 640));
+
+    const wide = try splitBmp(a, 64, 32, 32);
+    defer a.free(wide);
+    const fit = try media_mod.decodeRasterFit(a, wide, 16);
+    defer a.free(fit.bgra);
+    try std.testing.expectEqual(@as(i32, 16), fit.w);
+    try std.testing.expectEqual(@as(i32, 8), fit.h);
+    for (0..8) |y| {
+        for (0..16) |x| try expectPixel(fit.bgra, 16, x, y, if (x < 8) red else blue);
+    }
+
+    const small = try splitBmp(a, 6, 10, 3);
+    defer a.free(small);
+    const kept = try media_mod.decodeRasterFit(a, small, 64);
+    defer a.free(kept.bgra);
+    try std.testing.expectEqual(@as(i32, 6), kept.w);
+    try std.testing.expectEqual(@as(i32, 10), kept.h);
+    for (0..10) |y| {
+        for (0..6) |x| try expectPixel(kept.bgra, 6, x, y, if (x < 3) red else blue);
+    }
+}
+
 test "image element thumbnail keeps only the small square in memory" {
     const a = std.testing.allocator;
     const bmp = try splitBmp(a, 400, 300, 200);

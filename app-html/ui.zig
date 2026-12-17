@@ -157,6 +157,7 @@ fn runApp(console: DevConsole) !void {
     for (&state.first_media_visible) |*visible| visible.* = ui.stores(bool, a, false);
     for (&state.first_media_is_image) |*is_image| is_image.* = ui.stores(bool, a, false);
     for (&state.first_media_names) |*name| name.* = ui.stores([]const u8, a, "");
+    state.slide.init(a);
     state.effects_wake = w.CreateEventW(null, 0, 0, null);
     defer if (state.effects_wake) |event| {
         _ = w.CloseHandle(event);

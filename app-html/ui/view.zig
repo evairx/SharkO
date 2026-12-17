@@ -5,6 +5,7 @@ const effects = @import("effects.zig");
 const attachments = @import("attachments.zig");
 const chat = @import("chat.zig");
 const scene = @import("scene.zig");
+const slide = @import("slide.zig");
 const ui_file = @import("../ui.zig");
 const ui = motor.ui;
 const AppState = app_state.AppState;
@@ -350,8 +351,10 @@ pub fn buildWorkspaceView(a: std.mem.Allocator, state: *AppState) !*ui.Element {
         .with(.{ .shadow = .{ .offset_x = -6, .offset_y = 0, .blur = 24, .spread = -4, .color = .{ .r = 0, .g = 0.02, .b = 0.05, .a = 0.3 } } })
         .flexCol().children(&.{ chat_area, chat_footer });
 
+    const editor = try slide.buildSlideEditor(a, state);
+
     const view = try ui.div(a);
-    _ = view.absolute().left(0).top(0).wFull().hFull().flex().with(.{ .justify = .end })
-        .children(&.{sidebar});
+    _ = view.absolute().left(0).top(0).wFull().hFull().flex()
+        .children(&.{ editor, sidebar });
     return view;
 }

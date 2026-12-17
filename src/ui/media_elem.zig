@@ -61,14 +61,18 @@ const Decoded = struct {
     bitmap: ?media.DecodedBitmap = null,
 };
 
-fn decodeBytes(a: std.mem.Allocator, bytes: []const u8, try_svg: bool, thumb_side: u32) Decoded {
+pub const Fit = enum { square, whole };
+
+fn decodeBytes(a: std.mem.Allocator, bytes: []const u8, try_svg: bool, thumb_side: u32, fit: Fit) Decoded {
     if (try_svg or media.looksLikeSvgBytes(bytes)) {
         if (svg_mod.parse(a, bytes)) |doc| return .{ .svg_doc = doc } else |_| {}
     }
-    const bitmap = if (thumb_side > 0)
-        media.decodeRasterThumbnail(a, bytes, thumb_side)
-    else
-        media.decodeRasterImage(a, bytes);
+    const bitmap = if (thumb_side == 0)
+        media.decodeRasterImage(a, bytes)
+    else switch (fit) {
+        .square => media.decodeRasterThumbnail(a, bytes, thumb_side),
+        .whole => media.decodeRasterFit(a, bytes, thumb_side),
+    };
     return if (bitmap) |bmp| .{ .bitmap = bmp } else |_| .{};
 }
 
@@ -77,7 +81,7 @@ pub const Prepared = struct {
     source: []u8 = &.{},
     content: Decoded = .{},
 
-    pub fn load(a: std.mem.Allocator, source: []const u8, prefer_svg: bool, thumb_side: u32) !Prepared {
+    pub fn load(a: std.mem.Allocator, source: []const u8, prefer_svg: bool, thumb_side: u32, fit: Fit) !Prepared {
         if (media.classifySource(source) == .http_url) return error.DynamicHttpSourceUnsupported;
         const loaded = try media.loadBytes(a, source, null);
         defer a.free(loaded.data);
@@ -85,7 +89,7 @@ pub const Prepared = struct {
         return .{
             .a = a,
             .source = owned_source,
-            .content = decodeBytes(a, loaded.data, loaded.is_svg or prefer_svg, thumb_side),
+            .content = decodeBytes(a, loaded.data, loaded.is_svg or prefer_svg, thumb_side, fit),
         };
     }
 
@@ -136,7 +140,7 @@ pub const MediaState = struct {
         } else {
             if (media.loadBytes(a, source, null)) |loaded| {
                 defer a.free(loaded.data);
-                _ = ms.show(decodeBytes(a, loaded.data, loaded.is_svg or prefer_svg, 0));
+                _ = ms.show(decodeBytes(a, loaded.data, loaded.is_svg or prefer_svg, 0, .square));
             } else |_| {}
         }
         return ms;
@@ -181,7 +185,7 @@ pub const MediaState = struct {
             self.source = &.{};
             return self.show(.{});
         }
-        var prepared = try Prepared.load(self.a, source, self.prefer_svg, thumb_side);
+        var prepared = try Prepared.load(self.a, source, self.prefer_svg, thumb_side, .square);
         return self.adopt(&prepared);
     }
 
@@ -287,7 +291,7 @@ pub const MediaState = struct {
         var size_changed = false;
         if (loaded) |l| {
             defer self.a.free(l.data);
-            const content = decodeBytes(self.a, l.data, l.is_svg or self.prefer_svg, 0);
+            const content = decodeBytes(self.a, l.data, l.is_svg or self.prefer_svg, 0, .square);
             if (content.svg_doc != null or content.bitmap != null) size_changed = self.show(content);
         }
         if (size_changed) {

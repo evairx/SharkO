@@ -80,7 +80,6 @@ pub const Backend = struct {
     vsync: bool = true,
     swap_chain_flags: u32 = 0,
     frame_wait: ?w.HANDLE = null,
-    present_interval: u32 = 1,
     frame_token: bool = false,
 
     pub fn init(a: std.mem.Allocator, hwnd: w.HWND, width: i32, height: i32) !Backend {
@@ -235,7 +234,7 @@ pub const Backend = struct {
     pub fn present(self: *Backend, rr: *r.Renderer) !void {
         try self.drawFrame(rr);
         const present_fn = method(self.swap_chain.?, 8, *const fn (*anyopaque, u32, u32) callconv(.winapi) i32);
-        const interval: u32 = if (rr.win.size_move or !self.vsync) 0 else self.present_interval;
+        const interval: u32 = if (rr.win.size_move or !self.vsync) 0 else 1;
         self.frame_token = false;
         if (present_fn(self.swap_chain.?, interval, 0) < 0) return error.D3D11PresentFailed;
         rr.damaged_px = self.width * self.height;

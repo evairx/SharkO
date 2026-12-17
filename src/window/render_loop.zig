@@ -161,10 +161,9 @@ pub fn renderLoop(win: *Window) void {
             const hz = refresh.get(win.hwnd);
             const moving = win.size_move.load(.monotonic);
             const foreground = pacing.isForeground();
-            if (win.gpu_active) win.gpu_backend.?.present_interval = pacing.vsyncInterval(hz);
-            if (win.gpu_active and foreground and !moving and win.gpu_backend.?.hasFrameWait()) {
-                win.gpu_backend.?.waitForFrame(pacing.frame_wait_timeout_ms);
-            } else pacer.wait(framePeriod(hz, moving, foreground));
+            const frame_wait = win.gpu_active and foreground and !moving and win.gpu_backend.?.hasFrameWait();
+            if (!frame_wait or pacing.monitorFasterThanCap(hz)) pacer.wait(framePeriod(hz, foreground));
+            if (frame_wait) win.gpu_backend.?.waitForFrame(pacing.frame_wait_timeout_ms);
         }
 
         if (win.quit.load(.monotonic)) break;

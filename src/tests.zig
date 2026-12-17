@@ -7,4 +7,5 @@ comptime {
     _ = @import("tests/model3d_test.zig");
     _ = @import("ui/color.zig");
     _ = @import("shark_outline.zig");
+    _ = @import("window/pacing.zig");
 }
