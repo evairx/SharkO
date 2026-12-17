@@ -225,3 +225,61 @@ jobs:
           echo "El worker entrega $VERSION y su core.dll coincide (sha256 $GOT)."
           CODE="$(curl -sS -o /dev/null -w '%{http_code}' -H 'v: 0.0.0' -H 'env: dev' -H 'f: core.dll' "$WORKER")"
           echo "Una versión antigua responde HTTP $CODE (se espera 410)."
+
+  # Keeps the dev release history short: once this release is published and recorded, only the 4
+  # newest dev releases stay on GitHub (this one and the 3 before it). Older ones are deleted with
+  # their tags. Only prereleases whose tag starts with "dev-" are touched: any other release (prod)
+  # is never deleted. The app doesn't download from GitHub releases (the Worker serves R2), and R2
+  # and Turso keep every version, so this only tidies the repo's Releases and Tags pages.
+  prune:
+    needs: [build, record]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Delete dev releases older than the 4 newest
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          KEEP: 4
+        run: |
+          # Every release, newest first by creation date (not by tag: old tags such as dev-13 or
+          # dev-1.1.4 don't sort like versions).
+          : > releases.tsv
+          page=1
+          while :; do
+            gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100&page=$page" \
+              --jq '.[] | [.created_at, .tag_name, .prerelease, .draft] | @tsv' > page.tsv
+            [ -s page.tsv ] || break
+            cat page.tsv >> releases.tsv
+            page=$((page + 1))
+          done
+          # Only published dev prereleases count; everything else is left alone.
+          awk -F'\t' '$2 ~ /^dev-/ && $3 == "true" && $4 == "false"' releases.tsv | sort -r > dev.tsv
+          echo "Releases dev: $(wc -l < dev.tsv)"
+          head -n "$KEEP" dev.tsv | cut -f2 > keep.txt
+          echo "Se quedan: $(tr '\n' ' ' < keep.txt)"
+          grep -qx "${{ needs.build.outputs.release_tag }}" keep.txt || { echo "::error::La release recién publicada no está entre las que se quedan."; exit 1; }
+          deleted=0
+          for tag in $(tail -n +"$((KEEP + 1))" dev.tsv | cut -f2); do
+            gh release delete "$tag" -R "$GITHUB_REPOSITORY" --cleanup-tag --yes
+            echo "Borrada $tag (release y tag)"
+            deleted=$((deleted + 1))
+          done
+          # dev- tags left without a release (none expected) go too.
+          : > tags.txt
+          page=1
+          while :; do
+            gh api "repos/$GITHUB_REPOSITORY/tags?per_page=100&page=$page" --jq '.[].name' > page.txt
+            [ -s page.txt ] || break
+            cat page.txt >> tags.txt
+            page=$((page + 1))
+          done
+          for tag in $(grep '^dev-' tags.txt || true); do
+            grep -qx "$tag" keep.txt && continue
+            if ! gh release view "$tag" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+              gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/$tag"
+              echo "Borrado el tag suelto $tag"
+              deleted=$((deleted + 1))
+            fi
+          done
+          echo "Borradas: $deleted"
