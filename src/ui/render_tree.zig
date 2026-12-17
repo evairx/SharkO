@@ -353,11 +353,12 @@ fn drawMedia(rr: *gpu.Renderer, e: *element.Element, b: layout.Rect, xf: interac
     }
 }
 
-fn drawCanvas(rr: *gpu.Renderer, e: *element.Element, b: layout.Rect, xf: interact.Xform, s: f32) void {
+fn drawCanvas(rr: *gpu.Renderer, ts: *text.Typesetter, e: *element.Element, b: layout.Rect, xf: interact.Xform, s: f32) void {
     const paint_fn = e.paint_canvas orelse return;
     const k = xf.k * s;
     const x = (xf.k * b.x + xf.tx) * s;
     const y = (xf.k * b.y + xf.ty) * s;
+    if (e.paint_canvas_text) |text_fn| return text_fn(rr, ts, x, y, b.w * k, b.h * k, k, e.canvas_ctx);
     paint_fn(rr, x, y, b.w * k, b.h * k, k, e.canvas_ctx);
 }
 
@@ -376,7 +377,7 @@ pub fn drawLeafContent(rr: *gpu.Renderer, ts: *text.Typesetter, e: *element.Elem
             return true;
         },
         .canvas => {
-            drawCanvas(rr, e, b, xf, s);
+            drawCanvas(rr, ts, e, b, xf, s);
             return true;
         },
         else => return false,

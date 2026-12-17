@@ -16,6 +16,15 @@ const types = @import("element/types.zig");
 pub const Kind = enum { div, text, button, image, svg, input_text, canvas };
 
 pub const CanvasPaint = *const fn (rr: *@import("../renderer.zig").Renderer, x: f32, y: f32, w: f32, h: f32, scale: f32, ctx: ?*anyopaque) void;
+pub const CanvasTextPaint = *const fn (rr: *@import("../renderer.zig").Renderer, ts: *@import("text.zig").Typesetter, x: f32, y: f32, w: f32, h: f32, scale: f32, ctx: ?*anyopaque) void;
+pub const TextPointerKind = enum { down, drag, up };
+pub const TextSink = struct {
+    on_input: *const fn (ev: @import("../window.zig").InputEvent, ctx: ?*anyopaque) void,
+    on_pointer: *const fn (kind: TextPointerKind, x: f32, y: f32, shift: bool, clicks: u8, ctx: ?*anyopaque) void,
+    on_wheel: *const fn (notches: f32, ctx: ?*anyopaque) void,
+    on_focus: *const fn (focused: bool, ctx: ?*anyopaque) void,
+    ctx: ?*anyopaque = null,
+};
 
 pub const DragBounds = enum { parent, none };
 pub const DragAxis = enum { both, x, y };
@@ -61,6 +70,9 @@ pub const Element = struct {
     wheel_ctx: ?*anyopaque = null,
     native_glow: NativeGlow = .{},
     paint_canvas: ?CanvasPaint = null,
+    paint_canvas_text: ?CanvasTextPaint = null,
+    text_sink: ?TextSink = null,
+    keep_focus: bool = false,
     canvas_ctx: ?*anyopaque = null,
     always_animate: bool = false,
 
@@ -251,6 +263,9 @@ pub const Element = struct {
     pub const on_pointer_move_fn = events_api.on_pointer_move_fn;
     pub const on_wheel_fn = events_api.on_wheel_fn;
     pub const paintCanvas = events_api.paintCanvas;
+    pub const paintCanvasText = events_api.paintCanvasText;
+    pub const textSink = events_api.textSink;
+    pub const keepFocus = events_api.keepFocus;
     pub const setNativeGlow = events_api.setNativeGlow;
     pub const hover_of = events_api.hover_of;
     pub const focus_of = events_api.focus_of;

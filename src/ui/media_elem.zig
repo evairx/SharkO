@@ -9,7 +9,7 @@ const store = @import("store.zig");
 
 var next_image_id: std.atomic.Value(u64) = std.atomic.Value(u64).init(1);
 
-fn allocImageId() u64 {
+pub fn allocImageId() u64 {
     return next_image_id.fetchAdd(1, .monotonic);
 }
 

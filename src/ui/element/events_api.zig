@@ -3,6 +3,8 @@ const layout = @import("../../layout.zig");
 const style = @import("../style.zig");
 const element = @import("../element.zig");
 const CanvasPaint = element.CanvasPaint;
+const CanvasTextPaint = element.CanvasTextPaint;
+const TextSink = element.TextSink;
 const HoverCallback = element.HoverCallback;
 const PointerMoveCallback = element.PointerMoveCallback;
 const WheelCallback = element.WheelCallback;
@@ -42,6 +44,23 @@ pub fn paintCanvas(self: *Element, f: CanvasPaint, ctx: ?*anyopaque, animate: bo
         if (self.parent) |owner| owner.propagateHasImage();
     }
     self.invalidatePaint();
+    return self;
+}
+
+pub fn paintCanvasText(self: *Element, f: CanvasTextPaint, ctx: ?*anyopaque, animate: bool) *Element {
+    self.paint_canvas_text = f;
+    return self.paintCanvas(noCanvasPaint, ctx, animate);
+}
+
+fn noCanvasPaint(_: *@import("../../renderer.zig").Renderer, _: f32, _: f32, _: f32, _: f32, _: f32, _: ?*anyopaque) void {}
+
+pub fn textSink(self: *Element, sink: TextSink) *Element {
+    self.text_sink = sink;
+    return self;
+}
+
+pub fn keepFocus(self: *Element) *Element {
+    self.keep_focus = true;
     return self;
 }
 

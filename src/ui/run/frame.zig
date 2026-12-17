@@ -68,6 +68,18 @@ pub fn frameImpl(app: *App, rr: *gpu.Renderer) void {
 
     if (app.in.input_pointer_ev) |pe| {
         app.in.input_pointer_ev = null;
+        if (pe.el.text_sink) |sink| {
+            const r = pe.el.node.getRect();
+            const kind: element.TextPointerKind = switch (pe.kind) {
+                .down => .down,
+                .drag => .drag,
+                .up => .up,
+            };
+            sink.on_pointer(kind, pe.x - r.x, pe.y - r.y, pe.shift, pe.click_count, sink.ctx);
+            pe.el.invalidatePaint();
+            changed.paint = true;
+            app.dirty.append(app.a, .{ .el = pe.el, .ch = .{ .paint = true } }) catch {};
+        }
         if (pe.el.input_state) |is| {
             const did_change = switch (pe.kind) {
                 .down => is.handlePointerDown(pe.x, pe.y, pe.shift, pe.click_count, &app.ts, pe.el),
@@ -87,7 +99,12 @@ pub fn frameImpl(app: *App, rr: *gpu.Renderer) void {
 
     if (app.in.wheel_ev) |we| {
         app.in.wheel_ev = null;
-        if (we.el.on_wheel) |f| {
+        if (we.el.text_sink) |sink| {
+            sink.on_wheel(we.delta, sink.ctx);
+            we.el.invalidatePaint();
+            changed.paint = true;
+            app.dirty.append(app.a, .{ .el = we.el, .ch = .{ .paint = true } }) catch {};
+        } else if (we.el.on_wheel) |f| {
             f(we.delta, we.el.wheel_ctx);
         } else if (we.el.input_state) |is| {
             if (is.handleWheel(we.delta, &app.ts, we.el)) {
@@ -116,6 +133,12 @@ pub fn frameImpl(app: *App, rr: *gpu.Renderer) void {
                 else => {},
             }
             if (app.in.focused) |fe| {
+                if (fe.text_sink) |sink| {
+                    sink.on_input(ev, sink.ctx);
+                    fe.invalidatePaint();
+                    changed.paint = true;
+                    app.dirty.append(app.a, .{ .el = fe, .ch = .{ .paint = true } }) catch {};
+                }
                 if (fe.input_state) |is| {
                     const ich = is.handleEvent(ev, &app.ts, fe);
                     if (ich.any()) {

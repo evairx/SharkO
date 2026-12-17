@@ -4,6 +4,7 @@ const motor = @import("motor");
 const ocean_mod = @import("../ocean.zig");
 const slide = @import("slide.zig");
 const agents = @import("agents.zig");
+const doc = @import("doc.zig");
 const ui_file = @import("../ui.zig");
 const topbar = @import("topbar.zig");
 const w = motor.win32;
@@ -108,6 +109,7 @@ pub const AppState = struct {
     picked: [attachment_count]PickedAttachment = undefined,
     picked_count: usize = 0,
     slide: slide.SlideState = .{},
+    doc: doc.DocState = .{},
     ocean: ocean_mod.Ocean = .{},
     ocean_mutex: std.Thread.Mutex = .{},
     pointer_down_valid: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
@@ -195,6 +197,7 @@ pub const AppState = struct {
         for (&self.agent_arrow_visible) |*v| v.deinit();
         for (&self.agent_dot_motion) |*m| m.deinit();
         self.slide.deinit();
+        self.doc.deinit();
         self.ocean_mutex.lock();
         defer self.ocean_mutex.unlock();
         self.ocean.deinit();
@@ -285,6 +288,7 @@ pub const AppState = struct {
         self.ocean.pointerLeft();
         self.ocean_mutex.unlock();
         self.top_bar.enterWorkspace();
+        self.top_bar.chat_shown.set(!self.is_docx.get());
         self.view_workspace.set(true);
         self.transition_active.set(true);
     }

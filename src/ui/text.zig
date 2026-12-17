@@ -27,7 +27,7 @@ fn glyphKey(g: u16, size: f32, face: u8) GlyphKey {
     return .{ .g = g, .size_bits = @bitCast(size), .face = face };
 }
 
-fn glyphX(pen: f32, shift: f32) f32 {
+pub fn glyphX(pen: f32, shift: f32) f32 {
     return roundf(pen - shift);
 }
 
@@ -42,7 +42,7 @@ const coverage_lut: [256]u8 = blk: {
     break :blk t;
 };
 
-const CachedGlyph = struct {
+pub const CachedGlyph = struct {
     region: gpu.AtlasRegion = .{},
     left: f32 = 0,
     top: f32 = 0,
@@ -101,7 +101,7 @@ pub const Typesetter = struct {
         self.scratch.deinit(self.a);
     }
 
-    fn glyphIndex(self: *Typesetter, r: u21) u16 {
+    pub fn glyphIndex(self: *Typesetter, r: u21) u16 {
         if (r < 128) {
             const i: usize = @intCast(r);
             const f = @intFromEnum(self.face);
@@ -463,11 +463,15 @@ pub const Typesetter = struct {
     }
 
     fn cached(self: *Typesetter, rr: *gpu.Renderer, g: u16, size: f32) CachedGlyph {
-        const k = glyphKey(g, size, @intFromEnum(self.face));
+        return self.cachedStyled(rr, g, size, false);
+    }
+
+    pub fn cachedStyled(self: *Typesetter, rr: *gpu.Renderer, g: u16, size: f32, italic: bool) CachedGlyph {
+        const k = glyphKey(g, size, @intFromEnum(self.face) + @as(u8, if (italic) 8 else 0));
         if (self.glyphs.get(k)) |c| {
             if (c.w == 0 or c.atlas_version == rr.atlasGeneration()) return c;
         }
-        const bm = self.font.rasterizeSnapped(self.a, g, size) catch font_mod.Glyph{};
+        const bm = (if (italic) self.font.rasterizeOblique(self.a, g, size) else self.font.rasterizeSnapped(self.a, g, size)) catch font_mod.Glyph{};
         for (bm.alpha) |*v| v.* = coverage_lut[v.*];
         defer if (bm.alpha.len > 0) self.a.free(bm.alpha);
         self.rasterized += 1;

@@ -148,6 +148,24 @@ pub fn drawImageRounded(self: *Renderer, x: f32, y: f32, w: f32, h: f32, img: *I
     self.draw_start = @as(usize, qidx) + 1;
 }
 
+pub fn drawImageClipped(self: *Renderer, x: f32, y: f32, w: f32, h: f32, img: *Image, cx0: f32, cy0: f32, cx1: f32, cy1: f32) void {
+    if (img.w <= 0 or img.h <= 0 or !(w > 0 and h > 0)) return;
+    const x0 = @max(x, cx0);
+    const y0 = @max(y, cy0);
+    const x1 = @min(x + w, cx1);
+    const y1 = @min(y + h, cy1);
+    if (!(x1 > x0 and y1 > y0)) return;
+    self.flush();
+    const qidx: u32 = @intCast(self.verts.items.len / floats_per_quad);
+    const iidx: u32 = @intCast(self.imgs.items.len);
+    self.imgs.append(self.a, img) catch {};
+    const idlo: u32 = @truncate(img.id);
+    const idhi: u32 = @truncate(img.id >> 32);
+    self.quad(x0, y0, x1, y1, (x0 - x) / w, (y0 - y) / h, (x1 - x) / w, (y1 - y) / h, .{ (x1 - x0) / 2, (y1 - y0) / 2, 0, 2 }, .{ 0, 0, 0, 0 }, Color{ .r = 1, .g = 1, .b = 1, .a = 1 }, .{ .r = @bitCast(idlo), .g = @bitCast(idhi), .b = 0, .a = 0 });
+    self.ops.append(self.a, .{ .kind = .image, .a = qidx, .b = iidx }) catch {};
+    self.draw_start = @as(usize, qidx) + 1;
+}
+
 pub fn resetAtlas(self: *Renderer) void {
     self.shelves.clearRetainingCapacity();
     self.next_y = 0;

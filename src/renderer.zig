@@ -397,6 +397,7 @@ pub const Renderer = struct {
     pub const glyphClipped = images.glyphClipped;
     pub const drawImage = images.drawImage;
     pub const drawImageRounded = images.drawImageRounded;
+    pub const drawImageClipped = images.drawImageClipped;
     pub const resetAtlas = images.resetAtlas;
 };
 

@@ -6,6 +6,7 @@ const attachments = @import("attachments.zig");
 const chat = @import("chat.zig");
 const scene = @import("scene.zig");
 const slide = @import("slide.zig");
+const doc = @import("doc.zig");
 const topbar = @import("topbar.zig");
 const agents = @import("agents.zig");
 const ui_file = @import("../ui.zig");
@@ -356,12 +357,15 @@ pub fn buildWorkspaceView(a: std.mem.Allocator, state: *AppState) !*ui.Element {
         .flexCol().children(&.{ chat_area, chat_footer });
 
     const editor = try slide.buildSlideEditor(a, state);
+    try ui.displayStore(a, editor, &state.is_docx, .none, .flex);
+    const doc_view = try doc.buildDocView(a, &state.doc);
+    try ui.displayStore(a, doc_view, &state.is_docx, .flex, .none);
     const top_bar = try topbar.buildTopBar(a, &state.top_bar);
     try ui.displayStore(a, sidebar, &state.top_bar.chat_shown, .flex, .none);
 
     const body = try ui.div(a);
     _ = body.relative().wFull().flex1().minH(ui.px(0)).flex()
-        .children(&.{ editor, sidebar });
+        .children(&.{ editor, doc_view, sidebar });
 
     const view = try ui.div(a);
     _ = view.absolute().left(0).top(0).wFull().hFull().flexCol()

@@ -168,14 +168,18 @@ pub const Font = struct {
     }
 
     pub fn rasterizeShifted(self: *const Font, a: std.mem.Allocator, g: u16, size: f32, dx: f32) Error!Glyph {
-        return self.rasterizeImpl(a, g, size, dx, false);
+        return self.rasterizeImpl(a, g, size, dx, false, 0);
     }
 
     pub fn rasterizeSnapped(self: *const Font, a: std.mem.Allocator, g: u16, size: f32) Error!Glyph {
-        return self.rasterizeImpl(a, g, size, 0, true);
+        return self.rasterizeImpl(a, g, size, 0, true, 0);
     }
 
-    fn rasterizeImpl(self: *const Font, a: std.mem.Allocator, g: u16, size: f32, dx_in: f32, snap: bool) Error!Glyph {
+    pub fn rasterizeOblique(self: *const Font, a: std.mem.Allocator, g: u16, size: f32) Error!Glyph {
+        return self.rasterizeImpl(a, g, size, 0, false, oblique_slant);
+    }
+
+    fn rasterizeImpl(self: *const Font, a: std.mem.Allocator, g: u16, size: f32, dx_in: f32, snap: bool, slant: f32) Error!Glyph {
         if (!(size > 0) or size > 1e4 or @as(i32, g) >= self.num_glyphs) return Glyph{};
         var budget: i32 = 256;
         var o = try self.loadOutline(a, g, &budget);
@@ -196,6 +200,9 @@ pub const Font = struct {
             start = end + 1;
         }
         if (segs.items.len == 0) return Glyph{};
+        if (slant != 0) {
+            for (segs.items) |*p| p.x -= p.y * slant;
+        }
         const dx = if (snap) stemShift(segs.items) else dx_in;
         if (dx != 0) {
             for (segs.items) |*p| p.x += dx;
@@ -233,6 +240,8 @@ pub const Font = struct {
         return .{ .w = @intCast(w), .h = @intCast(h), .left = left, .top = top, .shift = dx, .alpha = alpha };
     }
 };
+
+pub const oblique_slant: f32 = 0.2;
 
 const stem_steps = 16;
 const stem_max_cols = 128;

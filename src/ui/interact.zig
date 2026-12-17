@@ -87,6 +87,7 @@ pub const Interaction = struct {
         const old_focus = self.focused;
         if (old_focus) |old| {
             if (old.input_state) |is| is.focused = false;
+            if (old.text_sink) |sink| sink.on_focus(false, sink.ctx);
             old.focused = false;
             var cur: ?*element.Element = old;
             while (cur) |el| : (cur = el.parent) el.has_focus_within = false;
@@ -94,6 +95,7 @@ pub const Interaction = struct {
         self.focused = new_focus;
         if (new_focus) |neu| {
             if (neu.input_state) |is| is.focused = true;
+            if (neu.text_sink) |sink| sink.on_focus(true, sink.ctx);
             neu.focused = true;
             var cur: ?*element.Element = neu;
             while (cur) |el| : (cur = el.parent) el.has_focus_within = true;
@@ -239,7 +241,7 @@ pub const Interaction = struct {
         if (m.wheel != 0) {
             var wheel_target: ?*element.Element = null;
             for (self.scratch.items) |e| {
-                if (e.kind == .input_text) {
+                if (e.kind == .input_text or e.text_sink != null) {
                     wheel_target = e;
                     break;
                 }
@@ -299,13 +301,15 @@ pub const Interaction = struct {
             self.held.appendSlice(self.a, self.scratch.items) catch {};
 
             var hit_input: ?*element.Element = null;
+            var keeps_focus = false;
             for (self.scratch.items) |e| {
-                if (e.kind == .input_text) {
+                if (e.keep_focus) keeps_focus = true;
+                if (e.kind == .input_text or e.text_sink != null) {
                     hit_input = e;
                     break;
                 }
             }
-            if (self.focused != hit_input) {
+            if (self.focused != hit_input and !(hit_input == null and keeps_focus)) {
                 combined.merge(self.setFocus(hit_input));
             }
             if (hit_input) |inp| {

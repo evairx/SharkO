@@ -149,12 +149,15 @@ pub fn blitImageRotated(self: *Raster, v: []const f32, img: *r.Image, ix0: i32, 
 }
 
 pub fn blitImage(self: *Raster, v: []const f32, img: *r.Image, ix0: i32, iy0: i32, ix1: i32, iy1: i32) void {
-    const x0 = v[0];
-    const y0 = v[1];
-    const x1 = v[2];
-    const y1 = v[3];
-    const dw = x1 - x0;
-    const dh = y1 - y0;
+    const uv_x = v[4];
+    const uv_y = v[5];
+    const uw = v[6] - v[4];
+    const vh = v[7] - v[5];
+    const cropped = (uv_x != 0 or uv_y != 0 or uw != 1 or vh != 1) and uw > 0 and vh > 0;
+    const dw = if (cropped) (v[2] - v[0]) / uw else v[2] - v[0];
+    const dh = if (cropped) (v[3] - v[1]) / vh else v[3] - v[1];
+    const x0 = if (cropped) v[0] - uv_x * dw else v[0];
+    const y0 = if (cropped) v[1] - uv_y * dh else v[1];
     const sw = img.w;
     const sh = img.h;
     const src = img.bgra;
