@@ -9,6 +9,7 @@ const agents = @import("agents.zig");
 const ocean_mod = @import("../ocean.zig");
 const w = motor.win32;
 const ui = motor.ui;
+const layout = motor.layout;
 const gpu = motor.renderer;
 const AppState = app_state.AppState;
 const fitChat = chat.fitChat;
@@ -101,12 +102,62 @@ pub fn buildLoader(a: std.mem.Allocator, state: *AppState) !*ui.Element {
     return loader;
 }
 
+/// Height of the row that holds the version and, after F1, the HUD.
+pub const status_row_h: f32 = 24;
+
+/// First screen and agent picker: the version sits at the bottom left with a
+/// free slot after it where the F1 HUD draws, so the two never overlap and
+/// nothing of the app lives in that corner. It slides away with the first
+/// screen; the workspace has its own status bar for both.
 pub fn buildVersion(a: std.mem.Allocator, state: *AppState) !*ui.Element {
     const label = try ui.textNode(a, motor.window.app_version orelse "");
-    _ = label.absolute().left(28).bottom(24).z(120).fontSize(13).fontWeight(700).colorHex(0xDCEFFB)
-        .with(.{ .pointer = false });
+    _ = label.fontSize(13).fontWeight(700).colorHex(0xDCEFFB);
     try ui.motionStore(a, label, &state.version_motion);
-    return label;
+
+    const slot = try ui.div(a);
+    _ = slot.w(ui.px(1)).h(ui.px(status_row_h)).flexShrink(0);
+    state.hud_slot_intro = slot;
+
+    const row = try ui.div(a);
+    _ = row.absolute().left(28).bottom(24 - (status_row_h - 16) * 0.5).z(120).h(ui.px(status_row_h))
+        .flex().itemsCenter().gap(12)
+        .with(.{ .pointer = false })
+        .children(&.{ label, slot });
+    try ui.positionStore(a, row, &state.composer_offset);
+    try ui.displayStore(a, row, &state.composer_layer_shown, .flex, .none);
+    return row;
+}
+
+/// Workspace: a slim bar along the bottom of the window, part of the layout,
+/// so every mode (presentation, document, board) ends above it and nothing
+/// can sit under the version or the F1 HUD.
+pub fn buildStatusBar(a: std.mem.Allocator, state: *AppState) !*ui.Element {
+    const label = try ui.textNode(a, motor.window.app_version orelse "");
+    _ = label.fontSize(12).fontWeight(700).colorHex(0x8FB8D6);
+
+    const slot = try ui.div(a);
+    _ = slot.w(ui.px(1)).h(ui.px(status_row_h)).flexShrink(0);
+    state.hud_slot_bar = slot;
+
+    const bar = try ui.div(a);
+    _ = bar.wFull().h(ui.px(status_row_h)).flexShrink(0).px(14).flex().itemsCenter().gap(12)
+        .bgColor(ui.rgba(0xFF03111E))
+        .with(.{ .pointer = false })
+        .children(&.{ label, slot });
+    return bar;
+}
+
+/// Tells the F1 HUD which free slot to use: the first screen's row while it
+/// is on screen, the workspace status bar once the view has moved over.
+pub fn hudAnchor(raw: ?*anyopaque) ?layout.Rect {
+    const self: *AppState = @ptrCast(@alignCast(raw orelse return null));
+    // Past the middle of the slide between the two views, the workspace wins.
+    const in_workspace = self.workspace_shown.get() and
+        (!self.composer_layer_shown.get() or self.workspace_offset.get()[0] < -self.composer_offset.get()[0]);
+    const slot = (if (in_workspace) self.hud_slot_bar else self.hud_slot_intro) orelse return null;
+    const r = slot.node.getRect();
+    if (r.h <= 0) return null;
+    return .{ .x = r.x, .y = r.y, .w = 0, .h = r.h };
 }
 
 pub fn composerRows(self: *AppState, canvas_y: f32, scale: f32) ?ocean_mod.Rows {

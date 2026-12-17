@@ -11,6 +11,22 @@ const hud_idle_after_ns: i64 = 1200 * std.time.ns_per_ms;
 
 const col_value: u32 = 0xFFFFFF;
 
+/// The app may say where the HUD goes, so it never covers app content.
+/// The function returns a free spot in layout pixels; the HUD draws its one
+/// row at the spot's left edge, centred on its height. Null (or a null
+/// result) keeps the default place at the top left.
+pub const AnchorFn = *const fn (ctx: ?*anyopaque) ?layout.Rect;
+pub var anchor_fn: ?AnchorFn = null;
+pub var anchor_ctx: ?*anyopaque = null;
+
+fn currentAnchor() ?layout.Rect {
+    const f = anchor_fn orelse return null;
+    return f(anchor_ctx);
+}
+
+const default_top: f32 = 48;
+const default_left: f32 = 8;
+
 pub const Hud = if (!build_options.devtools) struct {
     visible: bool = false,
     pub fn init(_: std.mem.Allocator, _: *text.Typesetter) !Hud {
@@ -51,13 +67,15 @@ pub const Hud = if (!build_options.devtools) struct {
     lh: f32 = 0,
     prev_visible: bool = false,
     prev_box: layout.Rect = .{},
+    anchor_at: ?layout.Rect = null,
+    laid_out: bool = false,
 
     fn makeLine(a: std.mem.Allocator, hex: u32) !*element.Element {
         const t = try element.Element.create(a, .text);
         t.text = "";
         _ = t.colorHex(hex);
         const box_el = try element.Element.create(a, .div);
-        _ = box_el.p2(1, 0).children(&.{t});
+        _ = box_el.children(&.{t});
         return box_el;
     }
 
@@ -67,10 +85,10 @@ pub const Hud = if (!build_options.devtools) struct {
         const l_api = try makeLine(a, col_value);
 
         const panel = try element.Element.create(a, .div);
-        _ = panel.p2(5, 10).bg(0xB4000000).children(&.{ l_fps, l_ms, l_api });
+        _ = panel.flex().itemsCenter().gap(10).p2(2, 8).rounded(6).bg(0xB4000000).children(&.{ l_fps, l_ms, l_api });
 
         const root = try element.Element.create(a, .div);
-        _ = root.flex().itemsStart().p4(48, 8, 8, 8).fontSize(13).children(&.{panel});
+        _ = root.flex().itemsStart().p4(default_top, 0, 0, default_left).fontSize(12).children(&.{panel});
 
         rt.resolve(ts, root, rt.default_color, rt.default_font_size);
 
@@ -134,6 +152,13 @@ pub const Hud = if (!build_options.devtools) struct {
         }
         const toggled_on = !self.prev_visible;
         if (toggled_on) self.prev_visible = true;
+        if (self.laid_out and self.followAnchor()) {
+            const old = self.prev_box;
+            self.relayout(self.lw, self.lh);
+            const b = self.box();
+            if (old.w > 0 and old.h > 0) dst.append(a, rt.expandRect(old, 2)) catch {};
+            if (b.w > 0 and b.h > 0) dst.append(a, rt.expandRect(b, 2)) catch {};
+        }
         const entering_pause = !self.paused and self.last_active_ns != 0 and (now_ns - self.last_active_ns) >= hud_idle_after_ns;
         const needs_update = toggled_on or !self.started or self.resumed or self.dirty or entering_pause or
             rr.atlasGeneration() != self.gen or
@@ -199,18 +224,51 @@ pub const Hud = if (!build_options.devtools) struct {
             }
         }
 
-        if (self.dirty or vw != self.lw or vh != self.lh) {
-            layout.compute(self.root.node, vw, vh);
-            rt.syncLayoutRects(self.root, null, self.a);
-            self.dirty = false;
-            self.lw = vw;
-            self.lh = vh;
+        if (self.followAnchor()) self.dirty = true;
+        if (self.dirty or !self.laid_out or vw != self.lw or vh != self.lh) {
+            self.relayout(vw, vh);
         }
         rt.paint(rr, ts, self.root, s);
         const cur_box = self.box();
         const resized = !element.rectEql(cur_box, self.prev_box);
         self.prev_box = cur_box;
         return resized;
+    }
+
+    /// Picks up a new spot from the app. True when it moved.
+    fn followAnchor(self: *Hud) bool {
+        const want = currentAnchor();
+        const same = if (self.anchor_at) |cur|
+            (if (want) |w| element.rectEql(cur, w) else false)
+        else
+            want == null;
+        if (same) return false;
+        self.anchor_at = want;
+        return true;
+    }
+
+    fn relayout(self: *Hud, vw: f32, vh: f32) void {
+        const pad: layout.Edges = if (self.anchor_at) |r|
+            .{ .top = r.y, .right = 0, .bottom = 0, .left = r.x }
+        else
+            .{ .top = default_top, .right = 0, .bottom = 0, .left = default_left };
+        _ = self.root.setBaseStyle(.{ .padding = pad }) catch {};
+        layout.compute(self.root.node, vw, vh);
+        rt.syncLayoutRects(self.root, null, self.a);
+        if (self.anchor_at) |r| {
+            const ph = self.box().h;
+            if (ph > 0 and r.h > ph) {
+                var centred = pad;
+                centred.top = @round(r.y + (r.h - ph) * 0.5);
+                _ = self.root.setBaseStyle(.{ .padding = centred }) catch {};
+                layout.compute(self.root.node, vw, vh);
+                rt.syncLayoutRects(self.root, null, self.a);
+            }
+        }
+        self.dirty = false;
+        self.laid_out = true;
+        self.lw = vw;
+        self.lh = vh;
     }
 
     fn setStatic(self: *Hud, ts: *text.Typesetter, leaf: *element.Element, txt: []const u8) void {

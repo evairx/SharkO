@@ -7,6 +7,7 @@ const primitives = @import("primitives.zig");
 const run_mod = @import("run.zig");
 const text = @import("text.zig");
 const media_elem = @import("media_elem.zig");
+pub const hud = @import("hud.zig");
 
 pub const Element = element.Element;
 pub const NativeGlow = element.NativeGlow;

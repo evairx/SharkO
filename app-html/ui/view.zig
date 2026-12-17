@@ -387,11 +387,15 @@ pub fn buildWorkspaceView(a: std.mem.Allocator, state: *AppState) !*ui.Element {
     try ui.displayStore(a, sidebar, &state.top_bar.chat_shown, .flex, .none);
 
     const body = try ui.div(a);
-    _ = body.relative().wFull().hFull().flex()
+    _ = body.relative().wFull().flex1().minH(ui.px(0)).flex()
         .children(&.{ editor, doc_view, board_view, sidebar });
 
+    const status_bar = try scene.buildStatusBar(a, state);
+    ui.hud.anchor_fn = scene.hudAnchor;
+    ui.hud.anchor_ctx = state;
+
     const view = try ui.div(a);
-    _ = view.absolute().left(0).top(0).wFull().hFull()
-        .children(&.{ body, top_bar });
+    _ = view.absolute().left(0).top(0).wFull().hFull().flexCol()
+        .children(&.{ body, status_bar, top_bar });
     return view;
 }
