@@ -339,6 +339,7 @@ pub const AppState = struct {
 
     pub fn onStagePress(ctx: ?*anyopaque) void {
         const self: *AppState = @ptrCast(@alignCast(ctx.?));
+        slide.closeMenuOnOutsideClick(&self.slide);
         const in_controls = self.controls_clicked.swap(false, .acq_rel);
         const in_composer = self.composer_clicked.swap(false, .acq_rel);
         if (self.view_workspace.get()) return;

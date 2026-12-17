@@ -16,6 +16,17 @@ pub fn keepInside(pos: f32, old_free: f32, new_free: f32) f32 {
     return std.math.clamp(pos / old_free * room, 0, room);
 }
 
+pub fn pickSlot(shown: []const bool, wanted: usize, stride: usize) ?usize {
+    var j = wanted;
+    while (j < shown.len) : (j += stride) {
+        if (!shown[j]) return j;
+    }
+    for (shown, 0..) |taken, k| {
+        if (!taken) return k;
+    }
+    return null;
+}
+
 pub fn imageSize(nat_w: f32, nat_h: f32) [2]f32 {
     if (!(nat_w > 0 and nat_h > 0)) return .{ image_w, image_w };
     const scale = image_w / @max(nat_w, nat_h);
@@ -39,6 +50,19 @@ test "slide items keep their place in proportion when the slide is resized" {
     try std.testing.expectEqual(@as(f32, 0), keepInside(0, 1000, 500));
     try std.testing.expectEqual(@as(f32, 0), keepInside(30, 1000, -10));
     try std.testing.expectEqual(@as(f32, 20), keepInside(30, 0, 20));
+}
+
+test "a new shape takes a free slot of the colour whose turn it is, else any free slot" {
+    var shown = [_]bool{false} ** 12;
+    try std.testing.expectEqual(@as(?usize, 2), pickSlot(&shown, 2, 6));
+    shown[2] = true;
+    try std.testing.expectEqual(@as(?usize, 8), pickSlot(&shown, 2, 6));
+    shown[8] = true;
+    try std.testing.expectEqual(@as(?usize, 0), pickSlot(&shown, 2, 6));
+    shown = [_]bool{true} ** 12;
+    try std.testing.expectEqual(@as(?usize, null), pickSlot(&shown, 4, 6));
+    shown[11] = false;
+    try std.testing.expectEqual(@as(?usize, 11), pickSlot(&shown, 4, 6));
 }
 
 test "slide images fit a square box and keep their proportion" {

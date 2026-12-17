@@ -169,9 +169,11 @@ app-html/
   index.html          HTML + Tailwind visual UI (`<body>...</body>` only)
   ui.zig              Editable Zig UI generated from index.html (where AI adds interactivity)
   motion.zig          Tweens and GSAP-style easing curves (written here, no library)
-  ui/slide*.zig       Slide editor on the second screen, left of the chat: a 16:9 slide where
-                      "Texto", "Imagen" and "Cuadrado" add items that are dragged like app-zig's
-                      cards (fixed slots shown with displayStore; slide_place.zig holds the tested math)
+  ui/slide*.zig       Slide editor on the second screen, left of the chat: a 16:9 slide with a toolbar
+                      under it ("Texto", "Imagen", and "Figuras", whose menu opens upwards with octagon,
+                      pentagon, hexagon, circle and square); items are dragged like app-zig's cards.
+                      Fixed slots shown with displayStore, each shape slot with its own colour;
+                      slide_place.zig holds the tested math and slide_shapes.zig the icons and shapes
   models/             Shark .glb files as exported; clips.txt lists the clips the app plays
   ui.backup.zig       Previous app-html interface preserved before redesign
 README.md             User-facing project overview and quickstart (English)
