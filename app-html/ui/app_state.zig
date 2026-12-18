@@ -322,6 +322,19 @@ pub const AppState = struct {
         self.transition_active.set(true);
     }
 
+    /// Back arrow in the workspace bar: slides the ocean back to the first screen.
+    pub fn onBack(ctx: ?*anyopaque) void {
+        const self: *AppState = @ptrCast(@alignCast(ctx.?));
+        if (!self.view_workspace.get() or self.transition_active.get()) return;
+        self.ocean_mutex.lock();
+        self.ocean.panTo(0, 0);
+        self.ocean.pointerLeft();
+        self.ocean_mutex.unlock();
+        self.view_workspace.set(false);
+        self.composer_visible.set(true);
+        wakeEffects(self);
+    }
+
     pub fn onChatSubmit(value: []const u8, ctx: ?*anyopaque) void {
         const self: *AppState = @ptrCast(@alignCast(ctx.?));
         sendChatMessage(self, value);

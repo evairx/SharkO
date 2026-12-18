@@ -4,6 +4,7 @@ const sea = @import("sea.zig");
 const sharks = @import("sharks.zig");
 const splash_label = @import("splash_label.zig");
 const splash = @import("splash.zig");
+const splash_bar = @import("splash_bar.zig");
 const Label = splash_label.Label;
 const Mask = splash_label.Mask;
 const Placed = splash_label.Placed;
@@ -42,6 +43,7 @@ pub fn drawFrame() void {
             drawMask(splash.button_text, button_rgb);
         },
     }
+    splash_bar.draw();
 }
 
 pub fn layoutLoader() void {

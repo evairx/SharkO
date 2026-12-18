@@ -210,9 +210,17 @@ pub fn buildUi(a: std.mem.Allocator, state: *AppState) !*ui.Element {
 
     const agent_picker = try agents.buildAgentPicker(a, state);
 
+    // Rides with the first screen, so it slides away as the workspace's own bar slides in.
+    const window_bar = try topbar.buildWindowBar(a);
+    const window_layer = try ui.div(a);
+    _ = window_layer.absolute().left(0).top(0).wFull().hFull().passThrough()
+        .children(&.{window_bar});
+    try ui.positionStore(a, window_layer, &state.composer_offset);
+    try ui.displayStore(a, window_layer, &state.composer_layer_shown, .block, .none);
+
     const stage = try ui.div(a);
     _ = stage.relative().wFull().hScreen().bg(0x031528)
-        .children(&.{ ocean_canvas, composer_layer, workspace_view, ocean_front, agent_picker });
+        .children(&.{ ocean_canvas, composer_layer, workspace_view, ocean_front, agent_picker, window_layer });
 
     const transition_canvas = try ui.canvas(a);
     _ = transition_canvas.absolute().inset(0).z(100).wFull().hFull()
@@ -404,7 +412,7 @@ pub fn buildWorkspaceView(a: std.mem.Allocator, state: *AppState) !*ui.Element {
         .shown = &state.is_board,
         .f = board.onSide,
         .ctx = &state.board,
-    });
+    }, .{ .f = AppState.onBack, .ctx = state });
     const sidebar_slot = try panel_anim.slot(a, &state.top_bar.chat_panel, sidebar, 400, false, state.top_bar.chat_shown.get(), .{ .f = topbar.TopBar.closeChat, .ctx = &state.top_bar });
     try chat_fx.attachPanel(a, &state.top_bar.chat_panel, chat_footer);
 

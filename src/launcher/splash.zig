@@ -10,6 +10,7 @@ const shark_outline = @import("shark_outline");
 const splash_label = @import("splash_label.zig");
 const splash_window = @import("splash_window.zig");
 const splash_draw = @import("splash_draw.zig");
+const splash_bar = @import("splash_bar.zig");
 
 pub const WM_START = w.WM_APP + 1;
 pub const WM_RESTART = w.WM_APP + 2;
@@ -176,6 +177,16 @@ fn create() bool {
 fn wndProc(h: w.HWND, msg: u32, wparam: w.WPARAM, lparam: w.LPARAM) callconv(.winapi) w.LRESULT {
     switch (msg) {
         w.WM_ERASEBKGND => return 1,
+        0x0083 => if (splash_bar.ncCalcSize(h, wparam, lparam)) |res| return res,
+        w.WM_NCHITTEST => if (splash_bar.ncHitTest(h, lparam)) |res| return res,
+        w.WM_MOUSEMOVE => {
+            splash_bar.mouseMove(h, w.loword(lparam), w.hiword(lparam));
+            return 0;
+        },
+        w.WM_MOUSELEAVE => {
+            splash_bar.mouseLeave();
+            return 0;
+        },
         w.WM_PAINT => {
             var ps: w.PAINTSTRUCT = undefined;
             const dc = w.BeginPaint(h, &ps) orelse return 0;
@@ -205,6 +216,7 @@ fn wndProc(h: w.HWND, msg: u32, wparam: w.WPARAM, lparam: w.LPARAM) callconv(.wi
         },
         WM_START => return 0,
         w.WM_LBUTTONUP => {
+            if (splash_bar.click(h, w.loword(lparam), w.hiword(lparam))) return 0;
             if (currentMode() == .restart) {
                 const x = w.loword(lparam);
                 const y = w.hiword(lparam);

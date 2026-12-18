@@ -23,7 +23,7 @@ pub const close_svg =
     \\<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="icon icon-tabler icons-tabler-outline icon-tabler-x"><path stroke="none" d="M0 0h24v24H0z" fill="none" /><path d="M18 6l-12 12" /><path d="M6 6l12 12" /></svg>
 ;
 
-pub const fullscreen_svg =
+pub const maximize_svg =
     \\<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="icon icon-tabler icons-tabler-outline icon-tabler-crop-16-9"><path stroke="none" d="M0 0h24v24H0z" fill="none" /><path d="M4 10a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2v4a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2l0 -4" /></svg>
 ;
 
@@ -33,6 +33,11 @@ pub const minimize_svg =
 
 pub const chat_svg =
     \\<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="icon icon-tabler icons-tabler-outline icon-tabler-message-circle"><path stroke="none" d="M0 0h24v24H0z" fill="none" /><path d="M3 20l1.3 -3.9c-2.324 -3.437 -1.426 -7.872 2.1 -10.374c3.526 -2.501 8.59 -2.296 11.845 .48c3.255 2.777 3.695 7.266 1.029 10.501c-2.666 3.235 -7.615 4.215 -11.574 2.293l-4.7 1" /></svg>
+;
+
+/// Back to the first screen (tabler arrow-left).
+pub const back_svg =
+    \\<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="icon icon-tabler icons-tabler-outline icon-tabler-arrow-left"><path stroke="none" d="M0 0h24v24H0z" fill="none" /><path d="M5 12l14 0" /><path d="M5 12l6 6" /><path d="M5 12l6 -6" /></svg>
 ;
 
 /// Slides button icon (user's choice, tabler layout-sidebar). Swap here.
@@ -49,6 +54,11 @@ pub const pages_svg =
 pub const PillToggle = struct {
     on: *ui.Store(bool),
     shown: *ui.Store(bool),
+    f: *const fn (?*anyopaque) void,
+    ctx: ?*anyopaque,
+};
+
+pub const Action = struct {
     f: *const fn (?*anyopaque) void,
     ctx: ?*anyopaque,
 };
@@ -109,15 +119,14 @@ pub const TopBar = struct {
 
     pub fn enterWorkspace(_: *TopBar) void {
         frame.setDragStrip(@intFromFloat(height));
-        frame.request(.own_title_bar);
     }
 
     fn onClose(_: ?*anyopaque) void {
         frame.request(.close);
     }
 
-    fn onFullscreen(_: ?*anyopaque) void {
-        frame.request(.toggle_fullscreen);
+    fn onMaximize(_: ?*anyopaque) void {
+        frame.request(.toggle_maximize);
     }
 
     fn onMinimize(_: ?*anyopaque) void {
@@ -180,11 +189,12 @@ fn toggleButton(a: std.mem.Allocator, svg_src: []const u8, on: *ui.Store(bool), 
 
 /// `slides_mode` is true while the PPT editor is on screen; the slides chip shows only then.
 /// `pages` adds Planificación's pages and images button next to the chat.
-pub fn buildTopBar(a: std.mem.Allocator, bar_state: *TopBar, slides_mode: *ui.Store(bool), pages: ?PillToggle) !*ui.Element {
+/// `back` returns to the first screen; its chip sits at the far left in every mode.
+pub fn buildTopBar(a: std.mem.Allocator, bar_state: *TopBar, slides_mode: *ui.Store(bool), pages: ?PillToggle, back: Action) !*ui.Element {
     bar_state.init(a);
 
     const close_btn = try iconButton(a, close_svg, close_hover_bg, TopBar.onClose, null);
-    const fullscreen_btn = try iconButton(a, fullscreen_svg, button_hover_bg, TopBar.onFullscreen, null);
+    const maximize_btn = try iconButton(a, maximize_svg, button_hover_bg, TopBar.onMaximize, null);
     const minimize_btn = try iconButton(a, minimize_svg, button_hover_bg, TopBar.onMinimize, null);
 
     const divider = try ui.div(a);
@@ -206,7 +216,7 @@ pub fn buildTopBar(a: std.mem.Allocator, bar_state: *TopBar, slides_mode: *ui.St
     const pill = try ui.div(a);
     _ = pill.flexShrink(0).flex().itemsCenter().p(3).gap(2).rounded(999)
         .bgColor(ui.rgba(pill_bg)).with(.{ .shadow = pill_shadow })
-        .children(&.{ pages_hold, chat_btn, divider, minimize_btn, fullscreen_btn, close_btn })
+        .children(&.{ pages_hold, chat_btn, divider, minimize_btn, maximize_btn, close_btn })
         .on_click_fn(TopBar.onPill, null);
 
     const slides_btn = try toggleButton(a, slides_svg, &bar_state.strip_shown, TopBar.onSlides, bar_state);
@@ -218,11 +228,20 @@ pub fn buildTopBar(a: std.mem.Allocator, bar_state: *TopBar, slides_mode: *ui.St
     // Appears with PPT mode: pops in from smaller, leaves quickly.
     _ = try fx.presence(a, slides_chip, slides_mode, .flex, .{ .from_scale = 0.7, .enter = motion.springs.bouncy, .exit = motion.SpringConfig.of(0.18, 0) });
 
+    const back_btn = try iconButton(a, back_svg, button_hover_bg, back.f, back.ctx);
+    const back_chip = try ui.div(a);
+    _ = back_chip.flexShrink(0).flex().itemsCenter().p(3).rounded(999)
+        .bgColor(ui.rgba(pill_bg)).with(.{ .shadow = pill_shadow })
+        .children(&.{back_btn})
+        .on_click_fn(TopBar.onPill, null);
+
     const bar = try ui.div(a);
     switch (slides_side) {
         .right => {
-            _ = bar.absolute().top(bar_top).right(8).z(90).flex().itemsCenter().gap(8)
-                .children(&.{ slides_chip, pill });
+            const spacer = try ui.div(a);
+            _ = spacer.flex1().h(ui.px(1)).passThrough();
+            _ = bar.absolute().top(bar_top).left(8).right(8).z(90).flex().itemsCenter().gap(8).passThrough()
+                .children(&.{ back_chip, spacer, slides_chip, pill });
             return bar;
         },
         .left => {
@@ -230,9 +249,28 @@ pub fn buildTopBar(a: std.mem.Allocator, bar_state: *TopBar, slides_mode: *ui.St
             _ = spacer.flex1().h(ui.px(1)).passThrough();
             // Spans the width only to push the chips apart: its empty middle
             // must not swallow clicks meant for what lies under it.
-            _ = bar.absolute().top(bar_top).left(8).right(8).z(90).flex().itemsCenter().passThrough()
-                .children(&.{ slides_chip, spacer, pill });
+            _ = bar.absolute().top(bar_top).left(8).right(8).z(90).flex().itemsCenter().gap(8).passThrough()
+                .children(&.{ back_chip, slides_chip, spacer, pill });
             return bar;
         },
     }
+}
+
+/// The window's own buttons on the first screen, before the workspace opens.
+/// Same place and look as the workspace pill, so the launcher's first frame,
+/// the first screen and the workspace all show the same bar.
+pub fn buildWindowBar(a: std.mem.Allocator) !*ui.Element {
+    frame.setDragStrip(@intFromFloat(height));
+    const close_btn = try iconButton(a, close_svg, close_hover_bg, TopBar.onClose, null);
+    const maximize_btn = try iconButton(a, maximize_svg, button_hover_bg, TopBar.onMaximize, null);
+    const minimize_btn = try iconButton(a, minimize_svg, button_hover_bg, TopBar.onMinimize, null);
+    const pill = try ui.div(a);
+    _ = pill.flexShrink(0).flex().itemsCenter().p(3).gap(2).rounded(999)
+        .bgColor(ui.rgba(pill_bg)).with(.{ .shadow = pill_shadow })
+        .children(&.{ minimize_btn, maximize_btn, close_btn })
+        .on_click_fn(TopBar.onPill, null);
+    const bar = try ui.div(a);
+    _ = bar.absolute().top(bar_top).right(8).z(90).flex().itemsCenter()
+        .children(&.{pill});
+    return bar;
 }
