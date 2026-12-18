@@ -2,6 +2,7 @@ const std = @import("std");
 const motor = @import("motor");
 const model = @import("model.zig");
 const file_mod = @import("file.zig");
+const paths = @import("paths.zig");
 const export_mod = @import("export.zig");
 const anim_mod = @import("anim.zig");
 const ui = motor.ui;
@@ -226,6 +227,9 @@ pub const BoardState = struct {
         initCtx(self, &self.style_ctx, .stroke_style);
         initCtx(self, &self.edge_ctx, .edge);
         initCtx(self, &self.font_ctx, .font);
+        // Boards saved under the old Spanish folder move to data\boards now,
+        // at start, whether or not Planificación is opened this time.
+        file_mod.migrate(a);
         self.inited = true;
     }
 
@@ -369,7 +373,7 @@ pub const BoardState = struct {
         self.library_scanned = true;
         const dir_path = file_mod.folder(self.a) catch return;
         defer self.a.free(dir_path);
-        const img_path = std.fmt.allocPrint(self.a, "{s}\\imagenes", .{dir_path}) catch return;
+        const img_path = std.fmt.allocPrint(self.a, "{s}\\" ++ paths.images_name, .{dir_path}) catch return;
         defer self.a.free(img_path);
         var dir = std.fs.openDirAbsolute(img_path, .{ .iterate = true }) catch return;
         defer dir.close();

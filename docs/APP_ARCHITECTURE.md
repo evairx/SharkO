@@ -62,7 +62,16 @@ update\       Hidden: a staged set (engine or exe changes) applied on the next s
 data\
   cache.db    Version cache (disposable, TTL 1 h)
   decks.db    The user's presentations (never deleted; additive migrations only)
+  boards\     Planificación boards: board-<n>.board (JSON), boards.json (file -> name
+              shown in the app), last.txt, images\ (imported images by content hash)
 ```
+
+Every file and folder name under this root is English. Spanish is only for text shown in the app
+(a board's name such as "Pizarra 1" lives inside `boards.json`, never in a file name). Versions up
+to dev-0.8.4 wrote `data\planificacion\` (`<name>.plano`, `imagenes\`, `ultima.txt`); on start
+the core moves it into `data\boards\` and removes the old folder only once it is empty
+(`src/app/ui/board/paths.zig`, with tests). Anything it could not move stays where it was and is
+noted in `data\boards\migration.log`.
 
 A new core found at startup is applied in the same window (hot update). Exe and engine changes wait
 in `update\` for the next start.
@@ -107,7 +116,8 @@ src/app/
                       wheel, Escape), anim.zig (GSAP-style timing), gfx.zig (drawing context and hit
                       list), icons.zig (Tabler SVG icons), theme.zig (ocean palette and metrics)
     doc.zig, doc/         Documento mode (model, layout, paint, input, styles, fonts, find, índice)
-    board.zig, board/     Planificación mode (model, paint, input, library, images, export, file)
+    board.zig, board/     Planificación mode (model, paint, input, library, images, export, file,
+                          paths: on-disk names and the move from the old Spanish folder)
     dev_console.zig   Dev console lines (dev builds only)
   fonts/              Lato 400/700/900 (packed into assets.pak as TTF)
   logos/              Agent logos (packed into assets.pak)

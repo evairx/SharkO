@@ -119,7 +119,8 @@ colliding. They are not optional and they have no exceptions.
    contract only when the layout really changes, and keep the `min_*` values honest.
 7. **The user's data is sacred.** `data\decks.db` is never deleted or rewritten destructively;
    schema changes are additive migrations only. `data\cache.db` is disposable. All app files live
-   under `%LOCALAPPDATA%\<app name>`, never on the Desktop or next to the exe.
+   under `%LOCALAPPDATA%\<app name>`, never on the Desktop or next to the exe, and every file and
+   folder name there is English (Spanish is for text shown in the app only).
 8. **Never move the real mouse or steal focus** in any test: no `SendInput`, `mouse_event`,
    `keybd_event`, `SetCursorPos`, `SetForegroundWindow`. Visual checks on CI runners use
    `PostMessage` and `PrintWindow` (see `docs/ARCHITECTURE_PERFORMANCE.md`).

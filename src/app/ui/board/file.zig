@@ -1,19 +1,21 @@
-//! Saves and loads the board as a ".plano" file: plain JSON in
-//! %LOCALAPPDATA%\<app>\data\planificacion\pizarra.plano. Imported images are
-//! copied once into the "imagenes" folder beside it, named by their content
-//! hash, and the JSON refers to them by file name.
+//! Saves and loads boards as plain JSON in %LOCALAPPDATA%\<app>\data\boards.
+//! Each board is "board-<n>.board"; its name in the app lives in boards.json
+//! (paths.zig has the layout and the move from the old Spanish folder).
+//! Imported images are copied once into the "images" folder beside them,
+//! named by their content hash, and the JSON refers to them by file name.
 const std = @import("std");
 const motor = @import("motor");
 const model = @import("model.zig");
 const state_mod = @import("state.zig");
+const paths = @import("paths.zig");
 const w = motor.win32;
 const ui = motor.ui;
 const BoardState = state_mod.BoardState;
 
-pub const extension = ".plano";
-pub const format_name = "planificacion";
+pub const extension = paths.extension;
+pub const format_name = paths.format_name;
 pub const format_version: u32 = 1;
-const last_file = "ultima.txt";
+const last_file = paths.last_file;
 
 const ItemJson = struct {
     id: u32 = 0,
@@ -44,14 +46,17 @@ const GridJson = struct { on: bool = false, size: f32 = 20 };
 const FileJson = struct {
     type: []const u8 = format_name,
     version: u32 = format_version,
+    /// The board's name in the app; boards.json is the source of truth, this
+    /// copy only lets a lost index be rebuilt by hand.
+    name: []const u8 = "",
     view: ViewJson = .{},
     grid: GridJson = .{},
     items: []const ItemJson = &.{},
 };
 
-/// Folder that holds the board, created on first use. Found from where this
-/// DLL lives: %LOCALAPPDATA%\<app>\latest\core.dll gives %LOCALAPPDATA%\<app>.
-pub fn folder(a: std.mem.Allocator) ![]u8 {
+/// The app's data folder, created on first use. Found from where this DLL
+/// lives: %LOCALAPPDATA%\<app>\latest\core.dll gives %LOCALAPPDATA%\<app>\data.
+fn dataFolder(a: std.mem.Allocator, create: bool) ![]u8 {
     var module: ?w.HINSTANCE = null;
     _ = w.GetModuleHandleExW(0x4 | 0x2, @ptrCast(&folder), &module);
     var buf: [1024]u16 = undefined;
@@ -68,14 +73,37 @@ pub fn folder(a: std.mem.Allocator) ![]u8 {
         }
     }
     const data = try std.fmt.allocPrint(a, "{s}\\data", .{dir});
+    if (create) makeDir(a, data);
+    return data;
+}
+
+/// Folder that holds the boards (and its images folder), created on first use.
+pub fn folder(a: std.mem.Allocator) ![]u8 {
+    const data = try dataFolder(a, true);
     defer a.free(data);
-    makeDir(a, data);
-    const out = try std.fmt.allocPrint(a, "{s}\\planificacion", .{data});
+    const out = try std.fmt.allocPrint(a, "{s}\\" ++ paths.folder_name, .{data});
     makeDir(a, out);
-    const images = try std.fmt.allocPrint(a, "{s}\\imagenes", .{out});
+    const images = try std.fmt.allocPrint(a, "{s}\\" ++ paths.images_name, .{out});
     defer a.free(images);
     makeDir(a, images);
     return out;
+}
+
+/// Runs once at start: moves boards saved under the old Spanish folder names
+/// into the English layout, then removes the old folder (see paths.zig).
+pub fn migrate(a: std.mem.Allocator) void {
+    // Nothing is created here: no data folder means nothing to move.
+    const data_path = dataFolder(a, false) catch return;
+    defer a.free(data_path);
+    var data = std.fs.openDirAbsolute(data_path, .{}) catch return;
+    defer data.close();
+    _ = paths.migrateLegacy(a, data);
+}
+
+fn openFolder(a: std.mem.Allocator) !std.fs.Dir {
+    const dir_path = try folder(a);
+    defer a.free(dir_path);
+    return std.fs.openDirAbsolute(dir_path, .{ .iterate = true });
 }
 
 fn makeDir(a: std.mem.Allocator, path: []const u8) void {
@@ -132,7 +160,7 @@ pub fn storeImage(a: std.mem.Allocator, bytes: []const u8, src_name: []const u8)
     const ext = std.ascii.lowerString(ext_buf[0..ext_len], ext_raw[0..ext_len]);
     const name = try std.fmt.allocPrint(a, "{s}{s}", .{ std.fmt.fmtSliceHexLower(digest[0..12]), ext });
     errdefer a.free(name);
-    const path = try std.fmt.allocPrint(a, "{s}\\imagenes\\{s}", .{ dir, name });
+    const path = try std.fmt.allocPrint(a, "{s}\\" ++ paths.images_name ++ "\\{s}", .{ dir, name });
     defer a.free(path);
     const exists = blk: {
         const p = std.unicode.utf8ToUtf16LeAllocZ(a, path) catch break :blk false;
@@ -146,7 +174,7 @@ pub fn storeImage(a: std.mem.Allocator, bytes: []const u8, src_name: []const u8)
 pub fn imagePath(a: std.mem.Allocator, name: []const u8) ![]u8 {
     const dir = try folder(a);
     defer a.free(dir);
-    return std.fmt.allocPrint(a, "{s}\\imagenes\\{s}", .{ dir, name });
+    return std.fmt.allocPrint(a, "{s}\\" ++ paths.images_name ++ "\\{s}", .{ dir, name });
 }
 
 pub fn save(s: *BoardState) !void {
@@ -183,24 +211,37 @@ pub fn save(s: *BoardState) !void {
         };
     }
     const doc = FileJson{
+        .name = s.boardName(),
         .view = .{ .x = s.scroll_x, .y = s.scroll_y, .zoom = s.zoom },
         .grid = .{ .on = s.grid_on, .size = s.grid },
         .items = items,
     };
     var out = std.ArrayList(u8).init(arena);
     try std.json.stringify(doc, .{ .whitespace = .indent_1, .emit_null_optional_fields = false }, out.writer());
-    const dir = try folder(a);
-    defer a.free(dir);
-    const path = try std.fmt.allocPrint(arena, "{s}\\{s}" ++ extension, .{ dir, s.boardName() });
+    const dir_path = try folder(a);
+    defer a.free(dir_path);
+    var dir = try std.fs.openDirAbsolute(dir_path, .{});
+    defer dir.close();
+    var index = paths.Index.load(a, dir);
+    defer index.deinit();
+    var stem_buf: [32]u8 = undefined;
+    const stem = index.fileFor(s.boardName()) orelse blk: {
+        // A new board: it gets the next free "board-<n>" for good.
+        const fresh = try index.freshStem(dir, &stem_buf);
+        try index.add(fresh, s.boardName());
+        try index.save(dir);
+        break :blk fresh;
+    };
+    const path = try std.fmt.allocPrint(arena, "{s}\\{s}" ++ extension, .{ dir_path, stem });
     try writeFile(a, path, out.items);
 }
 
 /// Names (without the extension) of the boards in the folder, newest first.
 pub fn listBoards(a: std.mem.Allocator) ![][]u8 {
-    const dir_path = try folder(a);
-    defer a.free(dir_path);
-    var dir = try std.fs.openDirAbsolute(dir_path, .{ .iterate = true });
+    var dir = try openFolder(a);
     defer dir.close();
+    var index = paths.Index.load(a, dir);
+    defer index.deinit();
     const Entry = struct { name: []u8, mtime: i128 };
     var found: std.ArrayListUnmanaged(Entry) = .{};
     defer found.deinit(a);
@@ -209,7 +250,8 @@ pub fn listBoards(a: std.mem.Allocator) ![][]u8 {
     while (try it.next()) |e| {
         if (e.kind != .file or !std.mem.endsWith(u8, e.name, extension)) continue;
         const st = dir.statFile(e.name) catch continue;
-        const name = try a.dupe(u8, e.name[0 .. e.name.len - extension.len]);
+        const stem = e.name[0 .. e.name.len - extension.len];
+        const name = try a.dupe(u8, index.nameOf(stem) orelse stem);
         try found.append(a, .{ .name = name, .mtime = st.mtime });
     }
     std.mem.sort(Entry, found.items, {}, struct {
@@ -223,26 +265,35 @@ pub fn listBoards(a: std.mem.Allocator) ![][]u8 {
     return out;
 }
 
-/// Renames a board's file. Fails when the name is empty, has characters a
-/// file name can't hold, or another board already uses it.
+/// Renames a board. Only boards.json changes: the file keeps its English
+/// "board-<n>" name. Fails when the name is empty, has characters a file
+/// name can't hold (kept from when the name was the file name), or another
+/// board already uses it.
 pub fn renameBoard(a: std.mem.Allocator, old: []const u8, new: []const u8) !void {
     if (new.len == 0 or new.len > 80) return error.BadName;
     for (new) |c| {
         if (c < 0x20 or std.mem.indexOfScalar(u8, "\\/:*?\"<>|", c) != null) return error.BadName;
     }
     if (new[new.len - 1] == '.' or new[new.len - 1] == ' ') return error.BadName;
-    const dir_path = try folder(a);
-    defer a.free(dir_path);
-    var dir = try std.fs.openDirAbsolute(dir_path, .{});
+    var dir = try openFolder(a);
     defer dir.close();
-    const from = try std.fmt.allocPrint(a, "{s}" ++ extension, .{old});
-    defer a.free(from);
-    const to = try std.fmt.allocPrint(a, "{s}" ++ extension, .{new});
-    defer a.free(to);
-    if (!std.ascii.eqlIgnoreCase(from, to)) {
-        if (dir.access(to, .{})) |_| return error.NameTaken else |_| {}
+    var index = paths.Index.load(a, dir);
+    defer index.deinit();
+    var stem_buf: [32]u8 = undefined;
+    const found = index.fileFor(old) orelse return error.NotFound;
+    const stem = stem_buf[0..@min(found.len, stem_buf.len)];
+    @memcpy(stem, found[0..stem.len]);
+    if (!std.ascii.eqlIgnoreCase(old, new)) {
+        if (index.fileFor(new)) |other_found| {
+            var other_buf: [48]u8 = undefined;
+            const other = try std.fmt.bufPrint(&other_buf, "{s}" ++ extension, .{other_found});
+            if (dir.access(other, .{})) |_| return error.NameTaken else |_| {}
+            // Left over from a board whose file is gone: the name is free.
+            index.remove(other_found);
+        }
     }
-    try dir.rename(from, to);
+    try index.rename(stem, new);
+    try index.save(dir);
 }
 
 pub fn freeList(a: std.mem.Allocator, list: [][]u8) void {
@@ -297,7 +348,14 @@ pub fn load(s: *BoardState) !bool {
     const a = s.a;
     const dir = try folder(a);
     defer a.free(dir);
-    const path = try std.fmt.allocPrint(a, "{s}\\{s}" ++ extension, .{ dir, s.boardName() });
+    const path = blk: {
+        var d = try std.fs.openDirAbsolute(dir, .{});
+        defer d.close();
+        var index = paths.Index.load(a, d);
+        defer index.deinit();
+        const stem = index.fileFor(s.boardName()) orelse return false;
+        break :blk try std.fmt.allocPrint(a, "{s}\\{s}" ++ extension, .{ dir, stem });
+    };
     defer a.free(path);
     const bytes = readFile(a, path) catch |e| switch (e) {
         error.NotFound => return false,
@@ -307,7 +365,7 @@ pub fn load(s: *BoardState) !bool {
     const parsed = try std.json.parseFromSlice(FileJson, a, bytes, .{ .ignore_unknown_fields = true, .allocate = .alloc_always });
     defer parsed.deinit();
     const doc = parsed.value;
-    if (!std.mem.eql(u8, doc.type, format_name)) return error.NotABoard;
+    if (!paths.knownFormat(doc.type)) return error.NotABoard;
 
     if (doc.view.zoom > 0.05 and doc.view.zoom < 20) {
         s.zoom = doc.view.zoom;
