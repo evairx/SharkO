@@ -20,23 +20,6 @@ const Icon = icons.Icon;
 const BarState = st.BarState;
 const SlidesState = state.SlidesState;
 
-pub const fonts = [_][]const u8{
-    "League Spartan",
-    "Lato",
-    "IBM Plex Mono",
-    "Oswald",
-    "Times New Roman",
-    "Poppins",
-    "Inter",
-    "Space Grotesk",
-    "Plus Jakarta Sans",
-    "Montserrat",
-    "Roboto",
-    "Playfair Display",
-    "JetBrains Mono",
-    "Arial",
-    "Georgia",
-};
 
 pub const Entry = struct { icon: Icon, label: []const u8 };
 
@@ -125,17 +108,23 @@ pub fn paint(g: *G, s: *SlidesState, b: *BarState) void {
 }
 
 pub fn matches(b: *const BarState, name: []const u8) bool {
-    const q = std.mem.trim(u8, b.field.text(), " ");
-    if (!b.field.is(hid(.font_search, 0)) or q.len == 0) return true;
-    if (q.len > name.len) return false;
-    var i: usize = 0;
-    while (i + q.len <= name.len) : (i += 1) {
-        if (std.ascii.eqlIgnoreCase(name[i .. i + q.len], q)) return true;
-    }
-    return false;
+    const q = query(b);
+    return q.len == 0 or std.ascii.indexOfIgnoreCase(name, q) != null;
+}
+
+fn query(b: *const BarState) []const u8 {
+    if (!b.field.is(hid(.font_search, 0))) return "";
+    return std.mem.trim(u8, b.field.text(), " ");
+}
+
+fn refresh(s: *SlidesState, b: *const BarState) void {
+    if (s.fonts.ready()) {
+        s.fonts.reg.filter(query(b), &s.fonts.matches);
+    } else s.fonts.matches.clearRetainingCapacity();
 }
 
 pub fn fontAt(s: *SlidesState, b: *const BarState, index: usize) ?[]const u8 {
+    refresh(s, b);
     var n: usize = 0;
     var it = FontIter.init(s);
     while (it.next()) |name| {
@@ -147,21 +136,20 @@ pub fn fontAt(s: *SlidesState, b: *const BarState, index: usize) ?[]const u8 {
 }
 
 const FontIter = struct {
+    s: *SlidesState,
     cur: [64]u8 = undefined,
     cur_len: usize = 0,
+    stage: u2 = 0,
     i: usize = 0,
-    extra: bool = false,
 
     fn init(s: *SlidesState) FontIter {
-        var it: FontIter = .{};
+        var it: FontIter = .{ .s = s };
         const sum = actions.summary(s);
         const name = items.fontName(&sum);
         it.cur_len = @min(name.len, it.cur.len);
         @memcpy(it.cur[0..it.cur_len], name[0..it.cur_len]);
-        it.extra = true;
-        for (fonts) |f| {
-            if (std.ascii.eqlIgnoreCase(f, name)) it.extra = false;
-        }
+        const installed = s.fonts.ready() and s.fonts.reg.find(name) != null;
+        if (std.ascii.eqlIgnoreCase(name, "Lato") or installed) it.stage = 1;
         return it;
     }
 
@@ -170,14 +158,27 @@ const FontIter = struct {
     }
 
     fn next(it: *FontIter) ?[]const u8 {
-        if (it.extra) {
-            it.extra = false;
-            it.i = 0;
-            return it.cur[0..it.cur_len];
+        switch (it.stage) {
+            0 => {
+                it.stage = 1;
+                return it.current();
+            },
+            1 => {
+                it.stage = 2;
+                return "Lato";
+            },
+            else => {
+                const list = it.s.fonts.matches.items;
+                while (it.i < list.len) {
+                    const id = list[it.i];
+                    it.i += 1;
+                    const n = it.s.fonts.reg.idName(id) orelse continue;
+                    if (std.ascii.eqlIgnoreCase(n, "Lato")) continue;
+                    return n;
+                }
+                return null;
+            },
         }
-        if (it.i >= fonts.len) return null;
-        it.i += 1;
-        return fonts[it.i - 1];
     }
 };
 
@@ -207,6 +208,8 @@ fn faceText(g: *G, s: *SlidesState, name: []const u8, x: f32, cy: f32, size: f32
 
 fn fontMenu(g: *G, s: *SlidesState, b: *BarState) void {
     const anchor = b.hits.find(hid(.font, 0)) orelse return;
+    if (!b.pop(.font).visible(b.now)) return;
+    refresh(s, b);
     var count: usize = 0;
     var it = FontIter.init(s);
     while (it.next()) |name| {
@@ -240,7 +243,7 @@ fn fontMenu(g: *G, s: *SlidesState, b: *BarState) void {
     defer g.unclip(clip);
     g.hit(hid(.menu, @intFromEnum(st.Menu.font)), x, y, iw, list_h);
     if (count == 0) {
-        g.text("No se encontraron fuentes", x + 8, y + 17, 12, 400, theme.muted);
+        g.text(if (s.fonts.ready()) "No se encontraron fuentes" else "Cargando fuentes…", x + 8, y + 17, 12, 400, theme.muted);
         return;
     }
     var i: usize = 0;
