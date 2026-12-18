@@ -6,6 +6,7 @@ const interact = @import("../interact.zig");
 const store = @import("../store.zig");
 const rt = @import("../render_tree.zig");
 const damage = @import("damage.zig");
+const focus_request = @import("../focus_request.zig");
 const run = @import("../run.zig");
 const win_frame = @import("../../window/frame.zig");
 const relayoutDirty = damage.relayoutDirty;
@@ -114,6 +115,14 @@ pub fn frameImpl(app: *App, rr: *gpu.Renderer) void {
                 changed.paint = true;
                 app.dirty.append(app.a, .{ .el = we.el, .ch = .{ .paint = true } }) catch {};
             }
+        }
+    }
+
+    if (focus_request.take()) |target| {
+        if (!target.hidden) {
+            app.in.dirty.clearRetainingCapacity();
+            changed.merge(app.in.setFocus(target));
+            app.dirty.appendSlice(app.a, app.in.dirty.items) catch {};
         }
     }
 

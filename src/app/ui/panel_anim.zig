@@ -97,6 +97,7 @@ const Track = struct {
 pub const Panel = struct {
     /// Docked: the slot's width. Card: the sliding frame's width.
     width: ?*ui.Store(f32) = null,
+    panel_width: ?*ui.Store(f32) = null,
     content: ?*ui.Store(ui.Motion) = null,
     dim: ?*ui.Store(ui.Motion) = null,
     mounted: ?*ui.Store(bool) = null,
@@ -122,6 +123,13 @@ pub const Panel = struct {
         self.goal = v;
         self.since = 10;
         self.instant = true;
+        self.apply();
+    }
+
+    pub fn setWidth(self: *Panel, w: f32) void {
+        if (w == self.full_w) return;
+        self.full_w = w;
+        if (self.panel_width) |pw| pw.set(w);
         self.apply();
     }
 
@@ -230,7 +238,7 @@ pub const Close = struct {
 /// have a motion binding of its own. `close` runs when the dim is clicked
 /// (card look only). The parent must be `relative()` for the card look.
 pub fn slot(a: std.mem.Allocator, panel: *Panel, panel_el: *ui.Element, full_w: f32, from_left: bool, shown: bool, close: Close) !*ui.Element {
-    _ = panel_el.absolute().w(ui.px(full_w)).minW(ui.px(full_w)).flexShrink(0);
+    _ = panel_el.absolute().w(ui.px(full_w)).flexShrink(0);
     const inset: f32 = if (look == .card) card_inset else 0;
     _ = panel_el.top(inset).bottom(inset);
     if (from_left) _ = panel_el.right(inset) else _ = panel_el.left(inset);
@@ -242,6 +250,10 @@ pub fn slot(a: std.mem.Allocator, panel: *Panel, panel_el: *ui.Element, full_w: 
     const content = try a.create(ui.Store(ui.Motion));
     content.* = ui.Store(ui.Motion).init(a, .{});
     try ui.motionStore(a, panel_el, content);
+    const panel_width = try a.create(ui.Store(f32));
+    panel_width.* = ui.Store(f32).init(a, full_w);
+    try ui.widthStore(a, panel_el, panel_width);
+    panel.panel_width = panel_width;
     panel.width = width;
     panel.content = content;
     panel.full_w = full_w;

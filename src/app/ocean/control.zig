@@ -51,6 +51,11 @@ pub fn panTo(self: *Ocean, target: f32, delay: f32) void {
     self.pan = .{ .at = at, .from = at, .to = target, .elapsed = -delay, .moving = at != target };
 }
 
+pub fn jumpPan(self: *Ocean, target: f32) void {
+    self.shiftForPan((target - self.pan.at) * self.width);
+    self.pan = .{ .at = target, .from = target, .to = target };
+}
+
 pub fn panShare(self: *const Ocean) f32 {
     return self.pan.at;
 }

@@ -6,6 +6,8 @@ const model = deck.model;
 const ops = deck.ops;
 const store = deck.store;
 const pptx = deck.pptx;
+const pdf = deck.pdf;
+const pdf_pages = @import("pdf_pages.zig");
 const picker = @import("../../picker.zig");
 const sysfonts = @import("../../doc/sysfonts.zig");
 const state = @import("../state.zig");
@@ -16,6 +18,8 @@ const retry_ns: i64 = 5 * std.time.ns_per_s;
 pub const untitled = "Presentación sin título";
 
 pub const Job = enum(u8) { idle, running };
+
+pub const Format = enum { pptx, pdf };
 
 pub const Picked = struct {
     bytes: []u8,
@@ -32,6 +36,10 @@ const Export = struct {
     assets: std.StringHashMapUnmanaged([]const u8) = .{},
     path: []u8,
     reg: *sysfonts.Registry,
+    format: Format = .pptx,
+    compress: bool = true,
+    pages: []const pdf.Page = &.{},
+    title: []const u8 = "",
 };
 
 pub const Files = struct {
@@ -175,18 +183,14 @@ pub fn rename(s: *SlidesState, title: []const u8) void {
     if (s.phase != .offline) s.phase = .idle;
 }
 
-/// "Exportar PPTX": snapshots the deck now, asks where to save with the Windows
-/// save dialog (on the job thread, so the window keeps painting) and writes the
-/// file there. Nothing is kept in the app's data folder; the user can export as
-/// many times as they want.
-pub fn exportNow(s: *SlidesState) void {
+pub fn exportNow(s: *SlidesState, format: Format, compress: bool) void {
     const f = &s.frame.files;
     if (f.jobState() == .running) return;
     if (f.job_thread) |t| t.join();
     f.job_thread = null;
     flush(s);
-    const job = prepare(s) catch {
-        failBox(picker.appWindow());
+    const job = prepare(s, format, compress) catch {
+        failBox(picker.appWindow(), format);
         return;
     };
     f.job.store(@intFromEnum(Job.running), .release);
@@ -196,19 +200,24 @@ pub fn exportNow(s: *SlidesState) void {
     };
 }
 
-fn prepare(s: *SlidesState) !*Export {
+fn prepare(s: *SlidesState, format: Format, compress: bool) !*Export {
     const f = &s.frame.files;
     const job = try f.a.create(Export);
     errdefer f.a.destroy(job);
-    job.* = .{ .f = f, .doc = undefined, .arena = std.heap.ArenaAllocator.init(f.a), .path = &.{}, .reg = &s.fonts.reg };
+    job.* = .{ .f = f, .doc = undefined, .arena = std.heap.ArenaAllocator.init(f.a), .path = &.{}, .reg = &s.fonts.reg, .format = format, .compress = compress };
     errdefer job.arena.deinit();
     const ar = job.arena.allocator();
     job.doc = try s.doc.clone(ar);
+    job.title = try ar.dupe(u8, s.doc.title.items);
     var slug_buf: [80]u8 = undefined;
     var name = model.slugify(&slug_buf, s.doc.title.items);
     if (name.len == 0) name = "presentacion";
-    const file = try std.fmt.bufPrint(&f.job_file, "{s}.pptx", .{name});
+    const file = try std.fmt.bufPrint(&f.job_file, "{s}.{s}", .{ name, @tagName(format) });
     f.job_file_len = file.len;
+    if (format == .pdf) {
+        job.pages = try pdf_pages.render(ar, f.a, s);
+        return job;
+    }
     if (store.available()) {
         for (s.doc.slides.items) |*sl| {
             if (sl.bg == .image) try fetch(job, s.doc.id.slice(), sl.bg.image.slice());
@@ -246,18 +255,25 @@ fn fontOf(ctx: ?*anyopaque, family: []const u8, bold: bool, italic: bool) ?[]con
 
 fn run(job: *Export, owner: ?w.HWND) void {
     const com = w.Apartment.enter();
-    const picked = saveDialog(job.arena.allocator(), owner, job.f.jobFile());
+    const picked = saveDialog(job.arena.allocator(), owner, job.f.jobFile(), job.format);
     com.leave();
     job.path = picked orelse return finish(job);
-    const opts: pptx.Options = .{
-        .assets = .{ .ctx = job, .get = assetOf },
-        .fonts = .{ .ctx = job, .get = fontOf },
-        .embed_fonts = true,
-        .now_unix_s = std.time.timestamp(),
+    const format = job.format;
+    const ok = switch (format) {
+        .pptx => blk: {
+            const opts: pptx.Options = .{
+                .assets = .{ .ctx = job, .get = assetOf },
+                .fonts = .{ .ctx = job, .get = fontOf },
+                .embed_fonts = true,
+                .compress = job.compress,
+                .now_unix_s = std.time.timestamp(),
+            };
+            break :blk if (pptx.writeFile(job.arena.allocator(), &job.doc, opts, job.path)) true else |_| false;
+        },
+        .pdf => if (pdf.writeFile(job.f.a, job.pages, .{ .compress = job.compress, .title = job.title }, job.path)) true else |_| false,
     };
-    const ok = if (pptx.writeFile(job.arena.allocator(), &job.doc, opts, job.path)) true else |_| false;
     finish(job);
-    if (!ok) failBox(owner);
+    if (!ok) failBox(owner, format);
 }
 
 fn finish(job: *Export) void {
@@ -268,18 +284,22 @@ fn finish(job: *Export) void {
     w.trimHeaps();
 }
 
-fn failBox(owner: ?w.HWND) void {
+fn failBox(owner: ?w.HWND, format: Format) void {
     _ = w.MessageBoxW(
         owner,
-        std.unicode.utf8ToUtf16LeStringLiteral("No se pudo guardar el PPTX. Revisa que la carpeta exista y que el archivo no esté abierto en otro programa."),
-        std.unicode.utf8ToUtf16LeStringLiteral("Exportar PPTX"),
+        switch (format) {
+            .pptx => std.unicode.utf8ToUtf16LeStringLiteral("No se pudo guardar el PPTX. Revisa que la carpeta exista y que el archivo no esté abierto en otro programa."),
+            .pdf => std.unicode.utf8ToUtf16LeStringLiteral("No se pudo guardar el PDF. Revisa que la carpeta exista y que el archivo no esté abierto en otro programa."),
+        },
+        std.unicode.utf8ToUtf16LeStringLiteral("Exportar"),
         w.MB_OK | w.MB_ICONWARNING,
     );
 }
 
 const pptx_filter = std.unicode.utf8ToUtf16LeStringLiteral("Presentación de PowerPoint (*.pptx)\x00*.pptx\x00\x00");
+const pdf_filter = std.unicode.utf8ToUtf16LeStringLiteral("Documento PDF (*.pdf)\x00*.pdf\x00\x00");
 
-fn saveDialog(a: std.mem.Allocator, owner: ?w.HWND, suggested: []const u8) ?[]u8 {
+fn saveDialog(a: std.mem.Allocator, owner: ?w.HWND, suggested: []const u8, format: Format) ?[]u8 {
     var file_path = [_]u16{0} ** 4096;
     const n = std.unicode.utf8ToUtf16Le(file_path[0 .. file_path.len - 1], suggested) catch 0;
     file_path[n] = 0;
@@ -287,7 +307,7 @@ fn saveDialog(a: std.mem.Allocator, owner: ?w.HWND, suggested: []const u8) ?[]u8
         .lStructSize = @sizeOf(w.OPENFILENAMEW),
         .hwndOwner = owner,
         .hInstance = null,
-        .lpstrFilter = pptx_filter,
+        .lpstrFilter = if (format == .pdf) pdf_filter else pptx_filter,
         .lpstrCustomFilter = null,
         .nMaxCustFilter = 0,
         .nFilterIndex = 1,
@@ -296,11 +316,11 @@ fn saveDialog(a: std.mem.Allocator, owner: ?w.HWND, suggested: []const u8) ?[]u8
         .lpstrFileTitle = null,
         .nMaxFileTitle = 0,
         .lpstrInitialDir = null,
-        .lpstrTitle = w.utf16z("Exportar PPTX"),
+        .lpstrTitle = if (format == .pdf) w.utf16z("Exportar PDF") else w.utf16z("Exportar PPTX"),
         .Flags = w.OFN_OVERWRITEPROMPT | w.OFN_PATHMUSTEXIST | w.OFN_NOCHANGEDIR | w.OFN_EXPLORER,
         .nFileOffset = 0,
         .nFileExtension = 0,
-        .lpstrDefExt = w.utf16z("pptx"),
+        .lpstrDefExt = if (format == .pdf) w.utf16z("pdf") else w.utf16z("pptx"),
         .lCustData = 0,
         .lpfnHook = null,
         .lpTemplateName = null,

@@ -434,6 +434,7 @@ pub const Ocean = struct {
     pub const startTransition = control.startTransition;
     pub const isTransitionActive = control.isTransitionActive;
     pub const panTo = control.panTo;
+    pub const jumpPan = control.jumpPan;
     pub const panShare = control.panShare;
     pub const panTarget = control.panTarget;
     pub const advancePan = control.advancePan;
