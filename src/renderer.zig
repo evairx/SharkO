@@ -122,6 +122,7 @@ pub const Image = struct {
     w: i32 = 0,
     h: i32 = 0,
     bgra: []const u8 = &.{},
+    uploaded: bool = false,
 };
 
 pub const WindowState = struct {
@@ -179,6 +180,7 @@ pub const Renderer = struct {
     ops: std.ArrayListUnmanaged(Op) = .{},
     stage: std.ArrayListUnmanaged(u8) = .{},
     imgs: std.ArrayListUnmanaged(*Image) = .{},
+    freed: std.ArrayListUnmanaged(*Image) = .{},
     meshes: std.ArrayListUnmanaged(MeshDraw) = .{},
     bone_mats: std.ArrayListUnmanaged([16]f32) = .{},
     gpu_active: bool = false,
@@ -221,6 +223,7 @@ pub const Renderer = struct {
         self.ops.deinit(self.a);
         self.stage.deinit(self.a);
         self.imgs.deinit(self.a);
+        self.freed.deinit(self.a);
         self.meshes.deinit(self.a);
         self.bone_mats.deinit(self.a);
         self.shelves.deinit(self.a);
@@ -236,7 +239,7 @@ pub const Renderer = struct {
         self.verts.clearRetainingCapacity();
         self.draw_start = 0;
         self.ops.clearRetainingCapacity();
-        self.stage.clearRetainingCapacity();
+        if (self.stage.capacity > 1 << 20) self.stage.clearAndFree(self.a) else self.stage.clearRetainingCapacity();
         self.imgs.clearRetainingCapacity();
         self.meshes.clearRetainingCapacity();
         self.bone_mats.clearRetainingCapacity();
@@ -320,6 +323,15 @@ pub const Renderer = struct {
         self.partial = true;
         self.partial_clips.clearRetainingCapacity();
         self.partial_clips.appendSlice(self.a, clips) catch {};
+    }
+
+    pub fn freeImage(self: *Renderer, img: *Image) void {
+        img.uploaded = false;
+        if (!self.gpu_active) {
+            self.freed.clearRetainingCapacity();
+            return;
+        }
+        self.freed.append(self.a, img) catch {};
     }
 
     pub fn clearColor(self: *Renderer, c: Color) void {

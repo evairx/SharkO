@@ -1,6 +1,8 @@
 const std = @import("std");
+const builtin = @import("builtin");
 const motor = @import("motor");
 const font_mod = motor.font;
+const w = motor.win32;
 
 pub const Font = font_mod.Font;
 
@@ -24,8 +26,15 @@ const Family = struct {
 };
 
 const Loaded = struct {
-    bytes: []u8,
+    bytes: []const u8,
+    mapped: bool,
     font: Font,
+
+    fn release(self: *const Loaded) void {
+        if (self.mapped) {
+            _ = w.UnmapViewOfFile(@constCast(self.bytes.ptr));
+        } else pa.free(self.bytes);
+    }
 };
 
 pub const FaceRef = struct {
@@ -68,7 +77,7 @@ pub const Registry = struct {
         var it = self.loaded.valueIterator();
         while (it.next()) |v| {
             if (v.*) |l| {
-                pa.free(l.bytes);
+                l.release();
                 self.a.destroy(l);
             }
         }
@@ -153,7 +162,7 @@ pub const Registry = struct {
         const l = loadFile(self.a, v);
         self.loaded.put(self.a, fid, l) catch {
             if (l) |x| {
-                pa.free(x.bytes);
+                x.release();
                 self.a.destroy(x);
             }
             return null;
@@ -166,8 +175,8 @@ pub const Registry = struct {
         defer tmp.deinit();
         var dirs: [2][]const u8 = undefined;
         var n: usize = 0;
-        if (std.process.getEnvVarOwned(tmp.allocator(), "WINDIR")) |w| {
-            if (std.fs.path.join(tmp.allocator(), &.{ w, "Fonts" })) |p| {
+        if (std.process.getEnvVarOwned(tmp.allocator(), "WINDIR")) |windir| {
+            if (std.fs.path.join(tmp.allocator(), &.{ windir, "Fonts" })) |p| {
                 dirs[n] = p;
                 n += 1;
             } else |_| {}
@@ -199,18 +208,42 @@ fn lessFamily(_: void, x: Family, y: Family) bool {
     return std.ascii.lessThanIgnoreCase(x.name, y.name);
 }
 
+fn mapFile(path: []const u8) ?[]const u8 {
+    if (builtin.os.tag != .windows) return null;
+    var wbuf: [1024]u16 = undefined;
+    const n = std.unicode.utf8ToUtf16Le(wbuf[0 .. wbuf.len - 1], path) catch return null;
+    wbuf[n] = 0;
+    const raw = w.CreateFileW(wbuf[0..n :0], w.GENERIC_READ, w.FILE_SHARE_READ, null, w.OPEN_EXISTING, w.FILE_ATTRIBUTE_NORMAL, null);
+    if (raw == w.INVALID_HANDLE_VALUE) return null;
+    const h: w.HANDLE = @ptrFromInt(@as(usize, @bitCast(raw)));
+    defer _ = w.CloseHandle(h);
+    var sz: w.LARGE_INTEGER = undefined;
+    if (w.GetFileSizeEx(h, &sz) == 0 or sz.QuadPart < 12 or sz.QuadPart > max_file) return null;
+    const mapping = w.CreateFileMappingW(h, null, w.PAGE_READONLY, 0, 0, null) orelse return null;
+    defer _ = w.CloseHandle(mapping);
+    const view = w.MapViewOfFile(mapping, w.FILE_MAP_READ, 0, 0, 0) orelse return null;
+    const ptr: [*]const u8 = @ptrCast(view);
+    return ptr[0..@intCast(sz.QuadPart)];
+}
+
 fn loadFile(a: std.mem.Allocator, v: Variant) ?*Loaded {
-    const bytes = std.fs.cwd().readFileAlloc(pa, v.path, max_file) catch return null;
-    const f = Font.parseIndex(bytes, v.index) catch {
-        pa.free(bytes);
+    var l: Loaded = undefined;
+    if (mapFile(v.path)) |m| {
+        l = .{ .bytes = m, .mapped = true, .font = undefined };
+    } else {
+        const bytes = std.fs.cwd().readFileAlloc(pa, v.path, max_file) catch return null;
+        l = .{ .bytes = bytes, .mapped = false, .font = undefined };
+    }
+    l.font = Font.parseIndex(l.bytes, v.index) catch {
+        l.release();
         return null;
     };
-    const l = a.create(Loaded) catch {
-        pa.free(bytes);
+    const out = a.create(Loaded) catch {
+        l.release();
         return null;
     };
-    l.* = .{ .bytes = bytes, .font = f };
-    return l;
+    out.* = l;
+    return out;
 }
 
 fn fontExt(name: []const u8) bool {

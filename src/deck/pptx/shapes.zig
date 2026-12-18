@@ -7,6 +7,7 @@ const text = @import("text.zig");
 const raster = @import("raster.zig");
 const table = @import("table.zig");
 const builder = @import("builder.zig");
+const clip = @import("clip.zig");
 
 const Builder = builder.Builder;
 const Frame = builder.Frame;
@@ -15,6 +16,16 @@ const Err = xml.Err;
 const side_order = [_]model.Side{ .top, .bottom, .left, .right };
 
 pub fn emit(s: *Builder, el: *const model.Element) Err!void {
+    const sl = clip.Slide.of(s.ctx.deck);
+    const box = clip.Rect{ .x = el.x, .y = el.y, .w = el.w, .h = el.h };
+    switch (clip.reach(box, el.rot, sl)) {
+        .outside => return,
+        .inside => {},
+        .partial => switch (el.body) {
+            .shape => |k| if (k != .line) return clippedShape(s, el, k, sl),
+            else => {},
+        },
+    }
     switch (el.body) {
         .shape => |k| try shape(s, el, k),
         .text => |*t| try textBox(s, el, t),
@@ -74,6 +85,27 @@ fn open(s: *Builder, kind: []const u8, tx_box: bool, el: *const model.Element, f
     try paint.shadow(b, el.shadow, s.ctx.scale, el.opacity);
     try b.raw("</p:spPr>");
     return id;
+}
+
+fn clippedShape(s: *Builder, el: *const model.Element, kind: model.ShapeKind, sl: clip.Slide) Err!void {
+    const f = s.frame(el.x, el.y, el.w, el.h, el.rot);
+    const q = clip.localSlide(.{ .x = el.x, .y = el.y, .w = el.w, .h = el.h }, el.rot, sl);
+    const shape_pts = clip.shapePoints(kind, f.w, f.h, el.radii);
+    const visible = clip.clipPoly(shape_pts.slice(), q);
+    if (visible.n < 3) return;
+    const b = &s.nodes;
+    const id = s.nextId();
+    try b.print("<p:sp><p:nvSpPr><p:cNvPr id=\"{d}\" name=\"Shape {d}\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>", .{ id, id });
+    try builder.xfrm(b, "a:xfrm", f);
+    var stroke: ?model.Line = null;
+    if (el.borders.uniform()) |l| {
+        if (l.visible()) stroke = l;
+    }
+    try clip.geometry(b, f.w, f.h, visible.slice(), if (stroke != null) shape_pts.slice() else null, q);
+    try paint.fill(b, el.fill, el.opacity);
+    if (stroke) |l| try paint.line(b, l, s.ctx.scale, el.opacity) else try paint.noLine(b);
+    try paint.shadow(b, el.shadow, s.ctx.scale, el.opacity);
+    try b.raw("</p:spPr></p:sp>");
 }
 
 fn shape(s: *Builder, el: *const model.Element, kind: model.ShapeKind) Err!void {
@@ -143,7 +175,7 @@ fn textBox(s: *Builder, el: *const model.Element, t: *const model.Text) Err!void
     try sideBorders(s, el, f);
 }
 
-const Rect = struct { x: f32, y: f32, w: f32, h: f32 };
+const Rect = clip.Rect;
 
 fn unit(v: f32) f64 {
     return if (v == v) std.math.clamp(@as(f64, v), 0, 1) else 0.5;
@@ -203,8 +235,24 @@ fn svg(s: *Builder, el: *const model.Element, sv: *const model.Svg) Err!void {
     try picture(s, el, mi, .{ .x = el.x, .y = el.y, .w = el.w, .h = el.h }, .{ 0, 0, 0, 0 });
 }
 
-fn picture(s: *Builder, el: *const model.Element, media_index: u32, rect: Rect, crop: [4]i64) Err!void {
+fn picture(s: *Builder, el: *const model.Element, media_index: u32, full: Rect, full_crop: [4]i64) Err!void {
     const b = &s.nodes;
+    const sl = clip.Slide.of(s.ctx.deck);
+    var rect = full;
+    var crop = full_crop;
+    const cut = clip.reach(rect, el.rot, sl) == .partial;
+    var visible: clip.Poly = .{};
+    var q: [4]clip.Pt = undefined;
+    if (cut) {
+        if (@abs(el.rot) < 0.01 or !(el.rot == el.rot)) {
+            if (!clip.cropToSlide(&rect, &crop, sl)) return;
+        } else {
+            q = clip.localSlide(rect, el.rot, sl);
+            const pts = clip.shapePoints(.rect, rect.w, rect.h, el.radii);
+            visible = clip.clipPoly(pts.slice(), q);
+            if (visible.n < 3) return;
+        }
+    } else if (clip.reach(rect, el.rot, sl) == .outside) return;
     const f = s.frame(rect.x, rect.y, rect.w, rect.h, el.rot);
     const rid = try s.rels.image(media_index);
     const id = s.nextId();
@@ -219,11 +267,19 @@ fn picture(s: *Builder, el: *const model.Element, media_index: u32, rect: Rect, 
     }
     try b.raw("<a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr>");
     try builder.xfrm(b, "a:xfrm", f);
-    try geom.forRadii(b, f.w, f.h, el.radii);
-    if (el.borders.uniform()) |l| {
-        if (l.visible()) try paint.line(b, l, s.ctx.scale, el.opacity);
+    if (visible.n >= 3) {
+        try clip.geometry(b, f.w, f.h, visible.slice(), null, q);
+    } else if (cut) {
+        try geom.preset(b, "rect");
+    } else {
+        try geom.forRadii(b, f.w, f.h, el.radii);
+    }
+    if (!cut) {
+        if (el.borders.uniform()) |l| {
+            if (l.visible()) try paint.line(b, l, s.ctx.scale, el.opacity);
+        }
     }
     try paint.shadow(b, el.shadow, s.ctx.scale, el.opacity);
     try b.raw("</p:spPr></p:pic>");
-    try sideBorders(s, el, f);
+    if (!cut) try sideBorders(s, el, f);
 }

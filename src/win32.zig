@@ -326,6 +326,8 @@ pub fn writeAllHandle(h: HANDLE, bytes: []const u8) void {
 }
 
 pub const heap_allocator = heap_impl.heap_allocator;
+pub const trimHeaps = heap_impl.trimHeaps;
+pub const Apartment = @import("win32/apartment.zig").Apartment;
 pub const processCpuTimeNs = process.processCpuTimeNs;
 pub const processStartClockNs = process.processStartClockNs;
 pub const privateWorkingSetBytes = process.privateWorkingSetBytes;

@@ -277,7 +277,11 @@ pub fn pickImage(s: *SlidesState) void {
 
 fn pickRun(f: *Files, owner: ?w.HWND) void {
     defer f.pick_busy.store(false, .release);
-    const path = openDialog(f.a, owner) orelse return;
+    defer w.trimHeaps();
+    const com = w.Apartment.enter();
+    const picked = openDialog(f.a, owner);
+    com.leave();
+    const path = picked orelse return;
     defer f.a.free(path);
     const bytes = picker.readAttachment(f.a, path) catch return;
     const size = pptx.raster.imageSize(bytes) orelse {

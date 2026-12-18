@@ -156,20 +156,40 @@ pub fn uploadGlyphAtlas(self: *Backend, op: r.Op, stage: []const u8) !void {
     update(self.context.?, self.glyph_texture.?, 0, &box, @ptrCast(stage.ptr + op.off), op.w, @intCast(byte_count));
 }
 
-pub fn imageView(self: *Backend, image: *r.Image) !*anyopaque {
-    if (image.w <= 0 or image.h <= 0) return error.D3D11InvalidImage;
+pub fn releaseImages(self: *Backend, rr: *r.Renderer) void {
+    for (rr.freed.items) |gone| {
+        var i: usize = 0;
+        while (i < self.images.items.len) {
+            if (self.images.items[i].source == gone) {
+                release(self.images.items[i].view);
+                release(self.images.items[i].texture);
+                _ = self.images.swapRemove(i);
+            } else i += 1;
+        }
+    }
+    rr.freed.clearRetainingCapacity();
+}
+
+pub fn imageView(self: *Backend, image: *r.Image) !?*anyopaque {
+    if (image.w <= 0 or image.h <= 0) return null;
     const row_bytes = std.math.mul(usize, @intCast(image.w), 4) catch return error.D3D11InvalidImage;
     const required = std.math.mul(usize, row_bytes, @intCast(image.h)) catch return error.D3D11InvalidImage;
-    if (image.bgra.len < required) return error.D3D11InvalidImage;
+    for (self.images.items) |*cached| {
+        if (cached.source == image and cached.id == image.id and cached.w == image.w and cached.h == image.h) return cached.view;
+    }
+    if (image.bgra.len < required) {
+        image.uploaded = false;
+        return null;
+    }
 
     var stale: ?usize = null;
     for (self.images.items, 0..) |*cached, i| {
         if (cached.source == image) {
-            if (cached.id == image.id) return cached.view;
             if (cached.w == image.w and cached.h == image.h) {
                 const update = method(self.context.?, 48, *const fn (*anyopaque, *anyopaque, u32, ?*const Box, ?*const anyopaque, u32, u32) callconv(.winapi) void);
                 update(self.context.?, cached.texture, 0, null, image.bgra.ptr, @intCast(row_bytes), @intCast(required));
                 cached.id = image.id;
+                image.uploaded = true;
                 return cached.view;
             }
             stale = i;
@@ -214,5 +234,6 @@ pub fn imageView(self: *Backend, image: *r.Image) !*anyopaque {
         .texture = texture.?,
         .view = view.?,
     });
+    image.uploaded = true;
     return view.?;
 }

@@ -65,9 +65,10 @@ pub const PaintState = struct {
         self.media.clear();
     }
 
-    pub fn tick(self: *PaintState) void {
+    pub fn tick(self: *PaintState, rr: *gpu.Renderer) void {
         self.layouts.tick();
-        self.pool.tick();
+        self.pool.tick(rr);
+        self.media.rr = rr;
         self.media.tick();
     }
 };
@@ -80,7 +81,7 @@ pub fn paint(rr: *gpu.Renderer, ts: *ui.Typesetter, x: f32, y: f32, w: f32, h: f
     s.view.h = h / k;
     s.view.k = k;
     s.view.fit(s.doc.canvas_w, s.doc.canvas_h);
-    s.painter.tick();
+    s.painter.tick(rr);
     const f = Frame{
         .rr = rr,
         .ts = ts,
@@ -91,7 +92,16 @@ pub fn paint(rr: *gpu.Renderer, ts: *ui.Typesetter, x: f32, y: f32, w: f32, h: f
         .ox = x + s.view.ox * k,
         .oy = y + s.view.oy * k,
     };
-    if (s.slide()) |sl| paintSlide(&f, &s.doc, sl);
+    var sf = f;
+    sf.clip = .{
+        .x0 = @max(f.clip.x0, f.px(0)),
+        .y0 = @max(f.clip.y0, f.py(0)),
+        .x1 = @min(f.clip.x1, f.px(s.doc.canvas_w)),
+        .y1 = @min(f.clip.y1, f.py(s.doc.canvas_h)),
+    };
+    if (sf.clip.x1 > sf.clip.x0 and sf.clip.y1 > sf.clip.y0) {
+        if (s.slide()) |sl| paintSlide(&sf, &s.doc, sl);
+    }
     overlay.paint(&f);
     toolbar.place(s);
 }

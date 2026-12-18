@@ -53,11 +53,12 @@ pub fn drawImageClip(self: *Raster, v: []const f32, img: *r.Image, c: irect) voi
     const cy1 = @min(by1, c.y1);
     if (cx0 >= cx1 or cy0 >= cy1) return;
     const mode = @as(u8, @intFromFloat(v[11]));
+    const filled = img.bgra.len >= @as(usize, @intCast(img.w)) * @as(usize, @intCast(img.h)) * 4;
     if (mode == 9) {
-        self.blitImageRotated(v, img, cx0, cy0, cx1, cy1);
+        if (filled) self.blitImageRotated(v, img, cx0, cy0, cx1, cy1);
     } else if (mode == 11) {
         self.oceanFallback(v, cx0, cy0, cx1, cy1);
-    } else if (mode == 12) {} else {
+    } else if (mode == 12) {} else if (filled) {
         self.blitImage(v, img, cx0, cy0, cx1, cy1);
     }
 }

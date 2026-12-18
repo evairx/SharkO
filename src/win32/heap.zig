@@ -7,6 +7,11 @@ const HeapAlloc = kernel32.HeapAlloc;
 const HeapReAlloc = kernel32.HeapReAlloc;
 const HeapFree = kernel32.HeapFree;
 
+pub fn trimHeaps() void {
+    const info = [2]u32{ 1, 0 };
+    _ = kernel32.HeapSetInformation(null, 3, &info, @sizeOf(@TypeOf(info)));
+}
+
 pub const heap_allocator = std.mem.Allocator{
     .ptr = undefined,
     .vtable = &win_heap_vtable,

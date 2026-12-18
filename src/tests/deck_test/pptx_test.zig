@@ -363,3 +363,42 @@ test "pptx writes the inspection sample when GOLAYOUT_PPTX_SAMPLE is set" {
         .now_unix_s = 1_760_000_000,
     }, path);
 }
+
+fn count(entries: []const check.Entry, name: []const u8, needle: []const u8) usize {
+    const e = check.find(entries, name) orelse return 0;
+    return std.mem.count(u8, e.data, needle);
+}
+
+test "pptx crops what hangs off the slide and drops what is fully outside" {
+    const a = std.testing.allocator;
+    var d = model.Deck.init(a);
+    defer d.deinit();
+    var s: model.Slide = .{ .id = d.newSlideId() };
+    errdefer s.deinit(a);
+    try push(a, &s, box(-100, 100, 400, 200, .{ .image = .{ .asset = model.AssetName.of("pic.png"), .natural_w = 400, .natural_h = 200, .fit = .stretch } }));
+    var turned = box(1180, 300, 200, 100, .{ .shape = .rect });
+    turned.fill = .{ .solid = 0xFF2563EB };
+    turned.borders = model.Borders.all(.{ .width = 2, .color = 0xFF000000 });
+    turned.rot = 30;
+    try push(a, &s, turned);
+    var gone = box(1400, 100, 100, 100, .{ .shape = .ellipse });
+    gone.fill = .{ .solid = 0xFFFF0000 };
+    try push(a, &s, gone);
+    try d.slides.append(a, s);
+    var fx = try newFixture(a);
+    defer freeFixture(a, &fx);
+    const bytes = try pptx.compile(a, &d, .{ .assets = .{ .ctx = &fx, .get = Fixture.assetGet }, .now_unix_s = 1_700_000_000 });
+    defer a.free(bytes);
+    var arena = std.heap.ArenaAllocator.init(a);
+    defer arena.deinit();
+    const entries = try check.readZip(arena.allocator(), bytes);
+    try check.checkPackage(arena.allocator(), entries);
+    const name = "ppt/slides/slide1.xml";
+    try expectIn(entries, name, "<a:srcRect l=\"25000\" t=\"0\" r=\"0\" b=\"0\"/>");
+    try expectIn(entries, name, "<a:off x=\"0\" y=\"952500\"/><a:ext cx=\"2857500\" cy=\"1905000\"/>");
+    try expectIn(entries, name, " stroke=\"0\">");
+    try expectIn(entries, name, " fill=\"none\">");
+    try std.testing.expectEqual(@as(usize, 1), count(entries, name, "<p:pic>"));
+    try std.testing.expectEqual(@as(usize, 1), count(entries, name, "<p:sp>"));
+    try std.testing.expect(!contains(entries, name, "prst=\"ellipse\""));
+}

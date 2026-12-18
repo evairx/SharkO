@@ -248,6 +248,7 @@ pub const Backend = struct {
         const clear_target = method(self.context.?, 50, *const fn (*anyopaque, *anyopaque, *const [4]f32) callconv(.winapi) void);
         clear_target(self.context.?, self.render_target.?, &clear);
 
+        self.releaseImages(rr);
         var pipeline_3d = false;
         for (rr.ops.items) |op| {
             switch (op.kind) {
@@ -270,7 +271,7 @@ pub const Backend = struct {
                         pipeline_3d = false;
                     }
                     const source = rr.imgs.items[op.b];
-                    const view = try self.imageView(source);
+                    const view = (try self.imageView(source)) orelse continue;
                     const views = [1]?*anyopaque{view};
                     const set_views = method(self.context.?, 8, *const fn (*anyopaque, u32, u32, *const ?*anyopaque) callconv(.winapi) void);
                     set_views(self.context.?, 2, 1, &views[0]);
@@ -320,6 +321,7 @@ pub const Backend = struct {
     pub const setBaseQuad = draw_impl.setBaseQuad;
     pub const uploadGlyphAtlas = draw_impl.uploadGlyphAtlas;
     pub const imageView = draw_impl.imageView;
+    pub const releaseImages = draw_impl.releaseImages;
 
     pub const createDepthSurface = mesh_impl.createDepthSurface;
     pub const ensure3DPipeline = mesh_impl.ensure3DPipeline;

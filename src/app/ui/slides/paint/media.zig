@@ -10,87 +10,7 @@ const paint_mod = @import("../paint.zig");
 
 const Frame = paint_mod.Frame;
 
-const max_entries = 40;
-const max_side = 2048;
-
-const Entry = struct {
-    key: u64 = 0,
-    used: u64 = 0,
-    failed: bool = false,
-    img: gpu.Image = .{},
-    buf: []u8 = &.{},
-};
-
-pub const Cache = struct {
-    a: std.mem.Allocator = undefined,
-    items: [max_entries]Entry = [_]Entry{.{}} ** max_entries,
-    frame: u64 = 0,
-
-    pub fn init(self: *Cache, a: std.mem.Allocator) void {
-        self.* = .{ .a = a };
-    }
-
-    pub fn deinit(self: *Cache) void {
-        for (&self.items) |*e| self.drop(e);
-    }
-
-    pub fn clear(self: *Cache) void {
-        for (&self.items) |*e| self.drop(e);
-    }
-
-    pub fn tick(self: *Cache) void {
-        self.frame +%= 1;
-    }
-
-    fn drop(self: *Cache, e: *Entry) void {
-        if (e.buf.len > 0) self.a.free(e.buf);
-        e.* = .{};
-    }
-
-    fn slot(self: *Cache) ?*Entry {
-        var pick: ?*Entry = null;
-        for (&self.items) |*e| {
-            if (e.key == 0) return e;
-            if (e.used == self.frame) continue;
-            if (pick == null or e.used < pick.?.used) pick = e;
-        }
-        const p = pick orelse return null;
-        self.drop(p);
-        return p;
-    }
-
-    pub fn image(self: *Cache, deck_id: []const u8, name: []const u8) ?*gpu.Image {
-        if (name.len == 0) return null;
-        var h = std.hash.Wyhash.init(0x1a6e);
-        h.update(deck_id);
-        h.update("\x00");
-        h.update(name);
-        const key = h.final() | 1;
-        for (&self.items) |*e| {
-            if (e.key == key) {
-                e.used = self.frame;
-                if (e.failed) return null;
-                return &e.img;
-            }
-        }
-        const e = self.slot() orelse return null;
-        e.key = key;
-        e.used = self.frame;
-        e.failed = true;
-        if (!store.available()) return null;
-        const bytes = (store.getAsset(self.a, deck_id, name) catch return null) orelse return null;
-        defer self.a.free(bytes);
-        const bmp = media.decodeRasterFit(self.a, bytes, max_side) catch return null;
-        if (bmp.w <= 0 or bmp.h <= 0) {
-            self.a.free(bmp.bgra);
-            return null;
-        }
-        e.buf = bmp.bgra;
-        e.img = .{ .id = ui.newImageId(), .w = bmp.w, .h = bmp.h, .bgra = e.buf };
-        e.failed = false;
-        return &e.img;
-    }
-};
+pub const Cache = @import("image_cache.zig").Cache;
 
 fn turned(f: *const Frame, e: *const model.Element, x: f32, y: f32, w: f32, h: f32, img: *gpu.Image, alpha: f32) void {
     const ang = e.rot * std.math.rad_per_deg;
@@ -118,12 +38,23 @@ fn placeholder(f: *const Frame, e: *const model.Element, alpha: f32) void {
     if (r > 2) prim.ellipse(f, cx, cy, r, r, 0, prim.color(0xFF94A3B8, alpha));
 }
 
+fn need(f: *const Frame, e: *const model.Element, im: *const model.Image) f32 {
+    const nw = im.natural_w;
+    const nh = im.natural_h;
+    if (!(nw > 0 and nh > 0)) return @max(e.w, e.h) * f.zoom;
+    const kx = e.w / nw;
+    const ky = e.h / nh;
+    const k = if (im.fit == .contain) @min(kx, ky) else @max(kx, ky);
+    return k * @max(nw, nh) * f.zoom;
+}
+
 pub fn paintImage(f: *const Frame, e: *const model.Element, im: *const model.Image, alpha: f32) void {
     const ps = &f.s.painter;
-    const img = ps.media.image(f.s.doc.id.slice(), im.asset.slice()) orelse return placeholder(f, e, alpha);
+    if (e.w <= 0 or e.h <= 0) return;
+    const rotated_cover = im.fit == .cover and e.rot != 0;
+    const img = ps.media.image(f.rr, f.s.doc.id.slice(), im.asset.slice(), need(f, e, im), rotated_cover) orelse return placeholder(f, e, alpha);
     const iw: f32 = @floatFromInt(img.w);
     const ih: f32 = @floatFromInt(img.h);
-    if (e.w <= 0 or e.h <= 0) return;
     switch (im.fit) {
         .stretch => turned(f, e, e.x, e.y, e.w, e.h, img, alpha),
         .contain => {
