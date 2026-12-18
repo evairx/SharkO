@@ -240,6 +240,7 @@ pub const Interaction = struct {
         }
         self.plain = true;
         for (self.scratch.items) |e| {
+            if (coversWindow(e)) continue;
             if (e.on_click != null or e.kind == .input_text or e.text_sink != null or e.is_draggable or e.on_pointer_move != null or e.on_hover != null or e.input_state != null or e.on_wheel != null) {
                 self.plain = false;
                 break;
@@ -436,3 +437,10 @@ pub const Interaction = struct {
         return combined;
     }
 };
+
+/// A layer as big as the window (root, stage, full-screen screens) is not a
+/// control, so it never stops the empty top strip from dragging the window.
+fn coversWindow(e: *element.Element) bool {
+    const b = e.node.getRect();
+    return b.w >= element.viewW * 0.9 and b.h >= element.viewH * 0.6;
+}
