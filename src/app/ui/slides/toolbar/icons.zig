@@ -129,6 +129,10 @@ pub fn source(ic: Icon) []const u8 {
     };
 }
 
+fn quant(v: f32) u64 {
+    return @intFromFloat(std.math.clamp(@round(v * 4), 0, 4095));
+}
+
 pub const Cache = struct {
     a: std.mem.Allocator,
     pool: *pool_mod.Pool,
@@ -155,12 +159,7 @@ pub const Cache = struct {
         const w: usize = @intFromFloat(std.math.clamp(@ceil(w_f), 1, 1024));
         const h: usize = @intFromFloat(std.math.clamp(@ceil(h_f), 1, 1024));
         const cell = @max(cell_f, 1);
-        const q = struct {
-            fn q(v: f32) u64 {
-                return @intFromFloat(std.math.clamp(@round(v * 4), 0, 4095));
-            }
-        }.q;
-        const key: u64 = (0xC4E << 52) | (@as(u64, w) << 40) | (@as(u64, h) << 28) | (q(cell) << 16) | (q(r_f) << 4) | 1;
+        const key: u64 = (0xC4E << 52) | (@as(u64, w) << 40) | (@as(u64, h) << 28) | (quant(cell) << 16) | (quant(r_f) << 4) | 1;
         if (self.pool.find(key)) |img| return img;
         const slot = self.pool.alloc(key, w, h) orelse return null;
         const fw: f32 = @floatFromInt(w);

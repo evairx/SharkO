@@ -252,13 +252,13 @@ fn fontMenu(g: *G, s: *SlidesState, b: *BarState) void {
         const oy = y + fi * (font_opt_h + 2) - b.font_scroll;
         if (oy + font_opt_h >= y and oy <= y + list_h) {
             const ip = g.push(p.item(b.now, @min(i + 1, 11)), x + iw / 2, oy + font_opt_h / 2);
-            const h = hid(.font_item, i);
-            const hov = wd.hovered(b, h);
+            const fh = hid(.font_item, i);
+            const hov = wd.hovered(b, fh);
             const active = std.ascii.eqlIgnoreCase(name, cur);
             if (hov) g.rect(x, oy, iw, font_opt_h, 5, theme.raised);
             faceText(g, s, name, x + 8, oy + font_opt_h / 2, 13, if (hov or active) theme.fg else theme.text, iw - 16 - (if (active) 22 else 0));
             if (active) g.icon(.check, x + iw - 8 - 14, oy + (font_opt_h - 14) / 2, 14, theme.fg);
-            g.hit(h, x, oy, iw, font_opt_h);
+            g.hit(fh, x, oy, iw, font_opt_h);
             g.pop(ip);
         }
         i += 1;

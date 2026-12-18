@@ -71,7 +71,7 @@ pub fn accepts(id: Id, cp: u21) bool {
     };
 }
 
-pub fn live(s: *SlidesState, b: *BarState, commit: bool) void {
+pub fn live(s: *SlidesState, b: *BarState, final: bool) void {
     const h = b.field.owner;
     if (h == 0) return;
     const txt = b.field.text();
@@ -83,15 +83,15 @@ pub fn live(s: *SlidesState, b: *BarState, commit: bool) void {
         .svg_size => if (num) |v| if (v >= 1) actions.setSvgSize(s, v),
         .table_count => if (num) |v| {
             b.table_count = @intFromFloat(std.math.clamp(@round(v), 1, 50));
-            if (commit) actions.addRows(s, b.table_count);
+            if (final) actions.addRows(s, b.table_count);
         },
-        .link_input => if (commit) {
+        .link_input => if (final) {
             actions.setLink(s, txt);
             b.link_mode = false;
         },
         .font_search => {
             b.font_scroll = 0;
-            if (commit) if (menus.fontAt(s, b, 0)) |name| {
+            if (final) if (menus.fontAt(s, b, 0)) |name| {
                 actions.setFont(s, name);
                 b.pop(.font).hide(b.now);
             };
@@ -102,7 +102,7 @@ pub fn live(s: *SlidesState, b: *BarState, commit: bool) void {
         .hex => if (color.parseHex(txt)) |c| {
             picker.setFrom(p, c, true);
             picker.apply(s, b);
-            if (commit) p.remember(c);
+            if (final) p.remember(c);
         },
         .alpha_input => if (num) |v| {
             p.alpha = std.math.clamp(v, 0, 100) / 100;

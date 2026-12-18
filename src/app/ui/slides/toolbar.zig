@@ -17,7 +17,7 @@ const tip = @import("toolbar/tip.zig");
 const fields = @import("toolbar/fields.zig");
 const input = @import("toolbar/input.zig");
 const actions = @import("toolbar/actions.zig");
-const cell = @import("toolbar/cell.zig");
+const cell_btn = @import("toolbar/cell.zig");
 const SlidesState = state.SlidesState;
 
 pub const BarState = st.BarState;
@@ -113,7 +113,7 @@ pub fn paint(f: *const paint_mod.Frame) void {
         .now = b.now,
         .mouse = b.mouse,
     };
-    cell.paint(&g, s, b);
+    cell_btn.paint(&g, s, b);
     _ = bar.paint(&g, s, b);
     popovers.paint(&g, s, b);
     menus.paint(&g, s, b);
