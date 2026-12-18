@@ -4,7 +4,7 @@ The project does not have a name yet.
 
 A native Windows app, written from scratch in **Zig 0.14.1** (no browser, no Electron, no libraries; the only external code is SQLite, inside `engine.dll`): an AI IDE where the user creates presentations, documents and plans with AI agents, with our own UI framework, our own Direct3D 11 renderer, a native slide editor and our own PPTX compiler.
 
-AI agents working on this repository start with [`AGENTS.md`](AGENTS.md). Every change goes through its own branch: GitHub Actions builds and tests it, the developer tries that build, and only then it goes to `main` (see [`docs/GIT_WORKFLOW.md`](docs/GIT_WORKFLOW.md)).
+AI agents working on this repository start with [`AGENTS.md`](AGENTS.md). Every change goes through its own branch and a pull request to `canary`: GitHub Actions builds and tests it, and once merged it reaches the canary app. `canary` then moves to `rc` and `production` (see [`docs/GIT_WORKFLOW.md`](docs/GIT_WORKFLOW.md)).
 
 ## Project layout
 
@@ -16,7 +16,7 @@ AI agents working on this repository start with [`AGENTS.md`](AGENTS.md). Every 
 /docs         Technical documentation in Markdown, written for AI agents
 /third_party  SQLite 3.55.0 amalgamation (engine.dll only)
 /worker       Cloudflare Worker that serves versions to the launcher
-/.github      Branch build (every branch) and dev release (main) workflows
+/.github      Branch checks, PR title check and the canary/rc/production release workflow
 AGENTS.md     Rules, architecture and the strict branch workflow for AI agents
 build.zig     Zig build script for the app (src/app/ui.zig), run only by GitHub Actions
 ```
@@ -25,8 +25,8 @@ build.zig     Zig build script for the app (src/app/ui.zig), run only by GitHub 
 
 Nothing is compiled on the developer's PC. There are no local build scripts: every build and every test runs in GitHub Actions on Windows runners.
 
-- **Every branch** (`.github/workflows/branch-ci.yml`): `zig fmt --check`, every test, a release build and a dev launcher build. The four files are uploaded as the artifact `build-<branch>-<sha>`; the developer downloads it and tries it. It never updates itself and keeps its data in `%LOCALAPPDATA%\app-html-branch`.
-- **`main`** (`.github/workflows/dev-release.yml`): builds the dev launcher with the next version from Turso and publishes it as the prerelease `dev-<version>`. Every installed dev copy updates to it.
+- **Every task branch** (`.github/workflows/branch-ci.yml`): `zig fmt --check`, every test, a release build and a canary launcher build. Nothing is uploaded or published.
+- **`canary`, `rc`, `production`** (`.github/workflows/release.yml`): computes the Semantic Versioning number from the Conventional Commit types (`0.1.0-canary.3`, `0.1.0-rc.1`, `0.1.0`), builds that channel's app and publishes it as the release `v<version>`. Each channel has its own exe and data folder (`app-html-canary`, `app-html-rc`, `app-html`), and each updates only to its own channel's releases.
 
 The UI is written directly in Zig, in `src/app/ui.zig` and `src/app/ui/`, with `@import("motor").ui`. The repository keeps no HTML files. The `html2zig` translator (`src/translator/`) remains as an optional tool for an HTML + Tailwind sketch the developer hands over: `zig build html-to-zig -Dhtml=<file> -Dout=<file.zig>` (see [`docs/HTML_TAILWIND.md`](docs/HTML_TAILWIND.md)).
 
@@ -42,12 +42,12 @@ zig build test-d3d11                              :: hidden-window Direct3D 11 t
 zig build test-engine -Dlauncher=true             :: engine.dll tests
 
 zig build -Dname=app-html -Doptimize=ReleaseSmall -Dgui -Ddevtools=false -Dperflog=false
-zig build -Dname=app-html-dev -Dlauncher=true -Dapp_version=<v> -Doptimize=ReleaseSmall -Dgui -Ddevtools=true -Dperflog=true
+zig build -Dname=app-html-canary -Dlauncher=true -Dupdate_env=canary -Dapp_version=<v> -Doptimize=ReleaseSmall -Dgui -Ddevtools=true -Dperflog=true
 ```
 
 ## Launcher: exe, DLL and pak
 
-With `launcher` (how CI builds every dev release), the app ships as four files:
+With `launcher` (how CI builds every release), the app ships as four files:
 
 - `<name>.exe`: only the first frame. It opens the app's window (same title, maximized), draws on the CPU the ocean with a little 2D motion (light under the surface, swaying kelp, distant sharks swimming with their shadow on the seafloor, using the silhouette measured on their 3D models) and the spinner at the bottom right, at the screen's refresh rate up to 120 Hz, and carries nothing of the app. "Actualizando" shows next to the spinner only while it really is looking for or downloading a version.
 - `<name>.dll`: Direct3D 11 and the whole app.
@@ -65,12 +65,12 @@ How it starts:
 - There is a single window: the app takes over the exe's window and draws into it, first on the CPU and then with DX11. Nothing closes and no other window opens.
 - The spinner is drawn by its own thread, so it stays smooth while you drag or resize the window.
 - The exe does not check versions: the DLL decides whether it runs on that exe and with that pak (`src/launcher/abi.zig`: `host_contract` for the exe, `pak_contract` for the pak). If it says no, the exe stays on "Actualizando". That way the exe can stay the same for many releases; a new DLL keeps accepting old exes from `min_host_contract` up.
-- Versions: the DLL and the pak carry the release's version. CI asks Turso for it before building (`-Dapp_version`): the environment's last version plus one, starting at 0.0.1 and counting 0.0.9, 0.1.0 ... 0.9.9, 1.0.0. Dev and prod count separately. Branch builds use 0.0.0, which turns updates off. The exe carries the same version as its release's DLL and pak (`-Dlauncher_version` overrides it). Every version is backward compatible: an older exe (for example 0.0.1) loads any newer DLL and pak; only the exe's own CPU first frame needs the new exe to show.
-- To empty the versions database: the "Turso reset" workflow in Actions, typing `BORRAR TODO`. The next push to main starts again at 0.0.1.
-- In `dev`, the dev console shows every launcher step (`[launcher] ...`): which files it found, their versions, every error and when it opens the app. The app keeps writing to the same console. No log file is written in `%LOCALAPPDATA%\<app>` (launcher builds carry no perflog).
+- Versions: the DLL and the pak carry the release's version. CI computes it before building (`-Dapp_version`, `.github/scripts/next_version.py`): Semantic Versioning from the commit types since the last production release, with `-canary.N` or `-rc.N` on those channels. The updater orders `canary < rc < final` for the same number and never goes back. Builds without a version use 0.0.0, which turns updates off. The exe carries the same version as its release's DLL and pak (`-Dlauncher_version` overrides it). Every version is backward compatible: an older exe (for example 0.0.1) loads any newer DLL and pak; only the exe's own CPU first frame needs the new exe to show.
+- To empty the versions database: the "Turso reset" workflow in Actions, typing `BORRAR TODO`. Version numbers come from the git tags, so emptying it does not change them.
+- In canary and rc builds (DevTools on), the dev console shows every launcher step (`[launcher] ...`): which files it found, their versions, every error and when it opens the app. The app keeps writing to the same console. No log file is written in `%LOCALAPPDATA%\<app>` (launcher builds carry no perflog).
 - The exe's "Actualizando" label comes from `src/launcher/loader_text.bin`; regenerate it with `zig build loader-text` (on Windows it reads the Lato WOFF2; on other systems pass a TTF with `-Dloader_font`).
 
-## Keys and variables in `dev` mode
+## Keys and variables in canary and rc builds
 
 - **F1**: on-screen HUD: FPS, ms per frame, render API, RAM and the version.
 - **VSync** is always on: FPS follow the monitor's refresh rate (60 Hz → 60, 75 Hz → 75). Monitors faster than 120 Hz (144, 165, 200, 240 Hz) run at 120 FPS.
@@ -82,7 +82,7 @@ How it starts:
 ## Documentation for AI agents (`/docs`)
 
 - [`docs/APP_ARCHITECTURE.md`](docs/APP_ARCHITECTURE.md) — The four shipped files, contracts, versions, data folders, release pipeline and the map of `src/`.
-- [`docs/GIT_WORKFLOW.md`](docs/GIT_WORKFLOW.md) — Branch, CI build, developer test, merge to `main`: exact steps.
+- [`docs/GIT_WORKFLOW.md`](docs/GIT_WORKFLOW.md) — Task branches, pull requests to `canary`, automatic versions, promotions to `rc` and `production`: exact steps.
 - [`docs/AI_WORKFLOW.md`](docs/AI_WORKFLOW.md) — How the UI is written in Zig (`ui.zig`) and brought to life.
 - [`docs/UI_API.md`](docs/UI_API.md) — Complete, exact reference of `@import("motor").ui`, `Element` and `Style`.
 - [`docs/INTERACTIVITY.md`](docs/INTERACTIVITY.md) — Compilable recipes for drag, solid collisions, `z-index`, `Store(T)`, `textStore` and clicks.

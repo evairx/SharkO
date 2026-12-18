@@ -7,7 +7,7 @@ This document defines how an AI agent writes and changes the app's UI in Zig.
 - **The UI lives in Zig.** `src/app/ui.zig` (entry) and `src/app/ui/` hold the whole interface, written with `@import("motor").ui`. The repository keeps no HTML files.
 - **Optional HTML sketch.** If the developer hands over an HTML + Tailwind sketch (only `<body>...</body>`, Tailwind classes and `id="..."`, no JavaScript), `html2zig` can translate it into a starting `.zig` file: `zig build html-to-zig -Dhtml=<file> -Dout=<file.zig>` (see [`HTML_TAILWIND.md`](HTML_TAILWIND.md)). The sketch is not committed.
 - **The AI brings the `.zig` to life.** The agent edits the `.zig` directly to add behavior: `draggable`, `.solid()` collisions, `ui.stores`, `ui.textStore`, `on_click_fn`, `hover_of`/`active_of` states, `z-index` changes, etc.
-- **Nothing is built on the developer's PC.** Every build and test runs in GitHub Actions; the developer tries the branch build CI uploads.
+- **Nothing is built on the developer's PC.** Every build and test runs in GitHub Actions; the developer tries the work in the canary app once its pull request is merged.
 
 ## Step by step
 
@@ -15,8 +15,9 @@ This document defines how an AI agent writes and changes the app's UI in Zig.
 1. Developer asks for a screen or change   -> in words, or with an HTML sketch to translate
 2. AI edits src/app/ui.zig / src/app/ui/   -> using the real APIs in docs/UI_API.md and docs/INTERACTIVITY.md
 3. AI pushes its branch                    -> GitHub Actions: format, tests, builds (docs/GIT_WORKFLOW.md)
-4. Developer tries the branch build        -> artifact build-<branch>-<sha>
-5. Developer approves                      -> the branch goes to main and dev-release.yml publishes it
+4. AI opens a pull request to canary       -> Conventional Commit title, Spanish summary
+5. Developer gives the go-ahead            -> squash merge; release.yml publishes the next canary
+6. Developer tries it in the canary app    -> it updates itself to the new version
 ```
 
 ## Critical rules for the AI
@@ -45,7 +46,7 @@ This document defines how an AI agent writes and changes the app's UI in Zig.
    - Callbacks (`on_click_fn`, `on_drag`) must mutate `Store`s or call `moveTo`/`restyle` without allocating memory per frame or printing with `std.debug.print` on production paths.
 6. **Verify before delivering.**
    - Push your branch: GitHub Actions runs `zig fmt --check`, every test and the builds (`docs/GIT_WORKFLOW.md`). Never build or test on the developer's PC.
-   - Hand the developer the green run's build; merge to `main` only after they approve it.
+   - Open the pull request to `canary` when CI is green; merge it only after the developer's go-ahead.
 
 ## From a generated `ui.zig` to an interactive `ui.zig`
 

@@ -4,14 +4,6 @@ The rules are in [`AGENTS.md`](../AGENTS.md) ("Branches, versions and releases")
 the exact steps. Several agents work in parallel; follow every step so nobody's work collides with
 yours.
 
-> **Status: target flow.** It is active as soon as `canary` exists on GitHub:
->
-> ```bash
-> git ls-remote --heads origin canary    # prints a line once the switch is done
-> ```
->
-> If it prints nothing, the switch has not happened yet: follow "Until the switch" at the end.
-
 ## Branch model
 
 ```
@@ -29,9 +21,11 @@ yours.
                                       production --------------> 0.2.0
 ```
 
-- `canary` is the default branch. `rc` and `production` only move by pull request.
-- There is no `main` and no other long-lived branch. The only prerelease names are `canary` and
-  `rc`.
+- `canary` is the default branch. `canary`, `rc` and `production` only move by pull request.
+- There is no `main` and no other long-lived branch; besides the three, only task branches exist.
+  The only prerelease names are `canary` and `rc`.
+- Each channel has its own app: the canary exe updates only to canary releases, the rc exe only to
+  rc releases, the production exe only to production releases. Task branches publish nothing.
 
 ## How the version is computed
 
@@ -45,13 +39,16 @@ Nobody writes a version. On every release the workflow:
 
    | Subject                                                     | Bump                                      |
    | ----------------------------------------------------------- | ----------------------------------------- |
-   | `type!:` or a `BREAKING CHANGE:` footer                     | minor while MAJOR is 0, major from 1.0.0  |
+   | `type!:` or a `BREAKING CHANGE:` footer                     | major                                     |
    | `feat`                                                      | minor                                     |
    | `fix`, `perf`                                               | patch                                     |
    | `refactor`, `docs`, `test`, `ci`, `build`, `chore`, `style` | none (next patch if nothing else bumps)   |
 
 4. Adds the prerelease part: `-canary.N` on `canary`, `-rc.N` on `rc`, nothing on `production`.
    `N` starts at 1 for each target and grows by one per release of that target.
+
+`!` jumps to the next major version (`0.4.2` -> `1.0.0`): use it only for a real break of a
+contract or of user-data compatibility.
 
 Examples, starting from production `0.1.4`:
 
@@ -63,7 +60,8 @@ Examples, starting from production `0.1.4`:
 | `docs: explicar el flujo de ramas`              | nothing published |
 
 `canary` merged into `rc` then gives `0.2.0-rc.1`; a fix merged into `rc` gives `0.2.0-rc.2`;
-`rc` merged into `production` gives `0.2.0`. Merges that change only `docs/`, Markdown files or
+`rc` merged into `production` gives `0.2.0`. While `0.2.0` waits on `rc`, `canary` already
+counts toward the next one: a `fix` there gives `0.2.1-canary.1`. Merges that change only `docs/`, Markdown files or
 `.github/` publish nothing. Version order follows Semantic Versioning 2.0:
 `0.2.0-canary.9 < 0.2.0-rc.1 < 0.2.0 < 0.2.1-canary.1`.
 
@@ -89,8 +87,9 @@ Read the request and the code it touches, then choose one type yourself (the tab
 - Only docs, tests, workflows, build script or housekeeping: `docs`, `test`, `ci`, `build`,
   `chore`.
 
-Two unrelated changes are two branches. Add `!` (`feat(engine)!: ...`) when the change breaks a
-contract in `src/launcher/abi.zig`, the engine API or the user's data compatibility.
+Two unrelated changes are two branches. Add `!` (`feat(engine)!: ...`) only when the change breaks a
+contract in `src/launcher/abi.zig`, the engine API or the user's data compatibility: it publishes
+the next major version.
 
 ## 2. Start: a new branch from the latest canary
 
@@ -135,7 +134,7 @@ Every push runs **Branch build** (`.github/workflows/branch-ci.yml`) on `windows
 4. `zig build test-d3d11`
 5. `zig build test-engine -Dlauncher=true`
 6. release build (`ReleaseSmall`, no devtools)
-7. dev launcher build named `app-html-branch`, uploaded as the artifact `build-<branch>-<sha7>`
+7. canary launcher build (a compile check: nothing is uploaded or published)
 
 A newer push to the same branch cancels the older run. Never build or run tests on the developer's
 PC; in your own cloud sandbox you may compile (Zig 0.14.1) for quick feedback, but only CI counts.
@@ -160,7 +159,7 @@ title is a Conventional Commit: it becomes the squash commit and decides the nex
 gh api repos/evairx/app-mi-novia/pulls \
   -f title="feat(slides): la tira de diapositivas se abre a la izquierda" \
   -f head=feat/slide-strip-left -f base=canary \
-  -f body="Qué cambia y qué probar, en español. Build: <artifact link>" \
+  -f body="Qué cambia y qué probar en la app canary, en español." \
   --jq '[.number, .html_url] | @tsv'
 ```
 
@@ -168,24 +167,13 @@ A check refuses a title that is not `<type>(<scope>)!: <description>` (scope and
 with one of the listed types. Fix the title, never the check:
 `gh api -X PATCH repos/evairx/app-mi-novia/pulls/<n> -f title="fix(doc): ..."`.
 
-## 6. Hand the build to the developer
+## 6. Hand it to the developer
 
-```bash
-gh api repos/evairx/app-mi-novia/actions/runs/<run_id>/artifacts \
-  --jq '.artifacts[0] | [.id, .name] | @tsv'
-```
+Send the developer the pull request link and, in Spanish, what it changes and what to try once it
+reaches the canary app. There is no branch build to download: the developer tries the work in the
+canary app after the merge. Then wait for the go-ahead (for example "Unir a canary").
 
-The download link is `https://github.com/evairx/app-mi-novia/actions/runs/<run_id>/artifacts/<artifact_id>`.
-Send it to the developer in Spanish with:
-
-- what changed and what to try, in a few lines, and the pull request link;
-- that the zip holds `app-html-branch.exe` plus three files that must stay next to it;
-- that this build does not update itself and keeps its data apart, in
-  `%LOCALAPPDATA%\app-html-branch` (their installed copy and its presentations are not touched).
-
-Then wait. Do not merge until the developer says the build works.
-
-## 7. Merge (after the developer's yes)
+## 7. Merge (after the developer's go-ahead)
 
 ```bash
 git fetch origin canary
@@ -204,8 +192,7 @@ git push --force-with-lease origin feat/slide-strip-left
   the expected remote commit explicitly,
   `git push --force-with-lease=feat/slide-strip-left:$(git ls-remote origin refs/heads/feat/slide-strip-left | cut -f1) origin feat/slide-strip-left`.
 
-- If the rebase changed behavior the developer tested, send the new build link and wait for a new
-  yes.
+- If the rebase changed what the pull request does, tell the developer before merging.
 - Squash-merge the pull request at exactly that green commit:
 
 ```bash
@@ -217,8 +204,10 @@ gh api -X PUT repos/evairx/app-mi-novia/pulls/<n>/merge \
   If GitHub refuses because the base moved, repeat this step from the top. Never push directly to
   `canary`, `rc` or `production`, and never merge a branch whose current `HEAD` is not green.
 
-The merge starts the release workflow of that branch. Tell the developer the version once the
-release exists (`gh api repos/evairx/app-mi-novia/releases?per_page=1 --jq '.[0].tag_name'`).
+The merge starts **Release** (`.github/workflows/release.yml`) on that branch. Tell the developer the
+version once the release exists
+(`gh api repos/evairx/app-mi-novia/releases?per_page=1 --jq '.[0].tag_name'`); their canary app
+updates to it by itself.
 
 ## 8. Clean up
 
@@ -260,17 +249,3 @@ and the basics (open, create, save, export, update) were tried end to end.
   data, and old exes/cores must keep working (see `APP_ARCHITECTURE.md`).
 - If you find another agent's half-done work that breaks the build, do not "fix" it by reverting:
   report it to the developer.
-
-## Until the switch
-
-While `git ls-remote --heads origin canary` prints nothing, `main` is the only long-lived branch and
-a push to it runs `.github/workflows/dev-release.yml` (version from Turso, prerelease
-`dev-<version>`). Use everything above (type, branch name, Conventional Commits, CI, build link,
-developer approval) with these differences:
-
-1. Branch from `main`: `git fetch origin main && git switch -c <type>/<short-kebab-description> origin/main`.
-2. No pull request is needed. After the developer's yes: `git fetch origin main`,
-   `git rebase origin/main`, push the rebased branch with `--force-with-lease`, wait for green on
-   that exact commit, then fast-forward `main`: `git push origin HEAD:main`. Never `--force` to
-   `main`; if the push is rejected, `main` moved: rebase again.
-3. Delete your branch after the merge.

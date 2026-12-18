@@ -20,9 +20,23 @@ demo app. The build name is still `app-html`: it names the files in `bin/`, the 
 | `engine.dll` | `<n>.engine.dll` | `src/engine/` + `third_party/sqlite/` | The only code with SQLite. Version cache (`data\cache.db`), update checks and downloads from the Worker, staging of new versions, and the user's presentations (`data\decks.db`) through the `DeckStore` API. |
 | `assets.pak` | `<n>.pak` | `src/launcher/pak.zig`, packed by `src/tools/glbpack.zig` | The app's models (sharks, only the clips in `src/app/models/clips.txt`), Lato fonts as TTF, logos. Deflated. |
 
-Dev releases rename the built files to the asset names above. A local build (version `0.0.0`) has
+Releases rename the built files to the asset names above. A local build (version `0.0.0`) has
 updates turned off and loads the files named after itself from next to the exe
-(`app-html-branch.dll` next to `app-html-branch.exe`), copying them into its own `latest\`.
+(`app-html-canary.dll` next to `app-html-canary.exe`), copying them into its own `latest\`. Only
+CI's compile checks make such builds; nobody distributes them.
+
+## One app per channel
+
+| Channel      | Branch       | Built as (`-Dname`, `-Dupdate_env`) | Data folder                     | DevTools |
+|--------------|--------------|-------------------------------------|---------------------------------|----------|
+| `canary`     | `canary`     | `app-html-canary`, `canary`         | `%LOCALAPPDATA%\app-html-canary` | on       |
+| `rc`         | `rc`         | `app-html-rc`, `rc`                 | `%LOCALAPPDATA%\app-html-rc`     | on       |
+| `production` | `production` | `app-html`, `production`            | `%LOCALAPPDATA%\app-html`        | off      |
+
+Each exe asks the Worker only for its own channel (`env: <channel>` header) and updates only to
+that channel's releases, so the three can be installed side by side without touching each other's
+data. Before the switch the dev app (`app-html-dev`, channel `dev`) updated from `main`; its last
+version stays `0.8.7` and it gets no new releases.
 
 ## Contracts, not versions
 
@@ -43,17 +57,22 @@ no longer work.
 
 ## Versions
 
-- Dev and prod count separately from `0.0.1`, each digit 0-9 (`0.0.9` → `0.1.0`, `0.9.9` →
-  `1.0.0`). The number comes from Turso in CI, never from the run number.
-- The exe, core, engine and pak of one release share its version.
-- Release title: the version with `-dev` for dev (`0.7.1-dev`), bare for prod. Tags stay
-  `dev-<version>`. `-dev` never appears in file names.
+- Semantic Versioning 2.0: `0.1.0-canary.3`, `0.1.0-rc.1`, `0.1.0`. CI computes the number from
+  the Conventional Commit types since the last production release
+  (`.github/scripts/next_version.py`, rules in `AGENTS.md`); nobody types it.
+- The exe, core, engine and pak of one release share its version. The binary `SemVer` in
+  `abi.zig` and the pak header keep only `major.minor.patch` (`abi.parse` drops the prerelease
+  part); the full text is the app's label (`v0.1.0-canary.3`) and what the updater compares.
+- The updater orders versions with `versionKey` (`src/engine/engine_versions.zig`):
+  `0.1.0-canary.9 < 0.1.0-rc.1 < 0.1.0 < 0.1.1-canary.1`. It never goes back to an older one.
+- Tag `v<version>`, release title = the version. Canary and rc releases are prereleases; a
+  production release is GitHub's latest release. The channel never appears in file names.
 - `-Dapp_version` defaults to `0.0.0` = local build, updates off.
 
 ## Data on the user's machine
 
-Everything lives under `%LOCALAPPDATA%\<build name>` (`app-html`, `app-html-dev`,
-`app-html-branch`), never on the Desktop or next to the exe:
+Everything lives under `%LOCALAPPDATA%\<build name>` (`app-html-canary`, `app-html-rc`,
+`app-html`), never on the Desktop or next to the exe:
 
 ```
 latest\       The set in use: app.exe, core.dll, assets.pak, engine.dll, manifest
@@ -83,12 +102,14 @@ in `update\` for the next start.
 
 | Trigger | Workflow | What it does |
 |---|---|---|
-| Push to any branch except `main` and `ci-smoke-*` | `branch-ci.yml` | Windows runner: `zig fmt --check`, `test`, `test-ocean`, `test-d3d11`, `test-engine`, release build, dev launcher build named `app-html-branch`; uploads the four files as the artifact `build-<branch>-<sha>` (14 days). Publishes nothing, touches no secret, R2 or Turso. |
-| Push to `main` | `dev-release.yml` | `version` (next dev version from Turso), `build` (`zig build -Dname=app-html-dev -Dlauncher=true -Dapp_version=<v> ...`, GitHub prerelease `dev-<v>` with notes from `.github/scripts/release_notes.py`), `upload` (R2 bucket `storage`, `versions/dev/<v>/`), `record` (Turso row, checks the Worker serves it), `prune` (keeps the newest dev release + 3 older; prod releases always kept). |
+| Push to a task branch (anything but `canary`, `rc`, `production`, `main`, `ci-smoke-*`) | `branch-ci.yml` | Windows runner: `zig fmt --check`, `test`, `test-ocean`, `test-d3d11`, `test-engine`, release build, canary launcher build. Publishes nothing, uploads no build, touches no secret, R2 or Turso. |
+| Pull request to `canary`, `rc` or `production` | `pr-title.yml` | Checks the title is a Conventional Commit; `rc` takes only `fix`; `production` takes only `rc`. |
+| Push to `canary`, `rc` or `production` | `release.yml` | `plan` (channel, version from `next_version.py`, skips docs-only pushes and the creation of `rc`/`production`), `build` (`-Dname=<channel app> -Dupdate_env=<channel> -Dapp_version=<v>`, GitHub release `v<v>`, notes from `release_notes.py`), `upload` (R2 `versions/<channel>/<v>/`), `record` (Turso environment `<channel>`, checks the Worker serves it), `prune` (canary and rc keep their newest release + 3 older; production keeps all), `backmerge` (after an rc release, merges `rc` into `canary`, or opens a PR on conflict). |
 | Manual | `turso-reset.yml` | Wipes the versions database after typing the confirmation. |
 
 The Worker `worker/versiones/` (Cloudflare) answers the launcher's version questions and serves files
-from R2. Production releases are not built yet. Never delete anything from the R2 bucket.
+from R2, for the environments in its `ENVS` variable (`dev,canary,rc,production`). Never delete
+anything from the R2 bucket.
 
 ## Where each part lives in `src/`
 

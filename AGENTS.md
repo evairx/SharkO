@@ -60,46 +60,51 @@ Many agents work on this repository **at the same time**. These rules keep their
 colliding and make every version number automatic. They are not optional and they have no
 exceptions. The exact commands are in [`docs/GIT_WORKFLOW.md`](docs/GIT_WORKFLOW.md).
 
-> **Status: target flow.** It is active as soon as the branch `canary` exists on GitHub
-> (`git ls-remote --heads origin canary` prints a line). Until the developer gives the go-ahead and
-> the branches are created, `main` is still the only long-lived branch: use the same branch names,
-> commit types and approval steps, but branch from `main` and merge as
-> [`docs/GIT_WORKFLOW.md`](docs/GIT_WORKFLOW.md) "Until the switch" says.
+### Branches: three long-lived ones, plus one per task
 
-### The three long-lived branches
+| Branch       | Role                                                                     | Every release it publishes                 |
+| ------------ | ------------------------------------------------------------------------ | ------------------------------------------ |
+| `canary`     | Default branch. Day-to-day development: every task PR goes here.         | `X.Y.Z-canary.N`, prerelease               |
+| `rc`         | Stabilization. Receives `canary` when it is ready, then only fixes.      | `X.Y.Z-rc.N`, prerelease                   |
+| `production` | What users run. Receives `rc` when it is ready.                          | `X.Y.Z`, GitHub's latest release           |
 
-| Branch       | Role                                                                     | Every release it publishes |
-| ------------ | ------------------------------------------------------------------------ | -------------------------- |
-| `canary`     | Default branch. Day-to-day development: every task PR goes here.         | `X.Y.Z-canary.N`           |
-| `rc`         | Stabilization. Receives `canary` when it is ready, then only fixes.      | `X.Y.Z-rc.N`               |
-| `production` | What users run. Receives `rc` when it is ready.                          | `X.Y.Z`                    |
+Besides these three, the only branches are the agents' task branches,
+`<type>/<short-kebab-description>`. There is no `main`, `dev`, `beta`, `next`, `stable`,
+`release/*` or any other name, `canary` and `rc` are the only prerelease names, and you never create
+another long-lived branch, tag scheme or channel. Nobody pushes directly to `canary`, `rc` or
+`production`: changes arrive only through pull requests.
 
-These are the only long-lived branches and `canary` and `rc` are the only prerelease names. There
-is no `main`, `dev`, `beta`, `next`, `stable`, `release/*` or any other name, and you never create
-one. Nobody pushes directly to `canary`, `rc` or `production`: changes arrive only through pull
-requests.
+### One app per channel
+
+Each channel has its own exe, its own data folder and its own updates: the canary app
+(`%LOCALAPPDATA%\app-html-canary`) updates only to canary releases, the rc app
+(`%LOCALAPPDATA%\app-html-rc`) only to rc releases, and the production app
+(`%LOCALAPPDATA%\app-html`) only to production releases. Task branches publish nothing and
+produce no downloadable build: the developer sees an agent's work in the canary app once its pull
+request is merged. Details in [`docs/APP_ARCHITECTURE.md`](docs/APP_ARCHITECTURE.md).
 
 ### Versions: Semantic Versioning 2.0, computed by CI
 
 - Formats: `0.1.0` (production), `0.1.0-canary.3`, `0.1.0-rc.2`. The prerelease number always
   follows a dot (`canary.3`, never `canary3` or `canary-3`). Git tags are `v<version>`; a GitHub
-  release title is the version itself.
+  release title is the version itself; the channel never appears in file names.
 - Order (what the updater uses): `0.1.0-canary.9 < 0.1.0-rc.1 < 0.1.0 < 0.1.1-canary.1`.
-- **Nobody types a version.** The release workflow reads the Conventional Commit types merged since
-  the base version and applies the highest bump:
+- **Nobody types a version.** The release workflow (`.github/scripts/next_version.py`) reads the
+  Conventional Commit types merged since the last production release and applies the highest bump:
 
-  | Commits since the base                                       | Bump                                      |
-  | ------------------------------------------------------------ | ----------------------------------------- |
-  | breaking change (`feat!:`, `fix!:` or a `BREAKING CHANGE:` footer) | minor while MAJOR is 0, major from 1.0.0 |
-  | `feat`                                                       | minor (`0.1.4` -> `0.2.0`)                |
-  | `fix`, `perf`                                                | patch (`0.1.4` -> `0.1.5`)                |
-  | `refactor`, `docs`, `test`, `ci`, `build`, `chore`, `style`  | none                                      |
+  | Commits since the last production release                          | Bump                          |
+  | ------------------------------------------------------------------ | ----------------------------- |
+  | breaking change: `!` after the type (`feat!:`) or a `BREAKING CHANGE:` footer | major (`0.4.2` -> `1.0.0`) |
+  | `feat`                                                             | minor (`0.4.2` -> `0.5.0`)    |
+  | `fix`, `perf`                                                      | patch (`0.4.2` -> `0.4.3`)    |
+  | `refactor`, `docs`, `test`, `ci`, `build`, `chore`, `style`        | none                          |
 
-  If nothing since the base bumps, the target is the next patch. Before the first production
-  release the first target is `0.1.0`.
-- Base: on `canary`, the newer of the last production version and the version waiting on `rc`; on
-  `rc`, the version is fixed when `canary` is merged in; on `production`, it is the `rc` version
-  without its suffix.
+  If nothing bumps, the target is the next patch. Before the first production release the target
+  is `0.1.0`. `!` jumps to the next major version, so use it only for a real break: a contract in
+  `src/launcher/abi.zig` or the engine API that old peers can no longer use, or user data an older
+  version can no longer read. Never use it for emphasis.
+- While an rc is open (say `0.2.0-rc.N`), `canary` already counts toward the next version
+  (`0.2.1-canary.1`, or `0.3.0-canary.1` after a `feat`).
 - `N` starts at 1 for each target and grows by one per release on that branch. When the target
   moves (a `feat` lands after `0.1.1-canary.3`), the next release is `0.2.0-canary.1`.
 - A merge into `canary` or `rc` that changes only `docs/`, Markdown files or `.github/` publishes
@@ -124,7 +129,7 @@ requests.
    | `chore`    | anything else that ships no behavior (cleanup, renames of internal files) |
 
    A request that mixes kinds (a new feature plus an unrelated bug fix) becomes two branches and
-   two pull requests. A change that breaks a contract or the user's data compatibility adds `!`.
+   two pull requests.
 3. **Branch from the latest `canary`:** `<type>/<short-kebab-description>`, English, lowercase, a
    few words (`feat/slide-strip-left`, `fix/doc-caret-jump`). One task per branch. A branch that
    already exists belongs to another agent: never push to it, never reuse its name. A fix for the
@@ -136,20 +141,19 @@ requests.
    `feat(slides): la tira de diapositivas se abre a la izquierda`.
 5. **Build and test only in GitHub Actions.** Every push to a task branch runs
    `.github/workflows/branch-ci.yml` on a Windows runner: `zig fmt --check`, `zig build test`,
-   `test-ocean`, `test-d3d11`, `test-engine`, a release build and a dev launcher build. **Never run
-   builds, tests or the app on the developer's PC.** (An agent in its own cloud sandbox may compile
-   there for a quick check; only the CI result counts.)
+   `test-ocean`, `test-d3d11`, `test-engine`, a release build and a canary launcher build. **Never
+   run builds, tests or the app on the developer's PC.** (An agent in its own cloud sandbox may
+   compile there for a quick check; only the CI result counts.)
 6. **Open a pull request to `canary`** (or `rc` for a release fix) once CI is green. Its title is a
    Conventional Commit, written like a commit message: it becomes the squash commit and it decides
-   the next version. A check refuses titles that do not follow the format.
-7. **Hand over the build.** Give the developer the link to the green run's artifact
-   `build-<branch>-<sha>` (`app-html-branch.exe`, `.dll`, `.pak`, `.engine.dll`) and say in
-   Spanish what to try. It runs side by side with the installed copy, never updates itself and
-   keeps its data in `%LOCALAPPDATA%\app-html-branch`.
-8. **Merge only after the developer approves that build.** Rebase on the latest target branch
-   (keep the other agents' work, never drop or revert a change you did not make), force-push only
-   your own branch, wait for CI to be green on that exact commit, then squash-merge the pull
-   request. If the rebase changed what the developer tested, hand the new build over again first.
+   the next version. The `PR title` check refuses titles that do not follow the format. The body
+   says in Spanish what changes and what to try.
+7. **Hand it over.** Send the developer the pull request link and, in Spanish, what it changes and
+   what to try once it is in the canary app.
+8. **Merge after the developer's go-ahead** on that pull request. Rebase on the latest target
+   branch (keep the other agents' work, never drop or revert a change you did not make),
+   force-push only your own branch, wait for CI to be green on that exact commit, then squash-merge
+   the pull request. The merge publishes the next canary (or rc); tell the developer its version.
 9. **Clean up:** delete your branch after the merge. Do not create or delete anyone else's
    branches, tags or releases.
 
@@ -183,7 +187,7 @@ development; if that merge conflicts, it opens a pull request instead.
 3. **Commits are the developer's.** Author `evairx`; no `Co-Authored-By` line and no mention of an
    AI, an agent, Claude or any other assistant in commits, branches, tags, pull requests or release
    notes. Check `git config user.name` before committing.
-4. **What a merge publishes.** A merge into `canary` publishes a canary that every canary install
+4. **What a merge publishes.** A merge into `canary` publishes a canary that every canary app
    updates to; into `rc`, an rc; into `production`, the version users get. So every one of these
    branches must always build, pass the tests and run.
 5. **Shared contracts first.** If parallel tasks need a shared interface (a new `Host` field, a new
@@ -242,11 +246,12 @@ These come from the developer and apply to every screen:
 
 ```
 .github/workflows/
-  branch-ci.yml       Every task branch: format, tests, release + dev launcher builds, downloadable build
-  dev-release.yml     Push to main (until the switch to canary/rc/production): dev version from
-                      Turso, prerelease, R2 upload, Turso record, prune
+  branch-ci.yml       Every task branch: format, tests, release + canary launcher builds (no download)
+  pr-title.yml        Pull requests to canary/rc/production: Conventional Commit title check
+  release.yml         Push to canary/rc/production: semver version, GitHub release, R2 upload,
+                      Turso record, prune, rc -> canary back-merge
   turso-reset.yml     Manual: wipes the versions database (asks for confirmation)
-.github/scripts/      release_notes.py, turso_record.py, turso_schema.sql
+.github/scripts/      next_version.py, release_notes.py, turso_record.py, turso_schema.sql
 docs/                 Guides for AI agents (read them)
 src/                  The whole application: engine (`@import("motor")`) and the app
   app/                The app: ui.zig (entry), ui/ (screens and modes), motion.zig, ocean.zig,
@@ -282,12 +287,14 @@ zig build test-d3d11                          :: hidden-window Direct3D 11 pixel
 zig build test-engine -Dlauncher=true         :: engine.dll tests (decks store, versions)
 
 zig build -Doptimize=ReleaseSmall -Dgui -Ddevtools=false -Dperflog=false
-zig build -Dname=app-html-dev -Dlauncher=true -Doptimize=ReleaseSmall -Dgui -Ddevtools=true -Dperflog=true
+zig build -Dname=app-html-canary -Dlauncher=true -Dupdate_env=canary -Doptimize=ReleaseSmall -Dgui -Ddevtools=true -Dperflog=true
 ```
 
 `-Dname` decides the data folder under `%LOCALAPPDATA%` and the names of the files a build loads
-next to the exe: `app-html` (release), `app-html-dev` (dev releases), `app-html-branch`
-(branch builds). Keep those names. `-Dapp_version` defaults to `0.0.0`, which turns updates off.
+next to the exe: `app-html-canary`, `app-html-rc` and `app-html` (production). `-Dupdate_env` is
+the channel the exe updates from (`canary`, `rc`, `production`). Keep those names.
+`-Dapp_version` is the release's semver (`0.1.0-canary.3`); it defaults to `0.0.0`, which turns
+updates off.
 
 Keys: **F1** HUD, **F2** Components panel (dev builds).
 
