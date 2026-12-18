@@ -14,7 +14,7 @@ const control_shadow = ui_file.control_shadow;
 
 pub const Agent = struct {
     name: []const u8,
-    /// Stem of the logo inside assets.pak (app-html/logos/<logo>.png).
+    /// Stem of the logo inside assets.pak (src/app/logos/<logo>.png).
     logo: []const u8,
     /// Shown in a small badge only when the logo is missing from the pak.
     letter: []const u8,

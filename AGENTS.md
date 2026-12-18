@@ -34,11 +34,11 @@ Read the relevant guide in `docs/` before modifying UI apps or engine internals:
 
 ## UI Workflow: HTML → `ui.zig` → AI brings it to life → `.exe`
 
-The user designs static UI visually in HTML + Tailwind (`app-html/index.html`, `<body>...</body>` only), translates it to editable Zig UI (`app-html/ui.zig`, **not** straight to `.exe`), previews/compiles `ui.zig` to validate the look, and once approved asks the AI agent to bring that `.zig` file to life (adding drag, solid collisions, `Store(T)`, `on_click_fn`, hover/active states, etc.).
+The user designs static UI visually in HTML + Tailwind (`src/app/index.html`, `<body>...</body>` only), translates it to editable Zig UI (`src/app/ui.zig`, **not** straight to `.exe`), previews/compiles `ui.zig` to validate the look, and once approved asks the AI agent to bring that `.zig` file to life (adding drag, solid collisions, `Store(T)`, `on_click_fn`, hover/active states, etc.).
 
 - **HTML is visual layout/styling only.** Never put scripts or app logic in HTML.
 - **Never overwrite an interactive `ui.zig`** by running `html-to-zig` / `build.bat translate` unless the user explicitly asks to regenerate from HTML (or use `--module` to keep layout and logic separated).
-- `build.bat "<path>"` and `zig build -Dapp=...` compile the selected `.zig` directly and never clobber `ui.zig`.
+- `build.bat` and `zig build` compile `src/app/ui.zig` directly and never clobber it.
 
 ## Non-negotiable rules
 
@@ -46,7 +46,7 @@ The user designs static UI visually in HTML + Tailwind (`app-html/index.html`, `
    - Only the Zig standard library, `extern` declarations, and system DLLs (`user32`, `gdi32`, `kernel32`, `dwmapi`, `advapi32`, `comdlg32` for the native file picker).
    - No third-party packages, no C dependencies, no package manager. Win32 bindings live in `src/win32.zig`.
 2. **Minimal executable.**
-   - Keep release artifacts small. Current baseline in `bin/`: `app-zig.exe` ≈ 143 KB, `app-html.exe` ≈ 187 KB (with SVG/media/inputText), `app-zig-dev.exe` ≈ 403 KB.
+   - Keep release artifacts small. Current baseline in `bin/`: `app-html.exe` ≈ 187 KB (with SVG/media/inputText).
    - Dev-only features (HUD, DevTools panel, performance log) are **compile-time** options in `build.zig` (`-Ddevtools`, `-Dperflog`) and must compile out cleanly.
    - No debug printing on the production path. `std.fmt` is acceptable only in dev tooling and stack-buffer formatting (`bufPrint`), never for hot-path logging.
 3. **Zero allocations on the hot path.**
@@ -73,20 +73,21 @@ The user designs static UI visually in HTML + Tailwind (`app-html/index.html`, `
 ## Repository map
 
 ```
-bin/                  Clean final built app executables only (e.g. app-html.exe, app-zig.exe; never internal tools)
+bin/                  Clean final built app executables only (e.g. app-html.exe; never internal tools)
 docs/                 AI-oriented technical documentation in Markdown
   AI_WORKFLOW.md      HTML (UI only) -> ui.zig -> AI interactivity workflow
   UI_API.md           Exact @import("motor").ui, Element, and Style reference
   INTERACTIVITY.md    Recipes for drag, solid collisions, z-index, Store(T), clicks
   HTML_TAILWIND.md    html2zig translator and Tailwind CSS class support
   ARCHITECTURE_PERFORMANCE.md  Engine internals, partial-repaint invariants, memory & tests
-src/                  Zig UI and rendering engine (imported as `@import("motor")`)
+src/                  The whole application: the Zig UI and rendering engine (imported as
+                      `@import("motor")`) and the app itself in src/app/
                       A file that outgrew 500 lines is a facade: it keeps its public names and its
                       parts live in the folder of the same name next to it (layout/, raster/,
                       renderer/, cpubackend/, d3d11_backend/, model3d/, svg/, media/, font/,
                       win32/, window/, shark_outline/, ui/{element,store,run,text_input,interact,
                       render_tree,profiler}/, translator/{parser,tailwind,codegen}/,
-                      tests/{ui_test,raster_test}/; app-html/ocean/ and app-html/ui/). In launcher/
+                      tests/{ui_test,raster_test}/; app/ocean/ and app/ui/). In launcher/
                       and engine/ the parts are siblings: splash_*.zig, engine_*.zig
   motor.zig           Root module exposing ui, win32, window, layout, font, renderer, raster, cpubackend
   win32.zig           Win32 externs, UTF-16 helpers and the project heap allocator
@@ -170,9 +171,7 @@ src/                  Zig UI and rendering engine (imported as `@import("motor")
                       (rect/radial/edge/ring and the closing brace)
     mesh_vs.hlsl      Mesh vertex buffer, MeshFrame/MeshMaterial constants, vsMesh
     mesh_ps.hlsl      acesFilmic, psMesh
-app-zig/
-  main.zig            Zig UI demo app using `@import("motor")`
-app-html/
+src/app/              The app (engine and app are one project; there is no separate app folder)
   index.html          HTML + Tailwind visual UI (`<body>...</body>` only)
   ui.zig              Editable Zig UI generated from index.html (where AI adds interactivity)
   motion.zig          Tweens and GSAP-style easing curves (written here, no library)
@@ -183,7 +182,7 @@ app-html/
                       Parts in ui/slides/: state (SlidesState, view mapping), paint + paint/ + text_layout +
                       fontface (drawing), input + overlay + text_edit (interaction), kit + toolbar/, shell/
   models/             Shark .glb files as exported; clips.txt lists the clips the app plays
-  ui.backup.zig       Previous app-html interface preserved before redesign
+  ui.backup.zig       Previous app interface preserved before redesign
 README.md             User-facing project overview and quickstart (English)
 ```
 
@@ -191,30 +190,28 @@ README.md             User-facing project overview and quickstart (English)
 
 ```bat
 :: Translate HTML -> editable Zig UI (no exe, never puts html2zig.exe in bin/)
-.\build.bat translate                         :: app-html\index.html -> app-html\ui.zig
-.\build.bat translate "./app-html"            :: detects index.html -> ui.zig in folder
+.\build.bat translate                         :: src\app\index.html -> src\app\ui.zig
 zig build html-to-zig                         :: same via zig build (-Dhtml, -Dout, -Dmodule)
 zig build emit-html                           :: print translated Zig to stdout without writing
 
-:: Build ONE chosen app into bin/ (directory or .zig file; keeps bin/ clean)
-.\build.bat "./app-html"                      :: release: app-html\ui.zig  -> bin\app-html.exe
-.\build.bat "./app-zig"                       :: release: app-zig\main.zig -> bin\app-zig.exe
-.\build.bat "./app-html" dev                  :: dev:     log console + F1/F2 -> bin\app-html-dev.exe
-.\build.bat dev "./app-zig"                   :: dev:     no console + F1/F2 -> bin\app-zig-dev.exe
-.\build.bat "app-html/ui.zig"                 :: direct .zig file          -> bin\app-html.exe
-.\build.bat dev "./app-html" launcher         :: exe (first frame) + DLL + pak -> bin\app-html-dev.exe/.dll/.pak
+:: Build the app (src/app) into bin/ (keeps bin/ clean)
+.\build.bat                                   :: release: bin\app-html.exe
+.\build.bat dev                               :: dev:     log console + F1/F2 -> bin\app-html-dev.exe
+.\build.bat dev launcher                      :: exe (first frame) + DLL + pak + engine -> bin\app-html-dev.exe/.dll/.pak/.engine.dll
 
 :: Run & test
-zig build run -Dapp=app-zig                   :: build and run selected app
-zig build run-html                            :: build and run app-html (from app-html/ui.zig)
+zig build run                                 :: build and run the app
 zig build test                                :: run all unit tests
+zig build test-ocean                          :: the app's scene tests
+zig build test-engine -Dlauncher=true         :: engine.dll's tests
 ```
 
-Explicit build flags:
+Explicit build flags (`-Dname` defaults to `app-html`; keep it, the launcher's data folder under
+`%LOCALAPPDATA%` and the release file names come from it):
 
 ```bat
-zig build -Dapp=app-html -Doptimize=ReleaseSmall -Dgui -Ddevtools=false -Dperflog=false --prefix .zig-out
-zig build -Dapp=app-zig  -Doptimize=ReleaseSafe -Dgui -Ddevtools=true -Dperflog=true --prefix .zig-out
+zig build -Doptimize=ReleaseSmall -Dgui -Ddevtools=false -Dperflog=false --prefix .zig-out
+zig build -Dname=app-html-dev -Dlauncher=true -Doptimize=ReleaseSmall -Dgui -Ddevtools=true -Dperflog=true --prefix .zig-out
 ```
 
 Environment variables:

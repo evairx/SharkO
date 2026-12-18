@@ -58,7 +58,7 @@ They all return `*Element` (except `add`, `moveTo` and `deinit`), so calls chain
 ### Tree and interaction
 - `.children(&.{ a, b, c })` — attaches children to the element.
 - `.add(child)` (`void`) — attaches a single child.
-- `.on_click_fn(fn_ptr, ctx)` — `*const fn (?*anyopaque) void` callback when a click completes. It runs on the render thread: a modal dialog (`GetOpenFileNameW`, `MessageBoxW`) or a long read inside it stops every frame, so those go on a thread of their own (pattern in `app-html/ui/app_state.zig`, `onAttachClick`).
+- `.on_click_fn(fn_ptr, ctx)` — `*const fn (?*anyopaque) void` callback when a click completes. It runs on the render thread: a modal dialog (`GetOpenFileNameW`, `MessageBoxW`) or a long read inside it stops every frame, so those go on a thread of their own (pattern in `src/app/ui/app_state.zig`, `onAttachClick`).
 - `.on_hover_fn(fn_ptr, ctx)` — `*const fn (hovered: bool, ctx: ?*anyopaque) void` callback when the cursor enters or leaves.
 - `.on_pointer_move_fn(fn_ptr, ctx)` — `*const fn (x: f32, y: f32, ctx: ?*anyopaque) bool` callback while the cursor moves over the element; local coordinates in logical px. Returns `true` if the paint changed.
 - `.setImageSource(path)` — replaces the source of a `ui.image`/`ui.svg` element with a local file, updating its size and paint; dynamic URLs are not accepted.

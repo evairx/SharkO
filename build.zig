@@ -9,8 +9,7 @@ pub fn build(b: *std.Build) void {
     const devtools = b.option(bool, "devtools", "Include F1 HUD and F2 DevTools panel") orelse true;
     const perflog_opt = b.option(bool, "perflog", "Write golayout.log performance log (never in launcher builds)") orelse devtools;
 
-    const app_path = b.option([]const u8, "app", "App directory or .zig entry file (default: app-zig/main.zig)") orelse "app-zig/main.zig";
-    const app_name_opt = b.option([]const u8, "name", "Optional output executable name override");
+    const app_name = b.option([]const u8, "name", "Output name of the app (default: app-html; the launcher's data folder under %LOCALAPPDATA% uses it)") orelse default_app_name;
     const launcher = b.option(bool, "launcher", "Build the app as <name>.exe (first frame) + <name>.dll + <name>.pak") orelse false;
     const perflog = perflog_opt and !launcher;
     const launcher_title = b.option([]const u8, "launcher_title", "Window title of the launcher exe (the app's)") orelse "Crear un documento";
@@ -29,8 +28,8 @@ pub fn build(b: *std.Build) void {
     const cache_ttl_s = b.option(u32, "cache_ttl", "Seconds the cached latest version stays fresh") orelse 60 * 60;
     const retry_s = b.option(u32, "retry", "Seconds between tries when a check or download fails") orelse 30;
 
-    const html_path = b.option([]const u8, "html", "HTML input file for html-to-zig / emit-html") orelse "app-html/index.html";
-    const out_zig = b.option([]const u8, "out", "Zig UI output path for html-to-zig") orelse "app-html/ui.zig";
+    const html_path = b.option([]const u8, "html", "HTML input file for html-to-zig / emit-html") orelse "src/app/index.html";
+    const out_zig = b.option([]const u8, "out", "Zig UI output path for html-to-zig") orelse "src/app/ui.zig";
     const module_only = b.option(bool, "module", "Emit only buildUi(a) without main() in html-to-zig") orelse false;
     const html_title = b.option([]const u8, "title", "Optional window title override for html-to-zig");
     const html_width = b.option(i32, "width", "Optional window width override for html-to-zig");
@@ -105,7 +104,7 @@ pub fn build(b: *std.Build) void {
     glbpack_host.root_module.addImport("font", b.createModule(.{ .root_source_file = b.path("src/font.zig") }));
     configureOptimize(glbpack_host, .ReleaseSafe);
 
-    const loader_font = b.option([]const u8, "loader_font", "Font for zig build loader-text") orelse "app-html/fonts/Lato-Bold.woff2";
+    const loader_font = b.option([]const u8, "loader_font", "Font for zig build loader-text") orelse "src/app/fonts/Lato-Bold.woff2";
     const loadertext_host = b.addExecutable(.{
         .name = "loadertext",
         .root_source_file = b.path("src/tools/loadertext.zig"),
@@ -131,61 +130,49 @@ pub fn build(b: *std.Build) void {
         loader_text_step.dependOn(&draw.step);
     }
 
-    const app_step = b.step("app", "Build the selected -Dapp executable");
-    const run_step = b.step("run", "Build and run the selected -Dapp");
+    const app_step = b.step("app", "Build the app");
+    const run_step = b.step("run", "Build and run the app");
+    const app_entry = b.path(app_src_dir ++ "/ui.zig");
 
-    switch (resolveAppTarget(b, app_path, app_name_opt)) {
-        .ok => |resolved| if (launcher) {
-            const parts = addLauncherApp(b, resolved.name, resolved.entry, resolved.dir, target, optimize, motor_mod, engine_api_mod, build_opts_mod, glbpack_host, gui, devtools, app_version, launcher_version, .{
-                .title = launcher_title,
-                .width = launcher_width,
-                .height = launcher_height,
-            }, .{
-                .host = update_host,
-                .env = update_env,
-                .exe_contract = if (exe_contract != 0) exe_contract else abi.host_contract,
-                .engine_contract = if (engine_contract != 0) engine_contract else abi.engine_contract,
-                .min_engine_contract = if (min_engine_contract != 0) min_engine_contract else abi.min_engine_contract,
-                .engine_salt = engine_salt,
-                .cache_ttl_s = cache_ttl_s,
-                .retry_s = retry_s,
-            });
-            const install_exe = b.addInstallArtifact(parts.exe, .{});
-            const install_dll = b.addInstallArtifact(parts.dll, .{ .implib_dir = .disabled, .pdb_dir = .disabled, .h_dir = .disabled });
-            const install_pak = b.addInstallFileWithDir(parts.pak, .bin, b.fmt("{s}.pak", .{resolved.name}));
-            const install_engine = b.addInstallFileWithDir(parts.engine.getEmittedBin(), .bin, b.fmt("{s}.engine.dll", .{resolved.name}));
-            for ([_]*std.Build.Step{ b.getInstallStep(), app_step }) |step| {
-                step.dependOn(&install_engine.step);
-                step.dependOn(&install_exe.step);
-                step.dependOn(&install_dll.step);
-                step.dependOn(&install_pak.step);
-            }
-            const run_app = b.addRunArtifact(parts.exe);
-            run_app.step.dependOn(&install_dll.step);
-            run_app.step.dependOn(&install_pak.step);
-            run_step.dependOn(&run_app.step);
-        } else {
-            const app_exe = addMotorApp(b, resolved.name, resolved.entry, target, optimize, motor_mod, build_opts_mod, gui);
-            addAppModels(b, app_exe.root_module, glbpack_host, resolved.dir);
-            const install_app = b.addInstallArtifact(app_exe, .{});
-            b.getInstallStep().dependOn(&install_app.step);
-            app_step.dependOn(&install_app.step);
+    if (launcher) {
+        const parts = addLauncherApp(b, app_name, app_entry, app_src_dir, target, optimize, motor_mod, engine_api_mod, build_opts_mod, glbpack_host, gui, devtools, app_version, launcher_version, .{
+            .title = launcher_title,
+            .width = launcher_width,
+            .height = launcher_height,
+        }, .{
+            .host = update_host,
+            .env = update_env,
+            .exe_contract = if (exe_contract != 0) exe_contract else abi.host_contract,
+            .engine_contract = if (engine_contract != 0) engine_contract else abi.engine_contract,
+            .min_engine_contract = if (min_engine_contract != 0) min_engine_contract else abi.min_engine_contract,
+            .engine_salt = engine_salt,
+            .cache_ttl_s = cache_ttl_s,
+            .retry_s = retry_s,
+        });
+        const install_exe = b.addInstallArtifact(parts.exe, .{});
+        const install_dll = b.addInstallArtifact(parts.dll, .{ .implib_dir = .disabled, .pdb_dir = .disabled, .h_dir = .disabled });
+        const install_pak = b.addInstallFileWithDir(parts.pak, .bin, b.fmt("{s}.pak", .{app_name}));
+        const install_engine = b.addInstallFileWithDir(parts.engine.getEmittedBin(), .bin, b.fmt("{s}.engine.dll", .{app_name}));
+        for ([_]*std.Build.Step{ b.getInstallStep(), app_step }) |step| {
+            step.dependOn(&install_engine.step);
+            step.dependOn(&install_exe.step);
+            step.dependOn(&install_dll.step);
+            step.dependOn(&install_pak.step);
+        }
+        const run_app = b.addRunArtifact(parts.exe);
+        run_app.step.dependOn(&install_dll.step);
+        run_app.step.dependOn(&install_pak.step);
+        run_step.dependOn(&run_app.step);
+    } else {
+        const app_exe = addMotorApp(b, app_name, app_entry, target, optimize, motor_mod, build_opts_mod, gui);
+        addAppModels(b, app_exe.root_module, glbpack_host, app_src_dir);
+        const install_app = b.addInstallArtifact(app_exe, .{});
+        b.getInstallStep().dependOn(&install_app.step);
+        app_step.dependOn(&install_app.step);
 
-            const run_app = b.addRunArtifact(app_exe);
-            run_step.dependOn(&run_app.step);
-        },
-        .err => |msg| {
-            const fail = b.addFail(msg);
-            b.getInstallStep().dependOn(&fail.step);
-            app_step.dependOn(&fail.step);
-            run_step.dependOn(&fail.step);
-        },
+        const run_app = b.addRunArtifact(app_exe);
+        run_step.dependOn(&run_app.step);
     }
-
-    const preview_html = addMotorApp(b, "app-html", b.path("app-html/ui.zig"), target, optimize, motor_mod, build_opts_mod, gui);
-    addAppModels(b, preview_html.root_module, glbpack_host, "app-html");
-    const run_html = b.addRunArtifact(preview_html);
-    b.step("run-html", "Build and run app-html/ui.zig").dependOn(&run_html.step);
 
     const tests = b.addTest(.{
         .root_source_file = b.path("src/tests.zig"),
@@ -200,16 +187,16 @@ pub fn build(b: *std.Build) void {
     b.step("test", "Run unit tests").dependOn(&run_tests.step);
 
     const ocean_tests = b.addTest(.{
-        .root_source_file = b.path("app-html/ocean.zig"),
+        .root_source_file = b.path(app_src_dir ++ "/ocean.zig"),
         .target = target,
         .optimize = optimize,
     });
     ocean_tests.root_module.addImport("motor", motor_mod);
     ocean_tests.root_module.addImport("build_options", build_opts_mod);
-    addAppModels(b, ocean_tests.root_module, glbpack_host, "app-html");
+    addAppModels(b, ocean_tests.root_module, glbpack_host, app_src_dir);
     linkWin(ocean_tests);
     const run_ocean_tests = b.addRunArtifact(ocean_tests);
-    b.step("test-ocean", "Run app-html scene tests").dependOn(&run_ocean_tests.step);
+    b.step("test-ocean", "Run the app's scene tests").dependOn(&run_ocean_tests.step);
 
     const dx11_tests = b.addTest(.{
         .root_source_file = b.path("src/d3d11_smoke_test.zig"),
@@ -238,94 +225,11 @@ const d3d11_shader_parts = [_][]const u8{
     "src/shaders/dx11/mesh_ps.hlsl",
 };
 
-const ResolvedApp = union(enum) {
-    ok: struct {
-        name: []const u8,
-        entry: std.Build.LazyPath,
-        dir: []const u8,
-    },
-    err: []const u8,
-};
-
-fn resolveAppTarget(b: *std.Build, raw: []const u8, name_opt: ?[]const u8) ResolvedApp {
-    var norm = raw;
-    while (norm.len > 2 and norm[0] == '.' and (norm[1] == '/' or norm[1] == '\\')) {
-        norm = norm[2..];
-    }
-    while (norm.len > 1 and (norm[norm.len - 1] == '/' or norm[norm.len - 1] == '\\')) {
-        if (norm.len == 3 and norm[1] == ':') break;
-        norm = norm[0 .. norm.len - 1];
-    }
-    if (norm.len == 0) {
-        return .{ .err = "empty -Dapp path" };
-    }
-
-    if (std.ascii.endsWithIgnoreCase(norm, ".zig")) {
-        const stem = std.fs.path.stem(norm);
-        const derived = blk: {
-            if (std.ascii.eqlIgnoreCase(stem, "main") or std.ascii.eqlIgnoreCase(stem, "ui")) {
-                if (std.fs.path.dirname(norm)) |parent| {
-                    const parent_base = std.fs.path.basename(parent);
-                    if (parent_base.len > 0 and !std.mem.eql(u8, parent_base, ".")) {
-                        break :blk parent_base;
-                    }
-                }
-            }
-            break :blk stem;
-        };
-        return .{ .ok = .{
-            .name = name_opt orelse derived,
-            .entry = resolvePath(b, norm),
-            .dir = std.fs.path.dirname(norm) orelse ".",
-        } };
-    }
-
-    var dir = (if (std.fs.path.isAbsolute(norm))
-        std.fs.openDirAbsolute(norm, .{ .iterate = true })
-    else
-        b.build_root.handle.openDir(norm, .{ .iterate = true })) catch |err| switch (err) {
-        error.NotDir => return .{ .err = b.fmt("'{s}' is not a directory or .zig file", .{raw}) },
-        else => return .{ .err = b.fmt("app path not found: '{s}'", .{raw}) },
-    };
-    defer dir.close();
-
-    const entry_file: []const u8 = blk: {
-        if (dir.access("main.zig", .{})) |_| {
-            break :blk "main.zig";
-        } else |_| {}
-
-        if (dir.access("ui.zig", .{})) |_| {
-            break :blk "ui.zig";
-        } else |_| {}
-
-        var it = dir.iterate();
-        var count: usize = 0;
-        var single_name: []const u8 = "";
-        while (it.next() catch null) |ent| {
-            if (ent.kind == .file and std.ascii.endsWithIgnoreCase(ent.name, ".zig")) {
-                count += 1;
-                if (count == 1) {
-                    single_name = b.allocator.dupe(u8, ent.name) catch @panic("OOM");
-                }
-            }
-        }
-        if (count == 1) break :blk single_name;
-        if (count == 0) {
-            return .{ .err = b.fmt("no .zig entry file (main.zig or ui.zig) found in '{s}'", .{raw}) };
-        }
-        return .{ .err = b.fmt("multiple .zig files in '{s}'; specify the .zig file directly via -Dapp", .{raw}) };
-    };
-
-    const joined = std.fs.path.join(b.allocator, &.{ norm, entry_file }) catch @panic("OOM");
-    const base = std.fs.path.basename(norm);
-    const derived = if (base.len > 0 and !std.mem.eql(u8, base, ".")) base else "app";
-
-    return .{ .ok = .{
-        .name = name_opt orelse derived,
-        .entry = resolvePath(b, joined),
-        .dir = norm,
-    } };
-}
+/// The app's sources and assets (ui.zig, fonts, models, logos) live here, next to the engine.
+const app_src_dir = "src/app";
+/// Kept as "app-html" so the exe/dll/pak names in bin/ and the launcher's data folder
+/// (%LOCALAPPDATA%\app-html-dev for dev builds) stay the same after the move into src/.
+const default_app_name = "app-html";
 
 fn addMotorApp(
     b: *std.Build,

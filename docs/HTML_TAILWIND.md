@@ -5,15 +5,14 @@ Implementation: `src/translator/` (`parser.zig`, `tailwind.zig`, `codegen.zig`, 
 ## Usage and commands
 
 ```bat
-:: Translate app-html/index.html -> app-html/ui.zig (builds no .exe and leaves bin/ untouched)
+:: Translate src/app/index.html -> src/app/ui.zig (builds no .exe and leaves bin/ untouched)
 .\build.bat translate
-.\build.bat translate "./app-html"
 .\build.bat translate path\view.html path\ui.zig
 
 :: With zig build (the translator lives in src/translator/ and runs as an internal tool)
 zig build html-to-zig
-zig build html-to-zig -Dhtml=app-html/index.html -Dout=app-html/ui.zig -Dtitle="Mi App" -Dwidth=1000 -Dheight=700
-zig build html-to-zig -Dmodule=true -Dout=app-html/view.zig    :: emits only buildUi(a), no main()
+zig build html-to-zig -Dhtml=src/app/index.html -Dout=src/app/ui.zig -Dtitle="Mi App" -Dwidth=1000 -Dheight=700
+zig build html-to-zig -Dmodule=true -Dout=src/app/view.zig    :: emits only buildUi(a), no main()
 zig build emit-html                                           :: prints the .zig to stdout without writing a file
 ```
 

@@ -208,7 +208,7 @@ test "Lato from the repo reads as Lato" {
 
 fn latoReadsAsLato() !void {
     const a = std.testing.allocator;
-    const woff2 = std.fs.cwd().readFileAlloc(a, "app-html/fonts/Lato-Regular.woff2", 4 << 20) catch return error.SkipZigTest;
+    const woff2 = std.fs.cwd().readFileAlloc(a, "src/app/fonts/Lato-Regular.woff2", 4 << 20) catch return error.SkipZigTest;
     defer a.free(woff2);
     const ttf = font.unpackWoff(a, woff2) catch return error.SkipZigTest;
     defer a.free(ttf);

@@ -52,7 +52,7 @@ test "space has advance but no bitmap" {
 
 test "unpack and rasterize Lato WOFF2 font" {
     const a = std.testing.allocator;
-    const woff2 = std.fs.cwd().readFileAlloc(a, "app-html/fonts/Lato-Regular.woff2", 4 << 20) catch return error.SkipZigTest;
+    const woff2 = std.fs.cwd().readFileAlloc(a, "src/app/fonts/Lato-Regular.woff2", 4 << 20) catch return error.SkipZigTest;
     defer a.free(woff2);
     try std.testing.expect(font.isWoffContainer(woff2));
 
@@ -85,7 +85,7 @@ fn columnSharpness(gl: font.Glyph) f32 {
 }
 
 fn loadLato(a: std.mem.Allocator) ![]u8 {
-    const woff2 = std.fs.cwd().readFileAlloc(a, "app-html/fonts/Lato-Regular.woff2", 4 << 20) catch return error.SkipZigTest;
+    const woff2 = std.fs.cwd().readFileAlloc(a, "src/app/fonts/Lato-Regular.woff2", 4 << 20) catch return error.SkipZigTest;
     defer a.free(woff2);
     return font.unpackWoff(a, woff2);
 }

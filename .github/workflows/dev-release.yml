@@ -60,15 +60,11 @@ jobs:
         with:
           version: ${{ env.ZIG_VERSION }}
 
-      - name: Build app-zig (dev)
-        shell: cmd
-        run: call build.bat dev "./app-zig"
-
-      - name: Build app-html (dev, exe + DLL + pak)
+      - name: Build the app (dev, exe + DLL + pak)
         shell: cmd
         env:
           APP_VERSION: ${{ needs.version.outputs.version }}
-        run: call build.bat dev "./app-html" launcher
+        run: call build.bat dev launcher
 
       - name: Stage release files
         shell: bash

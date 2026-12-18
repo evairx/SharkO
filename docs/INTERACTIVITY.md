@@ -1,6 +1,6 @@
 # Interactivity recipes to bring `ui.zig` to life
 
-A practical guide with real, compilable patterns from `src/ui/` to add behavior to an `app-html/ui.zig` generated from HTML.
+A practical guide with real, compilable patterns from `src/ui/` to add behavior to an `src/app/ui.zig` generated from HTML.
 
 ---
 
@@ -135,7 +135,7 @@ _ = btn_save
 
 ## 4. Full example: before (`html2zig` output) vs after (the AI brings it to life)
 
-### HTML input (`app-html/index.html`)
+### HTML input (`src/app/index.html`)
 ```html
 <body>
   <div class="w-full h-dvh bg-slate-950 relative">
@@ -148,7 +148,7 @@ _ = btn_save
 </body>
 ```
 
-### After the AI brings `app-html/ui.zig` to life
+### After the AI brings `src/app/ui.zig` to life
 
 The static counter text becomes a reactive `textStore`:
 

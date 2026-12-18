@@ -4,27 +4,27 @@ This document defines how an AI agent works in this repository when the user des
 
 ## Core principle
 
-- **HTML (`app-html/index.html`) = visual UI only.** It holds only the tree inside `<body>...</body>`, Tailwind classes and `id="..."` attributes. It must never contain JavaScript, state logic or handlers.
-- **`ui.zig` (`app-html/ui.zig`) = the translated, editable UI in Zig.** `html2zig` translates the HTML into clean Zig code using `@import("motor").ui`, without building an `.exe`.
+- **HTML (`src/app/index.html`) = visual UI only.** It holds only the tree inside `<body>...</body>`, Tailwind classes and `id="..."` attributes. It must never contain JavaScript, state logic or handlers.
+- **`ui.zig` (`src/app/ui.zig`) = the translated, editable UI in Zig.** `html2zig` translates the HTML into clean Zig code using `@import("motor").ui`, without building an `.exe`.
 - **The AI brings the `.zig` to life.** Once the user approves the look by building or previewing `ui.zig`, the AI agent edits that `.zig` directly to add behavior: `draggable`, `.solid()` collisions, `ui.stores`, `ui.textStore`, `on_click_fn`, `hover_of`/`active_of` states, `z-index` changes, etc.
 
 ## Step by step
 
 ```text
-1. User designs the UI      -> app-html/index.html     (only <body> + Tailwind + id="...")
-2. Translation (no .exe)    -> .\build.bat translate   (or zig build html-to-zig) -> app-html/ui.zig
-3. User preview             -> zig build run-html      (or .\build.bat "./app-html" -> bin\app-html.exe)
+1. User designs the UI      -> src/app/index.html     (only <body> + Tailwind + id="...")
+2. Translation (no .exe)    -> .\build.bat translate   (or zig build html-to-zig) -> src/app/ui.zig
+3. User preview             -> zig build run      (or .\build.bat -> bin\app-html.exe)
 4. Visual approval          -> The user asks the AI: "add drag / a counter / clicks / collisions"
-5. AI edits app-html/ui.zig -> Using the real APIs in docs/UI_API.md and docs/INTERACTIVITY.md
-6. Final build              -> .\build.bat "./app-html" -> bin\app-html.exe
+5. AI edits src/app/ui.zig -> Using the real APIs in docs/UI_API.md and docs/INTERACTIVITY.md
+6. Final build              -> .\build.bat -> bin\app-html.exe
 ```
 
 ## Critical rules for the AI
 
 1. **Never overwrite a `ui.zig` that already has interactive logic.**
-   - Running `build.bat translate` or `zig build html-to-zig` overwrites `app-html/ui.zig`.
-   - If the user already asked for logic in `app-html/ui.zig` and then asks for a small visual change, edit `app-html/ui.zig` directly (or confirm before regenerating from HTML).
-   - If a view will be regenerated from HTML often, use `--module` (`zig build html-to-zig -Dmodule=true -Dout=app-html/view.zig`) to keep the pure view apart from the `main.zig` file that holds the logic.
+   - Running `build.bat translate` or `zig build html-to-zig` overwrites `src/app/ui.zig`.
+   - If the user already asked for logic in `src/app/ui.zig` and then asks for a small visual change, edit `src/app/ui.zig` directly (or confirm before regenerating from HTML).
+   - If a view will be regenerated from HTML often, use `--module` (`zig build html-to-zig -Dmodule=true -Dout=src/app/view.zig`) to keep the pure view apart from the `main.zig` file that holds the logic.
 2. **Use `id="..."` in HTML when you help the user lay out a UI.**
    - `html2zig` turns every `id` into a valid, unique Zig identifier (`id="blue-card"` → `const blue_card = ...`).
    - This avoids finding nodes through fragile indices (`div_4`, `btn_2`).
@@ -44,12 +44,12 @@ This document defines how an AI agent works in this repository when the user des
 5. **Keep the hot path allocation-free.**
    - Callbacks (`on_click_fn`, `on_drag`) must mutate `Store`s or call `moveTo`/`restyle` without allocating memory per frame or printing with `std.debug.print` on production paths.
 6. **Verify before delivering.**
-   - Run `zig fmt --check`, `zig build test` and `.\build.bat "./app-html"` (and `.\build.bat "./app-html" dev` when it applies).
+   - Run `zig fmt --check`, `zig build test` and `.\build.bat` (and `.\build.bat dev` when it applies).
    - For risky changes in `/src`, work in an isolated copy first, as `AGENTS.md` says.
 
 ## From a generated `ui.zig` to an interactive `ui.zig`
 
-A freshly translated `app-html/ui.zig` looks like this:
+A freshly translated `src/app/ui.zig` looks like this:
 
 ```zig
 pub fn buildUi(a: std.mem.Allocator) !*ui.Element {

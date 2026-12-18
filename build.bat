@@ -6,7 +6,6 @@ set "ARG1=%~1"
 set "ARG2=%~2"
 set "ARG3=%~3"
 
-if "%ARG1%"=="" goto usage
 if /i "%ARG1%"=="help" goto usage
 if /i "%ARG1%"=="-h" goto usage
 if /i "%ARG1%"=="--help" goto usage
@@ -15,7 +14,6 @@ if /i "%ARG1%"=="translate" goto translate
 
 set "BUILD_MODE=release"
 set "LAUNCHER=0"
-set "TARGET_PATH="
 
 :parse_args
 if "%~1"=="" goto parse_done
@@ -23,8 +21,6 @@ if /i "%~1"=="dev" (
     set "BUILD_MODE=dev"
 ) else if /i "%~1"=="launcher" (
     set "LAUNCHER=1"
-) else if "%TARGET_PATH%"=="" (
-    set "TARGET_PATH=%~1"
 ) else (
     echo Error: argumento no reconocido: "%~1"
     goto usage_err
@@ -32,87 +28,13 @@ if /i "%~1"=="dev" (
 shift
 goto parse_args
 :parse_done
-if "%TARGET_PATH%"=="" goto usage_err
-
-:normalize_target
-set "TARGET_PATH=%TARGET_PATH:/=\%"
-:strip_lead
-if "%TARGET_PATH:~0,2%"==".\" if not "%TARGET_PATH:~2%"=="" (
-    set "TARGET_PATH=%TARGET_PATH:~2%"
-    goto strip_lead
-)
-:strip_trail
-if "%TARGET_PATH%"=="" goto strip_done
-if not "%TARGET_PATH:~-1%"=="\" goto strip_done
-if "%TARGET_PATH:~1,2%"==":\" if "%TARGET_PATH:~3%"=="" goto strip_done
-set "TARGET_PATH=%TARGET_PATH:~0,-1%"
-goto strip_trail
-:strip_done
-
-if exist "%TARGET_PATH%\" goto resolve_dir
-if exist "%TARGET_PATH%" goto resolve_file
-echo Error: no existe la ruta "%TARGET_PATH%".
-exit /b 1
-
-:resolve_dir
-for %%I in ("%TARGET_PATH%") do set "APP_NAME=%%~nxI"
-if "%APP_NAME%"=="" set "APP_NAME=app"
-if "%APP_NAME%"=="." set "APP_NAME=app"
-
-if exist "%TARGET_PATH%\main.zig" (
-    set "APP_FILE=%TARGET_PATH%\main.zig"
-    goto build_app
-)
-if exist "%TARGET_PATH%\ui.zig" (
-    set "APP_FILE=%TARGET_PATH%\ui.zig"
-    goto build_app
-)
-
-set /a ZIG_COUNT=0
-set "SINGLE_ZIG="
-for %%F in ("%TARGET_PATH%\*.zig") do (
-    set /a ZIG_COUNT+=1
-    set "SINGLE_ZIG=%TARGET_PATH%\%%~nxF"
-)
-if %ZIG_COUNT%==1 (
-    set "APP_FILE=%SINGLE_ZIG%"
-    goto build_app
-)
-if %ZIG_COUNT%==0 (
-    echo Error: no se encontro main.zig ni ui.zig en "%TARGET_PATH%".
-    if exist "%TARGET_PATH%\index.html" echo Sugerencia: primero ejecuta build.bat translate "%TARGET_PATH%"
-    exit /b 1
-)
-echo Error: hay varios archivos .zig en "%TARGET_PATH%" y ninguno es main.zig o ui.zig.
-echo Indica el archivo exacto, por ejemplo: build.bat "%TARGET_PATH%\archivo.zig"
-exit /b 1
-
-:resolve_file
-for %%I in ("%TARGET_PATH%") do (
-    set "APP_EXT=%%~xI"
-    set "APP_STEM=%%~nI"
-    set "APP_DIR=%%~dpI"
-)
-if /i not "%APP_EXT%"==".zig" (
-    echo Error: "%TARGET_PATH%" no es una carpeta ni un archivo .zig.
-    if /i "%APP_EXT%"==".html" echo Para traducir HTML usa: build.bat translate "%TARGET_PATH%"
-    exit /b 1
-)
-set "APP_FILE=%TARGET_PATH%"
-set "APP_NAME=%APP_STEM%"
-if /i "%APP_STEM%"=="main" goto name_from_parent
-if /i "%APP_STEM%"=="ui" goto name_from_parent
-goto build_app
-
-:name_from_parent
-if "%APP_DIR:~-1%"=="\" set "APP_DIR=%APP_DIR:~0,-1%"
-for %%D in ("%APP_DIR%") do set "APP_NAME=%%~nxD"
-if "%APP_NAME%"=="" set "APP_NAME=%APP_STEM%"
+rem The app lives in src\app (engine and app are one project); its name stays app-html
+rem so bin\ file names and the launcher's data folder do not change.
+set "APP_NAME=app-html"
 
 :build_app
 call :find_zig || exit /b 1
 if not exist bin mkdir bin
-set "ZIG_APP=%APP_FILE:\=/%"
 set "OUT_NAME=%APP_NAME%"
 if /i "%BUILD_MODE%"=="dev" set "OUT_NAME=%APP_NAME%-dev"
 set "DEV_FLAGS=-Ddevtools=false -Dperflog=false"
@@ -122,7 +44,7 @@ if defined APP_VERSION set "VERSION_FLAG=-Dapp_version=%APP_VERSION%"
 if defined LAUNCHER_VERSION set "VERSION_FLAG=%VERSION_FLAG% -Dlauncher_version=%LAUNCHER_VERSION%"
 if "%LAUNCHER%"=="1" goto build_launcher
 
-"%ZIG%" build -Dapp="%ZIG_APP%" -Dname="%APP_NAME%" -Doptimize=ReleaseSmall -Dgui %DEV_FLAGS% --prefix .zig-out
+"%ZIG%" build -Dname="%APP_NAME%" -Doptimize=ReleaseSmall -Dgui %DEV_FLAGS% --prefix .zig-out
 if errorlevel 1 exit /b %errorlevel%
 copy /y ".zig-out\bin\%APP_NAME%.exe" "bin\%OUT_NAME%.exe" >nul
 if errorlevel 1 exit /b %errorlevel%
@@ -130,7 +52,7 @@ for %%F in ("bin\%OUT_NAME%.exe") do echo %%~F: %%~zF bytes
 exit /b 0
 
 :build_launcher
-"%ZIG%" build -Dapp="%ZIG_APP%" -Dname="%OUT_NAME%" -Dlauncher=true %VERSION_FLAG% -Doptimize=ReleaseSmall -Dgui %DEV_FLAGS% --prefix .zig-out
+"%ZIG%" build -Dname="%OUT_NAME%" -Dlauncher=true %VERSION_FLAG% -Doptimize=ReleaseSmall -Dgui %DEV_FLAGS% --prefix .zig-out
 if errorlevel 1 exit /b %errorlevel%
 copy /y ".zig-out\bin\%OUT_NAME%.exe" "bin\%OUT_NAME%.exe" >nul
 if errorlevel 1 exit /b %errorlevel%
@@ -147,8 +69,8 @@ exit /b 0
 set "T_IN=%ARG2%"
 set "ZIG_OUT=%ARG3%"
 if "%T_IN%"=="" (
-    set "HTML_IN=app-html\index.html"
-    if "%ZIG_OUT%"=="" set "ZIG_OUT=app-html\ui.zig"
+    set "HTML_IN=src\app\index.html"
+    if "%ZIG_OUT%"=="" set "ZIG_OUT=src\app\ui.zig"
     goto run_translate
 )
 
@@ -217,20 +139,17 @@ exit /b 1
 
 :usage
 echo Uso:
-echo   build.bat ^<ruta^> [dev]                         Compila una app a bin\^<nombre^>.exe (o -dev.exe)
-echo   build.bat dev ^<ruta^>                           Compila una app dev sin consola (F1/F2 + log)
-echo   build.bat ^<ruta^> [dev] launcher                bin\^<nombre^>.exe (primer cuadro) + .dll (la app) + .pak (modelos)
+echo   build.bat [dev] [launcher]                     Compila la app (src\app) a bin\app-html.exe (o -dev.exe)
+echo   build.bat dev                                  App dev (F1/F2 + log)
+echo   build.bat dev launcher                         bin\app-html-dev.exe (primer cuadro) + .dll (la app) + .pak + .engine.dll
 echo   build.bat translate [ruta^|entrada.html] [salida.zig]
 echo                                                  Traduce HTML a .zig editable (sin compilar .exe)
 echo.
 echo Ejemplos:
-echo   build.bat "./app-html"                         app-html\ui.zig -^> bin\app-html.exe
-echo   build.bat "./app-zig"                          app-zig\main.zig -^> bin\app-zig.exe
-echo   build.bat "./app-html" dev                     app-html\ui.zig -^> bin\app-html-dev.exe
-echo   build.bat app-html\ui.zig                      archivo .zig directo -^> bin\app-html.exe
-echo   build.bat dev "./app-html" launcher            bin\app-html-dev.exe + .dll + .pak
-echo   build.bat translate                            app-html\index.html -^> app-html\ui.zig
-echo   build.bat translate "./app-html"               app-html\index.html -^> app-html\ui.zig
+echo   build.bat                                      bin\app-html.exe
+echo   build.bat dev                                  bin\app-html-dev.exe
+echo   build.bat dev launcher                         bin\app-html-dev.exe + .dll + .pak + .engine.dll
+echo   build.bat translate                            src\app\index.html -^> src\app\ui.zig
 exit /b 0
 
 :usage_err

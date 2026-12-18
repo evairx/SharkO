@@ -7,22 +7,22 @@ A native UI and 2D rendering engine for Windows, written from scratch in **Zig**
 ## Project layout
 
 ```text
-/bin          Final built executables only (e.g. app-html.exe, app-zig.exe)
-/src          Zig engine (@import("motor")): Win32, layout, TTF fonts, CPU rasterizer, HLSL shaders (src/shaders), UI and the html2zig translator.
+/bin          Final built executables only (e.g. app-html.exe)
+/src          The whole application, engine and app together. Engine (@import("motor")): Win32, layout, TTF fonts,
+              CPU rasterizer, HLSL shaders (src/shaders), UI and the html2zig translator.
               Every file longer than 500 lines is a facade with its parts in the folder of the same name
-/app-zig      Demo app written directly in Zig with @import("motor")
-/app-html     UI-in-HTML flow: layout in index.html -> translation to an editable ui.zig -> behavior added in Zig
+/src/app      The app itself: index.html -> editable ui.zig -> behavior added in Zig, plus its fonts, models and logos
 /docs         Technical documentation in Markdown, written for AI agents
 AGENTS.md     Non-negotiable rules and quick reference for AI agents
-build.zig     Zig build script, one selected app per build
-build.bat     Path-based build shortcuts for Windows
+build.zig     Zig build script for the app (src/app/ui.zig)
+build.bat     Build shortcuts for Windows
 ```
 
 ## Workflow: HTML → `ui.zig` → AI → `.exe`
 
 HTML is used **only to design the visual UI** (structure, layout, colors, sizes and `id="..."`). Behavior and interactivity live in Zig, in `ui.zig`.
 
-1. **Lay out the UI in HTML + Tailwind** in `app-html/index.html` (only `<body>...</body>`). Put `id="..."` on the elements that will become interactive:
+1. **Lay out the UI in HTML + Tailwind** in `src/app/index.html` (only `<body>...</body>`). Put `id="..."` on the elements that will become interactive:
    ```html
    <body>
      <div class="w-full h-dvh bg-black p-6 flex flex-col gap-4">
@@ -37,45 +37,40 @@ HTML is used **only to design the visual UI** (structure, layout, colors, sizes 
    ```bat
    build.bat translate
    ```
-   This writes `app-html/ui.zig`: clean Zig code using `@import("motor").ui` that keeps the `id`s as variable names (`card`, `btn_action`).
+   This writes `src/app/ui.zig`: clean Zig code using `@import("motor").ui` that keeps the `id`s as variable names (`card`, `btn_action`).
 3. **Preview and check the design**:
    ```bat
-   zig build run-html
+   zig build run
    ```
    Or build `bin\app-html.exe`:
    ```bat
-   .\build.bat "./app-html"
+   .\build.bat
    ```
-   To adjust the visual design, edit `app-html/index.html`, run `.\build.bat translate` again and preview again.
-4. **Bring `app-html/ui.zig` to life with an AI agent**:
-   Once you like the UI, ask the AI agent to edit `app-html/ui.zig` to add `draggable`, `.solid()` collisions, reactive state with `ui.stores`, `ui.textStore`, `on_click_fn`, logic or animations.
-   > `.\build.bat "./app-html"` **never overwrites** `app-html/ui.zig`; only `.\build.bat translate` and `zig build html-to-zig` regenerate it from HTML.
+   To adjust the visual design, edit `src/app/index.html`, run `.\build.bat translate` again and preview again.
+4. **Bring `src/app/ui.zig` to life with an AI agent**:
+   Once you like the UI, ask the AI agent to edit `src/app/ui.zig` to add `draggable`, `.solid()` collisions, reactive state with `ui.stores`, `ui.textStore`, `on_click_fn`, logic or animations.
+   > `.\build.bat` **never overwrites** `src/app/ui.zig`; only `.\build.bat translate` and `zig build html-to-zig` regenerate it from HTML.
 5. **Build the final `.exe`** into `bin\`:
    ```bat
-   .\build.bat "./app-html"
+   .\build.bat
    ```
 
 ## Quick commands
 
 ```bat
 :: Translate HTML -> Zig UI (builds no .exe and leaves bin/ untouched)
-.\build.bat translate                             :: app-html\index.html -> app-html\ui.zig
-.\build.bat translate "./app-html"                :: finds index.html -> ui.zig in that folder
+.\build.bat translate                             :: src\app\index.html -> src\app\ui.zig
 .\build.bat translate view.html out.zig           :: custom paths
 zig build html-to-zig -Dhtml=a.html -Dout=b.zig   :: same with zig build
 zig build emit-html                               :: prints the .zig to the console without writing a file
 
-:: Build ONE app, chosen by path, into bin/ (folder or .zig file)
-.\build.bat "./app-html"                          :: release: app-html\ui.zig   -> bin\app-html.exe
-.\build.bat "./app-zig"                           :: release: app-zig\main.zig  -> bin\app-zig.exe
-.\build.bat "./app-html" dev                      :: dev:     log console + F1/F2 -> bin\app-html-dev.exe
-.\build.bat dev "./app-zig"                       :: dev:     no console + F1/F2 -> bin\app-zig-dev.exe
-.\build.bat "app-html/ui.zig"                     :: direct .zig file           -> bin\app-html.exe
-.\build.bat dev "./app-html" launcher             :: exe + DLL + pak -> bin\app-html-dev.exe, .dll and .pak
+:: Build the app (src/app) into bin/
+.\build.bat                                       :: release: bin\app-html.exe
+.\build.bat dev                                   :: dev:     log console + F1/F2 -> bin\app-html-dev.exe
+.\build.bat dev launcher                          :: exe + DLL + pak + engine -> bin\app-html-dev.exe, .dll, .pak, .engine.dll
 
 :: Run and test
-zig build run -Dapp=app-zig                       :: runs app-zig
-zig build run-html                                :: runs app-html (from app-html/ui.zig)
+zig build run                                     :: builds and runs the app
 zig build test                                    :: runs every unit test (layout, font, raster, ui, translator)
 ```
 
@@ -109,7 +104,7 @@ How it starts:
 - **F1**: on-screen HUD with three lines: FPS, ms per frame and render API.
 - **VSync** is always on: FPS follow the monitor's refresh rate (60 Hz → 60, 75 Hz → 75). Monitors faster than 120 Hz (144, 165, 200, 240 Hz) run at 120 FPS.
 - **F2**: separate DevTools-style components window (layout/paint per element).
-- **Log console** (`app-html`): opens behind the app and shows every input submission: first the attached files as `[name.extension](full path)` and then the message.
+- **Log console** (the app): opens behind the app and shows every input submission: first the attached files as `[name.extension](full path)` and then the message.
 - `GOLAYOUT_LOG`: path of the performance log file (by default next to the `.exe`).
 - `GOLAYOUT_PROFILE_CSV`: writes one CSV row per frame with the time of each phase in ms.
 
