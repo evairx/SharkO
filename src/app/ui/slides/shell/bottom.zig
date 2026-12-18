@@ -2,6 +2,7 @@ const std = @import("std");
 const motor = @import("motor");
 const ui = motor.ui;
 const kit = @import("../kit.zig");
+const topbar = @import("../../topbar.zig");
 const files = @import("files.zig");
 const strip = @import("strip.zig");
 const insert = @import("insert.zig");
@@ -48,33 +49,31 @@ fn exportButton(a: std.mem.Allocator, s: *SlidesState) !*ui.Element {
     const ic = try ui.svg(a, kit.svg_download);
     _ = ic.w(ui.px(16)).h(ui.px(16)).relative();
     const t = try ui.textStore([]const u8, a, &s.frame.bottom.export_label, "", "");
-    _ = t.fontSize(12).fontWeight(700).colorHex(kit.bar_text);
+    _ = t.fontSize(12).fontWeight(700);
     const inner = try ui.div(a);
     _ = inner.minW(ui.px(118)).flex().itemsCenter().justifyCenter().gap(6).relative().children(&.{ ic, t });
-    return kit.barButton(a, inner, null, true);
+    return kit.pillButton(a, inner, null, true);
 }
 
 pub fn build(a: std.mem.Allocator, s: *SlidesState) !*ui.Element {
     const b = &s.frame.bottom;
     const pages = try ui.textStore([]const u8, a, &b.pages, "", "");
-    _ = pages.fontSize(12).fontWeight(900).colorHex(kit.bar_text);
+    _ = pages.fontSize(12).fontWeight(900).colorHex(topbar.icon_color);
     const pages_box = try ui.div(a);
     _ = pages_box.w(ui.px(52)).flexShrink(0).flex().justifyCenter().children(&.{pages});
-    const row = try ui.div(a);
-    _ = row.flex().itemsCenter().gap(4).children(&.{
+    const bar = try kit.pill(a);
+    _ = bar.children(&.{
         try insert.group(a, s),
-        try kit.sep(a),
-        try tipped(a, s, try kit.iconButton(a, kit.svg_prev, null), "Diapositiva anterior (Re Pág)", onPrev),
+        try kit.pillSep(a),
+        try tipped(a, s, try kit.pillIcon(a, kit.svg_prev, null), "Diapositiva anterior (Re Pág)", onPrev),
         pages_box,
-        try tipped(a, s, try kit.iconButton(a, kit.svg_next, null), "Diapositiva siguiente (Av Pág)", onNext),
-        try tipped(a, s, try kit.iconButton(a, kit.svg_plus, null), "Nueva diapositiva después de esta", onAddSlide),
-        try kit.sep(a),
+        try tipped(a, s, try kit.pillIcon(a, kit.svg_next, null), "Diapositiva siguiente (Av Pág)", onNext),
+        try tipped(a, s, try kit.pillIcon(a, kit.svg_plus, null), "Nueva diapositiva después de esta", onAddSlide),
+        try kit.pillSep(a),
         try insert.history(a, s),
-        try kit.sep(a),
+        try kit.pillSep(a),
         try tipped(a, s, try exportButton(a, s), "Guarda un .pptx en la carpeta exports de la app", onExport),
     });
-    const bar = try kit.shell(a);
-    _ = bar.p(6).children(&.{row});
     const wrap = try ui.div(a);
     _ = wrap.absolute().left(0).right(0).bottom(12).z(20).flex().justifyCenter().passThrough().children(&.{bar});
     return wrap;

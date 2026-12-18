@@ -53,7 +53,7 @@ fn of(ctx: ?*anyopaque) *SlidesState {
 }
 
 fn button(a: std.mem.Allocator, s: *SlidesState, svg: []const u8, tip: []const u8, f: *const fn (?*anyopaque) void, on: ?*ui.Store(bool)) !*ui.Element {
-    const b = try kit.iconButton(a, svg, on);
+    const b = try kit.pillIcon(a, svg, on);
     _ = kit.act(b, f, s);
     if (s.canvas) |c| _ = b.focusTo(c);
     return kit.tip(a, s, b, tip);
@@ -62,7 +62,7 @@ fn button(a: std.mem.Allocator, s: *SlidesState, svg: []const u8, tip: []const u
 pub fn group(a: std.mem.Allocator, s: *SlidesState) !*ui.Element {
     const ins = &s.frame.insert;
     const row = try ui.div(a);
-    _ = row.flex().itemsCenter().gap(4).children(&.{
+    _ = row.flex().itemsCenter().gap(2).children(&.{
         try button(a, s, kit.svg_text, "Cuadro de texto", onText, null),
         try button(a, s, kit.svg_shapes, "Formas", onShapes, &ins.shapes_open),
         try button(a, s, kit.svg_image, "Imagen desde tu PC", onImage, null),
@@ -73,7 +73,7 @@ pub fn group(a: std.mem.Allocator, s: *SlidesState) !*ui.Element {
 
 pub fn history(a: std.mem.Allocator, s: *SlidesState) !*ui.Element {
     const row = try ui.div(a);
-    _ = row.flex().itemsCenter().gap(4).children(&.{
+    _ = row.flex().itemsCenter().gap(2).children(&.{
         try button(a, s, kit.svg_undo, "Deshacer (Ctrl+Z)", onUndo, null),
         try button(a, s, kit.svg_redo, "Rehacer (Ctrl+Y)", onRedo, null),
     });
@@ -97,7 +97,7 @@ pub fn buildShapes(a: std.mem.Allocator, s: *SlidesState) !*ui.Element {
     _ = pop.p(10).flex().flexCol().gap(8).children(&.{ head, grid });
     _ = try fx.presence(a, pop, &ins.shapes_open, .flex, kit.panel_in);
     const wrap = try ui.div(a);
-    _ = wrap.absolute().left(0).right(0).bottom(66).z(30).flex().justifyCenter().passThrough().children(&.{pop});
+    _ = wrap.absolute().left(0).right(0).bottom(60).z(30).flex().justifyCenter().passThrough().children(&.{pop});
     return wrap;
 }
 

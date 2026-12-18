@@ -117,6 +117,56 @@ pub fn wideButton(a: std.mem.Allocator, svg: []const u8, text: []const u8) !*ui.
     return barButton(a, inner, null, true);
 }
 
+pub fn pillStyle(on: ?*ui.Store(bool)) fx.HoverStyle {
+    return .{
+        .hover_bg = topbar.button_hover_bg,
+        .fg = 0xFF000000 | topbar.icon_color,
+        .hover_fg = 0xFF000000 | topbar.icon_hover_color,
+        .on_fg = 0xFF000000 | topbar.icon_hover_color,
+        .hover_scale = 1.08,
+        .press_scale = 0.86,
+        .on = on,
+    };
+}
+
+pub fn pillButton(a: std.mem.Allocator, content: *ui.Element, active: ?*ui.Store(bool), wide: bool) !*ui.Element {
+    const b = try ui.button(a, "");
+    _ = b.relative().h(ui.px(button_h)).flexShrink(0).rounded(999).colorHex(topbar.icon_color).keepFocus();
+    _ = try fx.hover(a, b, pillStyle(active));
+    if (wide) {
+        _ = b.px(12);
+    } else {
+        _ = b.w(ui.px(button_h));
+    }
+    if (active) |store| {
+        const on = try ui.div(a);
+        _ = on.absolute().inset(2).rounded(999).bgColor(ui.rgba(topbar.chat_on_bg)).with(.{ .pointer = false });
+        _ = try fx.presence(a, on, store, .block, indicator_pop);
+        _ = b.children(&.{ on, content });
+    } else {
+        _ = b.children(&.{content});
+    }
+    return b;
+}
+
+pub fn pillIcon(a: std.mem.Allocator, svg: []const u8, active: ?*ui.Store(bool)) !*ui.Element {
+    const ic = try ui.svg(a, svg);
+    _ = ic.w(ui.px(17)).h(ui.px(17)).relative();
+    return pillButton(a, ic, active, false);
+}
+
+pub fn pillSep(a: std.mem.Allocator) !*ui.Element {
+    const d = try ui.div(a);
+    _ = d.w(ui.px(1)).h(ui.px(18)).flexShrink(0).margin(.{ .left = 4, .right = 4 }).bgColor(ui.rgba(topbar.divider_color));
+    return d;
+}
+
+pub fn pill(a: std.mem.Allocator) !*ui.Element {
+    const p = try ui.div(a);
+    _ = p.flex().itemsCenter().p(3).gap(2).rounded(999).bgColor(ui.rgba(topbar.pill_bg)).with(.{ .shadow = topbar.pill_shadow }).keepFocus();
+    return p;
+}
+
 pub fn act(b: *ui.Element, f: *const fn (?*anyopaque) void, ctx: ?*anyopaque) *ui.Element {
     return b.on_click_fn(f, ctx);
 }
