@@ -61,19 +61,19 @@ jobs:
           version: ${{ env.ZIG_VERSION }}
 
       - name: Build the app (dev, exe + DLL + pak)
-        shell: cmd
+        shell: bash
         env:
           APP_VERSION: ${{ needs.version.outputs.version }}
-        run: call build.bat dev launcher
+        run: zig build -Dname=app-html-dev -Dlauncher=true -Dapp_version="$APP_VERSION" -Doptimize=ReleaseSmall -Dgui -Ddevtools=true -Dperflog=true --prefix .zig-out
 
       - name: Stage release files
         shell: bash
         run: |
           mkdir release
-          cp bin/app-html-dev.exe "release/app-${EXE_TARGET}.exe"
-          cp bin/app-html-dev.dll release/core.dll
-          cp bin/app-html-dev.engine.dll release/engine.dll
-          cp bin/app-html-dev.pak release/assets.pak
+          cp .zig-out/bin/app-html-dev.exe "release/app-${EXE_TARGET}.exe"
+          cp .zig-out/bin/app-html-dev.dll release/core.dll
+          cp .zig-out/bin/app-html-dev.engine.dll release/engine.dll
+          cp .zig-out/bin/app-html-dev.pak release/assets.pak
           ls -l release
 
       - name: Upload artifacts

@@ -135,7 +135,7 @@ _ = btn_save
 
 ## 4. Full example: before (`html2zig` output) vs after (the AI brings it to life)
 
-### HTML input (`src/app/index.html`)
+### HTML input (a sketch the developer hands over; the repository keeps no HTML)
 ```html
 <body>
   <div class="w-full h-dvh bg-slate-950 relative">

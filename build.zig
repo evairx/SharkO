@@ -28,7 +28,7 @@ pub fn build(b: *std.Build) void {
     const cache_ttl_s = b.option(u32, "cache_ttl", "Seconds the cached latest version stays fresh") orelse 60 * 60;
     const retry_s = b.option(u32, "retry", "Seconds between tries when a check or download fails") orelse 30;
 
-    const html_path = b.option([]const u8, "html", "HTML input file for html-to-zig / emit-html") orelse "src/app/index.html";
+    const html_path = b.option([]const u8, "html", "HTML input file for html-to-zig / emit-html (required by those steps)");
     const out_zig = b.option([]const u8, "out", "Zig UI output path for html-to-zig") orelse "src/app/ui.zig";
     const module_only = b.option(bool, "module", "Emit only buildUi(a) without main() in html-to-zig") orelse false;
     const html_title = b.option([]const u8, "title", "Optional window title override for html-to-zig");
@@ -81,18 +81,25 @@ pub fn build(b: *std.Build) void {
         .dest_dir = .{ .override = .{ .custom = "tools" } },
     });
 
-    const translate_html = b.addRunArtifact(html2zig_host);
-    translate_html.addFileArg(resolvePath(b, html_path));
-    translate_html.addArg(out_zig);
-    appendTranslatorFlags(b, translate_html, module_only, html_title, html_width, html_height);
     const html_to_zig_step = b.step("html-to-zig", "Translate -Dhtml into editable Zig UI at -Dout (no exe)");
-    html_to_zig_step.dependOn(&translate_html.step);
-    html_to_zig_step.dependOn(&cache_html2zig.step);
+    const emit_html_step = b.step("emit-html", "Print translated Zig UI for -Dhtml to stdout");
+    if (html_path) |path| {
+        const translate_html = b.addRunArtifact(html2zig_host);
+        translate_html.addFileArg(resolvePath(b, path));
+        translate_html.addArg(out_zig);
+        appendTranslatorFlags(b, translate_html, module_only, html_title, html_width, html_height);
+        html_to_zig_step.dependOn(&translate_html.step);
+        html_to_zig_step.dependOn(&cache_html2zig.step);
 
-    const emit_html = b.addRunArtifact(html2zig_host);
-    emit_html.addFileArg(resolvePath(b, html_path));
-    appendTranslatorFlags(b, emit_html, module_only, html_title, html_width, html_height);
-    b.step("emit-html", "Print translated Zig UI for -Dhtml to stdout").dependOn(&emit_html.step);
+        const emit_html = b.addRunArtifact(html2zig_host);
+        emit_html.addFileArg(resolvePath(b, path));
+        appendTranslatorFlags(b, emit_html, module_only, html_title, html_width, html_height);
+        emit_html_step.dependOn(&emit_html.step);
+    } else {
+        const missing_html = b.addFail("html-to-zig and emit-html need -Dhtml=<file.html>; the repository keeps no HTML");
+        html_to_zig_step.dependOn(&missing_html.step);
+        emit_html_step.dependOn(&missing_html.step);
+    }
 
     const glbpack_host = b.addExecutable(.{
         .name = "glbpack",

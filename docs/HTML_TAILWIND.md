@@ -4,17 +4,17 @@ Implementation: `src/translator/` (`parser.zig`, `tailwind.zig`, `codegen.zig`, 
 
 ## Usage and commands
 
-```bat
-:: Translate src/app/index.html -> src/app/ui.zig (builds no .exe and leaves bin/ untouched)
-.\build.bat translate
-.\build.bat translate path\view.html path\ui.zig
+The repository keeps no HTML files and has no local build scripts. The translator is an optional
+tool for an HTML + Tailwind sketch the developer hands over; run it in your own cloud sandbox, never
+on the developer's PC. `-Dhtml` is required: without it both steps fail with a message.
 
-:: With zig build (the translator lives in src/translator/ and runs as an internal tool)
-zig build html-to-zig
-zig build html-to-zig -Dhtml=src/app/index.html -Dout=src/app/ui.zig -Dtitle="Mi App" -Dwidth=1000 -Dheight=700
-zig build html-to-zig -Dmodule=true -Dout=src/app/view.zig    :: emits only buildUi(a), no main()
-zig build emit-html                                           :: prints the .zig to stdout without writing a file
+```bat
+zig build html-to-zig -Dhtml=sketch.html -Dout=src/app/view.zig -Dtitle="Mi App" -Dwidth=1000 -Dheight=700
+zig build html-to-zig -Dhtml=sketch.html -Dmodule=true -Dout=src/app/view.zig    :: emits only buildUi(a), no main()
+zig build emit-html -Dhtml=sketch.html                                          :: prints the .zig to stdout without writing a file
 ```
+
+Never overwrite an interactive `src/app/ui.zig` with the translator unless the developer asks.
 
 ## HTML rules
 

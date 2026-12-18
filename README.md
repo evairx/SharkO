@@ -9,77 +9,40 @@ AI agents working on this repository start with [`AGENTS.md`](AGENTS.md). Every 
 ## Project layout
 
 ```text
-/bin          Final built executables only (e.g. app-html.exe)
 /src          The whole application, engine and app together. Engine (@import("motor")): Win32, layout, TTF fonts,
               CPU rasterizer, HLSL shaders (src/shaders), UI and the html2zig translator.
               Every file longer than 500 lines is a facade with its parts in the folder of the same name
-/src/app      The app itself: index.html -> editable ui.zig -> behavior added in Zig, plus its fonts, models and logos
+/src/app      The app itself: ui.zig (entry), ui/ (screens and modes), plus its fonts, models and logos
 /docs         Technical documentation in Markdown, written for AI agents
 /third_party  SQLite 3.55.0 amalgamation (engine.dll only)
 /worker       Cloudflare Worker that serves versions to the launcher
 /.github      Branch build (every branch) and dev release (main) workflows
 AGENTS.md     Rules, architecture and the strict branch workflow for AI agents
-build.zig     Zig build script for the app (src/app/ui.zig)
-build.bat     Build shortcuts for Windows
+build.zig     Zig build script for the app (src/app/ui.zig), run only by GitHub Actions
 ```
 
-## Workflow: HTML → `ui.zig` → AI → `.exe`
+## How the app is built
 
-HTML is used **only to design the visual UI** (structure, layout, colors, sizes and `id="..."`). Behavior and interactivity live in Zig, in `ui.zig`.
+Nothing is compiled on the developer's PC. There are no local build scripts: every build and every test runs in GitHub Actions on Windows runners.
 
-1. **Lay out the UI in HTML + Tailwind** in `src/app/index.html` (only `<body>...</body>`). Put `id="..."` on the elements that will become interactive:
-   ```html
-   <body>
-     <div class="w-full h-dvh bg-black p-6 flex flex-col gap-4">
-       <div id="card" class="w-40 h-32 rounded-lg bg-blue-500 flex items-center justify-center">
-         <p class="text-white">Arrástrame</p>
-       </div>
-       <button id="btn_action" class="px-4 py-2 rounded-md bg-emerald-600 text-white">Acción</button>
-     </div>
-   </body>
-   ```
-2. **Translate the HTML to `.zig` (no `.exe` is built)**:
-   ```bat
-   build.bat translate
-   ```
-   This writes `src/app/ui.zig`: clean Zig code using `@import("motor").ui` that keeps the `id`s as variable names (`card`, `btn_action`).
-3. **Preview and check the design**:
-   ```bat
-   zig build run
-   ```
-   Or build `bin\app-html.exe`:
-   ```bat
-   .\build.bat
-   ```
-   To adjust the visual design, edit `src/app/index.html`, run `.\build.bat translate` again and preview again.
-4. **Bring `src/app/ui.zig` to life with an AI agent**:
-   Once you like the UI, ask the AI agent to edit `src/app/ui.zig` to add `draggable`, `.solid()` collisions, reactive state with `ui.stores`, `ui.textStore`, `on_click_fn`, logic or animations.
-   > `.\build.bat` **never overwrites** `src/app/ui.zig`; only `.\build.bat translate` and `zig build html-to-zig` regenerate it from HTML.
-5. **Build the final `.exe`** into `bin\`:
-   ```bat
-   .\build.bat
-   ```
+- **Every branch** (`.github/workflows/branch-ci.yml`): `zig fmt --check`, every test, a release build and a dev launcher build. The four files are uploaded as the artifact `build-<branch>-<sha>`; the developer downloads it and tries it. It never updates itself and keeps its data in `%LOCALAPPDATA%\app-html-branch`.
+- **`main`** (`.github/workflows/dev-release.yml`): builds the dev launcher with the next version from Turso and publishes it as the prerelease `dev-<version>`. Every installed dev copy updates to it.
 
-## Quick commands
+The UI is written directly in Zig, in `src/app/ui.zig` and `src/app/ui/`, with `@import("motor").ui`. The repository keeps no HTML files. The `html2zig` translator (`src/translator/`) remains as an optional tool for an HTML + Tailwind sketch the developer hands over: `zig build html-to-zig -Dhtml=<file> -Dout=<file.zig>` (see [`docs/HTML_TAILWIND.md`](docs/HTML_TAILWIND.md)).
+
+## What CI runs
+
+These are listed so agents know what CI does; run them only in your own cloud sandbox, never on the developer's PC.
 
 ```bat
-:: Translate HTML -> Zig UI (builds no .exe and leaves bin/ untouched)
-.\build.bat translate                             :: src\app\index.html -> src\app\ui.zig
-.\build.bat translate view.html out.zig           :: custom paths
-zig build html-to-zig -Dhtml=a.html -Dout=b.zig   :: same with zig build
-zig build emit-html                               :: prints the .zig to the console without writing a file
-
-:: Build the app (src/app) into bin/
-.\build.bat                                       :: release: bin\app-html.exe
-.\build.bat dev                                   :: dev:     log console + F1/F2 -> bin\app-html-dev.exe
-.\build.bat dev launcher                          :: exe + DLL + pak + engine -> bin\app-html-dev.exe, .dll, .pak, .engine.dll
-
-:: Run and test
-zig build run                                     :: builds and runs the app
-zig build test                                    :: runs every unit test (layout, font, raster, ui, translator, deck)
+zig fmt --check src build.zig
+zig build test                                    :: every unit test (layout, font, raster, ui, translator, deck)
 zig build test-ocean                              :: the app's scene tests
 zig build test-d3d11                              :: hidden-window Direct3D 11 test
 zig build test-engine -Dlauncher=true             :: engine.dll tests
+
+zig build -Dname=app-html -Doptimize=ReleaseSmall -Dgui -Ddevtools=false -Dperflog=false
+zig build -Dname=app-html-dev -Dlauncher=true -Dapp_version=<v> -Doptimize=ReleaseSmall -Dgui -Ddevtools=true -Dperflog=true
 ```
 
 ## Launcher: exe, DLL and pak
@@ -102,7 +65,7 @@ How it starts:
 - There is a single window: the app takes over the exe's window and draws into it, first on the CPU and then with DX11. Nothing closes and no other window opens.
 - The spinner is drawn by its own thread, so it stays smooth while you drag or resize the window.
 - The exe does not check versions: the DLL decides whether it runs on that exe and with that pak (`src/launcher/abi.zig`: `host_contract` for the exe, `pak_contract` for the pak). If it says no, the exe stays on "Actualizando". That way the exe can stay the same for many releases; a new DLL keeps accepting old exes from `min_host_contract` up.
-- Versions: the DLL and the pak carry the release's version. CI asks Turso for it before building: the environment's last version plus one, starting at 0.0.1 and counting 0.0.9, 0.1.0 ... 0.9.9, 1.0.0. Dev and prod count separately. Local builds use 0.0.0, or the one you pass with `APP_VERSION`. The exe carries the same version as its release's DLL and pak. Every version is backward compatible: an older exe (for example 0.0.1) loads any newer DLL and pak; only the exe's own CPU first frame needs the new exe to show. In local builds the exe uses `LAUNCHER_VERSION` if you pass it (by default the app's version).
+- Versions: the DLL and the pak carry the release's version. CI asks Turso for it before building (`-Dapp_version`): the environment's last version plus one, starting at 0.0.1 and counting 0.0.9, 0.1.0 ... 0.9.9, 1.0.0. Dev and prod count separately. Branch builds use 0.0.0, which turns updates off. The exe carries the same version as its release's DLL and pak (`-Dlauncher_version` overrides it). Every version is backward compatible: an older exe (for example 0.0.1) loads any newer DLL and pak; only the exe's own CPU first frame needs the new exe to show.
 - To empty the versions database: the "Turso reset" workflow in Actions, typing `BORRAR TODO`. The next push to main starts again at 0.0.1.
 - In `dev`, the dev console shows every launcher step (`[launcher] ...`): which files it found, their versions, every error and when it opens the app. The app keeps writing to the same console. No log file is written in `%LOCALAPPDATA%\<app>` (launcher builds carry no perflog).
 - The exe's "Actualizando" label comes from `src/launcher/loader_text.bin`; regenerate it with `zig build loader-text` (on Windows it reads the Lato WOFF2; on other systems pass a TTF with `-Dloader_font`).
@@ -120,8 +83,8 @@ How it starts:
 
 - [`docs/APP_ARCHITECTURE.md`](docs/APP_ARCHITECTURE.md) — The four shipped files, contracts, versions, data folders, release pipeline and the map of `src/`.
 - [`docs/GIT_WORKFLOW.md`](docs/GIT_WORKFLOW.md) — Branch, CI build, developer test, merge to `main`: exact steps.
-- [`docs/AI_WORKFLOW.md`](docs/AI_WORKFLOW.md) — How to work the HTML (UI only) → `ui.zig` → add interactivity in Zig flow.
+- [`docs/AI_WORKFLOW.md`](docs/AI_WORKFLOW.md) — How the UI is written in Zig (`ui.zig`) and brought to life.
 - [`docs/UI_API.md`](docs/UI_API.md) — Complete, exact reference of `@import("motor").ui`, `Element` and `Style`.
 - [`docs/INTERACTIVITY.md`](docs/INTERACTIVITY.md) — Compilable recipes for drag, solid collisions, `z-index`, `Store(T)`, `textStore` and clicks.
-- [`docs/HTML_TAILWIND.md`](docs/HTML_TAILWIND.md) — Reference of the `html2zig` translator and the supported Tailwind classes.
+- [`docs/HTML_TAILWIND.md`](docs/HTML_TAILWIND.md) — Reference of the optional `html2zig` translator and the supported Tailwind classes.
 - [`docs/ARCHITECTURE_PERFORMANCE.md`](docs/ARCHITECTURE_PERFORMANCE.md) — Internal architecture of `/src`, memory rules, partial repaint and safe testing on Windows.

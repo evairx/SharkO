@@ -48,8 +48,8 @@ An **AI IDE for presentations and documents**, in the spirit of Canva, as one na
    - [`docs/UI_API.md`](docs/UI_API.md): exact `@import("motor").ui` API.
    - [`docs/INTERACTIVITY.md`](docs/INTERACTIVITY.md): drag, collisions, z-index, `Store(T)`,
      clicks.
-   - [`docs/AI_WORKFLOW.md`](docs/AI_WORKFLOW.md) and [`docs/HTML_TAILWIND.md`](docs/HTML_TAILWIND.md):
-     the HTML → `ui.zig` translator flow.
+   - [`docs/AI_WORKFLOW.md`](docs/AI_WORKFLOW.md): how the UI is written in Zig and brought to life;
+     [`docs/HTML_TAILWIND.md`](docs/HTML_TAILWIND.md): the optional `html2zig` translator.
 5. The code itself. `AGENTS.md`, `docs/` and `src/` are the only sources of truth. If a doc and the
    code disagree, the code wins and you fix the doc in the same branch.
 
@@ -156,7 +156,7 @@ These come from the developer and apply to every screen:
 docs/                 Guides for AI agents (read them)
 src/                  The whole application: engine (`@import("motor")`) and the app
   app/                The app: ui.zig (entry), ui/ (screens and modes), motion.zig, ocean.zig,
-                      fonts/, logos/, models/, index.html
+                      fonts/, logos/, models/
   launcher/           The exe: first frame, window, updates, loads core.dll; abi.zig = contracts
   engine/             engine.dll: SQLite, version cache, updater, decks.db store
   deck/ + deck.zig    Presentation model, JSON, edit ops, undo/redo, PPTX compiler
@@ -166,7 +166,7 @@ src/                  The whole application: engine (`@import("motor")`) and the
   layout/, font/, svg/, media/, model3d/, translator/, tools/, tests/
 third_party/sqlite/   SQLite 3.55.0 amalgamation, unmodified (engine.dll only)
 worker/versiones/     Cloudflare Worker that serves versions from R2 to the launcher
-build.zig, build.bat  Build script and Windows shortcuts
+build.zig             Build script, run only by GitHub Actions
 ```
 
 Every file that outgrew 500 lines is a facade: it keeps its public names and its parts live in the
@@ -176,8 +176,9 @@ name where a folder would repeat the parent (`src/launcher/splash_draw.zig`). Th
 
 ## Build commands (what CI runs)
 
-You do not run these on the developer's PC; they are here so you know what CI does and can run them
-in your own sandbox if you have one.
+Every build and test runs only in GitHub Actions. The repository has no local build scripts (no
+`build.bat`, no shell scripts) and nothing is ever compiled on the developer's PC. These commands
+are here so you know what CI does and can run them in your own cloud sandbox if you have one.
 
 ```bat
 zig fmt --check src build.zig
@@ -188,13 +189,10 @@ zig build test-engine -Dlauncher=true         :: engine.dll tests (decks store, 
 
 zig build -Doptimize=ReleaseSmall -Dgui -Ddevtools=false -Dperflog=false
 zig build -Dname=app-html-dev -Dlauncher=true -Doptimize=ReleaseSmall -Dgui -Ddevtools=true -Dperflog=true
-
-.\build.bat [dev] [launcher]                  :: same builds into bin\ (app-html[-dev].exe/.dll/.pak/.engine.dll)
-.\build.bat translate                         :: src\app\index.html -> src\app\ui.zig (overwrites it!)
 ```
 
-`-Dname` decides the data folder under `%LOCALAPPDATA%` and the names of the files a local build
-loads next to the exe: `app-html` (release), `app-html-dev` (dev releases), `app-html-branch`
+`-Dname` decides the data folder under `%LOCALAPPDATA%` and the names of the files a build loads
+next to the exe: `app-html` (release), `app-html-dev` (dev releases), `app-html-branch`
 (branch builds). Keep those names. `-Dapp_version` defaults to `0.0.0`, which turns updates off.
 
 Keys: **F1** HUD, **F2** Components panel (dev builds).
@@ -211,8 +209,9 @@ Keys: **F1** HUD, **F2** Components panel (dev builds).
 - The public UI API stays small and chained (`div`, `textNode`, `textStore`, `button`, `svg`,
   `image`, `inputText`, `stores`, `window`). Add API only when the task needs it, and document it in
   `docs/UI_API.md` in the same branch.
-- Never overwrite an interactive `src/app/ui.zig` with `build.bat translate` / `zig build
-  html-to-zig` unless the developer asks to regenerate from HTML.
+- The repository keeps no HTML files: the UI is written directly in Zig (`src/app/ui.zig`,
+  `src/app/ui/`). `zig build html-to-zig -Dhtml=<file>` only translates an HTML sketch the
+  developer hands over, and never overwrites an interactive `src/app/ui.zig` unless they ask.
 
 ## How to work
 

@@ -73,7 +73,7 @@ in `update\` for the next start.
 | Trigger | Workflow | What it does |
 |---|---|---|
 | Push to any branch except `main` and `ci-smoke-*` | `branch-ci.yml` | Windows runner: `zig fmt --check`, `test`, `test-ocean`, `test-d3d11`, `test-engine`, release build, dev launcher build named `app-html-branch`; uploads the four files as the artifact `build-<branch>-<sha>` (14 days). Publishes nothing, touches no secret, R2 or Turso. |
-| Push to `main` | `dev-release.yml` | `version` (next dev version from Turso), `build` (`build.bat dev launcher`, GitHub prerelease `dev-<v>` with notes from `.github/scripts/release_notes.py`), `upload` (R2 bucket `storage`, `versions/dev/<v>/`), `record` (Turso row, checks the Worker serves it), `prune` (keeps the newest dev release + 3 older; prod releases always kept). |
+| Push to `main` | `dev-release.yml` | `version` (next dev version from Turso), `build` (`zig build -Dname=app-html-dev -Dlauncher=true -Dapp_version=<v> ...`, GitHub prerelease `dev-<v>` with notes from `.github/scripts/release_notes.py`), `upload` (R2 bucket `storage`, `versions/dev/<v>/`), `record` (Turso row, checks the Worker serves it), `prune` (keeps the newest dev release + 3 older; prod releases always kept). |
 | Manual | `turso-reset.yml` | Wipes the versions database after typing the confirmation. |
 
 The Worker `worker/versiones/` (Cloudflare) answers the launcher's version questions and serves files
@@ -87,7 +87,6 @@ The app's own folder, `src/app/`:
 src/app/
   ui.zig              Entry of the app (runMain): window, stores, screens; the HTML translator's
                       output was its starting point
-  index.html          HTML + Tailwind sketch of the first screen (visual only)
   motion.zig          Shared tweens and GSAP-style easing; every animation goes through it
   ocean.zig, ocean/   The 3D ocean scene: sharks, intro, swim, transitions, water; tests_*.zig
   ui/

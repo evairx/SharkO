@@ -66,7 +66,7 @@ src/
 
 - **Release (`ReleaseSmall -Dgui -Ddevtools=false -Dperflog=false`)**:
   - Uses `w.heap_allocator` (Win32 `GetProcessHeap`), no console, `strip = true`, `unwind_tables = .none`, `omit_frame_pointer = true`, `error_tracing = false`, `std.debug.no_panic`.
-  - Keep `bin\app-html.exe` around ~120–130 KB.
+  - Keep the release `app-html.exe` around ~120–130 KB.
 - **Debug / tests**:
   - The app (`src/app`) uses `GeneralPurposeAllocator` in `.Debug` mode (it panics on leaks at exit).
   - Every unit test uses `std.testing.allocator` to guarantee zero leaks on every change.

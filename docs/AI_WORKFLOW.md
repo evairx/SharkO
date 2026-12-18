@@ -1,30 +1,30 @@
-# Workflow for AI agents (HTML UI → `ui.zig` → interactivity)
+# Workflow for AI agents (`ui.zig` → interactivity)
 
-This document defines how an AI agent works in this repository when the user designs an interface in HTML + Tailwind and then asks to bring it to life in Zig.
+This document defines how an AI agent writes and changes the app's UI in Zig.
 
 ## Core principle
 
-- **HTML (`src/app/index.html`) = visual UI only.** It holds only the tree inside `<body>...</body>`, Tailwind classes and `id="..."` attributes. It must never contain JavaScript, state logic or handlers.
-- **`ui.zig` (`src/app/ui.zig`) = the translated, editable UI in Zig.** `html2zig` translates the HTML into clean Zig code using `@import("motor").ui`, without building an `.exe`.
-- **The AI brings the `.zig` to life.** Once the user approves the look by building or previewing `ui.zig`, the AI agent edits that `.zig` directly to add behavior: `draggable`, `.solid()` collisions, `ui.stores`, `ui.textStore`, `on_click_fn`, `hover_of`/`active_of` states, `z-index` changes, etc.
+- **The UI lives in Zig.** `src/app/ui.zig` (entry) and `src/app/ui/` hold the whole interface, written with `@import("motor").ui`. The repository keeps no HTML files.
+- **Optional HTML sketch.** If the developer hands over an HTML + Tailwind sketch (only `<body>...</body>`, Tailwind classes and `id="..."`, no JavaScript), `html2zig` can translate it into a starting `.zig` file: `zig build html-to-zig -Dhtml=<file> -Dout=<file.zig>` (see [`HTML_TAILWIND.md`](HTML_TAILWIND.md)). The sketch is not committed.
+- **The AI brings the `.zig` to life.** The agent edits the `.zig` directly to add behavior: `draggable`, `.solid()` collisions, `ui.stores`, `ui.textStore`, `on_click_fn`, `hover_of`/`active_of` states, `z-index` changes, etc.
+- **Nothing is built on the developer's PC.** Every build and test runs in GitHub Actions; the developer tries the branch build CI uploads.
 
 ## Step by step
 
 ```text
-1. User designs the UI      -> src/app/index.html     (only <body> + Tailwind + id="...")
-2. Translation (no .exe)    -> .\build.bat translate   (or zig build html-to-zig) -> src/app/ui.zig
-3. User preview             -> zig build run      (or .\build.bat -> bin\app-html.exe)
-4. Visual approval          -> The user asks the AI: "add drag / a counter / clicks / collisions"
-5. AI edits src/app/ui.zig -> Using the real APIs in docs/UI_API.md and docs/INTERACTIVITY.md
-6. Final build              -> .\build.bat -> bin\app-html.exe
+1. Developer asks for a screen or change   -> in words, or with an HTML sketch to translate
+2. AI edits src/app/ui.zig / src/app/ui/   -> using the real APIs in docs/UI_API.md and docs/INTERACTIVITY.md
+3. AI pushes its branch                    -> GitHub Actions: format, tests, builds (docs/GIT_WORKFLOW.md)
+4. Developer tries the branch build        -> artifact build-<branch>-<sha>
+5. Developer approves                      -> the branch goes to main and dev-release.yml publishes it
 ```
 
 ## Critical rules for the AI
 
 1. **Never overwrite a `ui.zig` that already has interactive logic.**
-   - Running `build.bat translate` or `zig build html-to-zig` overwrites `src/app/ui.zig`.
-   - If the user already asked for logic in `src/app/ui.zig` and then asks for a small visual change, edit `src/app/ui.zig` directly (or confirm before regenerating from HTML).
-   - If a view will be regenerated from HTML often, use `--module` (`zig build html-to-zig -Dmodule=true -Dout=src/app/view.zig`) to keep the pure view apart from the `main.zig` file that holds the logic.
+   - Running `zig build html-to-zig` with `-Dout=src/app/ui.zig` overwrites it.
+   - For a visual change to an interactive file, edit the `.zig` directly (or confirm before regenerating from HTML).
+   - If a view will be regenerated from HTML often, use `--module` (`zig build html-to-zig -Dhtml=<file> -Dmodule=true -Dout=src/app/view.zig`) to keep the pure view apart from the `main.zig` file that holds the logic.
 2. **Use `id="..."` in HTML when you help the user lay out a UI.**
    - `html2zig` turns every `id` into a valid, unique Zig identifier (`id="blue-card"` → `const blue_card = ...`).
    - This avoids finding nodes through fragile indices (`div_4`, `btn_2`).
