@@ -256,7 +256,7 @@ fn fontMenu(g: *G, s: *SlidesState, b: *BarState) void {
             const hov = wd.hovered(b, fh);
             const active = std.ascii.eqlIgnoreCase(name, cur);
             if (hov) g.rect(x, oy, iw, font_opt_h, 5, theme.raised);
-            faceText(g, s, name, x + 8, oy + font_opt_h / 2, 13, if (hov or active) theme.fg else theme.text, iw - 16 - (if (active) 22 else 0));
+            faceText(g, s, name, x + 8, oy + font_opt_h / 2, 13, if (hov or active) theme.fg else theme.text, iw - 16 - @as(f32, if (active) 22 else 0));
             if (active) g.icon(.check, x + iw - 8 - 14, oy + (font_opt_h - 14) / 2, 14, theme.fg);
             g.hit(fh, x, oy, iw, font_opt_h);
             g.pop(ip);

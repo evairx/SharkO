@@ -173,7 +173,7 @@ fn stopRow(g: *G, b: *BarState, i: usize, x: f32, y: f32) void {
     g.hit(hp, x, y, 62, row_h);
     const del = p.grad.count > 2;
     const cx = x + 62 + 6;
-    const cw = inner - 62 - 6 - (if (del) 20 + 6 else 0);
+    const cw = inner - 62 - 6 - @as(f32, if (del) 20 + 6 else 0);
     const editing = p.editing_stop != null and p.editing_stop.? == i;
     g.frame(cx, y, cw, row_h, 8, theme.raised, if (editing) theme.fgA(42) else theme.fgA(12), 1);
     const sx = cx + 7;
