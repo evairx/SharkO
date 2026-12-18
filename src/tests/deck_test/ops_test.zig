@@ -1,6 +1,5 @@
-const std = @import("std");
-const deck = @import("../../deck.zig");
-
-test "ops contract compiles" {
-    std.testing.refAllDecls(deck.ops);
+comptime {
+    _ = @import("ops_test/text_test.zig");
+    _ = @import("ops_test/elements_test.zig");
+    _ = @import("ops_test/table_test.zig");
 }
