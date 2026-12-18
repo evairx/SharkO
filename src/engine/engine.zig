@@ -5,6 +5,7 @@ const files = @import("files");
 const opts = @import("engine_options");
 const net = @import("net.zig");
 const db_mod = @import("db.zig");
+const decks = @import("decks.zig");
 const engine_versions = @import("engine_versions.zig");
 const engine_update = @import("engine_update.zig");
 
@@ -44,6 +45,7 @@ const table: api.Api = .{
     .watch = watch,
     .close = close,
     .peek = peek,
+    .decks = &decks.table,
 };
 
 fn getApi() callconv(.c) *const api.Api {
@@ -133,6 +135,11 @@ fn openDb() void {
         log("No pude crear la carpeta data: sigo sin caché.", .{});
         return;
     }
+    if (decks.open(scratch.slice())) {
+        log("Presentaciones abiertas: data\\decks.db (SQLite {s}, WAL).", .{db_mod.Db.libVersion()});
+    } else {
+        log("No pude abrir data\\decks.db: las presentaciones no se guardan (no toco el archivo).", .{});
+    }
     scratch.append("\\cache.db") catch return;
     var utf8: [8192:0]u8 = undefined;
     const n = std.unicode.utf16LeToUtf8(&utf8, scratch.slice()) catch {
@@ -172,6 +179,7 @@ fn close() callconv(.c) void {
     stop_event = null;
     if (db_ok) db.close();
     db_ok = false;
+    decks.close();
     if (mutex) |m| _ = w.CloseHandle(m);
     mutex = null;
 }
@@ -463,4 +471,5 @@ test "the cache database keeps the version and the block" {
 test {
     _ = net;
     _ = files;
+    _ = decks;
 }

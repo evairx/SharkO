@@ -1,5 +1,7 @@
 const std = @import("std");
 const model = @import("model.zig");
+const encode = @import("json/encode.zig");
+const decode = @import("json/decode.zig");
 
 pub const schema_version: u32 = 1;
 
@@ -17,40 +19,27 @@ pub const SlideParts = struct {
 };
 
 pub fn encodeManifest(a: std.mem.Allocator, deck: *const model.Deck) Error![]u8 {
-    _ = deck;
-    return a.dupe(u8, "{}");
+    return encode.manifest(a, deck);
 }
 
 pub fn decodeManifest(a: std.mem.Allocator, bytes: []const u8, deck: *model.Deck) Error!void {
-    _ = a;
-    _ = bytes;
-    _ = deck;
-    return error.BadJson;
+    return decode.manifest(a, bytes, deck);
 }
 
 pub fn encodeSlide(a: std.mem.Allocator, slide: *const model.Slide) Error!SlideParts {
-    _ = slide;
-    const texts = try a.dupe(u8, "[]");
+    const texts = try encode.texts(a, slide);
     errdefer a.free(texts);
-    return .{ .texts = texts, .skeleton = try a.dupe(u8, "{}") };
+    return .{ .texts = texts, .skeleton = try encode.skeleton(a, slide) };
 }
 
 pub fn decodeSlide(a: std.mem.Allocator, texts: []const u8, skeleton: []const u8, slide: *model.Slide) Error!void {
-    _ = a;
-    _ = texts;
-    _ = skeleton;
-    _ = slide;
-    return error.BadJson;
+    return decode.slide(a, texts, skeleton, slide);
 }
 
 pub fn encodeElements(a: std.mem.Allocator, elements: []const model.Element) Error![]u8 {
-    _ = elements;
-    return a.dupe(u8, "[]");
+    return encode.elements(a, elements);
 }
 
 pub fn decodeElements(a: std.mem.Allocator, bytes: []const u8, out: *std.ArrayListUnmanaged(model.Element)) Error!void {
-    _ = a;
-    _ = bytes;
-    _ = out;
-    return error.BadJson;
+    return decode.clipboard(a, bytes, out);
 }

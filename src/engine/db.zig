@@ -60,7 +60,7 @@ pub const Db = struct {
         return std.mem.span(sqlite3_libversion());
     }
 
-    pub fn open(self: *Db, path: [*:0]const u8) Error!void {
+    pub fn openFile(self: *Db, path: [*:0]const u8) Error!void {
         _ = sqlite3_initialize();
         var h: ?*sqlite3 = null;
         if (sqlite3_open_v2(path, &h, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, null) != SQLITE_OK) {
@@ -68,14 +68,20 @@ pub const Db = struct {
             return error.Open;
         }
         self.h = h;
-        errdefer self.close();
         _ = sqlite3_busy_timeout(h.?, 3000);
-        var v: i64 = 0;
-        {
-            var st = try self.prepare("PRAGMA user_version");
-            defer st.done();
-            if (try st.row()) v = st.int(0);
-        }
+    }
+
+    pub fn userVersion(self: *Db) Error!i64 {
+        var st = try self.prepare("PRAGMA user_version");
+        defer st.done();
+        if (try st.row()) return st.int(0);
+        return 0;
+    }
+
+    pub fn open(self: *Db, path: [*:0]const u8) Error!void {
+        try self.openFile(path);
+        errdefer self.close();
+        const v = try self.userVersion();
         if (v != 0 and v != schema_version) {
             try self.exec("DROP TABLE IF EXISTS version_cache; DROP TABLE IF EXISTS update_block; DROP TABLE IF EXISTS file_stamps;");
         }
