@@ -420,10 +420,8 @@ pub fn buildWorkspaceView(a: std.mem.Allocator, state: *AppState) !*ui.Element {
     _ = body.relative().wFull().flex1().minH(ui.px(0)).flex()
         .children(&.{ editor, doc_view, board_view, sidebar_slot });
 
-    const status_bar = try scene.buildStatusBar(a);
-
     const view = try ui.div(a);
     _ = view.absolute().left(0).top(0).wFull().hFull().flexCol()
-        .children(&.{ body, status_bar });
+        .children(&.{body});
     return view;
 }

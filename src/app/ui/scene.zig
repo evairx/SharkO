@@ -126,17 +126,6 @@ pub fn buildVersion(a: std.mem.Allocator, state: *AppState) !*ui.Element {
     return row;
 }
 
-/// Workspace: a slim dark strip along the bottom, part of the layout, so
-/// every mode ends above it. The version and the F1 HUD drawn over it belong
-/// to the app's single chrome layer, not to this screen.
-pub fn buildStatusBar(a: std.mem.Allocator) !*ui.Element {
-    const bar = try ui.div(a);
-    _ = bar.wFull().h(ui.px(status_row_h)).flexShrink(0)
-        .bgColor(ui.rgba(0xFF03111E))
-        .with(.{ .pointer = false });
-    return bar;
-}
-
 /// Tells the F1 HUD where to draw: right of the version, the same spot on
 /// every screen.
 pub fn hudAnchor(raw: ?*anyopaque) ?layout.Rect {
