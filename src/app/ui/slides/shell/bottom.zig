@@ -75,7 +75,8 @@ pub fn build(a: std.mem.Allocator, s: *SlidesState) !*ui.Element {
         try tipped(a, s, try exportButton(a, s), "Guarda un .pptx en la carpeta exports de la app", onExport),
     });
     const wrap = try ui.div(a);
-    _ = wrap.absolute().left(0).right(0).bottom(12).z(20).flex().justifyCenter().passThrough().children(&.{bar});
+    _ = bar.flexShrink(0).h(ui.px(kit.pill_h));
+    _ = wrap.wFull().flexShrink(0).p4(4, 0, 14, 0).flex().justifyCenter().passThrough().children(&.{bar});
     return wrap;
 }
 

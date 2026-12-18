@@ -21,7 +21,7 @@ const pill_w: f32 = pad * 2 + button * count + gap * (count - 1);
 const pill_h: f32 = pad * 2 + button;
 const shadow_reach: f32 = 12;
 
-const pill_rgb = [3]f32{ 0x07, 0x1A, 0x2B };
+const pill_rgb = [3]f32{ 0x03, 0x0C, 0x16 };
 const icon_rgb = [3]f32{ 0xB9, 0xDC, 0xF3 };
 const icon_hover_rgb = [3]f32{ 0xF2, 0xFA, 0xFF };
 const hover_rgb = [3]f32{ 0x12, 0x42, 0x66 };

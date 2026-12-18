@@ -8,6 +8,7 @@ const state = @import("state.zig");
 const SlidesState = state.SlidesState;
 
 pub const button_h: f32 = 32;
+pub const pill_h: f32 = button_h + 6;
 pub const bar_text: u32 = 0xE8F4FA;
 pub const active_bg: u32 = topbar.chat_on_bg;
 pub const divider: u32 = 0xFF24496B;

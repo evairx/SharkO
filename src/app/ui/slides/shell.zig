@@ -67,13 +67,17 @@ pub fn build(a: std.mem.Allocator, app: *AppState) !*ui.Element {
     _ = try fx.presence(a, tip_box, &s.bar.tip_shown, .flex, kit.tip_in);
     const tip = try ui.div(a);
     _ = tip.absolute().left(0).right(0).top(topbar.height + 8).z(40).flex().justifyCenter().passThrough().children(&.{tip_box});
-    const stage = try ui.div(a);
-    _ = stage.relative().flex1().hFull().minW(ui.px(0)).children(&.{
+    const area = try ui.div(a);
+    _ = area.relative().wFull().flex1().minH(ui.px(0)).children(&.{
         canvas,
         try insert.buildShapes(a, s),
-        try bottom.build(a, s),
         bar,
         tip,
+    });
+    const stage = try ui.div(a);
+    _ = stage.relative().flex1().hFull().minW(ui.px(0)).flexCol().children(&.{
+        area,
+        try bottom.build(a, s),
     });
     const side = try strip.build(a, s, &app.top_bar.strip_panel);
     const slot = try panel_anim.slot(a, &app.top_bar.strip_panel, side, strip.strip_w, true, app.top_bar.strip_shown.get(), .{ .f = topbar.TopBar.closeStrip, .ctx = &app.top_bar });

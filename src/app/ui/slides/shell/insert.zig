@@ -97,7 +97,7 @@ pub fn buildShapes(a: std.mem.Allocator, s: *SlidesState) !*ui.Element {
     _ = pop.p(10).flex().flexCol().gap(8).children(&.{ head, grid });
     _ = try fx.presence(a, pop, &ins.shapes_open, .flex, kit.panel_in);
     const wrap = try ui.div(a);
-    _ = wrap.absolute().left(0).right(0).bottom(60).z(30).flex().justifyCenter().passThrough().children(&.{pop});
+    _ = wrap.absolute().left(0).right(0).bottom(8).z(30).flex().justifyCenter().passThrough().children(&.{pop});
     return wrap;
 }
 

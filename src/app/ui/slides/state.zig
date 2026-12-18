@@ -23,7 +23,7 @@ pub const View = struct {
     left: f32 = 36,
     right: f32 = 36,
     top: f32 = 68,
-    bottom: f32 = 72,
+    bottom: f32 = 20,
 
     pub fn fit(self: *View, cw: f32, ch: f32) void {
         const aw = @max(self.w - self.left - self.right, 32);

@@ -11,7 +11,7 @@ pub const height: f32 = bar_top + 38 + 6;
 
 pub const icon_color: u32 = 0xB9DCF3;
 pub const icon_hover_color: u32 = 0xF2FAFF;
-pub const pill_bg: u32 = 0xFF071A2B;
+pub const pill_bg: u32 = 0xFF030C16;
 pub const button_hover_bg: u32 = 0xF0124266;
 pub const close_hover_bg: u32 = 0xFFC2414B;
 pub const chat_on_bg: u32 = 0xFF134A72;
