@@ -9,6 +9,7 @@ const draw = @import("overlay/draw.zig");
 const select = @import("overlay/select.zig");
 const caret = @import("overlay/caret.zig");
 const toolbar = @import("toolbar.zig");
+const state = @import("state.zig");
 
 fn rotation(s: anytype) f32 {
     const t = pick.target(s) orelse return 0;
@@ -41,6 +42,31 @@ fn rotateCursor(h: geom.Handle) gpu.Cursor {
     };
 }
 
+pub fn cursorAt(lx: f32, ly: f32, ctx: ?*anyopaque) gpu.Cursor {
+    const s: *state.SlidesState = @ptrCast(@alignCast(ctx.?));
+    const d = &s.pointer.drag;
+    switch (d.mode) {
+        .move => return if (d.started) .grabbing else .default,
+        .text => return .ibeam,
+        .resize => return resizeCursor(d.handle, if (d.group) 0 else d.rect0.rot),
+        .rotate => return rotateCursor(d.handle),
+        .marquee => return .arrow,
+        .none => {},
+    }
+    if (toolbar.cursorAt(s, lx, ly)) |c| return c;
+    const sl = s.slide() orelse return .default;
+    switch (pick.at(s, lx, ly)) {
+        .none => {
+            const ed = s.editing orelse return .default;
+            const p = s.view.toSlide(lx, ly);
+            const id = ops.hitTest(sl, p[0], p[1]) orelse return .default;
+            return if (id == ed.id) .ibeam else .default;
+        },
+        .resize, .group => |h| return resizeCursor(h, rotation(s)),
+        .rotate => |h| return rotateCursor(h),
+    }
+}
+
 pub fn paint(f: *const paint_mod.Frame) void {
     const s = f.s;
     const sl = s.slide() orelse return;
@@ -49,28 +75,11 @@ pub fn paint(f: *const paint_mod.Frame) void {
     const inside = m.x >= f.clip.x0 and m.y >= f.clip.y0 and m.x <= f.clip.x1 and m.y <= f.clip.y1;
     const lx = (m.x - f.clip.x0) / f.k;
     const ly = (m.y - f.clip.y0) / f.k;
-    const idle = d.mode == .none;
     var hovered: ?u32 = null;
-    var cursor: gpu.Cursor = .default;
-    if (inside and idle and !toolbar.covers(s, lx, ly)) {
+    if (inside and d.mode == .none and !toolbar.covers(s, lx, ly) and pick.at(s, lx, ly) == .none) {
         const p = s.view.toSlide(lx, ly);
-        switch (pick.at(s, lx, ly)) {
-            .none => {
-                hovered = ops.hitTest(sl, p[0], p[1]);
-                if (s.editing) |ed| {
-                    if (hovered != null and hovered.? == ed.id) cursor = .ibeam;
-                }
-            },
-            .resize, .group => |h| cursor = resizeCursor(h, rotation(s)),
-            .rotate => |h| cursor = rotateCursor(h),
-        }
+        hovered = ops.hitTest(sl, p[0], p[1]);
     }
-    if (d.mode == .move and d.started) cursor = .grabbing;
-    if (d.mode == .text) cursor = .ibeam;
-    if (d.mode == .resize) cursor = resizeCursor(d.handle, if (d.group) 0 else d.rect0.rot);
-    if (d.mode == .rotate) cursor = rotateCursor(d.handle);
-    if (d.mode == .marquee) cursor = .default;
-    if (inside or !idle) f.rr.setCursor(cursor);
 
     if (hovered) |id| {
         if (!s.isSelected(id)) select.hover(f, id);

@@ -1,6 +1,5 @@
 const std = @import("std");
 const motor = @import("motor");
-const ui = motor.ui;
 const model = motor.deck.model;
 const anim = @import("anim.zig");
 const gfx = @import("gfx.zig");
@@ -88,8 +87,6 @@ pub const Picker = struct {
 pub const BarState = struct {
     a: std.mem.Allocator = undefined,
     inited: bool = false,
-    tip_shown: ui.Store(bool) = undefined,
-    tip_label: ui.Store([]const u8) = undefined,
     hits: gfx.Hits = .{},
     hover: u32 = 0,
     press: u32 = 0,
@@ -129,15 +126,11 @@ pub const BarState = struct {
 
     pub fn init(self: *BarState, a: std.mem.Allocator) !void {
         self.* = .{ .a = a };
-        self.tip_shown = ui.stores(bool, a, false);
-        self.tip_label = ui.stores([]const u8, a, "");
         self.inited = true;
     }
 
     pub fn deinit(self: *BarState) void {
         if (!self.inited) return;
-        self.tip_shown.deinit();
-        self.tip_label.deinit();
         self.inited = false;
     }
 

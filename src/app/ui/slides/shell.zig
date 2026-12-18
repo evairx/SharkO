@@ -4,8 +4,8 @@ const ui = motor.ui;
 const state = @import("state.zig");
 const paint = @import("paint.zig");
 const input = @import("input.zig");
+const overlay = @import("overlay.zig");
 const kit = @import("kit.zig");
-const fx = @import("../fx.zig");
 const topbar = @import("../topbar.zig");
 const panel_anim = @import("../panel_anim.zig");
 const app_state = @import("../app_state.zig");
@@ -13,6 +13,7 @@ const files = @import("shell/files.zig");
 const strip = @import("shell/strip.zig");
 const insert = @import("shell/insert.zig");
 const bottom = @import("shell/bottom.zig");
+const tip_mod = @import("shell/tip.zig");
 const SlidesState = state.SlidesState;
 const AppState = app_state.AppState;
 
@@ -22,6 +23,7 @@ pub const ShellState = struct {
     strip: strip.Strip = .{},
     insert: insert.Insert = .{},
     bottom: bottom.Bottom = .{},
+    tips: tip_mod.Tips = .{},
     seen_current: usize = std.math.maxInt(usize),
     seen_len: usize = std.math.maxInt(usize),
     seen_id: [64]u8 = undefined,
@@ -34,6 +36,7 @@ pub const ShellState = struct {
         self.strip.init(a);
         self.insert.init(a);
         self.bottom.init(a);
+        self.tips.init(a);
     }
 
     pub fn deinit(self: *ShellState) void {
@@ -41,6 +44,7 @@ pub const ShellState = struct {
         const s: *SlidesState = @alignCast(@fieldParentPtr("frame", self));
         if (self.files.started) files.flush(s);
         self.files.deinit();
+        self.tips.deinit();
         self.bottom.deinit();
         self.insert.deinit();
         self.strip.deinit();
@@ -55,22 +59,13 @@ pub fn setFonts(s: *SlidesState, regular: ?[]const u8, bold: ?[]const u8, black:
 pub fn build(a: std.mem.Allocator, app: *AppState) !*ui.Element {
     const s = &app.slides;
     const canvas = try ui.canvas(a);
-    _ = canvas.absolute().inset(0).paintCanvasText(paint.paint, s, true).textSink(input.sink(s));
+    _ = canvas.absolute().inset(0).paintCanvasText(paint.paint, s, true).textSink(input.sink(s)).cursorAt(overlay.cursorAt, s);
     s.canvas = canvas;
     s.bar.assistant = .{ .f = openChat, .ctx = &app.top_bar };
-    const tip_text = try ui.textStore([]const u8, a, &s.bar.tip_label, "", "");
-    _ = tip_text.fontSize(12).fontWeight(700).colorHex(0xFFFFFF);
-    const tip_box = try ui.div(a);
-    _ = tip_box.px(12).py(7).rounded(9).bgColor(ui.rgba(0xF0061B2E)).border(1, kit.shell_border)
-        .with(.{ .pointer = false }).children(&.{tip_text});
-    _ = try fx.presence(a, tip_box, &s.bar.tip_shown, .flex, kit.tip_in);
-    const tip = try ui.div(a);
-    _ = tip.absolute().left(0).right(0).top(topbar.height + 8).z(40).flex().justifyCenter().passThrough().children(&.{tip_box});
     const area = try ui.div(a);
     _ = area.relative().wFull().flex1().minH(ui.px(0)).children(&.{
         canvas,
         try insert.buildShapes(a, s),
-        tip,
     });
     const stage = try ui.div(a);
     _ = stage.relative().flex1().hFull().minW(ui.px(0)).flexCol().children(&.{
@@ -80,7 +75,8 @@ pub fn build(a: std.mem.Allocator, app: *AppState) !*ui.Element {
     const side = try strip.build(a, s, &app.top_bar.strip_panel);
     const slot = try panel_anim.slot(a, &app.top_bar.strip_panel, side, strip.strip_w, true, app.top_bar.strip_shown.get(), .{ .f = topbar.TopBar.closeStrip, .ctx = &app.top_bar });
     const root = try ui.div(a);
-    _ = root.relative().flex1().hFull().minW(ui.px(0)).flex().children(&.{ slot, stage });
+    _ = root.relative().flex1().hFull().minW(ui.px(0)).flex().children(&.{ slot, stage, try tip_mod.build(a, s) });
+    s.frame.tips.root = root;
     return root;
 }
 
@@ -98,7 +94,9 @@ pub fn onChange(s: *SlidesState) void {
 pub fn closeMenus(s: *SlidesState) bool {
     if (!s.frame.inited) return false;
     var any = false;
-    if (s.frame.insert.shapes_open.get()) {
+    if (s.frame.insert.keep) {
+        s.frame.insert.keep = false;
+    } else if (s.frame.insert.shapes_open.get()) {
         s.frame.insert.shapes_open.set(false);
         any = true;
     }
@@ -109,6 +107,7 @@ pub fn tick(app: *AppState, now_ns: i64) void {
     const s = &app.slides;
     if (!s.inited or !s.frame.inited) return;
     const sh = &s.frame;
+    tip_mod.tick(s, now_ns);
     if (!sh.files.started) files.start(s);
     if (files.takePicked(s)) s.touch();
     _ = files.autosave(s, now_ns);

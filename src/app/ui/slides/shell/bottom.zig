@@ -42,7 +42,7 @@ fn of(ctx: ?*anyopaque) *SlidesState {
 fn tipped(a: std.mem.Allocator, s: *SlidesState, b: *ui.Element, text: []const u8, f: *const fn (?*anyopaque) void) !*ui.Element {
     _ = kit.act(b, f, s);
     if (s.canvas) |c| _ = b.focusTo(c);
-    return kit.tip(a, s, b, text);
+    return kit.tip(a, s, b, text, null);
 }
 
 fn exportButton(a: std.mem.Allocator, s: *SlidesState) !*ui.Element {

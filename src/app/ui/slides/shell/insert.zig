@@ -33,6 +33,7 @@ const Pick = struct { s: *SlidesState, i: usize };
 
 pub const Insert = struct {
     shapes_open: ui.Store(bool) = undefined,
+    keep: bool = false,
     picks: [shapes.len]Pick = undefined,
     inited: bool = false,
 
@@ -56,7 +57,7 @@ fn button(a: std.mem.Allocator, s: *SlidesState, svg: []const u8, tip: []const u
     const b = try kit.pillIcon(a, svg, on);
     _ = kit.act(b, f, s);
     if (s.canvas) |c| _ = b.focusTo(c);
-    return kit.tip(a, s, b, tip);
+    return kit.tip(a, s, b, tip, on);
 }
 
 pub fn group(a: std.mem.Allocator, s: *SlidesState) !*ui.Element {
@@ -88,7 +89,7 @@ pub fn buildShapes(a: std.mem.Allocator, s: *SlidesState) !*ui.Element {
         const b = try kit.iconButton(a, sh.svg, null);
         _ = b.on_click_fn(onShape, &ins.picks[i]);
         if (s.canvas) |c| _ = b.focusTo(c);
-        cells[i] = try kit.tip(a, s, b, sh.name);
+        cells[i] = try kit.tip(a, s, b, sh.name, null);
     }
     const grid = try ui.div(a);
     _ = grid.w(ui.px(7 * kit.button_h + 6 * 4)).flex().gap(4).with(.{ .wrap = true }).children(&cells);
@@ -122,6 +123,7 @@ fn onText(ctx: ?*anyopaque) void {
 fn onShapes(ctx: ?*anyopaque) void {
     const s = of(ctx);
     const open = &s.frame.insert.shapes_open;
+    s.frame.insert.keep = true;
     open.set(!open.get());
 }
 

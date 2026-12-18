@@ -45,12 +45,6 @@ pub const panel_in: fx.PresenceOpts = .{
     .instant_first = true,
 };
 
-pub const tip_in: fx.PresenceOpts = .{
-    .from_scale = 0.9,
-    .enter = motion.SpringConfig.of(0.22, 0.2),
-    .exit = motion.SpringConfig.of(0.12, 0),
-};
-
 fn head(comptime width: []const u8) []const u8 {
     return "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"" ++ width ++ "\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\" />";
 }
@@ -62,17 +56,27 @@ pub fn icon(comptime paths: []const u8) []const u8 {
 pub const Tip = struct {
     s: *SlidesState,
     text: []const u8,
+    el: *ui.Element,
+    open: ?*ui.Store(bool) = null,
+    click: ?*const fn (?*anyopaque) void = null,
+    click_ctx: ?*anyopaque = null,
 };
 
 fn onTipHover(hovered: bool, ctx: ?*anyopaque) void {
     const t: *Tip = @ptrCast(@alignCast(ctx.?));
-    if (hovered) t.s.bar.tip_label.set(t.text);
-    t.s.bar.tip_shown.set(hovered);
+    if (hovered) t.s.frame.tips.enter(t) else t.s.frame.tips.leave(t);
 }
 
-pub fn tip(a: std.mem.Allocator, s: *SlidesState, el: *ui.Element, text: []const u8) !*ui.Element {
+fn onTipClick(ctx: ?*anyopaque) void {
+    const t: *Tip = @ptrCast(@alignCast(ctx.?));
+    t.s.frame.tips.press(t);
+    if (t.click) |f| f(t.click_ctx);
+}
+
+pub fn tip(a: std.mem.Allocator, s: *SlidesState, el: *ui.Element, text: []const u8, open: ?*ui.Store(bool)) !*ui.Element {
     const t = try a.create(Tip);
-    t.* = .{ .s = s, .text = text };
+    t.* = .{ .s = s, .text = text, .el = el, .open = open, .click = el.on_click, .click_ctx = el.click_ctx };
+    if (el.on_click != null) _ = el.on_click_fn(onTipClick, t);
     return el.on_hover_fn(onTipHover, t);
 }
 

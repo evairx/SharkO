@@ -77,11 +77,12 @@ pub fn covers(s: *SlidesState, x: f32, y: f32) bool {
     return s.bar.hits.top(x, y) != null;
 }
 
-fn cursorFor(b: *const BarState) ?gpu.Cursor {
-    if (b.press != 0 and b.picker.drag != .none) return .pointer;
-    if (b.hover == 0) return null;
-    return switch (ids.idOf(b.hover)) {
-        .bar, .menu, .pop, .picker => .default,
+pub fn cursorAt(s: *SlidesState, x: f32, y: f32) ?gpu.Cursor {
+    const b = &s.bar;
+    if (!b.inited or !b.shown) return null;
+    const h = b.hits.top(x, y) orelse return null;
+    return switch (ids.idOf(h.id)) {
+        .bar, .menu, .pop, .picker => .arrow,
         .size, .svg_size, .table_count, .link_input, .font_search, .bw, .rad_global, .rad_corner, .hex, .alpha_input, .stop_pos, .stop_hex => .ibeam,
         .grad_thumb => .grab,
         else => .pointer,
@@ -120,7 +121,6 @@ pub fn paint(f: *const paint_mod.Frame) void {
     picker.paint(&g, s, b);
     tip.update(&g, b, s.view.w);
     tip.paint(&g, b);
-    if (cursorFor(b)) |c| f.rr.setCursor(c);
 }
 
 const press_window_ns: i64 = 250 * std.time.ns_per_ms;
