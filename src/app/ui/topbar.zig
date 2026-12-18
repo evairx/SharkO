@@ -256,7 +256,7 @@ pub fn buildTopBar(a: std.mem.Allocator, bar_state: *TopBar, pages: ?PillToggle,
     _ = pill.flexShrink(0).flex().itemsCenter().p(3).gap(2).rounded(999)
         .bgColor(ui.rgba(pill_bg)).with(.{ .shadow = pill_shadow })
         .children(&.{ pages_hold, chat_hold, minimize_btn, maximize_btn, close_btn })
-        .on_click_fn(TopBar.onPill, null);
+        .on_click_fn(TopBar.onPill, null).cursorArrow();
 
     // Back arrow and, in PPT mode, the slides button share one pill, split by
     // a thin line like the window pill.
@@ -271,7 +271,7 @@ pub fn buildTopBar(a: std.mem.Allocator, bar_state: *TopBar, pages: ?PillToggle,
     _ = nav_pill.flexShrink(0).flex().itemsCenter().p(3).gap(2).rounded(999)
         .bgColor(ui.rgba(pill_bg)).with(.{ .shadow = pill_shadow })
         .children(&.{ back_btn, slides_hold })
-        .on_click_fn(TopBar.onPill, null);
+        .on_click_fn(TopBar.onPill, null).cursorArrow();
     _ = try fx.presence(a, nav_pill, &bar_state.ws_shown, .flex, pop_in);
 
     const bar = try ui.div(a);

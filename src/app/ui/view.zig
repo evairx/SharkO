@@ -146,7 +146,7 @@ pub fn buildUi(a: std.mem.Allocator, state: *AppState) !*ui.Element {
 
     const dropdown = try ui.div(a);
     _ = dropdown.relative().z(20).flex().itemsCenter().children(&.{ dropdown_trigger, dropdown_menu })
-        .on_click_fn(AppState.onControlsClick, state);
+        .on_click_fn(AppState.onControlsClick, state).cursorArrow();
 
     const attach_icon_node = try ui.svg(a, attach_icon);
     _ = attach_icon_node.w(ui.px(16)).h(ui.px(16));
@@ -171,7 +171,7 @@ pub fn buildUi(a: std.mem.Allocator, state: *AppState) !*ui.Element {
         .with(.{ .shadow = .{ .offset_x = 0, .offset_y = 14, .blur = 64, .spread = -4, .color = ui.rgba(0x58010914) } })
         .focus_within_of(&.{.{ .border = ui.border(1.1, 0x9E5094CC) }})
         .on_hover_fn(AppState.onComposerHover, state)
-        .on_click_fn(AppState.onComposerClick, state)
+        .on_click_fn(AppState.onComposerClick, state).cursorArrow()
         .on_pointer_move_fn(AppState.onComposerPointerMove, state)
         .children(&.{ input_area, controls_row });
     try ui.nativeGlowStore(a, composer, &state.composer_glow);

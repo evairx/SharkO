@@ -141,7 +141,9 @@ pub const Mouse = struct {
     wheel: f32 = 0,
 };
 
-pub const Cursor = enum(u8) { default, pointer, grab, grabbing, ibeam };
+/// `default` means "not set": a clickable element then gets the hand on hover.
+/// `arrow` forces the plain arrow, for clickable areas that are not buttons.
+pub const Cursor = enum(u8) { default, pointer, grab, grabbing, ibeam, arrow };
 
 pub const Info = struct {
     api: []const u8 = "CPU (GDI)",

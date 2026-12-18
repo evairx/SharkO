@@ -417,15 +417,15 @@ pub const Interaction = struct {
             self.hot = self.scratch;
             self.scratch = tmp;
 
-            self.cursor = .default;
-            for (self.hot.items) |e| {
-                if (e.cursor != .default) {
-                    self.cursor = e.cursor;
-                    break;
-                }
+            self.cursor = hoverCursor(self.hot.items, x, y);
+        } else if (self.selecting_input) |se| {
+            // A text field keeps the I-beam while selecting; a canvas that
+            // takes text (board) keeps the cursor it had when pressed.
+            if (se.cursor != .default) {
+                self.cursor = se.cursor;
+            } else if (se.kind == .input_text) {
+                self.cursor = .ibeam;
             }
-        } else if (self.selecting_input != null) {
-            self.cursor = .ibeam;
         } else {
             self.cursor = .grabbing;
         }
@@ -437,6 +437,23 @@ pub const Interaction = struct {
         return combined;
     }
 };
+
+/// Cursor for what is under the mouse, innermost element first: an explicit
+/// cursor wins, and anything clickable without one gets the hand, like a web
+/// page. Window-sized layers (root, stage) never turn the window into a button.
+fn hoverCursor(chain: []const *element.Element, x: f32, y: f32) gpu.Cursor {
+    for (chain) |e| {
+        if (e.cursor != .default) return e.cursor;
+        if (e.cursor_at) |f| {
+            const b = e.node.getRect();
+            const c = f(x - b.x, y - b.y, e.cursor_at_ctx);
+            if (c != .default) return c;
+        }
+        if (e.kind == .input_text) return .ibeam;
+        if (e.on_click != null and !coversWindow(e)) return .pointer;
+    }
+    return .default;
+}
 
 /// A layer as big as the window (root, stage, full-screen screens) is not a
 /// control, so it never stops the empty top strip from dragging the window.

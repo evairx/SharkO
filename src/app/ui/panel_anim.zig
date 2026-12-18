@@ -261,7 +261,7 @@ pub fn slot(a: std.mem.Allocator, panel: *Panel, panel_el: *ui.Element, full_w: 
             try ui.widthStore(a, frame, width);
             const dim = try ui.div(a);
             _ = dim.absolute().inset(0).bgColor(.{ .r = 0, .g = 0, .b = 0, .a = 1 })
-                .on_click_fn(close.f, close.ctx);
+                .on_click_fn(close.f, close.ctx).cursorArrow();
             const dim_store = try a.create(ui.Store(ui.Motion));
             dim_store.* = ui.Store(ui.Motion).init(a, .{ .opacity = 0 });
             try ui.motionStore(a, dim, dim_store);

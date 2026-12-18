@@ -34,7 +34,7 @@ fn applyCursor(win: *Window) void {
     }
     const kind: r.Cursor = @enumFromInt(win.cursor_kind.load(.monotonic));
     const h = switch (kind) {
-        .default => win.arrow,
+        .default, .arrow => win.arrow,
         .pointer, .grab => win.pointer,
         .grabbing => win.grabbing,
         .ibeam => win.ibeam,

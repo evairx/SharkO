@@ -31,6 +31,7 @@ pub const DragAxis = enum { both, x, y };
 pub const DragCallback = *const fn (x: f32, y: f32, colliding: bool, ctx: ?*anyopaque) void;
 pub const HoverCallback = *const fn (hovered: bool, ctx: ?*anyopaque) void;
 pub const PointerMoveCallback = *const fn (x: f32, y: f32, ctx: ?*anyopaque) bool;
+pub const CursorAt = *const fn (f32, f32, ?*anyopaque) gpu.Cursor;
 pub const WheelCallback = *const fn (delta: f32, ctx: ?*anyopaque) void;
 
 pub const NativeGlow = types.NativeGlow;
@@ -125,6 +126,10 @@ pub const Element = struct {
     scale: f32 = 1,
     opacity: f32 = 1,
     cursor: gpu.Cursor = .default,
+    /// Asked for the cursor at a point (local, logical px) when `cursor` is
+    /// not set: lets a painted canvas show the hand over its painted buttons.
+    cursor_at: ?CursorAt = null,
+    cursor_at_ctx: ?*anyopaque = null,
     hidden: bool = false,
     has_z: bool = false,
     z_index: i32 = 0,
@@ -268,6 +273,7 @@ pub const Element = struct {
     pub const on_hover_fn = events_api.on_hover_fn;
     pub const on_pointer_move_fn = events_api.on_pointer_move_fn;
     pub const on_wheel_fn = events_api.on_wheel_fn;
+    pub const cursorAt = events_api.cursorAt;
     pub const paintCanvas = events_api.paintCanvas;
     pub const paintCanvasText = events_api.paintCanvasText;
     pub const textSink = events_api.textSink;
@@ -330,6 +336,7 @@ pub const Element = struct {
     pub const cursorGrab = style_api.cursorGrab;
     pub const cursorGrabbing = style_api.cursorGrabbing;
     pub const cursorIbeam = style_api.cursorIbeam;
+    pub const cursorArrow = style_api.cursorArrow;
     pub const pos = style_api.pos;
     pub const static = style_api.static;
     pub const relative = style_api.relative;

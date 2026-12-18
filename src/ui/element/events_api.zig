@@ -30,6 +30,12 @@ pub fn on_pointer_move_fn(self: *Element, f: PointerMoveCallback, ctx: ?*anyopaq
     return self;
 }
 
+pub fn cursorAt(self: *Element, f: element.CursorAt, ctx: ?*anyopaque) *Element {
+    self.cursor_at = f;
+    self.cursor_at_ctx = ctx;
+    return self;
+}
+
 pub fn on_wheel_fn(self: *Element, f: WheelCallback, ctx: ?*anyopaque) *Element {
     self.on_wheel = f;
     self.wheel_ctx = ctx;

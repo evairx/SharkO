@@ -217,6 +217,12 @@ pub fn cursorIbeam(self: *Element) *Element {
     return self.with(.{ .cursor = .ibeam });
 }
 
+/// Keeps the plain arrow over a clickable element that is not a button (a
+/// container that only swallows or forwards clicks).
+pub fn cursorArrow(self: *Element) *Element {
+    return self.with(.{ .cursor = .arrow });
+}
+
 pub fn pos(self: *Element, x: f32, y: f32) *Element {
     return self.with(.{ .pos = .{ .x = x, .y = y } });
 }

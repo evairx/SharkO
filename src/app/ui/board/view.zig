@@ -3,6 +3,7 @@ const motor = @import("motor");
 const state_mod = @import("state.zig");
 const input = @import("input.zig");
 const paint = @import("paint.zig");
+const library = @import("library.zig");
 const app_view = @import("../view.zig");
 const topbar = @import("../topbar.zig");
 const fx = @import("../fx.zig");
@@ -484,7 +485,8 @@ pub fn build(a: std.mem.Allocator, s: *BoardState) !*ui.Element {
     const canvas = try ui.canvas(a);
     _ = canvas.absolute().inset(0)
         .paintCanvasText(paint.paint, s, true)
-        .textSink(input.sink(s));
+        .textSink(input.sink(s))
+        .cursorAt(cursorAt, s);
 
     // The page and image panel is painted on the canvas, docked to the left
     // edge. This spacer takes its width, so the tools always sit beside it.
@@ -504,4 +506,10 @@ pub fn build(a: std.mem.Allocator, s: *BoardState) !*ui.Element {
     _ = root.flex1().hFull().minW(ui.px(0)).flexCol().p4(topbar.height, 12, 12, 12)
         .focusTo(canvas).children(&.{stage});
     return root;
+}
+
+/// The hand over the tabs and entries painted in the side panel.
+fn cursorAt(x: f32, y: f32, ctx: ?*anyopaque) motor.renderer.Cursor {
+    const s: *BoardState = @ptrCast(@alignCast(ctx.?));
+    return if (library.clickable(s, x, y)) .pointer else .default;
 }

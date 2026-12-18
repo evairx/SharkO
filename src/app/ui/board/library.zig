@@ -84,6 +84,21 @@ pub fn scroll(s: *BoardState, notches: f32) void {
 }
 
 
+/// True over something in the drawer that reacts to a click: a tab or an
+/// entry of the list (the hand shows there, like over a button).
+pub fn clickable(s: *const BoardState, px: f32, py: f32) bool {
+    const r = frame(s) orelse return false;
+    if (!r.has(px, py)) return false;
+    if (tabRect(r, 0).has(px, py) or tabRect(r, 1).has(px, py)) return true;
+    if (!body(r).has(px, py)) return false;
+    var i: usize = 0;
+    const n = count(s);
+    while (i < n) : (i += 1) {
+        if (entry(s, r, i).has(px, py)) return true;
+    }
+    return false;
+}
+
 /// Handles a press inside the drawer. Returns false when the point is outside it.
 pub fn click(s: *BoardState, px: f32, py: f32, clicks: u8) bool {
     const r = frame(s) orelse return false;
