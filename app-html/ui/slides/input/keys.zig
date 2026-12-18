@@ -7,6 +7,7 @@ const state = @import("../state.zig");
 const text_layout = @import("../text_layout.zig");
 const place = @import("../text_edit/place.zig");
 const geom = @import("geom.zig");
+const bar = @import("../toolbar/actions.zig");
 
 const SlidesState = state.SlidesState;
 const KeyEvent = motor.window.KeyEvent;
@@ -34,6 +35,7 @@ pub const Action = union(enum) {
     order: ops.Order,
     slide: i8,
     cycle: i8,
+    style: u8,
 };
 
 pub fn map(k: KeyEvent) Action {
@@ -47,6 +49,9 @@ pub fn map(k: KeyEvent) Action {
             'V' => .paste,
             'D' => .duplicate,
             'A' => .select_all,
+            'B' => .{ .style = 0 },
+            'I' => .{ .style = 1 },
+            'U' => .{ .style = 2 },
             vk_close => .{ .order = if (k.shift) .front else .forward },
             vk_open => .{ .order = if (k.shift) .back else .backward },
             else => .none,
@@ -68,7 +73,10 @@ pub fn map(k: KeyEvent) Action {
 }
 
 pub fn onKey(s: *SlidesState, k: KeyEvent) bool {
-    const act = map(k);
+    return run(s, map(k));
+}
+
+pub fn run(s: *SlidesState, act: Action) bool {
     switch (act) {
         .none => return false,
         .undo => s.undo(),
@@ -92,6 +100,11 @@ pub fn onKey(s: *SlidesState, k: KeyEvent) bool {
             s.goTo(@intCast(next));
         },
         .cycle => |d| cycle(s, d),
+        .style => |i| switch (i) {
+            0 => bar.onBold(s),
+            1 => bar.onItalic(s),
+            else => bar.onUnderline(s),
+        },
     }
     return true;
 }

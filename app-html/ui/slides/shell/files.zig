@@ -1,0 +1,357 @@
+const std = @import("std");
+const motor = @import("motor");
+const w = motor.win32;
+const deck = motor.deck;
+const model = deck.model;
+const ops = deck.ops;
+const store = deck.store;
+const pptx = deck.pptx;
+const picker = @import("../../picker.zig");
+const sysfonts = @import("../../doc/sysfonts.zig");
+const state = @import("../state.zig");
+const SlidesState = state.SlidesState;
+
+const save_idle_ns: i64 = 1200 * std.time.ns_per_ms;
+const retry_ns: i64 = 5 * std.time.ns_per_s;
+pub const untitled = "Presentación sin título";
+
+pub const Job = enum(u8) { idle, running, done, failed };
+
+pub const Picked = struct {
+    bytes: []u8,
+    w: f32,
+    h: f32,
+    mime: []const u8,
+    ext: []const u8,
+};
+
+const Export = struct {
+    f: *Files,
+    doc: model.Deck,
+    arena: std.heap.ArenaAllocator,
+    assets: std.StringHashMapUnmanaged([]const u8) = .{},
+    path: []u8,
+    reg: *sysfonts.Registry,
+};
+
+pub const Files = struct {
+    a: std.mem.Allocator = undefined,
+    started: bool = false,
+    lato: [3]?[]const u8 = .{ null, null, null },
+    job: std.atomic.Value(u8) = .init(0),
+    job_thread: ?std.Thread = null,
+    job_file: [96]u8 = undefined,
+    job_file_len: usize = 0,
+    pick_busy: std.atomic.Value(bool) = .init(false),
+    pick_thread: ?std.Thread = null,
+    pick_mutex: std.Thread.Mutex = .{},
+    picked: ?Picked = null,
+    serial: u32 = 0,
+
+    pub fn init(self: *Files, a: std.mem.Allocator) void {
+        self.* = .{ .a = a };
+    }
+
+    pub fn deinit(self: *Files) void {
+        if (self.job_thread) |t| t.join();
+        if (self.pick_thread) |t| t.join();
+        self.job_thread = null;
+        self.pick_thread = null;
+        if (self.picked) |p| self.a.free(p.bytes);
+        self.picked = null;
+    }
+
+    pub fn jobState(self: *Files) Job {
+        return @enumFromInt(self.job.load(.acquire));
+    }
+
+    pub fn jobFile(self: *const Files) []const u8 {
+        return self.job_file[0..self.job_file_len];
+    }
+};
+
+pub fn newId(f: *Files, buf: []u8) []const u8 {
+    f.serial +%= 1;
+    const ms: u64 = @intCast(@max(std.time.milliTimestamp(), 0));
+    return std.fmt.bufPrint(buf, "d{x}{x:0>2}", .{ ms, f.serial & 0xFF }) catch "d0";
+}
+
+pub fn fresh(s: *SlidesState) bool {
+    var buf: [40]u8 = undefined;
+    const id = newId(&s.frame.files, &buf);
+    var d = ops.newDeck(s.a, id, untitled) catch return false;
+    _ = ops.addSlide(s.a, &d, null) catch {
+        d.deinit();
+        return false;
+    };
+    s.replaceDeck(d);
+    s.dirty = true;
+    s.changed_ns = w.clockNow();
+    if (s.phase != .offline) s.phase = .idle;
+    return true;
+}
+
+pub fn open(s: *SlidesState, id: []const u8) bool {
+    if (!store.available()) return false;
+    flush(s);
+    const d = store.loadDeck(s.a, id) catch return false;
+    if (d.slides.items.len == 0) {
+        var dd = d;
+        _ = ops.addSlide(s.a, &dd, null) catch {
+            dd.deinit();
+            return false;
+        };
+        s.replaceDeck(dd);
+    } else s.replaceDeck(d);
+    s.phase = .saved;
+    return true;
+}
+
+pub fn remove(s: *SlidesState, id: []const u8) void {
+    if (!store.available()) return;
+    store.deleteDeck(id) catch return;
+    if (std.mem.eql(u8, id, s.doc.id.slice())) {
+        if (!openNewest(s)) _ = fresh(s);
+    }
+}
+
+fn openNewest(s: *SlidesState) bool {
+    const list = store.listDecks(s.a) catch return false;
+    defer s.a.free(list);
+    if (list.len == 0) return false;
+    var best: usize = 0;
+    for (list, 0..) |d, i| {
+        if (d.updated_at > list[best].updated_at) best = i;
+    }
+    return open(s, list[best].id.slice());
+}
+
+pub fn start(s: *SlidesState) void {
+    const f = &s.frame.files;
+    if (f.started) return;
+    f.started = true;
+    if (!store.available()) {
+        s.phase = .offline;
+        _ = fresh(s);
+        return;
+    }
+    if (openNewest(s)) return;
+    _ = fresh(s);
+}
+
+pub fn autosave(s: *SlidesState, now: i64) bool {
+    if (!s.dirty or s.phase == .offline or s.phase == .saving) return false;
+    if (s.pointer.drag.mode != .none) return false;
+    const wait = if (s.phase == .failed) retry_ns else save_idle_ns;
+    if (now - s.changed_ns < wait) return false;
+    save(s);
+    return true;
+}
+
+pub fn flush(s: *SlidesState) void {
+    if (!s.dirty or s.phase == .offline) return;
+    save(s);
+}
+
+fn save(s: *SlidesState) void {
+    if (!store.available()) return;
+    s.phase = .saving;
+    store.saveDeck(s.a, &s.doc) catch {
+        s.phase = .failed;
+        s.changed_ns = w.clockNow();
+        return;
+    };
+    s.dirty = false;
+    s.phase = .saved;
+}
+
+pub fn rename(s: *SlidesState, title: []const u8) void {
+    const t = std.mem.trim(u8, title, " \t\r\n");
+    const next = if (t.len == 0) untitled else t;
+    if (std.mem.eql(u8, next, s.doc.title.items)) return;
+    s.doc.setTitle(next) catch return;
+    s.dirty = true;
+    s.changed_ns = w.clockNow();
+    if (s.phase != .offline) s.phase = .idle;
+}
+
+pub fn exportNow(s: *SlidesState) void {
+    const f = &s.frame.files;
+    if (f.jobState() == .running) return;
+    if (f.job_thread) |t| t.join();
+    f.job_thread = null;
+    flush(s);
+    const job = prepare(s) catch {
+        f.job.store(@intFromEnum(Job.failed), .release);
+        return;
+    };
+    f.job.store(@intFromEnum(Job.running), .release);
+    f.job_thread = std.Thread.spawn(.{}, run, .{job}) catch {
+        finish(job, false);
+        return;
+    };
+}
+
+fn prepare(s: *SlidesState) !*Export {
+    const f = &s.frame.files;
+    const job = try f.a.create(Export);
+    errdefer f.a.destroy(job);
+    job.* = .{ .f = f, .doc = undefined, .arena = std.heap.ArenaAllocator.init(f.a), .path = &.{}, .reg = &s.fonts.reg };
+    errdefer job.arena.deinit();
+    const ar = job.arena.allocator();
+    job.doc = try s.doc.clone(ar);
+    var slug_buf: [80]u8 = undefined;
+    var name = model.slugify(&slug_buf, s.doc.title.items);
+    if (name.len == 0) name = "presentacion";
+    const file = try std.fmt.bufPrint(&f.job_file, "{s}.pptx", .{name});
+    f.job_file_len = file.len;
+    const dir = try store.exportsDir(ar);
+    job.path = try std.fs.path.join(ar, &.{ dir, file });
+    if (store.available()) {
+        for (s.doc.slides.items) |*sl| {
+            if (sl.bg == .image) try fetch(job, s.doc.id.slice(), sl.bg.image.slice());
+            for (sl.elements.items) |*e| switch (e.body) {
+                .image => |im| try fetch(job, s.doc.id.slice(), im.asset.slice()),
+                else => {},
+            };
+        }
+    }
+    return job;
+}
+
+fn fetch(job: *Export, id: []const u8, name: []const u8) !void {
+    if (name.len == 0 or job.assets.contains(name)) return;
+    const ar = job.arena.allocator();
+    const bytes = (store.getAsset(ar, id, name) catch return) orelse return;
+    try job.assets.put(ar, try ar.dupe(u8, name), bytes);
+}
+
+fn assetOf(ctx: ?*anyopaque, name: []const u8) ?[]const u8 {
+    const job: *Export = @ptrCast(@alignCast(ctx.?));
+    return job.assets.get(name);
+}
+
+fn fontOf(ctx: ?*anyopaque, family: []const u8, bold: bool, italic: bool) ?[]const u8 {
+    const job: *Export = @ptrCast(@alignCast(ctx.?));
+    if (family.len == 0 or std.ascii.eqlIgnoreCase(family, "Lato")) {
+        if (italic) return null;
+        return if (bold) job.f.lato[1] else job.f.lato[0];
+    }
+    if (!job.reg.ready()) return null;
+    const id = job.reg.find(family) orelse return null;
+    return job.reg.variantFile(job.arena.allocator(), id, bold, italic);
+}
+
+fn run(job: *Export) void {
+    const opts: pptx.Options = .{
+        .assets = .{ .ctx = job, .get = assetOf },
+        .fonts = .{ .ctx = job, .get = fontOf },
+        .embed_fonts = true,
+        .now_unix_s = std.time.timestamp(),
+    };
+    pptx.writeFile(job.arena.allocator(), &job.doc, opts, job.path) catch {
+        finish(job, false);
+        return;
+    };
+    finish(job, true);
+}
+
+fn finish(job: *Export, ok: bool) void {
+    const f = job.f;
+    job.arena.deinit();
+    f.a.destroy(job);
+    f.job.store(@intFromEnum(if (ok) Job.done else Job.failed), .release);
+}
+
+pub fn pickImage(s: *SlidesState) void {
+    const f = &s.frame.files;
+    if (f.pick_busy.load(.acquire)) return;
+    if (f.pick_thread) |t| t.join();
+    f.pick_thread = null;
+    f.pick_busy.store(true, .release);
+    f.pick_thread = std.Thread.spawn(.{}, pickRun, .{ f, picker.appWindow() }) catch {
+        f.pick_busy.store(false, .release);
+        return;
+    };
+}
+
+fn pickRun(f: *Files, owner: ?w.HWND) void {
+    defer f.pick_busy.store(false, .release);
+    const path = openDialog(f.a, owner) orelse return;
+    defer f.a.free(path);
+    const bytes = picker.readAttachment(f.a, path) catch return;
+    const size = pptx.raster.imageSize(bytes) orelse {
+        f.a.free(bytes);
+        return;
+    };
+    const m = pptx.raster.mimeOf(bytes);
+    f.pick_mutex.lock();
+    defer f.pick_mutex.unlock();
+    if (f.picked) |old| f.a.free(old.bytes);
+    f.picked = .{
+        .bytes = bytes,
+        .w = @floatFromInt(size[0]),
+        .h = @floatFromInt(size[1]),
+        .mime = pptx.raster.mimeText(m),
+        .ext = pptx.raster.extOf(m),
+    };
+}
+
+pub fn takePicked(s: *SlidesState) bool {
+    const f = &s.frame.files;
+    if (!f.pick_mutex.tryLock()) return false;
+    const p = f.picked orelse {
+        f.pick_mutex.unlock();
+        return false;
+    };
+    f.picked = null;
+    f.pick_mutex.unlock();
+    defer f.a.free(p.bytes);
+    if (!store.available()) return false;
+    var buf: [48]u8 = undefined;
+    var idb: [40]u8 = undefined;
+    const id = newId(f, &idb);
+    const name = std.fmt.bufPrint(&buf, "img-{s}.{s}", .{ id[1..], p.ext }) catch return false;
+    store.putAsset(s.doc.id.slice(), name, p.mime, p.bytes) catch return false;
+    const sl = s.slide() orelse return false;
+    s.record(0);
+    const el = ops.addImage(s.a, sl, name, p.w, p.h, s.doc.canvas_w, s.doc.canvas_h) catch return false;
+    s.selectOnly(el);
+    s.changed();
+    return true;
+}
+
+const filter = std.unicode.utf8ToUtf16LeStringLiteral("Imágenes\x00*.png;*.jpg;*.jpeg;*.gif;*.bmp\x00\x00");
+
+fn openDialog(a: std.mem.Allocator, owner: ?w.HWND) ?[]u8 {
+    var file_path = [_]u16{0} ** 4096;
+    var dialog = w.OPENFILENAMEW{
+        .lStructSize = @sizeOf(w.OPENFILENAMEW),
+        .hwndOwner = owner,
+        .hInstance = null,
+        .lpstrFilter = filter,
+        .lpstrCustomFilter = null,
+        .nMaxCustFilter = 0,
+        .nFilterIndex = 1,
+        .lpstrFile = file_path[0..].ptr,
+        .nMaxFile = @intCast(file_path.len),
+        .lpstrFileTitle = null,
+        .nMaxFileTitle = 0,
+        .lpstrInitialDir = null,
+        .lpstrTitle = w.utf16z("Agregar imagen"),
+        .Flags = w.OFN_FILEMUSTEXIST | w.OFN_PATHMUSTEXIST | w.OFN_NOCHANGEDIR | w.OFN_EXPLORER,
+        .nFileOffset = 0,
+        .nFileExtension = 0,
+        .lpstrDefExt = null,
+        .lCustData = 0,
+        .lpfnHook = null,
+        .lpTemplateName = null,
+        .pvReserved = null,
+        .dwReserved = 0,
+        .FlagsEx = 0,
+    };
+    if (w.GetOpenFileNameW(&dialog) == 0) return null;
+    const end = std.mem.indexOfScalar(u16, &file_path, 0) orelse return null;
+    if (end == 0) return null;
+    return std.unicode.utf16LeToUtf8Alloc(a, file_path[0..end]) catch null;
+}

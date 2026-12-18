@@ -139,6 +139,13 @@ pub const Registry = struct {
         return null;
     }
 
+    pub fn variantFile(self: *Registry, a: std.mem.Allocator, id: u16, bold: bool, italic: bool) ?[]u8 {
+        if (id == 0 or id > self.count()) return null;
+        const v = self.families[id - 1].v[@as(usize, @intFromBool(bold)) + @as(usize, @intFromBool(italic)) * 2];
+        if (!v.ok or v.index != 0) return null;
+        return std.fs.cwd().readFileAlloc(a, v.path, max_file) catch null;
+    }
+
     fn loadVariant(self: *Registry, fid: u16, v: Variant) ?*Font {
         self.mutex.lock();
         defer self.mutex.unlock();

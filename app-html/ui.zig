@@ -9,6 +9,7 @@ const attachments = @import("ui/attachments.zig");
 const picker = @import("ui/picker.zig");
 const chat = @import("ui/chat.zig");
 const scene = @import("ui/scene.zig");
+const slides_mod = @import("ui/slides.zig");
 const view_impl = @import("ui/view.zig");
 const agents = @import("ui/agents.zig");
 const w = motor.win32;
@@ -218,6 +219,7 @@ fn runApp(console: DevConsole) !void {
     defer if (lato_bold) |f| a.free(f);
     const lato_black = latoFace(a, "Lato-Black");
     defer if (lato_black) |f| a.free(f);
+    slides_mod.setFonts(&state.slides, lato_regular, lato_bold, lato_black);
     if (@hasDecl(models, "release")) {
         const freed = models.release();
         if (freed > 0) motor.devtrace.mark("assets.pak ya no hace falta: libero {d} KB de RAM.", .{freed / 1024});

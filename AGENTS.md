@@ -180,8 +180,8 @@ app-html/
                       painting a motor.deck slide, with Figma/Canva-style selection, snapping, resize,
                       rotation and rich text editing, a floating contextual toolbar, a slide strip, an
                       insert bar, autosave to data\decks.db and "Exportar PPTX" to data\exports\.
-                      Parts in ui/slides/: state (SlidesState, view mapping), paint + text_layout +
-                      assets (drawing), input + overlay + text_edit (interaction), toolbar/, shell/
+                      Parts in ui/slides/: state (SlidesState, view mapping), paint + paint/ + text_layout +
+                      fontface (drawing), input + overlay + text_edit (interaction), kit + toolbar/, shell/
   models/             Shark .glb files as exported; clips.txt lists the clips the app plays
   ui.backup.zig       Previous app-html interface preserved before redesign
 README.md             User-facing project overview and quickstart (English)

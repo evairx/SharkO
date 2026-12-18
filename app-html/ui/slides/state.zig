@@ -20,14 +20,17 @@ pub const View = struct {
     zoom: f32 = 1,
     ox: f32 = 0,
     oy: f32 = 0,
-    margin: f32 = 48,
+    left: f32 = 84,
+    right: f32 = 36,
+    top: f32 = 68,
+    bottom: f32 = 72,
 
     pub fn fit(self: *View, cw: f32, ch: f32) void {
-        const aw = @max(self.w - 2 * self.margin, 32);
-        const ah = @max(self.h - 2 * self.margin, 32);
+        const aw = @max(self.w - self.left - self.right, 32);
+        const ah = @max(self.h - self.top - self.bottom, 32);
         self.zoom = @max(@min(aw / cw, ah / ch), 0.05);
-        self.ox = @round((self.w - cw * self.zoom) / 2);
-        self.oy = @round((self.h - ch * self.zoom) / 2);
+        self.ox = @round(self.left + (aw - cw * self.zoom) / 2);
+        self.oy = @round(self.top + (ah - ch * self.zoom) / 2);
     }
 
     pub fn toSlide(self: *const View, lx: f32, ly: f32) [2]f32 {
