@@ -214,23 +214,45 @@ pub fn caption(a: std.mem.Allocator, text: []const u8) !*ui.Element {
     return t;
 }
 
+/// Text for a `Store([]const u8)` without allocating. The store keeps the slice, and
+/// `Store.set` compares contents, so the new text never goes into the buffer the store
+/// still points at: writing there would change the old value in place, `set` would see
+/// equal text and the label would never repaint (the slide counter stuck on "2 / 2").
 pub const Label = struct {
     bufs: [2][48]u8 = undefined,
-    which: u1 = 0,
 
     pub fn print(self: *Label, store: *ui.Store([]const u8), comptime fmt: []const u8, args: anytype) void {
-        self.which +%= 1;
-        const out = std.fmt.bufPrint(&self.bufs[self.which], fmt, args) catch return;
-        store.set(out);
+        var tmp: [48]u8 = undefined;
+        const out = std.fmt.bufPrint(&tmp, fmt, args) catch return;
+        self.copy(store, out);
     }
 
     pub fn copy(self: *Label, store: *ui.Store([]const u8), text: []const u8) void {
-        self.which +%= 1;
+        const now = store.get();
         const n = @min(text.len, self.bufs[0].len);
-        @memcpy(self.bufs[self.which][0..n], text[0..n]);
-        store.set(self.bufs[self.which][0..n]);
+        if (std.mem.eql(u8, now, text[0..n])) return;
+        const which: usize = if (now.ptr == @as([*]const u8, &self.bufs[0])) 1 else 0;
+        @memcpy(self.bufs[which][0..n], text[0..n]);
+        store.set(self.bufs[which][0..n]);
     }
 };
+
+test "label always repaints a changed value" {
+    var store = ui.Store([]const u8).init(std.testing.allocator, "");
+    defer store.deinit();
+    var l: Label = .{};
+    for ([_][]const u8{ "2 / 2", "1 / 2", "1 / 2", "2 / 2", "2 / 2", "1 / 3", "3 / 3" }) |want| {
+        var buf: [8]u8 = undefined;
+        @memcpy(buf[0..want.len], want);
+        l.copy(&store, buf[0..want.len]);
+        try std.testing.expectEqualStrings(want, store.get());
+    }
+    l.print(&store, "{d} / {d}", .{ 2, 3 });
+    try std.testing.expectEqualStrings("2 / 3", store.get());
+    l.print(&store, "{d} / {d}", .{ 2, 3 });
+    l.print(&store, "{d} / {d}", .{ 3, 3 });
+    try std.testing.expectEqualStrings("3 / 3", store.get());
+}
 
 pub const svg_text = icon("<path d=\"M6 4l12 0\" /><path d=\"M12 4l0 16\" />");
 pub const svg_shapes = icon("<path d=\"M3 3h8v8h-8z\" /><path d=\"M17 7m-4 0a4 4 0 1 0 8 0a4 4 0 1 0 -8 0\" /><path d=\"M7 14l4 7h-8z\" /><path d=\"M14 14h7v7h-7z\" />");
