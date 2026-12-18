@@ -363,6 +363,12 @@ pub fn cellDeletable(s: *SlidesState) ?ops.Box {
     return ops.tableCellBox(e, c.r, c.c);
 }
 
+pub fn remove(s: *SlidesState) void {
+    if (s.editing != null) s.stopEditing();
+    _ = keys.run(s, .delete);
+    s.selectionChanged();
+}
+
 pub fn shapeKind(s: *SlidesState) ?model.ShapeKind {
     const e = single(s) orelse return null;
     return switch (e.body) {

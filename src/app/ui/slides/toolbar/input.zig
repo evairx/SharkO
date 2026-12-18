@@ -150,6 +150,7 @@ fn click(s: *SlidesState, b: *BarState, h: u32, x: f32, y: f32) void {
             b.enter_t0 = b.now;
         },
         .ipc => if (b.assistant) |a| a.f(a.ctx),
+        .remove => actions.remove(s),
         .next => bar.startSlide(b, 1),
         .prev => bar.startSlide(b, 0),
         .font_item => {

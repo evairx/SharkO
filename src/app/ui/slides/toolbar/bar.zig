@@ -130,6 +130,7 @@ pub fn layout(g: *G, s: *SlidesState, b: *BarState) Layout {
     if (!l.text) l.tail.add(.layer, lw, 0);
     l.tail.add(.none, theme.sep_w, 0);
     l.tail.add(.ipc, theme.btn, 0);
+    l.tail.add(.remove, theme.btn, 0);
     const tail_w = l.tail.place();
     var main_w: f32 = 0;
     if (l.text) {

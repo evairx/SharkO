@@ -176,6 +176,7 @@ fn draw(g: *G, s: *SlidesState, b: *BarState, it: bar.Item, x: f32, y: f32) void
         }, x, y, b.isOpen(.align_)),
         .layer => layerButton(g, s, b, x, y, it.w),
         .ipc => btn(g, b, .ipc, .spark, x, y, false),
+        .remove => btn(g, b, .remove, .trash, x, y, false),
         .link_input => linkInput(g, s, b, x, y, it.w),
         .link_close => btn(g, b, .link_close, .x, x, y, false),
         .svg_size => {

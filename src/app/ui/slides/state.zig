@@ -20,10 +20,10 @@ pub const View = struct {
     zoom: f32 = 1,
     ox: f32 = 0,
     oy: f32 = 0,
-    left: f32 = 36,
-    right: f32 = 36,
-    top: f32 = 68,
-    bottom: f32 = 20,
+    left: f32 = 16,
+    right: f32 = 16,
+    top: f32 = 60,
+    bottom: f32 = 10,
 
     pub fn fit(self: *View, cw: f32, ch: f32) void {
         const aw = @max(self.w - self.left - self.right, 32);
