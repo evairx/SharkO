@@ -41,7 +41,8 @@ An **AI IDE for presentations and documents**, in the spirit of Canva, as one na
 1. This file.
 2. [`docs/APP_ARCHITECTURE.md`](docs/APP_ARCHITECTURE.md): the four shipped files, contracts,
    versions, data folders, release pipeline and where each part lives in `src/`.
-3. [`docs/GIT_WORKFLOW.md`](docs/GIT_WORKFLOW.md): the exact commands for the branch flow below.
+3. [`docs/GIT_WORKFLOW.md`](docs/GIT_WORKFLOW.md): the exact commands for the branch, pull request and
+   release flow below.
 4. The guide for the area you touch:
    - [`docs/ARCHITECTURE_PERFORMANCE.md`](docs/ARCHITECTURE_PERFORMANCE.md): engine internals,
      partial-repaint invariants, memory rules, safe visual testing.
@@ -53,50 +54,141 @@ An **AI IDE for presentations and documents**, in the spirit of Canva, as one na
 5. The code itself. `AGENTS.md`, `docs/` and `src/` are the only sources of truth. If a doc and the
    code disagree, the code wins and you fix the doc in the same branch.
 
-## Git workflow (strict)
+## Branches, versions and releases (strict)
 
 Many agents work on this repository **at the same time**. These rules keep their work from
-colliding. They are not optional and they have no exceptions.
+colliding and make every version number automatic. They are not optional and they have no
+exceptions. The exact commands are in [`docs/GIT_WORKFLOW.md`](docs/GIT_WORKFLOW.md).
 
-1. **Never work on `main`.** Every task starts with a fresh branch from the latest `origin/main`:
-   `git fetch origin main && git switch -c <type>/<short-task> origin/main`, where `<type>` is
-   `feat`, `fix`, `perf`, `docs`, `ci` or `refactor`. One task per branch. A branch that already
-   exists belongs to another agent: never push to it, never reuse its name.
-2. **Build and test only in GitHub Actions.** Every push to a branch runs
+> **Status: target flow.** It is active as soon as the branch `canary` exists on GitHub
+> (`git ls-remote --heads origin canary` prints a line). Until the developer gives the go-ahead and
+> the branches are created, `main` is still the only long-lived branch: use the same branch names,
+> commit types and approval steps, but branch from `main` and merge as
+> [`docs/GIT_WORKFLOW.md`](docs/GIT_WORKFLOW.md) "Until the switch" says.
+
+### The three long-lived branches
+
+| Branch       | Role                                                                     | Every release it publishes |
+| ------------ | ------------------------------------------------------------------------ | -------------------------- |
+| `canary`     | Default branch. Day-to-day development: every task PR goes here.         | `X.Y.Z-canary.N`           |
+| `rc`         | Stabilization. Receives `canary` when it is ready, then only fixes.      | `X.Y.Z-rc.N`               |
+| `production` | What users run. Receives `rc` when it is ready.                          | `X.Y.Z`                    |
+
+These are the only long-lived branches and `canary` and `rc` are the only prerelease names. There
+is no `main`, `dev`, `beta`, `next`, `stable`, `release/*` or any other name, and you never create
+one. Nobody pushes directly to `canary`, `rc` or `production`: changes arrive only through pull
+requests.
+
+### Versions: Semantic Versioning 2.0, computed by CI
+
+- Formats: `0.1.0` (production), `0.1.0-canary.3`, `0.1.0-rc.2`. The prerelease number always
+  follows a dot (`canary.3`, never `canary3` or `canary-3`). Git tags are `v<version>`; a GitHub
+  release title is the version itself.
+- Order (what the updater uses): `0.1.0-canary.9 < 0.1.0-rc.1 < 0.1.0 < 0.1.1-canary.1`.
+- **Nobody types a version.** The release workflow reads the Conventional Commit types merged since
+  the base version and applies the highest bump:
+
+  | Commits since the base                                       | Bump                                      |
+  | ------------------------------------------------------------ | ----------------------------------------- |
+  | breaking change (`feat!:`, `fix!:` or a `BREAKING CHANGE:` footer) | minor while MAJOR is 0, major from 1.0.0 |
+  | `feat`                                                       | minor (`0.1.4` -> `0.2.0`)                |
+  | `fix`, `perf`                                                | patch (`0.1.4` -> `0.1.5`)                |
+  | `refactor`, `docs`, `test`, `ci`, `build`, `chore`, `style`  | none                                      |
+
+  If nothing since the base bumps, the target is the next patch. Before the first production
+  release the first target is `0.1.0`.
+- Base: on `canary`, the newer of the last production version and the version waiting on `rc`; on
+  `rc`, the version is fixed when `canary` is merged in; on `production`, it is the `rc` version
+  without its suffix.
+- `N` starts at 1 for each target and grows by one per release on that branch. When the target
+  moves (a `feat` lands after `0.1.1-canary.3`), the next release is `0.2.0-canary.1`.
+- A merge into `canary` or `rc` that changes only `docs/`, Markdown files or `.github/` publishes
+  nothing and uses no number.
+
+### Every task, step by step
+
+1. **Read** this file and the docs for the area you will touch.
+2. **Decide the type yourself.** Analyse the request and the code it changes, then pick exactly one
+   type. Never ask the developer which type it is.
+
+   | Type       | Use it when the change...                                                 |
+   | ---------- | ------------------------------------------------------------------------- |
+   | `feat`     | adds something the user can see or use (a button, a mode, an option)      |
+   | `fix`      | corrects behavior that was wrong (a crash, a misplaced menu, a lost save) |
+   | `perf`     | makes something faster or smaller with the same behavior (numbers needed) |
+   | `refactor` | restructures code with no change in behavior or speed                     |
+   | `docs`     | touches only `AGENTS.md`, `README.md` or `docs/`                          |
+   | `test`     | adds or fixes tests only                                                  |
+   | `ci`       | changes `.github/` workflows or scripts only                              |
+   | `build`    | changes `build.zig` or how binaries are produced                          |
+   | `chore`    | anything else that ships no behavior (cleanup, renames of internal files) |
+
+   A request that mixes kinds (a new feature plus an unrelated bug fix) becomes two branches and
+   two pull requests. A change that breaks a contract or the user's data compatibility adds `!`.
+3. **Branch from the latest `canary`:** `<type>/<short-kebab-description>`, English, lowercase, a
+   few words (`feat/slide-strip-left`, `fix/doc-caret-jump`). One task per branch. A branch that
+   already exists belongs to another agent: never push to it, never reuse its name. A fix for the
+   release on `rc` branches from `rc` instead and targets `rc`; only `fix` goes there.
+4. **Commit with Conventional Commits:** `<type>(<scope>): <description>`. The scope is optional,
+   English, lowercase, the area touched: `slides`, `doc`, `board`, `chat`, `launcher`, `engine`,
+   `updater`, `renderer`, `ui`, `deck`, `window`, `ci`, `docs`. The description is Spanish, one
+   line, and says what changed for the user:
+   `feat(slides): la tira de diapositivas se abre a la izquierda`.
+5. **Build and test only in GitHub Actions.** Every push to a task branch runs
    `.github/workflows/branch-ci.yml` on a Windows runner: `zig fmt --check`, `zig build test`,
    `test-ocean`, `test-d3d11`, `test-engine`, a release build and a dev launcher build. **Never run
-   builds, tests or the app on the developer's PC.** (An agent running in its own cloud sandbox may
-   compile there for a quick check, but only the CI result counts.)
-3. **Green before you hand over.** When CI is green, give the developer the link to that run's
-   build (the artifact `build-<branch>-<sha>`: `app-html-branch.exe`, `.dll`, `.pak`,
-   `.engine.dll`). It runs side by side with the installed dev version: it never updates itself and
-   keeps its data in `%LOCALAPPDATA%\app-html-branch`. Tell the developer in Spanish what to try.
-4. **Merge only after the developer approves that build.** Then:
-   1. `git fetch origin main` and `git rebase origin/main` on your branch. On a conflict, keep the
-      other agents' work and fit yours around it. Never drop or revert a change you did not make.
-   2. Push the rebased branch (`git push --force-with-lease`; only ever force-push **your own**
-      branch) and wait for CI to be **green on that exact commit**.
-   3. Fast-forward `main` to it: `git push origin HEAD:main`. Never `--force` to `main`. If the push
-      is rejected, `main` moved: go back to step 1.
-   4. If the rebase changed what the developer tested (conflicts touched behavior), hand the new
-      build over again before merging.
-5. **What a push to `main` does.** It runs `.github/workflows/dev-release.yml`: next dev version
-   from Turso, a GitHub prerelease `dev-<version>`, upload to R2, record in Turso, and prune old dev
-   releases. Every installed dev copy then updates to it. So `main` must always build, pass the
-   tests and run.
-6. **Never merge a red branch**, never skip or disable a test to get green, never push an empty
-   commit or a workaround to re-trigger CI. If CI fails for a reason outside your change, report it.
-7. **Small, focused commits** that each say what changed for the user (the history is in Spanish,
-   one line, e.g. `Presentaciones: la tira de diapositivas se abre a la izquierda`). Do not mix an
-   unrelated refactor or reformat into a task branch.
-8. **Commits are the developer's.** Author `evairx`; no `Co-Authored-By` line and no mention of an
-   AI, an agent, Claude or any other assistant in commits, branches, tags or release notes. Check
-   `git config user.name` before committing.
-9. **Clean up.** After the merge, delete your branch (`git push origin --delete <branch>`). Do not
-   create or delete anyone else's branches, tags or releases.
-10. **Shared contracts first.** If parallel tasks need a shared interface (a new `Host` field, a
-    new engine API, a new deck element), one branch lands the contract with compiling stubs on
-    `main` first; the others rebase on it. One owner per file at a time.
+   builds, tests or the app on the developer's PC.** (An agent in its own cloud sandbox may compile
+   there for a quick check; only the CI result counts.)
+6. **Open a pull request to `canary`** (or `rc` for a release fix) once CI is green. Its title is a
+   Conventional Commit, written like a commit message: it becomes the squash commit and it decides
+   the next version. A check refuses titles that do not follow the format.
+7. **Hand over the build.** Give the developer the link to the green run's artifact
+   `build-<branch>-<sha>` (`app-html-branch.exe`, `.dll`, `.pak`, `.engine.dll`) and say in
+   Spanish what to try. It runs side by side with the installed copy, never updates itself and
+   keeps its data in `%LOCALAPPDATA%\app-html-branch`.
+8. **Merge only after the developer approves that build.** Rebase on the latest target branch
+   (keep the other agents' work, never drop or revert a change you did not make), force-push only
+   your own branch, wait for CI to be green on that exact commit, then squash-merge the pull
+   request. If the rebase changed what the developer tested, hand the new build over again first.
+9. **Clean up:** delete your branch after the merge. Do not create or delete anyone else's
+   branches, tags or releases.
+
+### Promotions: `canary` -> `rc` -> `production`
+
+Moving up is a pull request that **the developer** approves and merges, never an agent on its own
+(open one only when the developer asks). Promotion pull requests use a merge commit, not squash, so
+the commit types stay visible to the version script and `rc` can flow back into `canary`. After
+every `rc` release the workflow merges `rc` back into `canary`, so fixes made there reach
+development; if that merge conflicts, it opens a pull request instead.
+
+`canary` is ready for `rc` when:
+
+- everything planned for that version is in (one GitHub milestone per version, at 100 %);
+- no serious known bug is open;
+- the latest canary has been used for a couple of days without crashing.
+
+`rc` is ready for `production` when:
+
+- a fixed period (3 to 7 days) has passed on the same rc with no new bugs; a new `rc.N` restarts
+  the count;
+- the last rc brought no fixes;
+- the basics were tried end to end: open, create, save, export and update.
+
+### Rules that always hold
+
+1. **Never merge a red branch**, never skip or disable a test to get green, never push an empty
+   commit or a workaround to re-trigger CI. If CI fails for a reason outside your change, report
+   it.
+2. **Small, focused commits.** Do not mix an unrelated refactor or reformat into a task branch.
+3. **Commits are the developer's.** Author `evairx`; no `Co-Authored-By` line and no mention of an
+   AI, an agent, Claude or any other assistant in commits, branches, tags, pull requests or release
+   notes. Check `git config user.name` before committing.
+4. **What a merge publishes.** A merge into `canary` publishes a canary that every canary install
+   updates to; into `rc`, an rc; into `production`, the version users get. So every one of these
+   branches must always build, pass the tests and run.
+5. **Shared contracts first.** If parallel tasks need a shared interface (a new `Host` field, a new
+   engine API, a new deck element), one pull request lands the contract with compiling stubs first;
+   the others rebase on it. One owner per file at a time.
 
 ## Non-negotiable rules
 
@@ -150,8 +242,9 @@ These come from the developer and apply to every screen:
 
 ```
 .github/workflows/
-  branch-ci.yml       Every branch: format, tests, release + dev launcher builds, downloadable build
-  dev-release.yml     Push to main: dev version from Turso, prerelease, R2 upload, Turso record, prune
+  branch-ci.yml       Every task branch: format, tests, release + dev launcher builds, downloadable build
+  dev-release.yml     Push to main (until the switch to canary/rc/production): dev version from
+                      Turso, prerelease, R2 upload, Turso record, prune
   turso-reset.yml     Manual: wipes the versions database (asks for confirmation)
 .github/scripts/      release_notes.py, turso_record.py, turso_schema.sql
 docs/                 Guides for AI agents (read them)
