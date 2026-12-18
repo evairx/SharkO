@@ -11,6 +11,7 @@ const st = @import("state.zig");
 const actions = @import("actions.zig");
 const wd = @import("widgets.zig");
 const items = @import("bar_items.zig");
+const fit = @import("fit.zig");
 const state = @import("../state.zig");
 
 const G = gfx.G;
@@ -191,31 +192,26 @@ pub fn startSlide(b: *BarState, to: u1) void {
     b.tip.target = 0;
 }
 
+pub fn areas(s: *SlidesState, b: *BarState) void {
+    const v = &s.view;
+    b.window = .{ .x0 = theme.edge, .y0 = topbar.height, .x1 = v.w - theme.edge, .y1 = v.h - 10 };
+    const tl = v.toLocal(0, 0);
+    const br = v.toLocal(s.doc.canvas_w, s.doc.canvas_h);
+    b.area = fit.slideArea(.{ .x0 = tl[0], .y0 = tl[1], .x1 = br[0], .y1 = br[1] }, b.window);
+}
+
 pub fn place(s: *SlidesState, b: *BarState, w: f32) void {
     const sl = s.slide() orelse return;
     const box = ops.bounds(sl, s.sel.items) orelse return;
     const v = &s.view;
+    areas(s, b);
     const tl = v.toLocal(box.x0, box.y0);
     const br = v.toLocal(box.x1, box.y1);
-    const edge = theme.edge;
-    const max_left = v.w - w - edge;
-    var left = tl[0];
-    left = if (edge <= max_left) std.math.clamp(left, edge, max_left) else edge;
-    const min_top = topbar.height;
-    const max_bottom = v.h - 10;
-    var top = tl[1] - theme.bar_h - 10;
-    var below = false;
-    if (top < min_top) {
-        const under = br[1] + 10;
-        below = true;
-        if (under + theme.bar_h <= max_bottom) {
-            top = under;
-        } else top = @max(min_top, @min(max_bottom - theme.bar_h, under));
-    }
-    b.x = @round(left);
-    b.y = @round(top);
+    const at = fit.bar(b.area, w, theme.bar_h, 10, tl[0], tl[1], br[1]);
+    b.x = @round(at.x);
+    b.y = @round(at.y);
     b.w = w;
-    b.below = below;
+    b.below = at.flipped;
 }
 
 pub fn paint(g: *G, s: *SlidesState, b: *BarState) Layout {

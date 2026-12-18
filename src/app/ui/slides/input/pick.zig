@@ -57,6 +57,15 @@ pub fn handleSize(h: geom.Handle) [2]f32 {
     };
 }
 
+pub fn onSlide(p: geom.Vec, cw: f32, ch: f32) bool {
+    const tol: f32 = 0.5;
+    return p[0] >= -tol and p[1] >= -tol and p[0] <= cw + tol and p[1] <= ch + tol;
+}
+
+fn shown(s: *SlidesState, r: geom.Rect, h: geom.Handle) bool {
+    return onSlide(geom.handlePoint(r, h), s.doc.canvas_w, s.doc.canvas_h);
+}
+
 pub fn at(s: *SlidesState, lx: f32, ly: f32) Pick {
     const t = target(s) orelse return .none;
     if (t.locked) return .none;
@@ -72,6 +81,7 @@ pub fn at(s: *SlidesState, lx: f32, ly: f32) Pick {
     const hh = r.h / 2 * zoom;
     for (geom.handles) |h| {
         if (t.group and !geom.isCorner(h)) continue;
+        if (!shown(s, r, h)) continue;
         const d = geom.dir(h);
         const sz = handleSize(h);
         if (@abs(px - d[0] * hw) <= sz[0] / 2 + slop and @abs(py - d[1] * hh) <= sz[1] / 2 + slop) {
@@ -81,6 +91,7 @@ pub fn at(s: *SlidesState, lx: f32, ly: f32) Pick {
     if (t.group) return .none;
     const inner = zone_size - zone_out;
     for ([_]geom.Handle{ .nw, .ne, .se, .sw }) |h| {
+        if (!shown(s, r, h)) continue;
         const d = geom.dir(h);
         const ox = px * d[0] - hw;
         const oy = py * d[1] - hh;
@@ -92,4 +103,14 @@ pub fn at(s: *SlidesState, lx: f32, ly: f32) Pick {
 test "corner zones rotate and handles resize" {
     try std.testing.expectEqual(@as(f32, 18), handleSize(.n)[0]);
     try std.testing.expectEqual(@as(f32, 10), handleSize(.se)[1]);
+}
+
+test "handles outside the slide are not picked" {
+    try std.testing.expect(onSlide(.{ 0, 0 }, 960, 540));
+    try std.testing.expect(onSlide(.{ 960, 540 }, 960, 540));
+    try std.testing.expect(!onSlide(.{ 980, 300 }, 960, 540));
+    try std.testing.expect(!onSlide(.{ 300, -12 }, 960, 540));
+    const r = geom.Rect{ .x = 900, .y = 100, .w = 120, .h = 60 };
+    try std.testing.expect(onSlide(geom.handlePoint(r, .w), 960, 540));
+    try std.testing.expect(!onSlide(geom.handlePoint(r, .e), 960, 540));
 }

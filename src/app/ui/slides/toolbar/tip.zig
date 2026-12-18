@@ -4,6 +4,7 @@ const gfx = @import("gfx.zig");
 const anim = @import("anim.zig");
 const ids = @import("ids.zig");
 const st = @import("state.zig");
+const fit = @import("fit.zig");
 
 const G = gfx.G;
 const BarState = st.BarState;
@@ -33,7 +34,7 @@ fn dropdownFor(b: *const BarState, id: ids.Id) bool {
     };
 }
 
-pub fn update(g: *G, b: *BarState, view_w: f32) void {
+pub fn update(g: *G, b: *BarState) void {
     const t = &b.tip;
     const hov = b.hover;
     const id = ids.idOf(hov);
@@ -60,14 +61,10 @@ pub fn update(g: *G, b: *BarState, view_w: f32) void {
     const top = if (in_bar) b.y else hit.y0;
     const bottom = if (in_bar) b.y + theme.bar_h else hit.y1;
     const gap: f32 = if (in_bar) 2 else 4;
-    var x = (hit.x0 + hit.x1) / 2 - tw / 2;
-    x = std.math.clamp(x, 8, @max(8, view_w - tw - 8));
-    var y = top - gap - h;
-    t.below = false;
-    if (y < 8) {
-        y = bottom + gap;
-        t.below = true;
-    }
+    const at = fit.tip(if (in_bar) b.area else b.window, (hit.x0 + hit.x1) / 2 - tw / 2, tw, h, gap, top, bottom);
+    const x = at.x;
+    const y = at.y;
+    t.below = at.flipped;
     if (!t.shown) {
         if (anim.elapsed(b.now, t.since) < delay_ms) return;
         t.shown = true;

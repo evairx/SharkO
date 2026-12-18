@@ -5,6 +5,7 @@ const anim = @import("anim.zig");
 const gfx = @import("gfx.zig");
 const field_mod = @import("field.zig");
 const color = @import("color.zig");
+const fit = @import("fit.zig");
 
 pub const Kind = enum(u8) { none, text, svg, shape, table, other };
 pub const Menu = enum(u8) { font, list, align_, layer, border, radius };
@@ -86,6 +87,8 @@ pub const BarState = struct {
     y: f32 = 0,
     w: f32 = 0,
     below: bool = false,
+    area: fit.Area = .{},
+    window: fit.Area = .{},
     enter_t0: i64 = 0,
     page: u1 = 0,
     slide: Slide = .{},

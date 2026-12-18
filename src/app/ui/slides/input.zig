@@ -76,4 +76,5 @@ test {
     _ = @import("input/geom.zig");
     _ = @import("input/snap.zig");
     _ = @import("input/keys.zig");
+    _ = @import("input/pick.zig");
 }

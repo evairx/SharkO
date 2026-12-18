@@ -81,18 +81,36 @@ pub fn paint(f: *const paint_mod.Frame) void {
         hovered = ops.hitTest(sl, p[0], p[1]);
     }
 
+    const sf = onSlide(f);
     if (hovered) |id| {
-        if (!s.isSelected(id)) select.hover(f, id);
+        if (!s.isSelected(id)) select.hover(&sf, id);
     }
-    select.outlines(f);
+    select.outlines(&sf);
     const t = pick.target(s);
     if (t) |tg| {
-        if (!(d.mode == .move and d.started)) select.handles(f, tg);
+        if (!(d.mode == .move and d.started)) select.handles(&sf, tg);
     }
     if (d.mode == .marquee) select.marquee(f, d.marquee);
-    select.guides(f, d.activeGuides());
+    select.guides(&sf, d.activeGuides());
     if (t) |tg| select.badge(f, d, tg);
-    caret.paint(f);
+    caret.paint(&sf);
+}
+
+pub fn slideClip(c: paint_mod.Clip, x0: f32, y0: f32, x1: f32, y1: f32) paint_mod.Clip {
+    return .{ .x0 = @max(c.x0, x0), .y0 = @max(c.y0, y0), .x1 = @max(@max(c.x0, x0), @min(c.x1, x1)), .y1 = @max(@max(c.y0, y0), @min(c.y1, y1)) };
+}
+
+fn onSlide(f: *const paint_mod.Frame) paint_mod.Frame {
+    var sf = f.*;
+    sf.clip = slideClip(f.clip, f.px(0), f.py(0), f.px(f.s.doc.canvas_w), f.py(f.s.doc.canvas_h));
+    return sf;
+}
+
+test "the selection is clipped to the slide" {
+    const c = slideClip(.{ .x0 = 0, .y0 = 0, .x1 = 1200, .y1 = 700 }, 100, 60, 900, 510);
+    try std.testing.expectEqual(paint_mod.Clip{ .x0 = 100, .y0 = 60, .x1 = 900, .y1 = 510 }, c);
+    const off = slideClip(.{ .x0 = 0, .y0 = 0, .x1 = 1200, .y1 = 700 }, 1300, 60, 1900, 510);
+    try std.testing.expect(off.x1 <= off.x0);
 }
 
 test "resize cursors follow the element rotation" {

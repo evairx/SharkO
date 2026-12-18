@@ -9,6 +9,7 @@ const actions = @import("actions.zig");
 const wd = @import("widgets.zig");
 const color = @import("color.zig");
 const grad = @import("picker_grad.zig");
+const fit = @import("fit.zig");
 const state = @import("../state.zig");
 
 const G = gfx.G;
@@ -188,27 +189,24 @@ pub fn height(s: *SlidesState, b: *const BarState) f32 {
     return h;
 }
 
-fn place(s: *SlidesState, b: *BarState, h: f32) [2]f32 {
+fn place(b: *BarState, h: f32) [2]f32 {
     const p = &b.picker;
-    const vw = s.view.w;
-    const vh = s.view.h;
     if (p.target == .shape_border or p.target == .svg_border) {
         if (b.pop(.border).open) {
             const bm = b.menu_box[@intFromEnum(st.Menu.border)];
+            const a = if (b.area.width() >= width) b.area else b.window;
             var x = bm[0] + bm[2] + 8;
-            if (x + width > vw - 8) x = @max(8, bm[0] - width - 8);
-            var y = bm[1];
-            if (y + h > vh - 8) y = @max(8, vh - h - 8);
+            if (x + width > a.x1) x = bm[0] - width - 8;
+            if (x < a.x0) x = fit.span(x, width, a.x0, a.x1);
+            const ya = if (b.area.height() >= h) b.area else b.window;
             p.up = false;
-            return .{ x, y };
+            return .{ x, fit.span(bm[1], h, ya.y0, ya.y1) };
         }
     }
     const a = b.hits.find(p.trigger) orelse gfx.Hit{ .x0 = b.x, .x1 = b.x + 28, .y0 = b.y, .y1 = b.y + 28 };
-    const x = std.math.clamp((a.x0 + a.x1) / 2 - width / 2, 8, @max(8, vw - width - 8));
-    const bottom = b.y + theme.bar_h;
-    p.up = bottom + h + 12 > vh and b.y - h - 12 > 8;
-    const y = if (p.up) b.y - 8 - h else bottom + 8;
-    return .{ x, y };
+    const at = fit.popup(b.area, b.window, (a.x0 + a.x1) / 2 - width / 2, width, h, 8, b.y, b.y + theme.bar_h);
+    p.up = at.flipped;
+    return .{ at.x, at.y };
 }
 
 fn thumbAt(g: *G, cx: f32, cy: f32, c: u32) void {
@@ -334,7 +332,7 @@ pub fn paint(g: *G, s: *SlidesState, b: *BarState) void {
     const p = &b.picker;
     if (!p.pop.visible(b.now)) return;
     const h = height(s, b);
-    const at = place(s, b, h);
+    const at = place(b, h);
     p.x = at[0];
     p.y = at[1];
     p.h = h;

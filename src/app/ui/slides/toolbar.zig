@@ -119,7 +119,7 @@ pub fn paint(f: *const paint_mod.Frame) void {
     popovers.paint(&g, s, b);
     menus.paint(&g, s, b);
     picker.paint(&g, s, b);
-    tip.update(&g, b, s.view.w);
+    tip.update(&g, b);
     tip.paint(&g, b);
 }
 
@@ -207,6 +207,8 @@ test {
     _ = @import("toolbar/fields.zig");
     _ = @import("toolbar/icons.zig");
     _ = @import("toolbar/cell.zig");
+    _ = @import("toolbar/fit.zig");
+    _ = @import("toolbar/tip.zig");
 }
 
 test "a drag in the color picker keeps it open and adds the color to the recent colors" {

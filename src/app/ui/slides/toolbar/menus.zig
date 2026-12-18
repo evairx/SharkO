@@ -6,6 +6,7 @@ const gfx = @import("gfx.zig");
 const anim = @import("anim.zig");
 const ids = @import("ids.zig");
 const st = @import("state.zig");
+const fit = @import("fit.zig");
 const actions = @import("actions.zig");
 const wd = @import("widgets.zig");
 const icons = @import("icons.zig");
@@ -55,19 +56,22 @@ pub const XAlign = enum { left, center, right };
 fn frame(g: *G, b: *BarState, m: st.Menu, anchor: gfx.Hit, w: f32, h: f32, xa: XAlign, dx: f32) ?[2]f32 {
     const p = b.pop(m);
     if (!p.visible(b.now)) return null;
-    const x = switch (xa) {
+    const want = switch (xa) {
         .left => anchor.x0 + dx,
         .center => (anchor.x0 + anchor.x1) / 2 - w / 2,
         .right => anchor.x1 - w,
     };
-    const y = anchor.y1 + 8;
+    const at = fit.popup(b.area, b.window, want, w, h, 8, b.y, anchor.y1);
+    const x = at.x;
+    const y = at.y;
+    p.up = at.flipped;
     b.menu_box[@intFromEnum(m)] = .{ x, y, w, h };
     const ox = switch (xa) {
         .left => x,
         .center => x + w / 2,
         .right => x + w,
     };
-    _ = g.push(p.fx(b.now), ox, y);
+    _ = g.push(p.fx(b.now), ox, if (at.flipped) y + h else y);
     wd.menuShell(g, x, y, w, h, 12, theme.shadow_pop);
     g.hit(hid(.menu, @intFromEnum(m)), x, y, w, h);
     return .{ x, y };
