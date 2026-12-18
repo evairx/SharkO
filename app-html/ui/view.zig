@@ -5,7 +5,7 @@ const effects = @import("effects.zig");
 const attachments = @import("attachments.zig");
 const chat = @import("chat.zig");
 const scene = @import("scene.zig");
-const slide = @import("slide.zig");
+const slides = @import("slides.zig");
 const board = @import("board.zig");
 const doc = @import("doc.zig");
 const topbar = @import("topbar.zig");
@@ -393,7 +393,7 @@ pub fn buildWorkspaceView(a: std.mem.Allocator, state: *AppState) !*ui.Element {
         .flexCol().children(&.{ chat_area, chat_footer });
 
     state.top_bar.init(a);
-    const editor = try slide.buildSlideEditor(a, state);
+    const editor = try slides.buildEditor(a, state);
     _ = try fx.presence(a, editor, &state.is_ppt, .flex, mode_enter);
     const doc_view = try doc.buildDocView(a, &state.doc);
     _ = try fx.presence(a, doc_view, &state.is_docx, .flex, mode_enter);

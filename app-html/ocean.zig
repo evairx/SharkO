@@ -475,6 +475,5 @@ test {
     _ = @import("ocean/tests_chase.zig");
     _ = @import("ocean/tests_scene.zig");
     _ = @import("ocean/tests_intro.zig");
-    _ = @import("ui/slide_place.zig");
-    _ = @import("ui/slide_shapes.zig");
+    _ = @import("ui/slides/state.zig");
 }

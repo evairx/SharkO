@@ -67,6 +67,8 @@ pub fn build(b: *std.Build) void {
     });
     motor_mod.addImport("build_options", build_opts_mod);
     motor_mod.addImport("d3d11_shaders", shaders_mod);
+    const engine_api_mod = b.createModule(.{ .root_source_file = b.path("src/engine/api.zig"), .target = target, .optimize = optimize });
+    motor_mod.addImport("engine_api", engine_api_mod);
 
     const html2zig_host = b.addExecutable(.{
         .name = "html2zig",
@@ -134,7 +136,7 @@ pub fn build(b: *std.Build) void {
 
     switch (resolveAppTarget(b, app_path, app_name_opt)) {
         .ok => |resolved| if (launcher) {
-            const parts = addLauncherApp(b, resolved.name, resolved.entry, resolved.dir, target, optimize, motor_mod, build_opts_mod, glbpack_host, gui, devtools, app_version, launcher_version, .{
+            const parts = addLauncherApp(b, resolved.name, resolved.entry, resolved.dir, target, optimize, motor_mod, engine_api_mod, build_opts_mod, glbpack_host, gui, devtools, app_version, launcher_version, .{
                 .title = launcher_title,
                 .width = launcher_width,
                 .height = launcher_height,
@@ -192,6 +194,7 @@ pub fn build(b: *std.Build) void {
     });
     tests.root_module.addImport("build_options", build_opts_mod);
     tests.root_module.addImport("d3d11_shaders", shaders_mod);
+    tests.root_module.addImport("engine_api", engine_api_mod);
     linkWin(tests);
     const run_tests = b.addRunArtifact(tests);
     b.step("test", "Run unit tests").dependOn(&run_tests.step);
@@ -380,6 +383,7 @@ fn addLauncherApp(
     target: std.Build.ResolvedTarget,
     optimize: std.builtin.OptimizeMode,
     motor_mod: *std.Build.Module,
+    api_mod: *std.Build.Module,
     build_opts_mod: *std.Build.Module,
     glbpack: *std.Build.Step.Compile,
     gui: bool,
@@ -426,13 +430,13 @@ fn addLauncherApp(
     dll.root_module.addImport("motor", motor_mod);
     dll.root_module.addImport("models", models_mod);
     dll.root_module.addImport("launcher_options", dll_opts_mod);
+    dll.root_module.addImport("engine_api", api_mod);
     linkWin(dll);
     configureOptimize(dll, optimize);
 
     const pak = addAppPak(b, glbpack, app_dir, name, app_version);
 
     const win32_mod = b.createModule(.{ .root_source_file = b.path("src/win32.zig"), .target = target, .optimize = optimize });
-    const api_mod = b.createModule(.{ .root_source_file = b.path("src/engine/api.zig"), .target = target, .optimize = optimize });
     const files_mod = b.createModule(.{ .root_source_file = b.path("src/engine/files.zig"), .target = target, .optimize = optimize });
     files_mod.addImport("win32", win32_mod);
     files_mod.addImport("engine_api", api_mod);

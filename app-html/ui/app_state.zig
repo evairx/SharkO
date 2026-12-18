@@ -2,7 +2,7 @@ const std = @import("std");
 const build_options = @import("build_options");
 const motor = @import("motor");
 const ocean_mod = @import("../ocean.zig");
-const slide = @import("slide.zig");
+const slides = @import("slides.zig");
 const agents = @import("agents.zig");
 const doc = @import("doc.zig");
 const board = @import("board.zig");
@@ -114,7 +114,7 @@ pub const AppState = struct {
     picked_mutex: std.Thread.Mutex = .{},
     picked: [attachment_count]PickedAttachment = undefined,
     picked_count: usize = 0,
-    slide: slide.SlideState = .{},
+    slides: slides.SlidesState = .{},
     doc: doc.DocState = .{},
     board: board.BoardState = .{},
     ocean: ocean_mod.Ocean = .{},
@@ -206,7 +206,7 @@ pub const AppState = struct {
         for (&self.agent_arrow_motion) |*m| m.deinit();
         for (&self.agent_arrow_visible) |*v| v.deinit();
         for (&self.agent_dot_motion) |*m| m.deinit();
-        self.slide.deinit();
+        self.slides.deinit();
         self.doc.deinit();
         self.board.deinit();
         self.ocean_mutex.lock();
@@ -396,7 +396,7 @@ pub const AppState = struct {
 
     pub fn onStagePress(ctx: ?*anyopaque) void {
         const self: *AppState = @ptrCast(@alignCast(ctx.?));
-        slide.closeMenuOnOutsideClick(&self.slide);
+        slides.closeMenus(&self.slides);
         const in_controls = self.controls_clicked.swap(false, .acq_rel);
         const in_composer = self.composer_clicked.swap(false, .acq_rel);
         if (self.view_workspace.get()) return;

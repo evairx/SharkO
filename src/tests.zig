@@ -8,4 +8,5 @@ comptime {
     _ = @import("ui/color.zig");
     _ = @import("shark_outline.zig");
     _ = @import("window/pacing.zig");
+    _ = @import("tests/deck_test.zig");
 }

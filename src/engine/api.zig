@@ -52,6 +52,55 @@ pub const Api = extern struct {
     watch: *const fn () callconv(.c) void,
     close: *const fn () callconv(.c) void,
     peek: *const fn (plan: *Plan) callconv(.c) void,
+    decks: ?*const DeckStore = null,
+
+    pub const v2_size: u32 = @offsetOf(Api, "decks");
+
+    pub fn hasDecks(self: *const Api) bool {
+        return self.size >= @offsetOf(Api, "decks") + @sizeOf(?*const DeckStore);
+    }
+};
+
+pub const Bytes = extern struct {
+    ptr: [*]const u8,
+    len: usize,
+
+    pub fn of(s: []const u8) Bytes {
+        return .{ .ptr = s.ptr, .len = s.len };
+    }
+
+    pub fn slice(self: Bytes) []const u8 {
+        return self.ptr[0..self.len];
+    }
+};
+
+pub const Sink = *const fn (ctx: ?*anyopaque, ptr: [*]const u8, len: usize) callconv(.c) void;
+
+pub const store_ok: i32 = 0;
+pub const store_not_found: i32 = 1;
+pub const store_unavailable: i32 = 2;
+pub const store_failed: i32 = 3;
+
+pub const decks_file = "decks.db";
+pub const exports_dir = "exports";
+
+pub const DeckStore = extern struct {
+    size: u32 = @sizeOf(DeckStore),
+    schema: u32 = 0,
+    data_dir: [*:0]const u16,
+    begin: *const fn () callconv(.c) i32,
+    commit: *const fn () callconv(.c) i32,
+    rollback: *const fn () callconv(.c) void,
+    list_decks: *const fn (sink: Sink, ctx: ?*anyopaque) callconv(.c) i32,
+    get_deck: *const fn (id: Bytes, sink: Sink, ctx: ?*anyopaque) callconv(.c) i32,
+    put_deck: *const fn (id: Bytes, title: Bytes, body: Bytes) callconv(.c) i32,
+    delete_deck: *const fn (id: Bytes) callconv(.c) i32,
+    list_slides: *const fn (deck: Bytes, sink: Sink, ctx: ?*anyopaque) callconv(.c) i32,
+    get_slide: *const fn (deck: Bytes, slide: Bytes, texts: Sink, skeleton: Sink, ctx: ?*anyopaque) callconv(.c) i32,
+    put_slide: *const fn (deck: Bytes, slide: Bytes, texts: Bytes, skeleton: Bytes) callconv(.c) i32,
+    delete_slide: *const fn (deck: Bytes, slide: Bytes) callconv(.c) i32,
+    put_asset: *const fn (deck: Bytes, name: Bytes, mime: Bytes, data: Bytes) callconv(.c) i32,
+    get_asset: *const fn (deck: Bytes, name: Bytes, sink: Sink, ctx: ?*anyopaque) callconv(.c) i32,
 };
 
 pub fn mutexName(comptime app_name: []const u8) []const u8 {

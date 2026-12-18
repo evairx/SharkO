@@ -252,7 +252,7 @@ fn openEngine() !void {
     errdefer _ = w.FreeLibrary(module);
     const get: api.GetApiFn = @ptrCast(w.GetProcAddress(module, api.symbol) orelse return error.NotAnEngine);
     const e = get();
-    if (e.size < @sizeOf(api.Api) or e.contract < abi.engine_contract) return error.EngineTooOld;
+    if (e.size < api.Api.v2_size or e.contract < abi.engine_contract) return error.EngineTooOld;
     const cfg: api.Config = .{
         .root = sets.root.z(),
         .host = std.fmt.comptimePrint("{s}", .{opts.update_host}),

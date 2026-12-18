@@ -4,6 +4,7 @@ const motor = @import("motor");
 const models = @import("models");
 const abi = models.pak.abi;
 const build = @import("launcher_options");
+const engine_api = @import("engine_api");
 const w = motor.win32;
 
 pub const panic = if (@hasDecl(app, "panic")) app.panic else std.debug.FullPanic(std.debug.defaultPanic);
@@ -39,6 +40,8 @@ fn appRun(host: *const abi.Host) callconv(.c) i32 {
     if (host.hasEngine()) {
         if (host.engine) |e| {
             if (e.contract < build.min_engine_contract) return abi.exit_needs_restart;
+            const table: *const engine_api.Api = @ptrCast(@alignCast(e));
+            if (table.hasDecks()) motor.deck.store.table = table.decks;
         }
     }
     const pak_bytes = readWhole(host.pak_path) catch return abi.exit_bad_pak;
