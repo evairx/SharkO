@@ -23,6 +23,10 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 40
     steps:
+      - name: Keep LF line endings
+        shell: bash
+        run: git config --global core.autocrlf false
+
       - name: Checkout
         uses: actions/checkout@v4
 
