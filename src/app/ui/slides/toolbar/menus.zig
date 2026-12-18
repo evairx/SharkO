@@ -21,9 +21,21 @@ const BarState = st.BarState;
 const SlidesState = state.SlidesState;
 
 pub const fonts = [_][]const u8{
-    "League Spartan", "Lato",             "IBM Plex Mono", "Oswald",           "Times New Roman",
-    "Poppins",        "Inter",            "Space Grotesk", "Plus Jakarta Sans", "Montserrat",
-    "Roboto",         "Playfair Display", "JetBrains Mono", "Arial",           "Georgia",
+    "League Spartan",
+    "Lato",
+    "IBM Plex Mono",
+    "Oswald",
+    "Times New Roman",
+    "Poppins",
+    "Inter",
+    "Space Grotesk",
+    "Plus Jakarta Sans",
+    "Montserrat",
+    "Roboto",
+    "Playfair Display",
+    "JetBrains Mono",
+    "Arial",
+    "Georgia",
 };
 
 pub const Entry = struct { icon: Icon, label: []const u8 };
@@ -147,9 +159,9 @@ const FontIter = struct {
         it.cur_len = @min(name.len, it.cur.len);
         @memcpy(it.cur[0..it.cur_len], name[0..it.cur_len]);
         it.extra = true;
-        for (fonts) |f| if (std.ascii.eqlIgnoreCase(f, name)) {
-            it.extra = false;
-        };
+        for (fonts) |f| {
+            if (std.ascii.eqlIgnoreCase(f, name)) it.extra = false;
+        }
         return it;
     }
 
