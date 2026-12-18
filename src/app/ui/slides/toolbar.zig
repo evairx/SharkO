@@ -123,9 +123,13 @@ pub fn paint(f: *const paint_mod.Frame) void {
     if (cursorFor(b)) |c| f.rr.setCursor(c);
 }
 
+const press_window_ns: i64 = 250 * std.time.ns_per_ms;
+
 pub fn pointer(s: *SlidesState, kind: ui.TextPointerKind, x: f32, y: f32, shift: bool) bool {
-    if (!s.bar.inited or !s.bar.shown) return false;
+    if (!s.bar.inited) return false;
     s.bar.now = w.clockNow();
+    if (kind == .down) s.bar.own_press_ns = s.bar.now;
+    if (!s.bar.shown) return false;
     const used = input.pointer(s, &s.bar, kind, x, y, shift);
     if (used) s.touch();
     return used;
@@ -173,6 +177,10 @@ pub fn closeMenus(s: *SlidesState) bool {
     const b = &s.bar;
     b.now = w.clockNow();
     if (!b.anyOpen()) return false;
+    if (b.own_press_ns != 0 and b.now - b.own_press_ns < press_window_ns) {
+        b.own_press_ns = 0;
+        return false;
+    }
     b.closeAll(b.now, null);
     s.touch();
     return true;

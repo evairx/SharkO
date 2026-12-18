@@ -34,22 +34,28 @@ pub fn layerWidth(g: *G, s: *SlidesState) f32 {
     return 14 + theme.icon_size + 5 + g.textW(t, 12.5, 700);
 }
 
-pub fn prevButton(g: *G, b: *BarState, x: f32, y: f32) void {
+pub fn prevButton(g: *G, b: *BarState, x0: f32, y: f32, k: f32) void {
     const h = hid(.prev, 0);
-    const hov = wd.hovered(b, h);
+    const hov = wd.hovered(b, h) and b.slide.t0 == 0;
+    const x = x0 - theme.prev_w * (1 - k);
+    const clip = g.clipTo(x0, b.y - 4, theme.prev_w * k, theme.bar_h + 8);
+    defer g.unclip(clip);
     if (hov) g.rect(x, y, theme.prev_w, theme.btn, theme.btn_radius, theme.raised);
     var fx: anim.Fx = .{};
     if (b.slide.t0 != 0 and b.slide.to == 1) {
         const t = anim.back(b.now, b.slide.t0, 80, 280, 1.7);
         const o = anim.eased(.power2_out, b.now, b.slide.t0, 80, 160);
         fx = .{ .opacity = o, .scale = anim.lerp(0.78, 1, t), .dx = 6 * (1 - t) };
+    } else if (b.slide.t0 != 0) {
+        const t = anim.eased(.power2_in, b.now, b.slide.t0, 0, 160);
+        fx = .{ .opacity = 1 - t, .scale = anim.lerp(1, 0.8, t), .dx = -4 * t };
     }
     const cx = x + theme.prev_w / 2;
     const cy = y + theme.btn / 2;
     const p = g.push(fx, cx, cy);
     g.icon(.chevron_left, cx - 9, cy - 9, theme.icon_size, if (hov) theme.fg else theme.muted);
     g.pop(p);
-    g.hit(h, x, y, theme.prev_w, theme.btn);
+    if (k > 0.5) g.hit(h, x0, y, theme.prev_w * k, theme.btn);
 }
 
 fn group(id: Id) u1 {

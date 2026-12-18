@@ -386,18 +386,19 @@ pub fn lineOf(l: *const Layout, byte: u32) usize {
     return lines.len - 1;
 }
 
+pub fn xIn(l: *const Layout, ln: Line, byte: u32) f32 {
+    var x = ln.x;
+    for (l.glyphs.items[ln.first .. ln.first + ln.count]) |g| {
+        if (g.byte >= byte) return g.x;
+        x = g.x + g.adv;
+    }
+    return x;
+}
+
 pub fn caret(l: *const Layout, byte: u32) Caret {
     if (l.lines.items.len == 0) return .{};
     const ln = l.lines.items[lineOf(l, byte)];
-    var x = ln.x;
-    for (l.glyphs.items[ln.first .. ln.first + ln.count]) |g| {
-        if (g.byte >= byte) {
-            x = g.x;
-            break;
-        }
-        x = g.x + g.adv;
-    }
-    return .{ .x = x, .y = ln.y, .h = ln.h };
+    return .{ .x = xIn(l, ln, byte), .y = ln.y, .h = ln.h };
 }
 
 pub fn hit(l: *const Layout, x: f32, y: f32) u32 {
@@ -455,4 +456,21 @@ fn fitTable(s: *SlidesState, sl: *const model.Slide, e: *model.Element, t: *mode
         if (need > t.row_h.items[r]) t.row_h.items[r] = need;
     }
     ops.tableFit(e);
+}
+
+test "a soft-wrapped line ends at its own last glyph" {
+    const a = std.testing.allocator;
+    var l: Layout = .{};
+    defer l.deinit(a);
+    try l.glyphs.appendSlice(a, &.{
+        .{ .byte = 0, .cp = 'a', .x = 0, .adv = 10 },
+        .{ .byte = 1, .cp = ' ', .x = 10, .adv = 5 },
+        .{ .byte = 2, .cp = 'b', .x = 0, .adv = 10 },
+    });
+    try l.lines.appendSlice(a, &.{
+        .{ .start = 0, .end = 2, .first = 0, .count = 2 },
+        .{ .start = 2, .end = 3, .first = 2, .count = 1, .y = 20 },
+    });
+    try std.testing.expectEqual(@as(f32, 15), xIn(&l, l.lines.items[0], 2));
+    try std.testing.expectEqual(@as(f32, 0), xIn(&l, l.lines.items[1], 2));
 }

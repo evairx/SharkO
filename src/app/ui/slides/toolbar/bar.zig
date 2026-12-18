@@ -58,6 +58,7 @@ pub const Layout = struct {
     vw: f32 = 0,
     tx: f32 = 0,
     prev: bool = false,
+    prev_k: f32 = 0,
     w: f32 = 0,
 };
 
@@ -137,14 +138,23 @@ pub fn layout(g: *G, s: *SlidesState, b: *BarState) Layout {
         l.tx = sl[1];
         b.track_vw = l.vw;
         b.track_x = l.tx;
-        l.prev = b.page == 1 or (b.slide.t0 != 0 and b.slide.to == 1);
-        main_w = l.vw + if (l.prev) theme.prev_w + theme.gap else 0;
+        l.prev_k = prevProgress(b);
+        b.track_p = l.prev_k;
+        l.prev = l.prev_k > 0.001;
+        main_w = l.vw + (theme.prev_w + theme.gap) * l.prev_k;
     } else if (l.row.n > 0) {
         const last = l.row.list[l.row.n - 1];
         main_w = last.x + last.w;
     }
     l.w = 2 * theme.pad_x + main_w + (if (main_w > 0) theme.gap else 0) + tail_w;
     return l;
+}
+
+fn prevProgress(b: *const BarState) f32 {
+    if (b.slide.t0 == 0) return if (b.page == 1) 1 else 0;
+    const k = anim.eased(.expo_out, b.now, b.slide.t0, 0, 360);
+    const to: f32 = if (b.slide.to == 1) 1 else 0;
+    return anim.lerp(b.slide.from_p, to, k);
 }
 
 fn slideState(b: *BarState, l: *const Layout) [2]f32 {
@@ -170,7 +180,7 @@ fn slideState(b: *BarState, l: *const Layout) [2]f32 {
 pub fn startSlide(b: *BarState, to: u1) void {
     if (b.slide.t0 == 0 and b.page == to) return;
     const mid = b.slide.t0 != 0;
-    b.slide = .{ .t0 = b.now, .to = to };
+    b.slide = .{ .t0 = b.now, .to = to, .from_p = if (mid) b.track_p else if (to == 1) 0 else 1 };
     if (mid) {
         b.slide.from_w = b.track_vw;
         b.slide.from_x = b.track_x;
@@ -223,8 +233,8 @@ pub fn paint(g: *G, s: *SlidesState, b: *BarState) Layout {
     var order: usize = 0;
     if (l.text) {
         if (l.prev) {
-            items.prevButton(g, b, x, y);
-            x += theme.prev_w + theme.gap;
+            items.prevButton(g, b, x, y, l.prev_k);
+            x += (theme.prev_w + theme.gap) * l.prev_k;
         }
         items.track(g, s, b, &l, x, y, &order);
         x += l.vw + theme.gap;

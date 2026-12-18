@@ -23,6 +23,7 @@ pub const Slide = struct {
     to_w: f32 = 0,
     from_x: f32 = 0,
     to_x: f32 = 0,
+    from_p: f32 = 0,
 };
 
 pub const Tip = struct {
@@ -107,6 +108,8 @@ pub const BarState = struct {
     slide: Slide = .{},
     track_vw: f32 = 0,
     track_x: f32 = 0,
+    track_p: f32 = 0,
+    own_press_ns: i64 = 0,
     press_x: f32 = 0,
     press_moved: bool = false,
     link_mode: bool = false,

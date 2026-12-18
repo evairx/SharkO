@@ -42,8 +42,8 @@ pub fn paint(f: *const Frame) void {
             const hi = @min(r[1], ln.end);
             const blank = ln.start == ln.end and r[0] <= ln.start and r[1] > ln.start;
             if (lo >= hi and !blank) continue;
-            const xa = text_layout.caret(l, lo).x;
-            var xb = text_layout.caret(l, hi).x;
+            const xa = text_layout.xIn(l, ln, lo);
+            var xb = text_layout.xIn(l, ln, hi);
             if (r[1] > ln.end) xb += 4;
             if (xb <= xa) continue;
             rectIn(f, e, sp.ox + xa, sp.oy + ln.y, sp.ox + xb, sp.oy + ln.y + ln.h, selection_color);
