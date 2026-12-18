@@ -73,6 +73,7 @@ src/
 
 ## Safe verification and visual testing on Windows
 
+- All builds and tests run in GitHub Actions on Windows runners (`.github/workflows/branch-ci.yml` for every branch), never on the developer's PC. Visual smoke runs, when a task needs pictures, go in their own `ci-smoke-<task>` branch; the runner draws at a few FPS, so UI clicks there need a hold of about 450 ms, and pictures can be printed into the log as base64 when the artifacts cannot be downloaded.
 - Moving the real cursor or stealing the user's focus is **forbidden** (`SendInput`, `mouse_event`, `keybd_event`, `SetCursorPos`, `SetForegroundWindow`).
 - For automated window tests:
   - Launch the `.exe` and find its visible `HWND` by PID (`EnumWindows` + `GetWindowThreadProcessId` + `IsWindowVisible`).

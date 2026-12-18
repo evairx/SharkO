@@ -1,8 +1,10 @@
-# Native UI and 2D rendering engine in Zig
+# Native AI IDE for presentations and documents, in Zig
 
 The project does not have a name yet.
 
-A native UI and 2D rendering engine for Windows, written from scratch in **Zig** (no external libraries, no browser, no Electron). It compiles native interfaces into minimal executables (~120 KB in release) with zero memory allocations per frame in the render loop.
+A native Windows app, written from scratch in **Zig 0.14.1** (no browser, no Electron, no libraries; the only external code is SQLite, inside `engine.dll`): an AI IDE where the user creates presentations, documents and plans with AI agents, with our own UI framework, our own Direct3D 11 renderer, a native slide editor and our own PPTX compiler.
+
+AI agents working on this repository start with [`AGENTS.md`](AGENTS.md). Every change goes through its own branch: GitHub Actions builds and tests it, the developer tries that build, and only then it goes to `main` (see [`docs/GIT_WORKFLOW.md`](docs/GIT_WORKFLOW.md)).
 
 ## Project layout
 
@@ -13,7 +15,10 @@ A native UI and 2D rendering engine for Windows, written from scratch in **Zig**
               Every file longer than 500 lines is a facade with its parts in the folder of the same name
 /src/app      The app itself: index.html -> editable ui.zig -> behavior added in Zig, plus its fonts, models and logos
 /docs         Technical documentation in Markdown, written for AI agents
-AGENTS.md     Non-negotiable rules and quick reference for AI agents
+/third_party  SQLite 3.55.0 amalgamation (engine.dll only)
+/worker       Cloudflare Worker that serves versions to the launcher
+/.github      Branch build (every branch) and dev release (main) workflows
+AGENTS.md     Rules, architecture and the strict branch workflow for AI agents
 build.zig     Zig build script for the app (src/app/ui.zig)
 build.bat     Build shortcuts for Windows
 ```
@@ -71,7 +76,10 @@ zig build emit-html                               :: prints the .zig to the cons
 
 :: Run and test
 zig build run                                     :: builds and runs the app
-zig build test                                    :: runs every unit test (layout, font, raster, ui, translator)
+zig build test                                    :: runs every unit test (layout, font, raster, ui, translator, deck)
+zig build test-ocean                              :: the app's scene tests
+zig build test-d3d11                              :: hidden-window Direct3D 11 test
+zig build test-engine -Dlauncher=true             :: engine.dll tests
 ```
 
 ## Launcher: exe, DLL and pak
@@ -101,7 +109,7 @@ How it starts:
 
 ## Keys and variables in `dev` mode
 
-- **F1**: on-screen HUD with three lines: FPS, ms per frame and render API.
+- **F1**: on-screen HUD: FPS, ms per frame, render API, RAM and the version.
 - **VSync** is always on: FPS follow the monitor's refresh rate (60 Hz → 60, 75 Hz → 75). Monitors faster than 120 Hz (144, 165, 200, 240 Hz) run at 120 FPS.
 - **F2**: separate DevTools-style components window (layout/paint per element).
 - **Log console** (the app): opens behind the app and shows every input submission: first the attached files as `[name.extension](full path)` and then the message.
@@ -110,6 +118,8 @@ How it starts:
 
 ## Documentation for AI agents (`/docs`)
 
+- [`docs/APP_ARCHITECTURE.md`](docs/APP_ARCHITECTURE.md) — The four shipped files, contracts, versions, data folders, release pipeline and the map of `src/`.
+- [`docs/GIT_WORKFLOW.md`](docs/GIT_WORKFLOW.md) — Branch, CI build, developer test, merge to `main`: exact steps.
 - [`docs/AI_WORKFLOW.md`](docs/AI_WORKFLOW.md) — How to work the HTML (UI only) → `ui.zig` → add interactivity in Zig flow.
 - [`docs/UI_API.md`](docs/UI_API.md) — Complete, exact reference of `@import("motor").ui`, `Element` and `Style`.
 - [`docs/INTERACTIVITY.md`](docs/INTERACTIVITY.md) — Compilable recipes for drag, solid collisions, `z-index`, `Store(T)`, `textStore` and clicks.

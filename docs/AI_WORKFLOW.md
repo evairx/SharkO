@@ -44,8 +44,8 @@ This document defines how an AI agent works in this repository when the user des
 5. **Keep the hot path allocation-free.**
    - Callbacks (`on_click_fn`, `on_drag`) must mutate `Store`s or call `moveTo`/`restyle` without allocating memory per frame or printing with `std.debug.print` on production paths.
 6. **Verify before delivering.**
-   - Run `zig fmt --check`, `zig build test` and `.\build.bat` (and `.\build.bat dev` when it applies).
-   - For risky changes in `/src`, work in an isolated copy first, as `AGENTS.md` says.
+   - Push your branch: GitHub Actions runs `zig fmt --check`, every test and the builds (`docs/GIT_WORKFLOW.md`). Never build or test on the developer's PC.
+   - Hand the developer the green run's build; merge to `main` only after they approve it.
 
 ## From a generated `ui.zig` to an interactive `ui.zig`
 

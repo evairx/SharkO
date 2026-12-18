@@ -1,0 +1,216 @@
+# Application architecture (exe, core, engine, pak) and where things live
+
+Reference for AI agents. Read it before you change the launcher, the engine, the build, the release
+pipeline or anything that crosses a DLL boundary. Engine internals (layout, raster, renderer
+invariants) are in [`ARCHITECTURE_PERFORMANCE.md`](ARCHITECTURE_PERFORMANCE.md).
+
+## One application, one source tree
+
+The repository builds one product. `src/` holds both the engine (our UI framework and renderer,
+imported as `@import("motor")`) and the app in `src/app/`. There is no separate app folder and no
+demo app. The build name is still `app-html`: it names the files in `bin/`, the data folder under
+`%LOCALAPPDATA%` and the files a local build loads, so do not rename it.
+
+## What ships: four files
+
+| Release asset | Built as (`-Dname=<n>`) | Source | Role |
+|---|---|---|---|
+| `app-x86_64-windows.exe` | `<n>.exe` | `src/launcher/` | Launcher. Creates the window and draws the first frame on the CPU (sea, kelp, sharks), loads `engine.dll`, picks the versions to run, then hands its own window to the core. Carries no engine and no app code. |
+| `core.dll` | `<n>.dll` | `src/launcher/app_dll.zig` + `src/app/` + engine | The app. Exports `app_semver` and `app_run`, adopts the exe's `HWND`, runs the UI with the DX11 renderer. |
+| `engine.dll` | `<n>.engine.dll` | `src/engine/` + `third_party/sqlite/` | The only code with SQLite. Version cache (`data\cache.db`), update checks and downloads from the Worker, staging of new versions, and the user's presentations (`data\decks.db`) through the `DeckStore` API. |
+| `assets.pak` | `<n>.pak` | `src/launcher/pak.zig`, packed by `src/tools/glbpack.zig` | The app's models (sharks, only the clips in `src/app/models/clips.txt`), Lato fonts as TTF, logos. Deflated. |
+
+Dev releases rename the built files to the asset names above. A local build (version `0.0.0`) has
+updates turned off and loads the files named after itself from next to the exe
+(`app-html-branch.dll` next to `app-html-branch.exe`), copying them into its own `latest\`.
+
+## Contracts, not versions
+
+`src/launcher/abi.zig` holds the compatibility numbers. All versions must stay compatible with each
+other; compatibility is decided by these numbers only:
+
+- `host_contract` / `min_host_contract`: the `Host` struct the exe passes to `app_run`. Raise
+  `host_contract` only with a new exe; a DLL accepts every host from `min_host_contract` up.
+- `pak_contract`: core ↔ pak format.
+- `engine_contract` / `min_engine_contract`: the engine API (`src/engine/api.zig`, `Api`). A core
+  that needs a newer engine than the one installed stages it into `update\` and asks for a restart
+  (exit code 22).
+
+Exit codes from `app_run`: 20 bad pak, 21 bad host, 22 needs restart. A change to any extern struct
+in `abi.zig` or `src/engine/api.zig` is a contract change: add fields at the end, keep the size
+checks (`Api.v2_size`, `hasDecks`), raise the number and the `min_*` only when old peers really can
+no longer work.
+
+## Versions
+
+- Dev and prod count separately from `0.0.1`, each digit 0-9 (`0.0.9` → `0.1.0`, `0.9.9` →
+  `1.0.0`). The number comes from Turso in CI, never from the run number.
+- The exe, core, engine and pak of one release share its version.
+- Release title: the version with `-dev` for dev (`0.7.1-dev`), bare for prod. Tags stay
+  `dev-<version>`. `-dev` never appears in file names.
+- `-Dapp_version` defaults to `0.0.0` = local build, updates off.
+
+## Data on the user's machine
+
+Everything lives under `%LOCALAPPDATA%\<build name>` (`app-html`, `app-html-dev`,
+`app-html-branch`), never on the Desktop or next to the exe:
+
+```
+latest\       The set in use: app.exe, core.dll, assets.pak, engine.dll, manifest
+old\          The previous set (one), kept for rollback
+update\       Hidden: a staged set (engine or exe changes) applied on the next start
+data\
+  cache.db    Version cache (disposable, TTL 1 h)
+  decks.db    The user's presentations (never deleted; additive migrations only)
+  exports\    "Exportar PPTX" output
+```
+
+A new core found at startup is applied in the same window (hot update). Exe and engine changes wait
+in `update\` for the next start.
+
+## Release pipeline
+
+| Trigger | Workflow | What it does |
+|---|---|---|
+| Push to any branch except `main` and `ci-smoke-*` | `branch-ci.yml` | Windows runner: `zig fmt --check`, `test`, `test-ocean`, `test-d3d11`, `test-engine`, release build, dev launcher build named `app-html-branch`; uploads the four files as the artifact `build-<branch>-<sha>` (14 days). Publishes nothing, touches no secret, R2 or Turso. |
+| Push to `main` | `dev-release.yml` | `version` (next dev version from Turso), `build` (`build.bat dev launcher`, GitHub prerelease `dev-<v>` with notes from `.github/scripts/release_notes.py`), `upload` (R2 bucket `storage`, `versions/dev/<v>/`), `record` (Turso row, checks the Worker serves it), `prune` (keeps the newest dev release + 3 older; prod releases always kept). |
+| Manual | `turso-reset.yml` | Wipes the versions database after typing the confirmation. |
+
+The Worker `worker/versiones/` (Cloudflare) answers the launcher's version questions and serves files
+from R2. Production releases are not built yet. Never delete anything from the R2 bucket.
+
+## Where each part lives in `src/`
+
+The app's own folder, `src/app/`:
+
+```
+src/app/
+  ui.zig              Entry of the app (runMain): window, stores, screens; the HTML translator's
+                      output was its starting point
+  index.html          HTML + Tailwind sketch of the first screen (visual only)
+  motion.zig          Shared tweens and GSAP-style easing; every animation goes through it
+  ocean.zig, ocean/   The 3D ocean scene: sharks, intro, swim, transitions, water; tests_*.zig
+  ui/
+    app_state.zig     AppState: the stores for modes (docx, ppt, board), menus, chat, motion
+    view.zig, scene.zig, topbar.zig, panel_anim.zig, effects.zig, fx.zig
+                      Screens, the top bar / window pill, panels and effects
+    chat.zig, chat_fx.zig, attachments.zig, picker.zig
+                      Chat sidebar, attachments and the native file picker
+    agents.zig        Agent picker (Antigravity, Codex, Claude...; logos from the pak)
+    slides.zig, slides/   Presentaciones mode (state, paint, input, overlay, text edit, toolbar, shell)
+    doc.zig, doc/         Documento mode (model, layout, paint, input, styles, fonts, find, índice)
+    board.zig, board/     Planificación mode (model, paint, input, library, images, export, file)
+    dev_console.zig   Dev console lines (dev builds only)
+  fonts/              Lato 400/700/900 (packed into assets.pak as TTF)
+  logos/              Agent logos (packed into assets.pak)
+  models/             Shark .glb files; clips.txt lists the clips the app plays
+  ui.backup.zig       Previous interface kept for reference
+```
+
+The engine `src/engine/`:
+
+```
+src/engine/
+  engine.zig          engine.dll root; exports the Api
+  api.zig             Extern API shared with exe and core (Config, Plan, Api, DeckStore, file names)
+  db.zig              Thin SQLite wrapper
+  engine_versions.zig, engine_update.zig, net.zig, files.zig
+                      Version cache, update plans and downloads (winhttp), file moves
+  decks.zig           DeckStore over data\decks.db; decks_test.zig
+```
+
+The full module map of the rest of `src/`:
+
+```
+src/                  The whole application: the Zig UI and rendering engine (imported as
+                      `@import("motor")`) and the app itself in src/app/
+                      A file that outgrew 500 lines is a facade: it keeps its public names and its
+                      parts live in the folder of the same name next to it (layout/, raster/,
+                      renderer/, cpubackend/, d3d11_backend/, model3d/, svg/, media/, font/,
+                      win32/, window/, shark_outline/, ui/{element,store,run,text_input,interact,
+                      render_tree,profiler}/, translator/{parser,tailwind,codegen}/,
+                      tests/{ui_test,raster_test}/; app/ocean/ and app/ui/). In launcher/
+                      and engine/ the parts are siblings: splash_*.zig, engine_*.zig
+  motor.zig           Root module exposing ui, win32, window, layout, font, renderer, raster, cpubackend
+  win32.zig           Win32 externs, UTF-16 helpers and the project heap allocator
+  window.zig          Window creation, message loop, timers, expose/damage plumbing
+  layout.zig          Block + flexbox layout engine (incremental, arena scratch)
+  font.zig            TrueType reader and glyph rasterizer (mapped system font)
+  renderer.zig        Frame recorder: quads, ops, atlas, damage and window state
+  raster.zig          CPU rasterizer: SDF rounded boxes, occlusion culling, bands
+  shark_outline.zig   Shark silhouettes measured on the .glb meshes (body stations, fin sections,
+                      tail outline) and their exact-coverage fill, shared by the exe's first frame
+                      and the app's loading ocean, so the handoff to the 3D sharks has no jump
+  cpubackend.zig      Amortized DIB, damage diff, partial clip splitting, GDI blit
+  d3d11_backend.zig   CPU-first Direct3D 11 backend; shaders embedded as bytecode by the build
+  svg.zig             Pure-Zig SVG parser (paths, arcs, shapes, currentColor) and AA CPU rasterizer
+  media.zig           Inline/file/base64/HTTPS loader (winhttp.dll) and GDI+ image decoder (gdiplus.dll)
+  ui/
+    ui.zig            Public chained API (div, textNode, textStore, button, svg, image, inputText, stores, window)
+    element.zig       Element tree, style application, caching, z-order
+    media_elem.zig    SVG/image element state, zero-alloc hover re-tint cache, async HTTPS binding
+    text_input.zig    Editable UTF-8 text input / textarea with caret, selection, clipboard
+    style.zig         Property declarations, units, positioning, dimensions
+    color.zig         Color parsing and premultiplied conversion
+    text.zig          Typesetter: wrapping, measuring, glyph layout
+    interact.zig      Hit testing, hover/active, drag and click routing
+    store.zig         Reactive state with per-element bindings
+    render_tree.zig   Style resolution and paint recording
+    run.zig           App loop: layout, partial paint, HUD/DevTools, profiling
+    hud.zig           F1 overlay: FPS, CPU, API/device
+    profiler.zig      F2 Components panel and CSV profiler
+    perflog.zig       Buffered, allocation-free performance log
+  translator/
+    html2zig.zig      CLI translating HTML <body> + Tailwind classes into editable Zig UI
+    parser.zig        Minimal HTML parser extracting <body>...</body>
+    tailwind.zig      Tailwind utility class parser mapped to motor UI styles
+    codegen.zig       Zig source generator targeting @import("motor").ui (preserves HTML ids)
+  launcher/
+    main.zig          Launcher exe (`-Dlauncher`): only the app's first frame; it carries no
+                      engine.dll (the first run downloads it into latest\). With a whole set in
+                      latest\ the app opens at once and the engine checks versions in the
+                      background; the main thread starts the app in the exe's own window; dev
+                      builds log each step
+    splash.zig        The exe's window: app title/size, ocean + label drawn on the CPU, spinner on its
+                      own thread (smooth during drags); the app takes this window over (window.zig
+                      `Launcher`), so there is only ever one window
+    console.zig       Dev console the exe and then the app write to
+    app_dll.zig       DLL root: wraps the app's own entry file, reads the pak, exports
+                      app_semver/app_run; checks the host and pak contracts
+    abi.zig           host_contract (Host layout, raise only with a new exe; DLLs accept from
+                      min_host_contract up) and pak_contract (DLL <-> pak). DLL/pak version from
+                      Turso in CI; the exe carries the same (-Dlauncher_version, default app_version)
+    pak.zig           <app>.pak format (models with their textures, and the app's fonts as plain TTF, deflated)
+    pak_models.zig    @import("models") of launcher builds: models and fonts found in the pak
+    loader_text.bin   "Actualizando" masks the exe embeds (zig build loader-text)
+  tools/
+    glbpack.zig       Build-time host tool: packs an app's models/*.glb (only the clips in
+                      models/clips.txt, unused data dropped, deflated) and its fonts/* (WOFF2
+                      unpacked to plain TTF on the Windows host, so the app needs no DirectWrite)
+                      into @import("models") or, with --pak, into <app>.pak
+    loadertext.zig    Build-time host tool: draws the launcher's label into launcher/loader_text.bin
+    blobpack.zig      Build-time host tool: packs the labels the launcher exe embeds (16 levels, empty runs counted)
+    hlslpack.zig      Build-time host tool: compiles the joined src/shaders/dx11/*.hlsl with the
+                      host's d3dcompiler_47.dll into @import("d3d11_shaders") (bytecode the app embeds)
+  packed_asset.zig    Inflates those packed models once at startup (std.compress.flate)
+  deck.zig            motor.deck: presentation documents. deck/model.zig (Deck/Slide/Element on a
+                      1280x720 canvas), json/ (manifest + per-slide texts and skeleton, split like the
+                      reference cloud project), ops/ (edits by element id), history.zig (undo/redo
+                      snapshots), store.zig (app side of engine.dll's DeckStore), pptx/ (our own OOXML
+                      + ZIP writer: shapes, text runs, tables, images, SVG as PNG, embedded EOT fonts)
+  engine/             engine.dll: updater, data\cache.db (disposable) and decks.zig, the user's
+                      presentations in data\decks.db (never deleted; additive migrations only)
+  tests/              Unit tests (layout, font, raster, ui, translator, deck)
+  shaders/dx11/       Handwritten HLSL, one part per concern. build.zig joins them with "\n" in the
+                      order of `d3d11_shader_parts` into one source (no #include, so the runtime
+                      fallback compiles the same text):
+    resources.hlsl    Quad instance buffer, glyph atlas, image texture, Frame constants
+    quad_vs.hlsl      vsMain (quads)
+    sdf.hlsl          Rounded-box distance, rotation, analytic box shadow
+    ocean_common.hlsl Underwater palette, still ocean, caustics (shared with psMesh)
+    quad_ps_*.hlsl    psMain in order: shapes (opening + glyph/image/gradients/circle/ellipse),
+                      ocean (+ wake), swipe, glass, shadow_letter (shadow + water letter), box
+                      (rect/radial/edge/ring and the closing brace)
+    mesh_vs.hlsl      Mesh vertex buffer, MeshFrame/MeshMaterial constants, vsMesh
+    mesh_ps.hlsl      acesFilmic, psMesh
+```
