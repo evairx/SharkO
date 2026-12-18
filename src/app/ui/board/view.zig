@@ -434,8 +434,8 @@ pub fn build(a: std.mem.Allocator, s: *BoardState) !*ui.Element {
         .bgColor(ui.rgba(shell_bg)).border(1, shell_border).keepFocus()
         .with(.{ .shadow = .{ .offset_x = 0, .offset_y = 8, .blur = 22, .spread = -6, .color = ui.rgba(0x8C010810) } })
         .children(&.{
-        lock,     try hsep(a), tools[0], tools[1],    tools[2],  tools[3],  tools[4],  tools[5],
-        tools[6], tools[7],    tools[8], tools[9],    tools[10], try hsep(a), grid,    grid_more,
+        lock,      try hsep(a), tools[0], tools[1], tools[2],  tools[3],    tools[4], tools[5],
+        tools[6],  tools[7],    tools[8], tools[9], tools[10], try hsep(a), grid,     grid_more,
         grid_size, grid_less,
     });
 

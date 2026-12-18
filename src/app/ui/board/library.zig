@@ -40,8 +40,6 @@ pub fn tabRect(r: Rect, i: usize) Rect {
     return .{ .x = r.x + pad + fi * (tw + 4), .y = r.y + tab_y, .w = tw, .h = tab_h };
 }
 
-
-
 /// The scrolled list area under the title.
 pub fn body(r: Rect) Rect {
     return .{ .x = r.x, .y = r.y + title_h, .w = r.w, .h = r.h - title_h - 6 };
@@ -82,7 +80,6 @@ pub fn scroll(s: *BoardState, notches: f32) void {
     const max = @max(0, contentHeight(s) - body(r).h);
     s.drawer_scroll = std.math.clamp(s.drawer_scroll - notches * 60, 0, max);
 }
-
 
 /// True over something in the drawer that reacts to a click: a tab or an
 /// entry of the list (the hand shows there, like over a button).
