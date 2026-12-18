@@ -126,13 +126,13 @@ pub fn apply(s: *SlidesState, b: *BarState) void {
 pub fn pick(s: *SlidesState, b: *BarState, c: u32) void {
     setFrom(&b.picker, c, false);
     apply(s, b);
-    b.picker.remember(c);
+    s.rememberColor(c);
 }
 
 pub fn recentList(s: *SlidesState, b: *const BarState, out: *[st.max_recent]u32) usize {
-    const p = &b.picker;
+    _ = b;
     var n: usize = 0;
-    for (p.recents[0..p.n_recent]) |c| {
+    for (s.doc.recent_colors.slice()) |c| {
         out[n] = c;
         n += 1;
     }

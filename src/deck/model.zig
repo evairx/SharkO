@@ -3,6 +3,7 @@ const std = @import("std");
 pub const canvas_w: f32 = 1280;
 pub const canvas_h: f32 = 720;
 pub const max_stops = 6;
+pub const max_recent_colors = 14;
 
 pub fn Name(comptime cap: usize) type {
     return struct {
@@ -440,6 +441,31 @@ pub const Theme = struct {
     font: FontName = FontName.of("Lato"),
 };
 
+pub const RecentColors = struct {
+    items: [max_recent_colors]u32 = [_]u32{0} ** max_recent_colors,
+    len: u8 = 0,
+
+    pub fn slice(self: *const RecentColors) []const u32 {
+        return self.items[0..self.len];
+    }
+
+    /// Puts an opaque color first, moving it up if it was already in the list.
+    /// Returns false when the list did not change.
+    pub fn remember(self: *RecentColors, c: u32) bool {
+        const v = c | 0xFF000000;
+        if (self.len > 0 and self.items[0] == v) return false;
+        var i: usize = 0;
+        while (i < self.len and self.items[i] != v) i += 1;
+        if (i == self.len) {
+            if (self.len < max_recent_colors) self.len += 1;
+            i = self.len - 1;
+        }
+        while (i > 0) : (i -= 1) self.items[i] = self.items[i - 1];
+        self.items[0] = v;
+        return true;
+    }
+};
+
 pub const Deck = struct {
     a: std.mem.Allocator,
     id: DeckId = .{},
@@ -450,6 +476,7 @@ pub const Deck = struct {
     theme: Theme = .{},
     slides: std.ArrayListUnmanaged(Slide) = .{},
     next_slide: u32 = 1,
+    recent_colors: RecentColors = .{},
 
     pub fn init(a: std.mem.Allocator) Deck {
         return .{ .a = a };
@@ -471,6 +498,7 @@ pub const Deck = struct {
             .canvas_h = self.canvas_h,
             .theme = self.theme,
             .next_slide = self.next_slide,
+            .recent_colors = self.recent_colors,
         };
         errdefer out.deinit();
         try out.title.appendSlice(a, self.title.items);

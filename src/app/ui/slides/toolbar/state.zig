@@ -40,7 +40,7 @@ pub const Tip = struct {
     text: []const u8 = "",
 };
 
-pub const max_recent = 14;
+pub const max_recent = model.max_recent_colors;
 
 pub const Picker = struct {
     pop: anim.Pop = .{},
@@ -54,8 +54,6 @@ pub const Picker = struct {
     grad: model.Gradient = model.Gradient.two(0xFF0066FF, 0xFF8A2BE2, 90),
     active_stop: usize = 0,
     editing_stop: ?usize = null,
-    recents: [max_recent]u32 = [_]u32{0} ** max_recent,
-    n_recent: usize = 0,
     drag: Drag = .none,
     drag_stop: usize = 0,
     angle_x: f32 = 0,
@@ -69,18 +67,6 @@ pub const Picker = struct {
 
     pub fn current(self: *const Picker) u32 {
         return color.hsvColor(self.hsv, self.alpha);
-    }
-
-    pub fn remember(self: *Picker, c: u32) void {
-        const v = color.solid(c);
-        var i: usize = 0;
-        while (i < self.n_recent and self.recents[i] != v) i += 1;
-        if (i == self.n_recent) {
-            if (self.n_recent < max_recent) self.n_recent += 1;
-            i = self.n_recent - 1;
-        }
-        while (i > 0) : (i -= 1) self.recents[i] = self.recents[i - 1];
-        self.recents[0] = v;
     }
 };
 
@@ -190,11 +176,12 @@ pub const BarState = struct {
 };
 
 test "recent colors keep the newest first without repeats" {
-    var p: Picker = .{};
-    p.remember(0xFF112233);
-    p.remember(0xFF445566);
-    p.remember(0xFF112233);
-    try std.testing.expectEqual(@as(usize, 2), p.n_recent);
-    try std.testing.expectEqual(@as(u32, 0xFF112233), p.recents[0]);
-    try std.testing.expectEqual(@as(u32, 0xFF445566), p.recents[1]);
+    var r: model.RecentColors = .{};
+    try std.testing.expect(r.remember(0xFF112233));
+    try std.testing.expect(r.remember(0xFF445566));
+    try std.testing.expect(r.remember(0x80112233));
+    try std.testing.expect(!r.remember(0xFF112233));
+    try std.testing.expectEqual(@as(usize, 2), r.slice().len);
+    try std.testing.expectEqual(@as(u32, 0xFF112233), r.slice()[0]);
+    try std.testing.expectEqual(@as(u32, 0xFF445566), r.slice()[1]);
 }

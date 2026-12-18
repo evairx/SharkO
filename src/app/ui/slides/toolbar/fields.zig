@@ -102,7 +102,7 @@ pub fn live(s: *SlidesState, b: *BarState, final: bool) void {
         .hex => if (color.parseHex(txt)) |c| {
             picker.setFrom(p, c, true);
             picker.apply(s, b);
-            if (final) p.remember(c);
+            if (final) s.rememberColor(c);
         },
         .alpha_input => if (num) |v| {
             p.alpha = std.math.clamp(v, 0, 100) / 100;

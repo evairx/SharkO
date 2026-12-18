@@ -315,6 +315,30 @@ test "manifest round trip replaces slides" {
     }
 }
 
+test "manifest keeps the presentation's recent colors" {
+    var d = model.Deck.init(a);
+    defer d.deinit();
+    _ = d.recent_colors.remember(0xFF112233);
+    _ = d.recent_colors.remember(0x80445566);
+    const bytes = try json.encodeManifest(a, &d);
+    defer a.free(bytes);
+    var out = model.Deck.init(a);
+    defer out.deinit();
+    try json.decodeManifest(a, bytes, &out);
+    try eq(@as(usize, 2), out.recent_colors.slice().len);
+    try eq(@as(u32, 0xFF445566), out.recent_colors.slice()[0]);
+    try eq(@as(u32, 0xFF112233), out.recent_colors.slice()[1]);
+    var old = model.Deck.init(a);
+    defer old.deinit();
+    try json.decodeManifest(a, "{\"recent_colors\":[\"#ABCDEF\",5,\"nope\"]}", &old);
+    try eq(@as(usize, 1), old.recent_colors.slice().len);
+    try eq(@as(u32, 0xFFABCDEF), old.recent_colors.slice()[0]);
+    var none = model.Deck.init(a);
+    defer none.deinit();
+    try json.decodeManifest(a, "{}", &none);
+    try eq(@as(usize, 0), none.recent_colors.slice().len);
+}
+
 test "decode is tolerant with minimal hand written json" {
     const texts = "[{\"id\":3,\"text\":\"Hi\",\"geo\":{\"left\":10,\"top\":20.5,\"width\":100,\"height\":30},\"unknown\":[1,{\"x\":null}]}," ++
         "{\"id\":8,\"text\":\"huérfano\"}]";

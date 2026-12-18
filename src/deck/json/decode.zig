@@ -56,6 +56,16 @@ pub fn manifest(a: std.mem.Allocator, bytes: []const u8, deck: *model.Deck) Erro
     }
     const version: u32 = @intCast(try value.optInt(root, "version", 0, std.math.maxInt(u32), deck.version));
     const next: u32 = @intCast(try value.optInt(root, "next_slide", 0, std.math.maxInt(u32), deck.next_slide));
+    var recent: model.RecentColors = .{};
+    if (value.get(root, "recent_colors")) |rv| switch (rv) {
+        .array => |arr| for (arr.items) |x| {
+            if (recent.len >= model.max_recent_colors) break;
+            const c = value.color(x) catch continue;
+            recent.items[recent.len] = c | 0xFF000000;
+            recent.len += 1;
+        },
+        else => {},
+    };
 
     deck.title.deinit(deck.a);
     for (deck.slides.items) |*s| s.deinit(deck.a);
@@ -68,6 +78,7 @@ pub fn manifest(a: std.mem.Allocator, bytes: []const u8, deck: *model.Deck) Erro
     deck.theme = theme;
     deck.version = version;
     deck.next_slide = next;
+    deck.recent_colors = recent;
 }
 
 pub fn slide(a: std.mem.Allocator, texts: []const u8, skeleton: []const u8, s: *model.Slide) Error!void {

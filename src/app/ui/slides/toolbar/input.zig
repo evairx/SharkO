@@ -258,7 +258,7 @@ pub fn pointer(s: *SlidesState, b: *BarState, kind: ui.TextPointerKind, x: f32, 
         .up => {
             if (b.press == 0) return false;
             const p = &b.picker;
-            if (p.drag == .sv or p.drag == .hue) p.remember(p.current());
+            if (p.drag == .sv or p.drag == .hue or p.drag == .alpha) s.rememberColor(p.current());
             if (p.drag == .angle and !b.press_moved) fields.focus(s, b, hid(.angle, 0));
             p.drag = .none;
             b.press = 0;

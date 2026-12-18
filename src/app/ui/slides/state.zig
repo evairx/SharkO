@@ -236,17 +236,31 @@ pub const SlidesState = struct {
     }
 
     pub fn undo(self: *SlidesState) void {
+        const recent = self.doc.recent_colors;
         if (self.hist.undo(&self.doc, &self.current)) {
+            self.doc.recent_colors = recent;
             self.editing = null;
             self.changed();
         }
     }
 
     pub fn redo(self: *SlidesState) void {
+        const recent = self.doc.recent_colors;
         if (self.hist.redo(&self.doc, &self.current)) {
+            self.doc.recent_colors = recent;
             self.editing = null;
             self.changed();
         }
+    }
+
+    /// Adds a color to this presentation's recent colors (saved with the deck).
+    pub fn rememberColor(self: *SlidesState, c: u32) void {
+        if ((c >> 24) == 0) return;
+        if (!self.doc.recent_colors.remember(c)) return;
+        self.dirty = true;
+        self.changed_ns = w.clockNow();
+        if (self.phase != .offline) self.phase = .idle;
+        self.touch();
     }
 
     pub fn selectionChanged(self: *SlidesState) void {
@@ -269,6 +283,7 @@ pub fn editKey(comptime tag: []const u8, id: u32) u64 {
 }
 
 test {
+    _ = @import("kit.zig");
     _ = @import("input.zig");
     _ = @import("text_edit.zig");
     _ = @import("overlay.zig");

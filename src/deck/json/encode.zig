@@ -282,6 +282,15 @@ pub fn manifest(a: std.mem.Allocator, deck: *const model.Deck) E![]u8 {
     try t.end();
     try o.key("next_slide");
     try emit.int(w, deck.next_slide);
+    if (deck.recent_colors.len > 0) {
+        try o.key("recent_colors");
+        var rc = try Arr.begin(w);
+        for (deck.recent_colors.slice()) |col| {
+            try rc.next();
+            try emit.color(w, col);
+        }
+        try rc.end();
+    }
     try o.key("slides");
     var arr = try Arr.begin(w);
     for (deck.slides.items) |*s| {
