@@ -227,6 +227,7 @@ pub fn buildUi(a: std.mem.Allocator, state: *AppState) !*ui.Element {
         .ctx = &state.board,
     }, .{ .f = AppState.onBack, .ctx = state });
     const version_row = try buildVersion(a, state);
+    ui.hud.version_text = motor.window.app_version;
     ui.hud.anchor_fn = scene.hudAnchor;
     ui.hud.anchor_ctx = state;
     const chrome = try ui.div(a);

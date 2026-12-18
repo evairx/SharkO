@@ -110,15 +110,9 @@ pub fn buildLoader(a: std.mem.Allocator, state: *AppState) !*ui.Element {
 /// Height of the row that holds the version and, after F1, the HUD.
 pub const status_row_h: f32 = 24;
 
-/// First screen and agent picker: the version sits at the bottom left with a
-/// free slot after it where the F1 HUD draws, so the two never overlap and
-/// nothing of the app lives in that corner. It lives in the first screen's
-/// layer, so it slides away with it; the workspace has its own status bar.
+/// The F1 HUD's spot at the bottom left, the same on every screen. The
+/// version shows only inside the HUD, after FPS, ms and the render API.
 pub fn buildVersion(a: std.mem.Allocator, state: *AppState) !*ui.Element {
-    const label = try ui.textNode(a, motor.window.app_version orelse "");
-    _ = label.fontSize(13).fontWeight(700).colorHex(0xDCEFFB).with(.{ .pointer = false });
-    try ui.motionStore(a, label, &state.version_motion);
-
     const slot = try ui.div(a);
     _ = slot.w(ui.px(1)).h(ui.px(status_row_h)).flexShrink(0).with(.{ .pointer = false });
     state.hud_slot_intro = slot;
@@ -127,7 +121,7 @@ pub fn buildVersion(a: std.mem.Allocator, state: *AppState) !*ui.Element {
     _ = row.absolute().left(16).bottom(0).h(ui.px(status_row_h))
         .flex().itemsCenter().gap(12)
         .with(.{ .pointer = false })
-        .children(&.{ label, slot });
+        .children(&.{slot});
 
     return row;
 }

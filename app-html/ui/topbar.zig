@@ -260,22 +260,21 @@ pub fn buildTopBar(a: std.mem.Allocator, bar_state: *TopBar, pages: ?PillToggle,
         .children(&.{ pages_hold, chat_hold, minimize_btn, maximize_btn, close_btn })
         .on_click_fn(TopBar.onPill, null);
 
-    const slides_btn = try toggleButton(a, slides_svg, &bar_state.strip_shown, TopBar.onSlides, bar_state);
-    const slides_chip = try ui.div(a);
-    _ = slides_chip.flexShrink(0).flex().itemsCenter().p(3).rounded(999)
-        .bgColor(ui.rgba(pill_bg)).with(.{ .shadow = pill_shadow })
-        .children(&.{slides_btn})
-        .on_click_fn(TopBar.onPill, null);
-    // Appears with PPT mode: pops in from smaller, leaves quickly.
-    _ = try fx.presence(a, slides_chip, &bar_state.slides_on, .flex, pop_in);
-
+    // Back arrow and, in PPT mode, the slides button share one pill, split by
+    // a thin line like the window pill.
     const back_btn = try iconButton(a, back_svg, button_hover_bg, back.f, back.ctx);
-    const back_chip = try ui.div(a);
-    _ = back_chip.flexShrink(0).flex().itemsCenter().p(3).rounded(999)
+    const slides_divider = try ui.div(a);
+    _ = slides_divider.w(ui.px(1)).h(ui.px(18)).flexShrink(0).margin(.{ .left = 4, .right = 4 }).bgColor(ui.rgba(divider_color));
+    const slides_btn = try toggleButton(a, slides_svg, &bar_state.strip_shown, TopBar.onSlides, bar_state);
+    const slides_hold = try ui.div(a);
+    _ = slides_hold.flexShrink(0).flex().itemsCenter().gap(2).children(&.{ slides_divider, slides_btn });
+    _ = try fx.presence(a, slides_hold, &bar_state.slides_on, .flex, pop_in);
+    const nav_pill = try ui.div(a);
+    _ = nav_pill.flexShrink(0).flex().itemsCenter().p(3).gap(2).rounded(999)
         .bgColor(ui.rgba(pill_bg)).with(.{ .shadow = pill_shadow })
-        .children(&.{back_btn})
+        .children(&.{ back_btn, slides_hold })
         .on_click_fn(TopBar.onPill, null);
-    _ = try fx.presence(a, back_chip, &bar_state.ws_shown, .flex, pop_in);
+    _ = try fx.presence(a, nav_pill, &bar_state.ws_shown, .flex, pop_in);
 
     const bar = try ui.div(a);
     switch (slides_side) {
@@ -283,7 +282,7 @@ pub fn buildTopBar(a: std.mem.Allocator, bar_state: *TopBar, pages: ?PillToggle,
             const spacer = try ui.div(a);
             _ = spacer.flex1().h(ui.px(1)).passThrough();
             _ = bar.absolute().top(bar_top).left(8).right(8).z(90).flex().itemsCenter().gap(8).passThrough()
-                .children(&.{ back_chip, spacer, slides_chip, pill });
+                .children(&.{ spacer, nav_pill, pill });
             return bar;
         },
         .left => {
@@ -292,7 +291,7 @@ pub fn buildTopBar(a: std.mem.Allocator, bar_state: *TopBar, pages: ?PillToggle,
             // Spans the width only to push the chips apart: its empty middle
             // must not swallow clicks meant for what lies under it.
             _ = bar.absolute().top(bar_top).left(8).right(8).z(90).flex().itemsCenter().gap(8).passThrough()
-                .children(&.{ back_chip, slides_chip, spacer, pill });
+                .children(&.{ nav_pill, spacer, pill });
             return bar;
         },
     }

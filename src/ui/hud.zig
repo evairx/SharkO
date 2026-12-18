@@ -19,6 +19,9 @@ pub const AnchorFn = *const fn (ctx: ?*anyopaque) ?layout.Rect;
 pub var anchor_fn: ?AnchorFn = null;
 pub var anchor_ctx: ?*anyopaque = null;
 
+/// Text for the HUD's last line (the app's version). Empty or null hides it.
+pub var version_text: ?[]const u8 = null;
+
 fn currentAnchor() ?layout.Rect {
     const f = anchor_fn orelse return null;
     return f(anchor_ctx);
@@ -52,6 +55,7 @@ pub const Hud = if (!build_options.devtools) struct {
     fps_el: *element.Element,
     ms_el: *element.Element,
     api_el: *element.Element,
+    ver_el: *element.Element,
 
     frames: i32 = 0,
     since_ns: i64 = 0,
@@ -83,9 +87,10 @@ pub const Hud = if (!build_options.devtools) struct {
         const l_fps = try makeLine(a, col_value);
         const l_ms = try makeLine(a, col_value);
         const l_api = try makeLine(a, col_value);
+        const l_ver = try makeLine(a, col_value);
 
         const panel = try element.Element.create(a, .div);
-        _ = panel.flex().itemsCenter().gap(10).p2(2, 8).rounded(6).bg(0xB4000000).children(&.{ l_fps, l_ms, l_api });
+        _ = panel.flex().itemsCenter().gap(10).p2(2, 8).rounded(6).bg(0xB4000000).children(&.{ l_fps, l_ms, l_api, l_ver });
 
         const root = try element.Element.create(a, .div);
         _ = root.flex().itemsStart().p4(default_top, 0, 0, default_left).fontSize(12).children(&.{panel});
@@ -98,6 +103,7 @@ pub const Hud = if (!build_options.devtools) struct {
             .fps_el = l_fps.kids.items[0],
             .ms_el = l_ms.kids.items[0],
             .api_el = l_api.kids.items[0],
+            .ver_el = l_ver.kids.items[0],
         };
     }
 
@@ -184,6 +190,7 @@ pub const Hud = if (!build_options.devtools) struct {
         if (!self.started or g != self.gen) {
             self.gen = g;
             self.setStatic(ts, self.api_el, rr.getInfo().api);
+            self.setStatic(ts, self.ver_el, version_text orelse "");
         }
 
         var just_started = false;
