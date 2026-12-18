@@ -21,7 +21,6 @@ pub fn paintOcean(rr: *gpu.Renderer, x: f32, y: f32, width: f32, height: f32, sc
     fitChat(self);
     const now = w.clockNow();
     _ = fx.step(now);
-    self.top_bar.sync(self.view_workspace.get(), self.is_ppt.get(), self.is_board.get());
     self.top_bar.animatePanels(now);
     slides.tick(self, now);
     self.ocean_mutex.lock();
@@ -39,6 +38,9 @@ pub fn paintOcean(rr: *gpu.Renderer, x: f32, y: f32, width: f32, height: f32, sc
     self.workspace_offset.set(.{ view_w - pan_px, 0 });
     self.composer_layer_shown.set(pan < 1 or target < 1);
     self.workspace_shown.set(pan > 0 or target > 0);
+    // The workspace's own buttons wait until it has fully arrived and stands still.
+    const settled = self.view_workspace.get() and !self.transition_active.get() and pan >= 1 and target >= 1;
+    self.top_bar.sync(settled, self.is_ppt.get(), self.is_board.get(), now);
     agents.revealWhenWaiting(self);
     if (self.ocean.takeReveal()) self.composer_visible.set(true);
     if (self.ocean.intro.phase == .settled) self.intro_active.set(false);

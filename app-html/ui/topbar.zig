@@ -66,6 +66,9 @@ pub const Action = struct {
 pub const SlidesSide = enum { left, right };
 pub const slides_side: SlidesSide = .left;
 
+/// Pause between the workspace standing still and its buttons popping in.
+const settle_delay_ns: i64 = 220 * std.time.ns_per_ms;
+
 pub const TopBar = struct {
     ready: bool = false,
     chat_shown: ui.Store(bool) = undefined,
@@ -75,12 +78,13 @@ pub const TopBar = struct {
     ws_shown: ui.Store(bool) = undefined,
     slides_on: ui.Store(bool) = undefined,
     pages_on: ui.Store(bool) = undefined,
+    settled_since: i64 = 0,
     chat_panel: panel_anim.Panel = .{},
     strip_panel: panel_anim.Panel = .{},
 
     pub fn init(self: *TopBar, a: std.mem.Allocator) void {
         if (self.ready) return;
-        self.chat_shown = ui.stores(bool, a, true);
+        self.chat_shown = ui.stores(bool, a, false);
         self.strip_shown = ui.stores(bool, a, false);
         self.ws_shown = ui.stores(bool, a, false);
         self.slides_on = ui.stores(bool, a, false);
@@ -128,8 +132,16 @@ pub const TopBar = struct {
     }
 
     /// Runs every frame: which screen-specific buttons the bar shows now.
-    pub fn sync(self: *TopBar, in_workspace: bool, ppt: bool, board: bool) void {
+    /// `settled` is true once the workspace has fully arrived; the buttons pop
+    /// in a moment after that, and leave at once when it stops being true.
+    pub fn sync(self: *TopBar, settled: bool, ppt: bool, board: bool, now_ns: i64) void {
         if (!self.ready) return;
+        if (!settled) {
+            self.settled_since = 0;
+        } else if (self.settled_since == 0) {
+            self.settled_since = now_ns;
+        }
+        const in_workspace = settled and now_ns - self.settled_since >= settle_delay_ns;
         setIf(&self.ws_shown, in_workspace);
         setIf(&self.slides_on, in_workspace and ppt);
         setIf(&self.pages_on, in_workspace and board);
