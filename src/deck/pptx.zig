@@ -1,5 +1,7 @@
 const std = @import("std");
 const model = @import("model.zig");
+pub const font = @import("pptx/font.zig");
+pub const raster = @import("pptx/raster.zig");
 
 pub const Error = error{ OutOfMemory, Empty, WriteFailed, PathTooLong };
 
