@@ -4,13 +4,11 @@ const ui = motor.ui;
 const model = motor.deck.model;
 const ops = motor.deck.ops;
 const fx = @import("../../fx.zig");
-const topbar = @import("../../topbar.zig");
 const kit = @import("../kit.zig");
 const files = @import("files.zig");
 const state = @import("../state.zig");
 const SlidesState = state.SlidesState;
 
-pub const bar_left: f32 = 16;
 const shape_fill: u32 = 0xFF1E88C8;
 
 const Shape = struct { kind: model.ShapeKind, name: []const u8, svg: []const u8 };
@@ -61,21 +59,25 @@ fn button(a: std.mem.Allocator, s: *SlidesState, svg: []const u8, tip: []const u
     return kit.tip(a, s, b, tip);
 }
 
-pub fn build(a: std.mem.Allocator, s: *SlidesState) !*ui.Element {
+pub fn group(a: std.mem.Allocator, s: *SlidesState) !*ui.Element {
     const ins = &s.frame.insert;
-    const col = try ui.div(a);
-    _ = col.flex().flexCol().itemsCenter().gap(4).children(&.{
+    const row = try ui.div(a);
+    _ = row.flex().itemsCenter().gap(4).children(&.{
         try button(a, s, kit.svg_text, "Cuadro de texto", onText, null),
         try button(a, s, kit.svg_shapes, "Formas", onShapes, &ins.shapes_open),
         try button(a, s, kit.svg_image, "Imagen desde tu PC", onImage, null),
         try button(a, s, kit.svg_table, "Tabla de 3 × 3", onTable, null),
-        try kit.hsep(a),
+    });
+    return row;
+}
+
+pub fn history(a: std.mem.Allocator, s: *SlidesState) !*ui.Element {
+    const row = try ui.div(a);
+    _ = row.flex().itemsCenter().gap(4).children(&.{
         try button(a, s, kit.svg_undo, "Deshacer (Ctrl+Z)", onUndo, null),
         try button(a, s, kit.svg_redo, "Rehacer (Ctrl+Y)", onRedo, null),
     });
-    const bar = try kit.shell(a);
-    _ = bar.absolute().left(bar_left).top(topbar.height + 8).p(6).z(20).children(&.{col});
-    return bar;
+    return row;
 }
 
 pub fn buildShapes(a: std.mem.Allocator, s: *SlidesState) !*ui.Element {
@@ -89,13 +91,14 @@ pub fn buildShapes(a: std.mem.Allocator, s: *SlidesState) !*ui.Element {
         cells[i] = try kit.tip(a, s, b, sh.name);
     }
     const grid = try ui.div(a);
-    _ = grid.w(ui.px(4 * kit.button_h + 3 * 4)).flex().gap(4).with(.{ .wrap = true }).children(&cells);
+    _ = grid.w(ui.px(7 * kit.button_h + 6 * 4)).flex().gap(4).with(.{ .wrap = true }).children(&cells);
     const head = try kit.caption(a, "Formas");
     const pop = try kit.darkShell(a);
-    _ = pop.absolute().left(bar_left + kit.button_h + 22).top(topbar.height + 8 + 6 + kit.button_h + 4).p(10).z(30)
-        .flex().flexCol().gap(8).children(&.{ head, grid });
+    _ = pop.p(10).flex().flexCol().gap(8).children(&.{ head, grid });
     _ = try fx.presence(a, pop, &ins.shapes_open, .flex, kit.panel_in);
-    return pop;
+    const wrap = try ui.div(a);
+    _ = wrap.absolute().left(0).right(0).bottom(66).z(30).flex().justifyCenter().passThrough().children(&.{pop});
+    return wrap;
 }
 
 fn center(s: *SlidesState, w: f32, h: f32) [2]f32 {

@@ -13,7 +13,7 @@ const app_state = @import("../app_state.zig");
 const files = @import("shell/files.zig");
 const strip = @import("shell/strip.zig");
 const insert = @import("shell/insert.zig");
-const decks = @import("shell/decks.zig");
+const bottom = @import("shell/bottom.zig");
 const SlidesState = state.SlidesState;
 const AppState = app_state.AppState;
 
@@ -22,7 +22,7 @@ pub const ShellState = struct {
     files: files.Files = .{},
     strip: strip.Strip = .{},
     insert: insert.Insert = .{},
-    decks: decks.Decks = .{},
+    bottom: bottom.Bottom = .{},
     seen_current: usize = std.math.maxInt(usize),
     seen_len: usize = std.math.maxInt(usize),
     seen_id: [64]u8 = undefined,
@@ -34,8 +34,7 @@ pub const ShellState = struct {
         self.files.init(a);
         self.strip.init(a);
         self.insert.init(a);
-        const s: *SlidesState = @alignCast(@fieldParentPtr("frame", self));
-        self.decks.init(a, s);
+        self.bottom.init(a);
     }
 
     pub fn deinit(self: *ShellState) void {
@@ -43,7 +42,7 @@ pub const ShellState = struct {
         const s: *SlidesState = @alignCast(@fieldParentPtr("frame", self));
         if (self.files.started) files.flush(s);
         self.files.deinit();
-        self.decks.deinit();
+        self.bottom.deinit();
         self.insert.deinit();
         self.strip.deinit();
         self.inited = false;
@@ -71,10 +70,8 @@ pub fn build(a: std.mem.Allocator, app: *AppState) !*ui.Element {
     const stage = try ui.div(a);
     _ = stage.relative().flex1().hFull().minW(ui.px(0)).children(&.{
         canvas,
-        try insert.build(a, s),
         try insert.buildShapes(a, s),
-        try decks.buildBar(a, s),
-        try decks.buildList(a, s),
+        try bottom.build(a, s),
         bar,
         tip,
     });
@@ -87,13 +84,13 @@ pub fn build(a: std.mem.Allocator, app: *AppState) !*ui.Element {
 
 pub fn onChange(s: *SlidesState) void {
     if (!s.frame.inited) return;
-    decks.sync(s);
+    bottom.sync(s);
     strip.sync(s);
 }
 
 pub fn closeMenus(s: *SlidesState) bool {
     if (!s.frame.inited) return false;
-    var any = decks.closeList(s);
+    var any = false;
     if (s.frame.insert.shapes_open.get()) {
         s.frame.insert.shapes_open.set(false);
         any = true;
@@ -105,10 +102,7 @@ pub fn tick(app: *AppState, now_ns: i64) void {
     const s = &app.slides;
     if (!s.inited or !s.frame.inited) return;
     const sh = &s.frame;
-    if (!sh.files.started) {
-        files.start(s);
-        decks.syncTitle(s);
-    }
+    if (!sh.files.started) files.start(s);
     if (files.takePicked(s)) s.touch();
     _ = files.autosave(s, now_ns);
     const id = s.doc.id.slice();
@@ -118,12 +112,11 @@ pub fn tick(app: *AppState, now_ns: i64) void {
             const n = @min(id.len, sh.seen_id.len);
             @memcpy(sh.seen_id[0..n], id[0..n]);
             sh.seen_id_len = n;
-            decks.syncTitle(s);
         }
         sh.seen_current = s.current;
         sh.seen_len = s.doc.slides.items.len;
-        decks.sync(s);
+        bottom.sync(s);
         strip.sync(s);
     }
-    decks.tick(s, now_ns);
+    bottom.tick(s, now_ns);
 }
