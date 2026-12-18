@@ -1,0 +1,40 @@
+name: PR title
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+    branches: [canary, rc, production]
+
+permissions:
+  contents: read
+
+jobs:
+  title:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check the title and the target branch
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+          HEAD: ${{ github.event.pull_request.head.ref }}
+          BASE: ${{ github.event.pull_request.base.ref }}
+        run: |
+          printf 'PR de %s a %s: %s\n' "$HEAD" "$BASE" "$TITLE"
+          case "$BASE:$HEAD" in
+            rc:canary|production:rc|canary:rc)
+              echo "PR entre ramas de versiones: no necesita título de commit."
+              exit 0 ;;
+          esac
+          if [ "$BASE" = production ]; then
+            echo "::error::A production solo llega rc, con un PR de rc a production."
+            exit 1
+          fi
+          RE='^(feat|fix|perf|refactor|docs|test|ci|build|chore|style)(\([a-z0-9-]+\))?!?: [^ ].*'
+          if ! printf '%s' "$TITLE" | grep -Eq "$RE"; then
+            echo "::error::El título debe ser un Conventional Commit: <tipo>(<área>): <descripción>, con tipo feat, fix, perf, refactor, docs, test, ci, build, chore o style (y ! si rompe compatibilidad)."
+            exit 1
+          fi
+          if [ "$BASE" = rc ] && ! printf '%s' "$TITLE" | grep -Eq '^fix(\([a-z0-9-]+\))?: '; then
+            echo "::error::A rc solo entran arreglos (fix:). Lo demás va a canary."
+            exit 1
+          fi
+          echo "Título correcto."

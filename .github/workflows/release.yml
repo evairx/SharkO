@@ -1,0 +1,301 @@
+name: Release
+
+on:
+  push:
+    branches: [canary, rc, production]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  ZIG_VERSION: 0.14.1
+  EXE_TARGET: x86_64-windows
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      channel: ${{ steps.plan.outputs.channel }}
+      publish: ${{ steps.plan.outputs.publish }}
+      version: ${{ steps.plan.outputs.version }}
+      tag: ${{ steps.plan.outputs.tag }}
+      app_name: ${{ steps.plan.outputs.app_name }}
+      devtools: ${{ steps.plan.outputs.devtools }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Channel, version and whether to publish
+        id: plan
+        env:
+          CHANNEL: ${{ github.ref_name }}
+          EVENT: ${{ github.event_name }}
+          CREATED: ${{ github.event.created }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          case "$CHANNEL" in
+            canary) APP=app-html-canary; DEV=true ;;
+            rc) APP=app-html-rc; DEV=true ;;
+            production) APP=app-html; DEV=false ;;
+            *) echo "::error::La rama $CHANNEL no publica versiones."; exit 1 ;;
+          esac
+          PUBLISH=true
+          if [ "$EVENT" = push ] && [ "$CREATED" = true ] && [ "$CHANNEL" != canary ]; then
+            echo "La rama $CHANNEL se acaba de crear: no publica hasta que reciba su primer PR."
+            PUBLISH=false
+          elif [ "$EVENT" = push ] && [ "$CREATED" != true ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            CHANGED="$(git diff --name-only "$BEFORE" "$GITHUB_SHA")"
+            printf 'Archivos cambiados:\n%s\n' "$CHANGED"
+            if [ -n "$CHANGED" ] && ! printf '%s\n' "$CHANGED" | grep -Ev '^(docs/|\.github/)|\.md$' >/dev/null; then
+              echo "Solo cambiaron docs, Markdown o .github: no se publica versión."
+              PUBLISH=false
+            fi
+          fi
+          VERSION="$(python3 .github/scripts/next_version.py "$CHANNEL")"
+          echo "Canal $CHANNEL, versión $VERSION, publicar: $PUBLISH"
+          {
+            echo "channel=$CHANNEL"
+            echo "publish=$PUBLISH"
+            echo "version=$VERSION"
+            echo "tag=v$VERSION"
+            echo "app_name=$APP"
+            echo "devtools=$DEV"
+          } >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: plan
+    if: needs.plan.outputs.publish == 'true'
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    env:
+      CHANNEL: ${{ needs.plan.outputs.channel }}
+      VERSION: ${{ needs.plan.outputs.version }}
+      TAG: ${{ needs.plan.outputs.tag }}
+      APP: ${{ needs.plan.outputs.app_name }}
+      DEVTOOLS: ${{ needs.plan.outputs.devtools }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Zig
+        uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29
+        with:
+          version: ${{ env.ZIG_VERSION }}
+
+      - name: Build the app (exe + DLL + pak + engine)
+        shell: bash
+        run: zig build -Dname="$APP" -Dlauncher=true -Dupdate_env="$CHANNEL" -Dapp_version="$VERSION" -Doptimize=ReleaseSmall -Dgui -Ddevtools="$DEVTOOLS" -Dperflog="$DEVTOOLS" --prefix .zig-out
+
+      - name: Stage release files
+        shell: bash
+        run: |
+          mkdir release
+          cp ".zig-out/bin/$APP.exe" "release/app-${EXE_TARGET}.exe"
+          cp ".zig-out/bin/$APP.dll" release/core.dll
+          cp ".zig-out/bin/$APP.engine.dll" release/engine.dll
+          cp ".zig-out/bin/$APP.pak" release/assets.pak
+          ls -l release
+
+      - name: Publish release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python .github/scripts/release_notes.py release notes.md title.txt
+          TITLE="$(cat title.txt)"
+          if [ "$CHANNEL" = production ]; then KIND="--latest"; else KIND="--prerelease"; fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release/* --clobber
+            gh release edit "$TAG" --title "$TITLE" --notes-file notes.md
+          else
+            gh release create "$TAG" release/* --target "$GITHUB_SHA" --title "$TITLE" --notes-file notes.md $KIND
+          fi
+
+  upload:
+    needs: [plan, build]
+    runs-on: ubuntu-latest
+    environment: R2
+    permissions:
+      contents: read
+    outputs:
+      uploaded: ${{ steps.r2.outputs.uploaded }}
+    env:
+      R2_ENDPOINT: https://794fba985baca5dedfebff9d64777da4.r2.cloudflarestorage.com
+      R2_BUCKET: storage
+      CHANNEL: ${{ needs.plan.outputs.channel }}
+      VERSION: ${{ needs.plan.outputs.version }}
+      TAG: ${{ needs.plan.outputs.tag }}
+    steps:
+      - name: Download released files
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" \
+            -p "app-${EXE_TARGET}.exe" -p 'core.dll' -p 'assets.pak' -p 'engine.dll' -D release
+          ls -l release
+
+      - name: Upload to R2 (versions/<channel>/<version>/)
+        id: r2
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+        run: |
+          if [ -z "$AWS_ACCESS_KEY_ID" ] || [ -z "$AWS_SECRET_ACCESS_KEY" ]; then
+            echo "::warning::Faltan los secrets R2_ACCESS_KEY_ID y R2_SECRET_ACCESS_KEY del environment R2: esta versión no se sube a R2 y el worker no podrá entregarla."
+            echo "uploaded=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          PREFIX="versions/${CHANNEL}/${VERSION}"
+          for pair in "app-${EXE_TARGET}.exe app.exe" "core.dll core.dll" "assets.pak assets.pak" "engine.dll engine.dll"; do
+            set -- $pair
+            SRC="release/$1"; KEY="$PREFIX/$2"
+            SHA="$(sha256sum "$SRC" | cut -d' ' -f1)"
+            aws s3api put-object --endpoint-url "$R2_ENDPOINT" --bucket "$R2_BUCKET" --key "$KEY" \
+              --body "$SRC" --content-type application/octet-stream --metadata "sha256=$SHA" > /dev/null
+            GOT="$(aws s3api head-object --endpoint-url "$R2_ENDPOINT" --bucket "$R2_BUCKET" --key "$KEY" --query ContentLength --output text)"
+            WANT="$(stat -c %s "$SRC")"
+            if [ "$GOT" != "$WANT" ]; then
+              echo "::error::$KEY quedó con $GOT bytes en R2, no $WANT"
+              exit 1
+            fi
+            echo "Subí $KEY: $WANT bytes, sha256 $SHA"
+          done
+          echo "uploaded=true" >> "$GITHUB_OUTPUT"
+
+  record:
+    needs: [plan, build, upload]
+    runs-on: ubuntu-latest
+    environment: TURSO
+    permissions:
+      contents: read
+    env:
+      CHANNEL: ${{ needs.plan.outputs.channel }}
+      VERSION: ${{ needs.plan.outputs.version }}
+      TAG: ${{ needs.plan.outputs.tag }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download released files
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" \
+            -p "app-${EXE_TARGET}.exe" -p 'core.dll' -p 'assets.pak' -p 'engine.dll' -D release
+          ls -l release
+
+      - name: Record version in Turso
+        env:
+          TURSO_URL: ${{ secrets.URL }}
+          TURSO_TOKEN: ${{ secrets.TOKEN }}
+          VERSION_TAG: ${{ needs.plan.outputs.version }}
+          RELEASE_TAG: ${{ needs.plan.outputs.tag }}
+          COMMIT_SHA: ${{ github.sha }}
+          BRANCH: ${{ github.ref_name }}
+          CI_RUN_ID: ${{ github.run_id }}
+          DEPLOY_ENV: ${{ needs.plan.outputs.channel }}
+          R2_BUCKET: ${{ needs.upload.outputs.uploaded == 'true' && 'storage' || '' }}
+          PUSHER: ${{ github.actor }}
+        run: |
+          export REASON="Push a ${BRANCH} por ${PUSHER}: $(git log -1 --pretty=%s)"
+          python3 .github/scripts/turso_record.py "release/app-${EXE_TARGET}.exe" release/core.dll release/assets.pak release/engine.dll
+
+      - name: Check the Worker serves this version
+        if: needs.upload.outputs.uploaded == 'true'
+        continue-on-error: true
+        env:
+          WORKER: https://versiones.akongamer14.workers.dev/
+        run: |
+          for i in 1 2 3 4 5 6; do
+            BODY="$(curl -sS -H 'v: latest' -H "env: $CHANNEL" -H 'Accept: text/plain' "$WORKER" || true)"
+            if printf '%s\n' "$BODY" | grep -qx "version=$VERSION"; then break; fi
+            echo "El worker aún no dice $VERSION (intento $i): $BODY"
+            sleep 10
+          done
+          printf '%s\n' "$BODY"
+          printf '%s\n' "$BODY" | grep -qx "version=$VERSION" || { echo "::warning::El worker no entrega $VERSION como la última de $CHANNEL."; exit 1; }
+          curl -sS -f -H "v: $VERSION" -H "env: $CHANNEL" -H 'f: core.dll' -o core.dll "$WORKER"
+          WANT="$(sha256sum release/core.dll | cut -d' ' -f1)"
+          GOT="$(sha256sum core.dll | cut -d' ' -f1)"
+          [ "$GOT" = "$WANT" ] || { echo "::warning::core.dll del worker no coincide ($GOT, se esperaba $WANT)"; exit 1; }
+          echo "El worker entrega $VERSION de $CHANNEL y su core.dll coincide (sha256 $GOT)."
+
+  prune:
+    needs: [plan, record]
+    if: needs.plan.outputs.channel != 'production'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Keep the newest release of this channel and 3 older
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CHANNEL: ${{ needs.plan.outputs.channel }}
+          TAG: ${{ needs.plan.outputs.tag }}
+          KEEP: 4
+        run: |
+          : > releases.tsv
+          page=1
+          while :; do
+            gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100&page=$page" \
+              --jq '.[] | [.created_at, .tag_name, .prerelease, .draft] | @tsv' > page.tsv
+            [ -s page.tsv ] || break
+            cat page.tsv >> releases.tsv
+            page=$((page + 1))
+          done
+          PATTERN="^v[0-9]+\.[0-9]+\.[0-9]+-${CHANNEL}\.[0-9]+$"
+          awk -F'\t' -v re="$PATTERN" '$2 ~ re && $3 == "true" && $4 == "false"' releases.tsv | sort -r > mine.tsv
+          echo "Releases de $CHANNEL: $(wc -l < mine.tsv)"
+          head -n "$KEEP" mine.tsv | cut -f2 > keep.txt
+          echo "Se quedan: $(tr '\n' ' ' < keep.txt)"
+          grep -qx "$TAG" keep.txt || { echo "::error::La release recién publicada no está entre las que se quedan."; exit 1; }
+          for tag in $(tail -n +"$((KEEP + 1))" mine.tsv | cut -f2); do
+            gh release delete "$tag" -R "$GITHUB_REPOSITORY" --cleanup-tag --yes
+            echo "Borrada $tag (release y tag)"
+          done
+
+  backmerge:
+    needs: [plan, record]
+    if: needs.plan.outputs.channel == 'rc'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Merge rc back into canary
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          CODE="$(curl -sS -o merge.json -w '%{http_code}' -X POST \
+            -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/merges" \
+            -d "{\"base\":\"canary\",\"head\":\"$GITHUB_SHA\",\"commit_message\":\"chore: traer $VERSION de rc a canary\"}")"
+          echo "GitHub respondió HTTP $CODE"
+          case "$CODE" in
+            201) echo "rc quedó unida a canary." ;;
+            204) echo "canary ya tenía todo lo de rc." ;;
+            *)
+              if gh api "repos/$GITHUB_REPOSITORY/pulls?state=open&base=canary&head=${GITHUB_REPOSITORY_OWNER}:rc" --jq 'length' | grep -qx 0; then
+                gh api "repos/$GITHUB_REPOSITORY/pulls" -f base=canary -f head=rc \
+                  -f title="chore: traer $VERSION de rc a canary" \
+                  -f body="rc no se pudo unir sola a canary (HTTP $CODE). Resuelve los conflictos conservando el trabajo de ambos lados y únelo con merge commit."
+                echo "Abrí un PR de rc a canary."
+              else
+                echo "Ya hay un PR abierto de rc a canary."
+              fi
+              ;;
+          esac

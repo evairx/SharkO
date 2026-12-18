@@ -3,6 +3,9 @@ name: Branch build
 on:
   push:
     branches-ignore:
+      - canary
+      - rc
+      - production
       - main
       - 'ci-smoke-**'
   workflow_dispatch:
@@ -16,7 +19,6 @@ concurrency:
 
 env:
   ZIG_VERSION: 0.14.1
-  BUILD_NAME: app-html-branch
 
 jobs:
   build:
@@ -59,49 +61,16 @@ jobs:
         shell: bash
         run: zig build -Dname=app-html -Doptimize=ReleaseSmall -Dgui -Ddevtools=false -Dperflog=false --prefix .zig-release
 
-      - name: Branch build (dev, exe + DLL + pak + engine)
+      - name: Canary launcher build (exe + DLL + pak + engine)
         shell: bash
-        run: zig build -Dname="$BUILD_NAME" -Dlauncher=true -Doptimize=ReleaseSmall -Dgui -Ddevtools=true -Dperflog=true --prefix .zig-out
-
-      - name: Stage files
-        id: stage
-        shell: bash
-        run: |
-          SHORT="${GITHUB_SHA::7}"
-          SAFE="$(printf '%s' "$GITHUB_REF_NAME" | tr -c 'A-Za-z0-9._-' '-')"
-          mkdir -p build
-          for f in "$BUILD_NAME.exe" "$BUILD_NAME.dll" "$BUILD_NAME.pak" "$BUILD_NAME.engine.dll"; do
-            cp ".zig-out/bin/$f" "build/$f"
-          done
-          cat > build/LEEME.txt <<EOF
-          Build de prueba de la rama $GITHUB_REF_NAME (commit $SHORT).
-          Abre $BUILD_NAME.exe con los otros tres archivos al lado.
-          No se actualiza sola y guarda sus datos en %LOCALAPPDATA%\\$BUILD_NAME,
-          aparte de la versión dev instalada.
-          EOF
-          ls -l build
-          echo "name=build-$SAFE-$SHORT" >> "$GITHUB_OUTPUT"
-
-      - name: Upload build
-        id: upload
-        uses: actions/upload-artifact@v4
-        with:
-          name: ${{ steps.stage.outputs.name }}
-          path: build/*
-          retention-days: 14
-          if-no-files-found: error
+        run: zig build -Dname=app-html-canary -Dlauncher=true -Dupdate_env=canary -Doptimize=ReleaseSmall -Dgui -Ddevtools=true -Dperflog=true --prefix .zig-out
 
       - name: Summary
         shell: bash
-        env:
-          ARTIFACT_URL: ${{ steps.upload.outputs.artifact-url }}
-          ARTIFACT_NAME: ${{ steps.stage.outputs.name }}
         run: |
           {
-            echo "### Build de la rama \`$GITHUB_REF_NAME\` lista"
+            echo "### Rama \`$GITHUB_REF_NAME\` en verde"
             echo
-            echo "Pruebas: formato, unitarias, escena, Direct3D 11 y engine pasaron."
-            echo
-            echo "Descargar: [$ARTIFACT_NAME]($ARTIFACT_URL)"
+            echo "Formato, pruebas unitarias, escena, Direct3D 11, engine y las dos builds pasaron."
+            echo "La rama no publica nada: llega a la app canary cuando su PR se une a canary."
           } >> "$GITHUB_STEP_SUMMARY"
-          echo "Descargar: $ARTIFACT_URL"

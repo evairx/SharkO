@@ -11,7 +11,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: dev-release-refs/heads/main
+  group: turso-reset
   cancel-in-progress: false
 
 jobs:

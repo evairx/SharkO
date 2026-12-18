@@ -14,7 +14,7 @@ SOURCE = "github_actions"
 PLATFORM = "windows"
 
 LOOKUPS = [
-    ("environments", "code", ["dev", "prod"]),
+    ("environments", "code", ["dev", "prod", "canary", "rc", "production"]),
     ("sources", "code", ["human_admin", "ai", "github_actions"]),
     ("statuses", "code", ["active", "superseded"]),
     ("platforms", "code", ["windows", "linux", "macos"]),
@@ -207,19 +207,7 @@ def file_info(path, repo, release_tag, r2_base=None):
     }
 
 
-VERSION_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
-
-
-def version_number(tag):
-    m = VERSION_RE.match(tag or "")
-    if not m:
-        return None
-    major, minor, patch = (int(x) for x in m.groups())
-    return major * 100 + minor * 10 + patch
-
-
-def version_tag(n):
-    return f"{n // 100}.{n // 10 % 10}.{n % 10}"
+VERSION_RE = re.compile(r"^\d+\.\d+\.\d+(-(canary|rc)\.[1-9]\d*)?$")
 
 
 def run_version(db, run_id, deploy_env):
@@ -241,21 +229,6 @@ def deployed_tags(db, deploy_env):
     except QueryError:
         return []
     return [r["tag"] for r in rows]
-
-
-def next_version(db, run_id, deploy_env):
-    again = run_version(db, run_id, deploy_env)
-    if again:
-        print(f"La corrida {run_id} ya desplegó {again} en {deploy_env}: la repito con esa versión.", file=sys.stderr)
-        return again
-    tags = deployed_tags(db, deploy_env)
-    nums = [n for n in (version_number(t) for t in tags) if n is not None]
-    if not nums:
-        print(f"{deploy_env} no tiene versiones: empiezo en 0.0.1.", file=sys.stderr)
-        return version_tag(1)
-    last = max(nums)
-    print(f"La última versión de {deploy_env} es {version_tag(last)}.", file=sys.stderr)
-    return version_tag(last + 1)
 
 
 def check_schema(db):
@@ -318,20 +291,17 @@ def main():
     if args == ["--reset"]:
         reset(open_db(sqlite_path))
         return
-    if args == ["--next"]:
-        if not env.get("CI_RUN_ID"):
-            fail("falta la variable CI_RUN_ID")
-        print(next_version(open_db(sqlite_path), env["CI_RUN_ID"], env.get("DEPLOY_ENV", "dev")))
-        return
 
     need = ["VERSION_TAG", "RELEASE_TAG", "GITHUB_REPOSITORY", "COMMIT_SHA", "BRANCH", "CI_RUN_ID", "REASON"]
     missing = [k for k in need if not env.get(k)]
     if missing:
         fail("faltan variables: " + ", ".join(missing))
     tag = env["VERSION_TAG"]
-    if version_number(tag) is None or version_tag(version_number(tag)) != tag:
-        fail(f"la versión {tag} no es major.minor.patch con minor y patch de 0 a 9")
-    deploy_env = env.get("DEPLOY_ENV", "dev")
+    if not VERSION_RE.match(tag):
+        fail(f"la versión {tag} no es major.minor.patch, con -canary.N o -rc.N si es prerelease")
+    deploy_env = env.get("DEPLOY_ENV")
+    if deploy_env not in ("canary", "rc", "production"):
+        fail("DEPLOY_ENV debe ser canary, rc o production")
     commit, branch, run_id, reason = env["COMMIT_SHA"], env["BRANCH"], env["CI_RUN_ID"], env["REASON"]
 
     db = open_db(sqlite_path)
@@ -341,7 +311,7 @@ def main():
     if again and again != tag:
         fail(f"la corrida {run_id} ya desplegó {again} en {deploy_env}, no {tag}")
     if not again and tag in deployed_tags(db, deploy_env):
-        fail(f"{tag} ya está desplegada en {deploy_env} por otra corrida: pide la versión con --next")
+        fail(f"{tag} ya está desplegada en {deploy_env} por otra corrida")
 
     r2_base = None
     if env.get("R2_BUCKET"):

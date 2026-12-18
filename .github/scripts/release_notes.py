@@ -2,12 +2,18 @@
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 
 SHARED = ["engine.dll", "core.dll", "assets.pak"]
 ARCH_NAMES = {"x86_64": "x86_64 (64 bits)", "aarch64": "ARM64"}
 OS_NAMES = {"windows": "Windows", "linux": "Linux", "macos": "macOS"}
+CHANNEL_TAGS = {
+    "canary": re.compile(r"^v\d+\.\d+\.\d+-canary\.\d+$"),
+    "rc": re.compile(r"^v\d+\.\d+\.\d+-rc\.\d+$"),
+    "production": re.compile(r"^v\d+\.\d+\.\d+$"),
+}
 
 
 def run(*args):
@@ -40,7 +46,7 @@ def previous_tag(repo, channel, tag):
         releases.extend(batch)
         page += 1
     mine = [r for r in releases
-            if r["tag_name"].startswith(channel + "-") and r["tag_name"] != tag and not r["draft"]]
+            if CHANNEL_TAGS[channel].match(r["tag_name"]) and r["tag_name"] != tag and not r["draft"]]
     mine.sort(key=lambda r: r["created_at"], reverse=True)
     for r in mine:
         try:
@@ -71,7 +77,7 @@ def main():
         sys.exit("uso: release_notes.py <carpeta de archivos> <notas.md> <titulo.txt>")
     folder, notes_path, title_path = sys.argv[1:]
     version = os.environ["VERSION"]
-    channel = os.environ.get("CHANNEL", "dev")
+    channel = os.environ["CHANNEL"]
     tag = os.environ["TAG"]
     zig = os.environ["ZIG_VERSION"]
     repo = os.environ["GITHUB_REPOSITORY"]
@@ -79,7 +85,7 @@ def main():
     server = os.environ.get("GITHUB_SERVER_URL", "https://github.com")
     base = f"{server}/{repo}"
 
-    title = version if channel == "prod" else f"{version}-{channel}"
+    title = version
     prev = previous_tag(repo, channel, tag)
     log = commits(prev, sha)
 

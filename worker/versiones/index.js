@@ -5,7 +5,7 @@ const FILES = {
   "engine.dll": { release: /\.engine\.dll$/, type: "application/octet-stream" },
 };
 const CONTRACTS = ["exe_contract", "min_exe", "engine_contract", "min_engine"];
-const VERSION_RE = /^\d+\.\d+\.\d+$/;
+const VERSION_RE = /^\d+\.\d+\.\d+(-(canary|rc)\.[1-9]\d*)?$/;
 const CACHE_MS = 15_000;
 
 const cache = new Map();
@@ -29,15 +29,15 @@ async function handle(request, env) {
   if (url.pathname !== "/") return json({ error: "ruta", mensaje: "Usa GET / con los headers v, f y env." }, 404);
 
   const h = request.headers;
-  const deployEnv = (h.get("env") || "dev").trim().toLowerCase();
-  const allowed = (env.ENVS || "dev").split(",").map((s) => s.trim()).filter(Boolean);
+  const deployEnv = (h.get("env") || "production").trim().toLowerCase();
+  const allowed = (env.ENVS || "canary,rc,production").split(",").map((s) => s.trim()).filter(Boolean);
   if (!allowed.includes(deployEnv)) {
     return json({ error: "env", mensaje: `El entorno «${deployEnv}» no existe. Usa: ${allowed.join(", ")}.` }, 400);
   }
   let asked = (h.get("v") || "latest").trim().toLowerCase();
   if (asked === "lastest") asked = "latest";
   if (asked !== "latest" && !VERSION_RE.test(asked)) {
-    return json({ error: "version", mensaje: "El header v va como latest o x.y.z." }, 400);
+    return json({ error: "version", mensaje: "El header v va como latest, x.y.z, x.y.z-canary.N o x.y.z-rc.N." }, 400);
   }
   const file = (h.get("f") || "").trim().toLowerCase();
   if (file && !FILES[file]) {
