@@ -345,7 +345,13 @@ fn drawMedia(rr: *gpu.Renderer, e: *element.Element, b: layout.Rect, xf: interac
     const dh = image_h * k;
     const pw: i32 = @max(1, @as(i32, @intFromFloat(@round(dw))));
     const ph: i32 = @max(1, @as(i32, @intFromFloat(@round(dh))));
-    const img = ms.ensureImage(pw, ph, e.used_color, if (e.kind == .svg) k else 0) orelse return;
+    // The stroke scale is part of the SVG's raster cache key. Passed as the
+    // exact transform scale, an icon inside anything with an animated scale
+    // (hover lift, a panel popping in, a view fading in) was re-rasterized
+    // and its texture re-uploaded every frame. Eighths keep 100% to 200% DPI
+    // exact and leave a spring only a couple of variants to switch between.
+    const stroke_k = if (e.kind == .svg) @max(0.125, @round(k * 8) / 8) else 0;
+    const img = ms.ensureImage(pw, ph, e.used_color, stroke_k) orelse return;
     if (e.kind == .svg) {
         rr.drawImageRounded(@round(dx), @round(dy), @floatFromInt(pw), @floatFromInt(ph), img, scaleRadii(e.radius, k));
     } else {

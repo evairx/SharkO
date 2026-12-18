@@ -27,6 +27,25 @@ fn glyphKey(g: u16, size: f32, face: u8, font_id: u16) GlyphKey {
     return .{ .g = g, .size_bits = @bitCast(size), .face = face, .font_id = font_id };
 }
 
+/// The pixel size a glyph is rasterized and cached at.
+///
+/// Text under an animated scale (hover lifts, panels popping in, a view
+/// fading in, a canvas zooming) asks for a new float size every frame. Keyed
+/// on the exact float, every frame rasterized every glyph again and uploaded
+/// it, which filled the 2048x2048 atlas within a second or two; the atlas
+/// reset then threw away every cached glyph, text run and paint cache in the
+/// whole window, so the next frames re-rasterized everything. Sizes snap to
+/// a grid of at most 1% of the size (0.25 px up to 24 px, 0.5 px up to 48 px,
+/// 1 px above), so a spring only ever touches a handful of sizes and reuses
+/// them while it bounces. Whole and quarter sizes (every UI size at 100%,
+/// 125%, 150%, 175% and 200%) are unchanged. Callers keep advancing the pen
+/// with the exact size, so layout and positions do not move.
+pub fn rasterSize(size: f32) f32 {
+    if (!(size > 0) or !std.math.isFinite(size)) return size;
+    const step: f32 = if (size < 24) 0.25 else if (size < 48) 0.5 else 1;
+    return @max(step, @round(size / step) * step);
+}
+
 pub fn glyphX(pen: f32, shift: f32) f32 {
     return roundf(pen - shift);
 }
@@ -68,6 +87,10 @@ pub const Typesetter = struct {
     ascii: [3][128]u16 = [_][128]u16{[_]u16{0} ** 128} ** 3,
     ascii_ok: [3][128]bool = [_][128]bool{[_]bool{false} ** 128} ** 3,
     glyphs: std.AutoHashMapUnmanaged(GlyphKey, CachedGlyph) = .{},
+    /// Atlas generation the entries in `glyphs` belong to. When the atlas
+    /// resets, every entry points at cleared space, so the map is emptied
+    /// (it used to keep every size ever drawn and only grow).
+    glyphs_gen: i32 = 0,
     lines: std.ArrayListUnmanaged(Span) = .{},
     scratch: std.ArrayListUnmanaged(usize) = .{},
 
@@ -440,14 +463,16 @@ pub const Typesetter = struct {
         return self.cachedStyled(rr, g, size, false);
     }
 
-    pub fn cachedStyled(self: *Typesetter, rr: *gpu.Renderer, g: u16, size: f32, italic: bool) CachedGlyph {
+    pub fn cachedStyled(self: *Typesetter, rr: *gpu.Renderer, g: u16, size_in: f32, italic: bool) CachedGlyph {
+        const size = rasterSize(size_in);
         const k = glyphKey(g, size, @intFromEnum(self.face) + @as(u8, if (italic) 8 else 0), 0);
         if (self.lookup(rr, k)) |c| return c;
         const bm = (if (italic) self.font.rasterizeOblique(self.a, g, size) else self.font.rasterizeSnapped(self.a, g, size)) catch font_mod.Glyph{};
         return self.store(rr, k, bm);
     }
 
-    pub fn cachedFont(self: *Typesetter, rr: *gpu.Renderer, f: *const font_mod.Font, font_id: u16, g: u16, size: f32, italic: bool) CachedGlyph {
+    pub fn cachedFont(self: *Typesetter, rr: *gpu.Renderer, f: *const font_mod.Font, font_id: u16, g: u16, size_in: f32, italic: bool) CachedGlyph {
+        const size = rasterSize(size_in);
         const k = glyphKey(g, size, if (italic) 8 else 0, font_id);
         if (self.lookup(rr, k)) |c| return c;
         const bm = (if (italic) f.rasterizeOblique(self.a, g, size) else f.rasterizeSnapped(self.a, g, size)) catch font_mod.Glyph{};
@@ -456,7 +481,8 @@ pub const Typesetter = struct {
 
     pub const smooth_steps: u8 = 4;
 
-    pub fn cachedSmooth(self: *Typesetter, rr: *gpu.Renderer, g: u16, size: f32, step: u8) CachedGlyph {
+    pub fn cachedSmooth(self: *Typesetter, rr: *gpu.Renderer, g: u16, size_in: f32, step: u8) CachedGlyph {
+        const size = rasterSize(size_in);
         const q = @min(step, Typesetter.smooth_steps - 1);
         const k = glyphKey(g, size, @as(u8, @intFromEnum(self.face)) + 16 + @as(u8, q) * 32, 0);
         if (self.lookup(rr, k)) |c| return c;
@@ -466,6 +492,12 @@ pub const Typesetter = struct {
     }
 
     fn lookup(self: *Typesetter, rr: *gpu.Renderer, k: GlyphKey) ?CachedGlyph {
+        const gen = rr.atlasGeneration();
+        if (gen != self.glyphs_gen) {
+            self.glyphs.clearRetainingCapacity();
+            self.glyphs_gen = gen;
+            return null;
+        }
         const c = self.glyphs.get(k) orelse return null;
         if (c.w == 0 or c.atlas_version == rr.atlasGeneration()) return c;
         return null;
