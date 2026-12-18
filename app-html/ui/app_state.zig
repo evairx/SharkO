@@ -56,7 +56,6 @@ pub const AppState = struct {
     shell_elem: ?*ui.Element = null,
     composer_elem: ?*ui.Element = null,
     hud_slot_intro: ?*ui.Element = null,
-    hud_slot_bar: ?*ui.Element = null,
     composer_hovered: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
     composer_expanded: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
     pointer_mutex: std.Thread.Mutex = .{},

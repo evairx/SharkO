@@ -21,6 +21,7 @@ pub fn paintOcean(rr: *gpu.Renderer, x: f32, y: f32, width: f32, height: f32, sc
     fitChat(self);
     const now = w.clockNow();
     _ = fx.step(now);
+    self.top_bar.sync(self.view_workspace.get(), self.is_ppt.get(), self.is_board.get());
     self.top_bar.animatePanels(now);
     slides.tick(self, now);
     self.ocean_mutex.lock();
@@ -121,7 +122,7 @@ pub fn buildVersion(a: std.mem.Allocator, state: *AppState) !*ui.Element {
     state.hud_slot_intro = slot;
 
     const row = try ui.div(a);
-    _ = row.absolute().left(28).bottom(24 - (status_row_h - 16) * 0.5).h(ui.px(status_row_h))
+    _ = row.absolute().left(16).bottom(0).h(ui.px(status_row_h))
         .flex().itemsCenter().gap(12)
         .with(.{ .pointer = false })
         .children(&.{ label, slot });
@@ -129,33 +130,22 @@ pub fn buildVersion(a: std.mem.Allocator, state: *AppState) !*ui.Element {
     return row;
 }
 
-/// Workspace: a slim bar along the bottom of the window, part of the layout,
-/// so every mode (presentation, document, board) ends above it and nothing
-/// can sit under the version or the F1 HUD.
-pub fn buildStatusBar(a: std.mem.Allocator, state: *AppState) !*ui.Element {
-    const label = try ui.textNode(a, motor.window.app_version orelse "");
-    _ = label.fontSize(12).fontWeight(700).colorHex(0x8FB8D6);
-
-    const slot = try ui.div(a);
-    _ = slot.w(ui.px(1)).h(ui.px(status_row_h)).flexShrink(0);
-    state.hud_slot_bar = slot;
-
+/// Workspace: a slim dark strip along the bottom, part of the layout, so
+/// every mode ends above it. The version and the F1 HUD drawn over it belong
+/// to the app's single chrome layer, not to this screen.
+pub fn buildStatusBar(a: std.mem.Allocator) !*ui.Element {
     const bar = try ui.div(a);
-    _ = bar.wFull().h(ui.px(status_row_h)).flexShrink(0).px(14).flex().itemsCenter().gap(12)
+    _ = bar.wFull().h(ui.px(status_row_h)).flexShrink(0)
         .bgColor(ui.rgba(0xFF03111E))
-        .with(.{ .pointer = false })
-        .children(&.{ label, slot });
+        .with(.{ .pointer = false });
     return bar;
 }
 
-/// Tells the F1 HUD which free slot to use: the first screen's row while it
-/// is on screen, the workspace status bar once the view has moved over.
+/// Tells the F1 HUD where to draw: right of the version, the same spot on
+/// every screen.
 pub fn hudAnchor(raw: ?*anyopaque) ?layout.Rect {
     const self: *AppState = @ptrCast(@alignCast(raw orelse return null));
-    // Past the middle of the slide between the two views, the workspace wins.
-    const in_workspace = self.workspace_shown.get() and
-        (!self.composer_layer_shown.get() or self.workspace_offset.get()[0] < -self.composer_offset.get()[0]);
-    const slot = (if (in_workspace) self.hud_slot_bar else self.hud_slot_intro) orelse return null;
+    const slot = self.hud_slot_intro orelse return null;
     const r = slot.node.getRect();
     if (r.h <= 0) return null;
     return .{ .x = r.x, .y = r.y, .w = 0, .h = r.h };

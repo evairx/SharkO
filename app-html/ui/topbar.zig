@@ -50,10 +50,9 @@ pub const pages_svg =
     \\<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="icon icon-tabler icons-tabler-outline icon-tabler-stack-2"><path stroke="none" d="M0 0h24v24H0z" fill="none" /><path d="M12 4l-8 4l8 4l8 -4l-8 -4" /><path d="M4 12l8 4l8 -4" /><path d="M4 16l8 4l8 -4" /></svg>
 ;
 
-/// An extra toggle in the pill, left of the chat, shown only while `shown` is true.
+/// An extra toggle in the pill, left of the chat, shown only in Planificación.
 pub const PillToggle = struct {
     on: *ui.Store(bool),
-    shown: *ui.Store(bool),
     f: *const fn (?*anyopaque) void,
     ctx: ?*anyopaque,
 };
@@ -71,6 +70,11 @@ pub const TopBar = struct {
     ready: bool = false,
     chat_shown: ui.Store(bool) = undefined,
     strip_shown: ui.Store(bool) = undefined,
+    /// Screen-specific buttons: the bar itself is one for every screen and never
+    /// moves; only these pop in when their screen opens and out when it closes.
+    ws_shown: ui.Store(bool) = undefined,
+    slides_on: ui.Store(bool) = undefined,
+    pages_on: ui.Store(bool) = undefined,
     chat_panel: panel_anim.Panel = .{},
     strip_panel: panel_anim.Panel = .{},
 
@@ -78,6 +82,9 @@ pub const TopBar = struct {
         if (self.ready) return;
         self.chat_shown = ui.stores(bool, a, true);
         self.strip_shown = ui.stores(bool, a, false);
+        self.ws_shown = ui.stores(bool, a, false);
+        self.slides_on = ui.stores(bool, a, false);
+        self.pages_on = ui.stores(bool, a, false);
         self.ready = true;
     }
 
@@ -85,6 +92,9 @@ pub const TopBar = struct {
         if (!self.ready) return;
         self.chat_shown.deinit();
         self.strip_shown.deinit();
+        self.ws_shown.deinit();
+        self.slides_on.deinit();
+        self.pages_on.deinit();
         self.ready = false;
     }
 
@@ -115,6 +125,18 @@ pub const TopBar = struct {
         if (!self.ready) return;
         self.chat_panel.step(self.chat_shown.get(), now_ns);
         self.strip_panel.step(self.strip_shown.get(), now_ns);
+    }
+
+    /// Runs every frame: which screen-specific buttons the bar shows now.
+    pub fn sync(self: *TopBar, in_workspace: bool, ppt: bool, board: bool) void {
+        if (!self.ready) return;
+        setIf(&self.ws_shown, in_workspace);
+        setIf(&self.slides_on, in_workspace and ppt);
+        setIf(&self.pages_on, in_workspace and board);
+    }
+
+    fn setIf(store: *ui.Store(bool), v: bool) void {
+        if (store.get() != v) store.set(v);
     }
 
     pub fn enterWorkspace(_: *TopBar) void {
@@ -187,11 +209,15 @@ fn toggleButton(a: std.mem.Allocator, svg_src: []const u8, on: *ui.Store(bool), 
     return button;
 }
 
-/// `slides_mode` is true while the PPT editor is on screen; the slides chip shows only then.
-/// `pages` adds Planificación's pages and images button next to the chat.
-/// `back` returns to the first screen; its chip sits at the far left in every mode.
-pub fn buildTopBar(a: std.mem.Allocator, bar_state: *TopBar, slides_mode: *ui.Store(bool), pages: ?PillToggle, back: Action) !*ui.Element {
+const pop_in: fx.PresenceOpts = .{ .from_scale = 0.6, .enter = motion.springs.bouncy, .exit = motion.SpringConfig.of(0.18, 0) };
+
+/// The one bar of the app, shared by every screen and drawn above them, so it
+/// stays still while screens slide. The window buttons are always there; the
+/// back arrow, chat, slides and pages buttons pop in only on the screens that
+/// use them (see `TopBar.sync`).
+pub fn buildTopBar(a: std.mem.Allocator, bar_state: *TopBar, pages: ?PillToggle, back: Action) !*ui.Element {
     bar_state.init(a);
+    frame.setDragStrip(@intFromFloat(height));
 
     const close_btn = try iconButton(a, close_svg, close_hover_bg, TopBar.onClose, null);
     const maximize_btn = try iconButton(a, maximize_svg, button_hover_bg, TopBar.onMaximize, null);
@@ -201,6 +227,9 @@ pub fn buildTopBar(a: std.mem.Allocator, bar_state: *TopBar, slides_mode: *ui.St
     _ = divider.w(ui.px(1)).h(ui.px(18)).flexShrink(0).margin(.{ .left = 4, .right = 4 }).bgColor(ui.rgba(divider_color));
 
     const chat_btn = try toggleButton(a, chat_svg, &bar_state.chat_shown, TopBar.onChat, bar_state);
+    const chat_hold = try ui.div(a);
+    _ = chat_hold.flexShrink(0).flex().itemsCenter().gap(2).children(&.{ chat_btn, divider });
+    _ = try fx.presence(a, chat_hold, &bar_state.ws_shown, .flex, pop_in);
 
     // The pages button slides in left of the chat while the board is open.
     const pages_hold = try ui.div(a);
@@ -208,7 +237,7 @@ pub fn buildTopBar(a: std.mem.Allocator, bar_state: *TopBar, slides_mode: *ui.St
     if (pages) |pg| {
         const pages_btn = try toggleButton(a, pages_svg, pg.on, pg.f, pg.ctx);
         _ = pages_hold.children(&.{pages_btn});
-        _ = try fx.presence(a, pages_hold, pg.shown, .flex, .{ .from_scale = 0.5, .enter = motion.springs.bouncy, .exit = motion.SpringConfig.of(0.16, 0) });
+        _ = try fx.presence(a, pages_hold, &bar_state.pages_on, .flex, .{ .from_scale = 0.5, .enter = motion.springs.bouncy, .exit = motion.SpringConfig.of(0.16, 0) });
     } else {
         _ = pages_hold.w(ui.px(0));
     }
@@ -216,7 +245,7 @@ pub fn buildTopBar(a: std.mem.Allocator, bar_state: *TopBar, slides_mode: *ui.St
     const pill = try ui.div(a);
     _ = pill.flexShrink(0).flex().itemsCenter().p(3).gap(2).rounded(999)
         .bgColor(ui.rgba(pill_bg)).with(.{ .shadow = pill_shadow })
-        .children(&.{ pages_hold, chat_btn, divider, minimize_btn, maximize_btn, close_btn })
+        .children(&.{ pages_hold, chat_hold, minimize_btn, maximize_btn, close_btn })
         .on_click_fn(TopBar.onPill, null);
 
     const slides_btn = try toggleButton(a, slides_svg, &bar_state.strip_shown, TopBar.onSlides, bar_state);
@@ -226,7 +255,7 @@ pub fn buildTopBar(a: std.mem.Allocator, bar_state: *TopBar, slides_mode: *ui.St
         .children(&.{slides_btn})
         .on_click_fn(TopBar.onPill, null);
     // Appears with PPT mode: pops in from smaller, leaves quickly.
-    _ = try fx.presence(a, slides_chip, slides_mode, .flex, .{ .from_scale = 0.7, .enter = motion.springs.bouncy, .exit = motion.SpringConfig.of(0.18, 0) });
+    _ = try fx.presence(a, slides_chip, &bar_state.slides_on, .flex, pop_in);
 
     const back_btn = try iconButton(a, back_svg, button_hover_bg, back.f, back.ctx);
     const back_chip = try ui.div(a);
@@ -234,6 +263,7 @@ pub fn buildTopBar(a: std.mem.Allocator, bar_state: *TopBar, slides_mode: *ui.St
         .bgColor(ui.rgba(pill_bg)).with(.{ .shadow = pill_shadow })
         .children(&.{back_btn})
         .on_click_fn(TopBar.onPill, null);
+    _ = try fx.presence(a, back_chip, &bar_state.ws_shown, .flex, pop_in);
 
     const bar = try ui.div(a);
     switch (slides_side) {
@@ -254,23 +284,4 @@ pub fn buildTopBar(a: std.mem.Allocator, bar_state: *TopBar, slides_mode: *ui.St
             return bar;
         },
     }
-}
-
-/// The window's own buttons on the first screen, before the workspace opens.
-/// Same place and look as the workspace pill, so the launcher's first frame,
-/// the first screen and the workspace all show the same bar.
-pub fn buildWindowBar(a: std.mem.Allocator) !*ui.Element {
-    frame.setDragStrip(@intFromFloat(height));
-    const close_btn = try iconButton(a, close_svg, close_hover_bg, TopBar.onClose, null);
-    const maximize_btn = try iconButton(a, maximize_svg, button_hover_bg, TopBar.onMaximize, null);
-    const minimize_btn = try iconButton(a, minimize_svg, button_hover_bg, TopBar.onMinimize, null);
-    const pill = try ui.div(a);
-    _ = pill.flexShrink(0).flex().itemsCenter().p(3).gap(2).rounded(999)
-        .bgColor(ui.rgba(pill_bg)).with(.{ .shadow = pill_shadow })
-        .children(&.{ minimize_btn, maximize_btn, close_btn })
-        .on_click_fn(TopBar.onPill, null);
-    const bar = try ui.div(a);
-    _ = bar.absolute().top(bar_top).right(8).z(90).flex().itemsCenter()
-        .children(&.{pill});
-    return bar;
 }

@@ -198,9 +198,8 @@ pub fn buildUi(a: std.mem.Allocator, state: *AppState) !*ui.Element {
     try ui.displayStore(a, ocean_front, &state.intro_active, .block, .none);
 
     const composer_layer = try ui.div(a);
-    const version_row = try buildVersion(a, state);
     _ = composer_layer.absolute().left(0).top(0).wFull().hFull().flex().itemsCenter().justifyCenter()
-        .children(&.{ shell, version_row });
+        .children(&.{shell});
     try ui.positionStore(a, composer_layer, &state.composer_offset);
     try ui.displayStore(a, composer_layer, &state.composer_layer_shown, .flex, .none);
 
@@ -210,23 +209,29 @@ pub fn buildUi(a: std.mem.Allocator, state: *AppState) !*ui.Element {
 
     const agent_picker = try agents.buildAgentPicker(a, state);
 
-    // Rides with the first screen, so it slides away as the workspace's own bar slides in.
-    const window_bar = try topbar.buildWindowBar(a);
-    const window_layer = try ui.div(a);
-    _ = window_layer.absolute().left(0).top(0).wFull().hFull().passThrough()
-        .children(&.{window_bar});
-    try ui.positionStore(a, window_layer, &state.composer_offset);
-    try ui.displayStore(a, window_layer, &state.composer_layer_shown, .block, .none);
-
     const stage = try ui.div(a);
     _ = stage.relative().wFull().hScreen().bg(0x031528)
-        .children(&.{ ocean_canvas, composer_layer, workspace_view, ocean_front, agent_picker, window_layer });
+        .children(&.{ ocean_canvas, composer_layer, workspace_view, ocean_front, agent_picker });
 
     const transition_canvas = try ui.canvas(a);
     _ = transition_canvas.absolute().inset(0).z(100).wFull().hFull()
         .with(.{ .pointer = false })
         .paintCanvas(paintTransition, state, true);
     try ui.displayStore(a, transition_canvas, &state.transition_active, .block, .none);
+
+    // One bar, version and F1 HUD for the whole app, above every screen and
+    // its transitions, so they never slide with a screen.
+    const top_bar = try topbar.buildTopBar(a, &state.top_bar, .{
+        .on = &state.board.side_on,
+        .f = board.onSide,
+        .ctx = &state.board,
+    }, .{ .f = AppState.onBack, .ctx = state });
+    const version_row = try buildVersion(a, state);
+    ui.hud.anchor_fn = scene.hudAnchor;
+    ui.hud.anchor_ctx = state;
+    const chrome = try ui.div(a);
+    _ = chrome.absolute().left(0).top(0).wFull().hFull().z(110).passThrough()
+        .children(&.{ top_bar, version_row });
 
     const loader = try buildLoader(a, state);
 
@@ -235,7 +240,7 @@ pub fn buildUi(a: std.mem.Allocator, state: *AppState) !*ui.Element {
         .on_pointer_move_fn(AppState.onStagePointerMove, state)
         .on_hover_fn(AppState.onStageHover, state)
         .on_click_fn(AppState.onStagePress, state)
-        .children(&.{ stage, transition_canvas, loader });
+        .children(&.{ stage, transition_canvas, chrome, loader });
     return root;
 }
 
@@ -407,12 +412,6 @@ pub fn buildWorkspaceView(a: std.mem.Allocator, state: *AppState) !*ui.Element {
     _ = try fx.presence(a, doc_view, &state.is_docx, .flex, mode_enter);
     const board_view = try board.buildBoardView(a, &state.board);
     _ = try fx.presence(a, board_view, &state.is_board, .flex, mode_enter);
-    const top_bar = try topbar.buildTopBar(a, &state.top_bar, &state.is_ppt, .{
-        .on = &state.board.side_on,
-        .shown = &state.is_board,
-        .f = board.onSide,
-        .ctx = &state.board,
-    }, .{ .f = AppState.onBack, .ctx = state });
     const sidebar_slot = try panel_anim.slot(a, &state.top_bar.chat_panel, sidebar, 400, false, state.top_bar.chat_shown.get(), .{ .f = topbar.TopBar.closeChat, .ctx = &state.top_bar });
     try chat_fx.attachPanel(a, &state.top_bar.chat_panel, chat_footer);
 
@@ -420,12 +419,10 @@ pub fn buildWorkspaceView(a: std.mem.Allocator, state: *AppState) !*ui.Element {
     _ = body.relative().wFull().flex1().minH(ui.px(0)).flex()
         .children(&.{ editor, doc_view, board_view, sidebar_slot });
 
-    const status_bar = try scene.buildStatusBar(a, state);
-    ui.hud.anchor_fn = scene.hudAnchor;
-    ui.hud.anchor_ctx = state;
+    const status_bar = try scene.buildStatusBar(a);
 
     const view = try ui.div(a);
     _ = view.absolute().left(0).top(0).wFull().hFull().flexCol()
-        .children(&.{ body, status_bar, top_bar });
+        .children(&.{ body, status_bar });
     return view;
 }
