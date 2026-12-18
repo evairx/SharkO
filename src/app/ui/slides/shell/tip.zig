@@ -67,7 +67,7 @@ pub fn build(a: std.mem.Allocator, s: *SlidesState) !*ui.Element {
     _ = text.fontSize(12.5).fontWeight(400).colorHex(theme.text & 0xFFFFFF);
     const box = try ui.div(a);
     _ = box.px(11).py(6).rounded(8).bgColor(ui.rgba(theme.surface)).border(1, theme.shadow_tip.ring)
-        .with(.{ .pointer = false, .shadow = .{ .offset_x = 0, .offset_y = 8, .blur = 20, .spread = 0, .color = ui.rgba(theme.shadow_tip.color) } })
+        .with(.{ .pointer = false }).with(.{ .shadow = .{ .offset_x = 0, .offset_y = 8, .blur = 20, .spread = 0, .color = ui.rgba(theme.shadow_tip.color) } })
         .children(&.{text});
     const wrap = try ui.div(a);
     _ = wrap.absolute().left(0).top(0).w(ui.px(box_w)).h(ui.px(box_h)).z(60).flex().justifyCenter()
