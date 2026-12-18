@@ -3,13 +3,11 @@ const motor = @import("motor");
 const ui = motor.ui;
 const kit = @import("../kit.zig");
 const topbar = @import("../../topbar.zig");
-const files = @import("files.zig");
+const export_menu = @import("export_menu.zig");
 const strip = @import("strip.zig");
 const insert = @import("insert.zig");
 const state = @import("../state.zig");
 const SlidesState = state.SlidesState;
-
-const export_label = "Exportar PPTX";
 
 pub const Bottom = struct {
     pages: ui.Store([]const u8) = undefined,
@@ -38,16 +36,6 @@ fn tipped(a: std.mem.Allocator, s: *SlidesState, b: *ui.Element, text: []const u
     return kit.tip(a, s, b, text, null);
 }
 
-fn exportButton(a: std.mem.Allocator) !*ui.Element {
-    const ic = try ui.svg(a, kit.svg_download);
-    _ = ic.w(ui.px(16)).h(ui.px(16)).relative();
-    const t = try ui.textNode(a, export_label);
-    _ = t.fontSize(12).fontWeight(700);
-    const inner = try ui.div(a);
-    _ = inner.minW(ui.px(118)).flex().itemsCenter().justifyCenter().gap(6).relative().children(&.{ ic, t });
-    return kit.pillButton(a, inner, null, true);
-}
-
 pub fn build(a: std.mem.Allocator, s: *SlidesState) !*ui.Element {
     const b = &s.frame.bottom;
     const pages = try ui.textStore([]const u8, a, &b.pages, "", "");
@@ -65,7 +53,7 @@ pub fn build(a: std.mem.Allocator, s: *SlidesState) !*ui.Element {
         try kit.pillSep(a),
         try insert.history(a, s),
         try kit.pillSep(a),
-        try tipped(a, s, try exportButton(a), "Elige dónde guardar el .pptx", onExport),
+        try export_menu.button(a, s),
     });
     const wrap = try ui.div(a);
     _ = bar.flexShrink(0).h(ui.px(kit.pill_h));
@@ -93,8 +81,4 @@ fn onNext(ctx: ?*anyopaque) void {
 fn onAddSlide(ctx: ?*anyopaque) void {
     const s = of(ctx);
     strip.addAfter(s, s.current);
-}
-
-fn onExport(ctx: ?*anyopaque) void {
-    files.exportNow(of(ctx));
 }

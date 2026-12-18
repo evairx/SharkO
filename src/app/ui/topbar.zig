@@ -78,6 +78,7 @@ pub const TopBar = struct {
     pages_on: ui.Store(bool) = undefined,
     settled_since: i64 = 0,
     chat_panel: panel_anim.Panel = .{},
+    chat_input: ?*ui.Element = null,
     strip_panel: panel_anim.Panel = .{},
 
     pub fn init(self: *TopBar, a: std.mem.Allocator) void {
@@ -104,6 +105,9 @@ pub const TopBar = struct {
     pub fn showChat(self: *TopBar, shown: bool) void {
         if (shown) self.strip_shown.set(false);
         self.chat_shown.set(shown);
+        if (shown) {
+            if (self.chat_input) |input| ui.requestFocus(input);
+        }
     }
 
     /// For a panel's dim (card look): closes the chat.

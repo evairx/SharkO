@@ -110,6 +110,7 @@ pub const newImageId = media_elem.allocImageId;
 pub const Typesetter = text.Typesetter;
 pub const TextSink = element.TextSink;
 pub const TextPointerKind = element.TextPointerKind;
+pub const requestFocus = @import("focus_request.zig").request;
 
 pub fn prepareImageThumbnail(a: std.mem.Allocator, source: []const u8, side: u32) !PreparedImage {
     return media_elem.Prepared.load(a, source, false, @max(side, 1), .square);

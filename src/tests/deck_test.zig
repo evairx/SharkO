@@ -6,4 +6,5 @@ comptime {
     _ = @import("deck_test/store_test.zig");
     _ = @import("deck_test/pptx_test.zig");
     _ = @import("deck_test/roundtrip_test.zig");
+    _ = @import("../deck/pdf.zig");
 }

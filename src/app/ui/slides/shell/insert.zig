@@ -7,6 +7,7 @@ const fx = @import("../../fx.zig");
 const kit = @import("../kit.zig");
 const files = @import("files.zig");
 const state = @import("../state.zig");
+const anchor = @import("anchor.zig");
 const SlidesState = state.SlidesState;
 
 const shape_fill: u32 = 0xFF1E88C8;
@@ -35,15 +36,18 @@ pub const Insert = struct {
     shapes_open: ui.Store(bool) = undefined,
     keep: bool = false,
     picks: [shapes.len]Pick = undefined,
+    anchor: anchor.Anchor = .{},
     inited: bool = false,
 
     pub fn init(self: *Insert, a: std.mem.Allocator) void {
         self.* = .{ .inited = true };
         self.shapes_open = ui.Store(bool).init(a, false);
+        self.anchor.init(a);
     }
 
     pub fn deinit(self: *Insert) void {
         if (!self.inited) return;
+        self.anchor.deinit();
         self.shapes_open.deinit();
         self.inited = false;
     }
@@ -54,9 +58,14 @@ fn of(ctx: ?*anyopaque) *SlidesState {
 }
 
 fn button(a: std.mem.Allocator, s: *SlidesState, svg: []const u8, tip: []const u8, f: *const fn (?*anyopaque) void, on: ?*ui.Store(bool)) !*ui.Element {
+    return buttonAt(a, s, svg, tip, f, on, null);
+}
+
+fn buttonAt(a: std.mem.Allocator, s: *SlidesState, svg: []const u8, tip: []const u8, f: *const fn (?*anyopaque) void, on: ?*ui.Store(bool), out: ?*?*ui.Element) !*ui.Element {
     const b = try kit.pillIcon(a, svg, on);
     _ = kit.act(b, f, s);
     if (s.canvas) |c| _ = b.focusTo(c);
+    if (out) |o| o.* = b;
     return kit.tip(a, s, b, tip, on);
 }
 
@@ -65,7 +74,7 @@ pub fn group(a: std.mem.Allocator, s: *SlidesState) !*ui.Element {
     const row = try ui.div(a);
     _ = row.flex().itemsCenter().gap(2).children(&.{
         try button(a, s, kit.svg_text, "Cuadro de texto", onText, null),
-        try button(a, s, kit.svg_shapes, "Formas", onShapes, &ins.shapes_open),
+        try buttonAt(a, s, kit.svg_shapes, "Formas", onShapes, &ins.shapes_open, &ins.anchor.button),
         try button(a, s, kit.svg_image, "Imagen desde tu PC", onImage, null),
         try button(a, s, kit.svg_table, "Tabla de 3 × 3", onTable, null),
     });
@@ -98,7 +107,8 @@ pub fn buildShapes(a: std.mem.Allocator, s: *SlidesState) !*ui.Element {
     _ = pop.p(10).flex().flexCol().gap(8).children(&.{ head, grid });
     _ = try fx.presence(a, pop, &ins.shapes_open, .flex, kit.panel_in);
     const wrap = try ui.div(a);
-    _ = wrap.absolute().left(0).right(0).bottom(8).z(30).flex().justifyCenter().passThrough().children(&.{pop});
+    _ = wrap.absolute().left(0).bottom(8).z(30).flex().passThrough().children(&.{pop});
+    try ins.anchor.bindMenu(a, wrap);
     return wrap;
 }
 
@@ -124,6 +134,7 @@ fn onShapes(ctx: ?*anyopaque) void {
     const s = of(ctx);
     const open = &s.frame.insert.shapes_open;
     s.frame.insert.keep = true;
+    s.frame.export_menu.open.set(false);
     open.set(!open.get());
 }
 

@@ -95,8 +95,13 @@ noted in `data\boards\migration.log`.
 A new core found at startup is applied in the same window (hot update). Exe and engine changes wait
 in `update\` for the next start.
 
-"Exportar PPTX" writes nothing under `data\`: it opens the Windows save dialog
-(`GetSaveFileNameW`, on the export thread) and writes the `.pptx` where the user chose.
+"Exportar" (slides bottom bar) opens a menu: file size (compressed or uncompressed) and format
+(PPTX or PDF). It writes nothing under `data\`: it opens the Windows save dialog
+(`GetSaveFileNameW`, on the export thread) and writes the file where the user chose. Compressed
+PPTX deflates its XML parts; uncompressed stores every ZIP entry as is. PDF pages are the slides
+rasterized by our own CPU renderer at 1920 px wide on the UI thread
+(`src/app/ui/slides/shell/pdf_pages.zig`), one image per page, written by `src/deck/pdf.zig`
+(Flate-compressed images, or raw RGB when uncompressed).
 
 ## Release pipeline
 
@@ -236,7 +241,8 @@ src/                  The whole application: the Zig UI and rendering engine (im
                       1280x720 canvas), json/ (manifest + per-slide texts and skeleton, split like the
                       reference cloud project), ops/ (edits by element id), history.zig (undo/redo
                       snapshots), store.zig (app side of engine.dll's DeckStore), pptx/ (our own OOXML
-                      + ZIP writer: shapes, text runs, tables, images, SVG as PNG, embedded EOT fonts)
+                      + ZIP writer: shapes, text runs, tables, images, SVG as PNG, embedded EOT fonts),
+                      pdf.zig (PDF writer: one image per page)
   engine/             engine.dll: updater, data\cache.db (disposable) and decks.zig, the user's
                       presentations in data\decks.db (never deleted; additive migrations only)
   tests/              Unit tests (layout, font, raster, ui, translator, deck)

@@ -16,6 +16,7 @@ pub const Options = struct {
     assets: ?Assets = null,
     fonts: ?FontFiles = null,
     embed_fonts: bool = true,
+    compress: bool = true,
     now_unix_s: i64 = 0,
 };
 

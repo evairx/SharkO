@@ -8,6 +8,7 @@ const doc = @import("doc.zig");
 const board = @import("board.zig");
 const ui_file = @import("../ui.zig");
 const topbar = @import("topbar.zig");
+const back_fade = @import("back_fade.zig");
 const w = motor.win32;
 const ui = motor.ui;
 const dev_console = build_options.devtools;
@@ -322,12 +323,16 @@ pub const AppState = struct {
         self.transition_active.set(true);
     }
 
-    /// Back arrow in the workspace bar: slides the ocean back to the first screen.
     pub fn onBack(ctx: ?*anyopaque) void {
         const self: *AppState = @ptrCast(@alignCast(ctx.?));
         if (!self.view_workspace.get() or self.transition_active.get()) return;
+        _ = back_fade.start();
+    }
+
+    pub fn swapToFirstScreen(ctx: ?*anyopaque) void {
+        const self: *AppState = @ptrCast(@alignCast(ctx.?));
         self.ocean_mutex.lock();
-        self.ocean.panTo(0, 0);
+        self.ocean.jumpPan(0);
         self.ocean.pointerLeft();
         self.ocean_mutex.unlock();
         self.view_workspace.set(false);

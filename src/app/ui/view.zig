@@ -10,6 +10,8 @@ const board = @import("board.zig");
 const doc = @import("doc.zig");
 const topbar = @import("topbar.zig");
 const chat_fx = @import("chat_fx.zig");
+const back_fade = @import("back_fade.zig");
+const chat_resize = @import("chat_resize.zig");
 const fx = @import("fx.zig");
 const motion = @import("../motion.zig");
 const panel_anim = @import("panel_anim.zig");
@@ -236,12 +238,14 @@ pub fn buildUi(a: std.mem.Allocator, state: *AppState) !*ui.Element {
 
     const loader = try buildLoader(a, state);
 
+    const back_cover = try back_fade.build(a, .{ .f = AppState.swapToFirstScreen, .ctx = state });
+
     const root = try ui.div(a);
     _ = root.relative().wFull().hScreen().bg(0x031528).colorHex(0xF0F9FF)
         .on_pointer_move_fn(AppState.onStagePointerMove, state)
         .on_hover_fn(AppState.onStageHover, state)
         .on_click_fn(AppState.onStagePress, state)
-        .children(&.{ stage, transition_canvas, chrome, loader });
+        .children(&.{ stage, back_cover, transition_canvas, chrome, loader });
     return root;
 }
 
@@ -401,22 +405,25 @@ pub fn buildWorkspaceView(a: std.mem.Allocator, state: *AppState) !*ui.Element {
     const chat_footer = try ui.div(a);
     _ = chat_footer.wFull().flexShrink(0).p4(8, 16, 16, 16).children(&.{chat_box});
 
+    const body = try ui.div(a);
+    const chat_handle = try chat_resize.build(a, &state.top_bar, body);
+
     const sidebar = try ui.div(a);
-    _ = sidebar.w(ui.px(400)).hFull().flexShrink(0).bgColor(ui.rgba(chat_sidebar_bg))
+    _ = sidebar.w(ui.px(chat_resize.default_w)).hFull().flexShrink(0).bgColor(ui.rgba(chat_sidebar_bg))
         .with(.{ .shadow = .{ .offset_x = -6, .offset_y = 0, .blur = 24, .spread = -4, .color = .{ .r = 0, .g = 0.02, .b = 0.05, .a = 0.3 } } })
-        .flexCol().children(&.{ chat_area, chat_footer });
+        .flexCol().children(&.{ chat_area, chat_footer, chat_handle });
 
     state.top_bar.init(a);
+    state.top_bar.chat_input = sidebar_input;
     const editor = try slides.buildEditor(a, state);
     _ = try fx.presence(a, editor, &state.is_ppt, .flex, mode_enter);
     const doc_view = try doc.buildDocView(a, &state.doc);
     _ = try fx.presence(a, doc_view, &state.is_docx, .flex, mode_enter);
     const board_view = try board.buildBoardView(a, &state.board);
     _ = try fx.presence(a, board_view, &state.is_board, .flex, mode_enter);
-    const sidebar_slot = try panel_anim.slot(a, &state.top_bar.chat_panel, sidebar, 400, false, state.top_bar.chat_shown.get(), .{ .f = topbar.TopBar.closeChat, .ctx = &state.top_bar });
+    const sidebar_slot = try panel_anim.slot(a, &state.top_bar.chat_panel, sidebar, chat_resize.default_w, false, state.top_bar.chat_shown.get(), .{ .f = topbar.TopBar.closeChat, .ctx = &state.top_bar });
     try chat_fx.attachPanel(a, &state.top_bar.chat_panel, chat_footer);
 
-    const body = try ui.div(a);
     _ = body.relative().wFull().flex1().minH(ui.px(0)).flex()
         .children(&.{ editor, doc_view, board_view, sidebar_slot });
 
