@@ -82,7 +82,6 @@ pub const store_unavailable: i32 = 2;
 pub const store_failed: i32 = 3;
 
 pub const decks_file = "decks.db";
-pub const exports_dir = "exports";
 
 pub const DeckStore = extern struct {
     size: u32 = @sizeOf(DeckStore),

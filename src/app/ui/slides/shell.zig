@@ -124,5 +124,4 @@ pub fn tick(app: *AppState, now_ns: i64) void {
         bottom.sync(s);
         strip.sync(s);
     }
-    bottom.tick(s, now_ns);
 }

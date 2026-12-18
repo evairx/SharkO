@@ -83,13 +83,6 @@ pub fn dataDirIn(a: std.mem.Allocator, local_app_data: []const u8, stem: []const
     return path;
 }
 
-pub fn exportsDirIn(a: std.mem.Allocator, data_dir: []const u8) Error![]u8 {
-    const path = try std.fs.path.join(a, &.{ data_dir, api.exports_dir });
-    errdefer a.free(path);
-    std.fs.cwd().makePath(path) catch return error.Failed;
-    return path;
-}
-
 fn processDataDir(a: std.mem.Allocator) Error![]u8 {
     var local: [512]u16 = undefined;
     const ln = w.GetEnvironmentVariableW(std.unicode.utf8ToUtf16LeStringLiteral("LOCALAPPDATA"), &local, local.len);
@@ -110,12 +103,6 @@ pub fn dataDir(a: std.mem.Allocator) Error![]u8 {
         if (wide.len != 0) return dirUtf8(a, wide);
     }
     return processDataDir(a);
-}
-
-pub fn exportsDir(a: std.mem.Allocator) Error![]u8 {
-    const data = try dataDir(a);
-    defer a.free(data);
-    return exportsDirIn(a, data);
 }
 
 pub fn listDecks(a: std.mem.Allocator) Error![]DeckInfo {

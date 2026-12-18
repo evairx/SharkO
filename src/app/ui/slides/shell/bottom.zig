@@ -9,28 +9,21 @@ const insert = @import("insert.zig");
 const state = @import("../state.zig");
 const SlidesState = state.SlidesState;
 
-const job_show_ns: i64 = 6 * std.time.ns_per_s;
-const export_idle = "Exportar PPTX";
+const export_label = "Exportar PPTX";
 
 pub const Bottom = struct {
     pages: ui.Store([]const u8) = undefined,
     pages_text: kit.Label = .{},
-    export_label: ui.Store([]const u8) = undefined,
-    export_text: kit.Label = .{},
-    shown_job: u8 = 255,
-    job_at: i64 = 0,
     inited: bool = false,
 
     pub fn init(self: *Bottom, a: std.mem.Allocator) void {
         self.* = .{ .inited = true };
         self.pages = ui.Store([]const u8).init(a, "");
-        self.export_label = ui.Store([]const u8).init(a, export_idle);
     }
 
     pub fn deinit(self: *Bottom) void {
         if (!self.inited) return;
         self.pages.deinit();
-        self.export_label.deinit();
         self.inited = false;
     }
 };
@@ -45,10 +38,10 @@ fn tipped(a: std.mem.Allocator, s: *SlidesState, b: *ui.Element, text: []const u
     return kit.tip(a, s, b, text, null);
 }
 
-fn exportButton(a: std.mem.Allocator, s: *SlidesState) !*ui.Element {
+fn exportButton(a: std.mem.Allocator) !*ui.Element {
     const ic = try ui.svg(a, kit.svg_download);
     _ = ic.w(ui.px(16)).h(ui.px(16)).relative();
-    const t = try ui.textStore([]const u8, a, &s.frame.bottom.export_label, "", "");
+    const t = try ui.textNode(a, export_label);
     _ = t.fontSize(12).fontWeight(700);
     const inner = try ui.div(a);
     _ = inner.minW(ui.px(118)).flex().itemsCenter().justifyCenter().gap(6).relative().children(&.{ ic, t });
@@ -72,7 +65,7 @@ pub fn build(a: std.mem.Allocator, s: *SlidesState) !*ui.Element {
         try kit.pillSep(a),
         try insert.history(a, s),
         try kit.pillSep(a),
-        try tipped(a, s, try exportButton(a, s), "Guarda un .pptx en la carpeta exports de la app", onExport),
+        try tipped(a, s, try exportButton(a), "Elige dónde guardar el .pptx", onExport),
     });
     const wrap = try ui.div(a);
     _ = bar.flexShrink(0).h(ui.px(kit.pill_h));
@@ -83,27 +76,6 @@ pub fn build(a: std.mem.Allocator, s: *SlidesState) !*ui.Element {
 pub fn sync(s: *SlidesState) void {
     const b = &s.frame.bottom;
     b.pages_text.print(&b.pages, "{d} / {d}", .{ @min(s.current + 1, s.doc.slides.items.len), s.doc.slides.items.len });
-}
-
-pub fn tick(s: *SlidesState, now: i64) void {
-    const b = &s.frame.bottom;
-    var job = s.frame.files.jobState();
-    if (job == .done or job == .failed) {
-        if (b.job_at == 0) b.job_at = now;
-        if (now - b.job_at > job_show_ns) {
-            s.frame.files.job.store(@intFromEnum(files.Job.idle), .release);
-            b.job_at = 0;
-            job = .idle;
-        }
-    } else b.job_at = 0;
-    if (@intFromEnum(job) == b.shown_job) return;
-    b.shown_job = @intFromEnum(job);
-    b.export_text.copy(&b.export_label, switch (job) {
-        .running => "Exportando…",
-        .done => "PPTX listo",
-        .failed => "No se pudo",
-        .idle => export_idle,
-    });
 }
 
 fn onPrev(ctx: ?*anyopaque) void {

@@ -15,7 +15,7 @@ const save_idle_ns: i64 = 1200 * std.time.ns_per_ms;
 const retry_ns: i64 = 5 * std.time.ns_per_s;
 pub const untitled = "Presentación sin título";
 
-pub const Job = enum(u8) { idle, running, done, failed };
+pub const Job = enum(u8) { idle, running };
 
 pub const Picked = struct {
     bytes: []u8,
@@ -175,6 +175,10 @@ pub fn rename(s: *SlidesState, title: []const u8) void {
     if (s.phase != .offline) s.phase = .idle;
 }
 
+/// "Exportar PPTX": snapshots the deck now, asks where to save with the Windows
+/// save dialog (on the job thread, so the window keeps painting) and writes the
+/// file there. Nothing is kept in the app's data folder; the user can export as
+/// many times as they want.
 pub fn exportNow(s: *SlidesState) void {
     const f = &s.frame.files;
     if (f.jobState() == .running) return;
@@ -182,12 +186,12 @@ pub fn exportNow(s: *SlidesState) void {
     f.job_thread = null;
     flush(s);
     const job = prepare(s) catch {
-        f.job.store(@intFromEnum(Job.failed), .release);
+        failBox(picker.appWindow());
         return;
     };
     f.job.store(@intFromEnum(Job.running), .release);
-    f.job_thread = std.Thread.spawn(.{}, run, .{job}) catch {
-        finish(job, false);
+    f.job_thread = std.Thread.spawn(.{}, run, .{ job, picker.appWindow() }) catch {
+        finish(job);
         return;
     };
 }
@@ -205,8 +209,6 @@ fn prepare(s: *SlidesState) !*Export {
     if (name.len == 0) name = "presentacion";
     const file = try std.fmt.bufPrint(&f.job_file, "{s}.pptx", .{name});
     f.job_file_len = file.len;
-    const dir = try store.exportsDir(ar);
-    job.path = try std.fs.path.join(ar, &.{ dir, file });
     if (store.available()) {
         for (s.doc.slides.items) |*sl| {
             if (sl.bg == .image) try fetch(job, s.doc.id.slice(), sl.bg.image.slice());
@@ -242,25 +244,74 @@ fn fontOf(ctx: ?*anyopaque, family: []const u8, bold: bool, italic: bool) ?[]con
     return job.reg.variantFile(job.arena.allocator(), id, bold, italic);
 }
 
-fn run(job: *Export) void {
+fn run(job: *Export, owner: ?w.HWND) void {
+    const com = w.Apartment.enter();
+    const picked = saveDialog(job.arena.allocator(), owner, job.f.jobFile());
+    com.leave();
+    job.path = picked orelse return finish(job);
     const opts: pptx.Options = .{
         .assets = .{ .ctx = job, .get = assetOf },
         .fonts = .{ .ctx = job, .get = fontOf },
         .embed_fonts = true,
         .now_unix_s = std.time.timestamp(),
     };
-    pptx.writeFile(job.arena.allocator(), &job.doc, opts, job.path) catch {
-        finish(job, false);
-        return;
-    };
-    finish(job, true);
+    const ok = if (pptx.writeFile(job.arena.allocator(), &job.doc, opts, job.path)) true else |_| false;
+    finish(job);
+    if (!ok) failBox(owner);
 }
 
-fn finish(job: *Export, ok: bool) void {
+fn finish(job: *Export) void {
     const f = job.f;
     job.arena.deinit();
     f.a.destroy(job);
-    f.job.store(@intFromEnum(if (ok) Job.done else Job.failed), .release);
+    f.job.store(@intFromEnum(Job.idle), .release);
+    w.trimHeaps();
+}
+
+fn failBox(owner: ?w.HWND) void {
+    _ = w.MessageBoxW(
+        owner,
+        std.unicode.utf8ToUtf16LeStringLiteral("No se pudo guardar el PPTX. Revisa que la carpeta exista y que el archivo no esté abierto en otro programa."),
+        std.unicode.utf8ToUtf16LeStringLiteral("Exportar PPTX"),
+        w.MB_OK | w.MB_ICONWARNING,
+    );
+}
+
+const pptx_filter = std.unicode.utf8ToUtf16LeStringLiteral("Presentación de PowerPoint (*.pptx)\x00*.pptx\x00\x00");
+
+fn saveDialog(a: std.mem.Allocator, owner: ?w.HWND, suggested: []const u8) ?[]u8 {
+    var file_path = [_]u16{0} ** 4096;
+    const n = std.unicode.utf8ToUtf16Le(file_path[0 .. file_path.len - 1], suggested) catch 0;
+    file_path[n] = 0;
+    var dialog = w.OPENFILENAMEW{
+        .lStructSize = @sizeOf(w.OPENFILENAMEW),
+        .hwndOwner = owner,
+        .hInstance = null,
+        .lpstrFilter = pptx_filter,
+        .lpstrCustomFilter = null,
+        .nMaxCustFilter = 0,
+        .nFilterIndex = 1,
+        .lpstrFile = file_path[0..].ptr,
+        .nMaxFile = @intCast(file_path.len),
+        .lpstrFileTitle = null,
+        .nMaxFileTitle = 0,
+        .lpstrInitialDir = null,
+        .lpstrTitle = w.utf16z("Exportar PPTX"),
+        .Flags = w.OFN_OVERWRITEPROMPT | w.OFN_PATHMUSTEXIST | w.OFN_NOCHANGEDIR | w.OFN_EXPLORER,
+        .nFileOffset = 0,
+        .nFileExtension = 0,
+        .lpstrDefExt = w.utf16z("pptx"),
+        .lCustData = 0,
+        .lpfnHook = null,
+        .lpTemplateName = null,
+        .pvReserved = null,
+        .dwReserved = 0,
+        .FlagsEx = 0,
+    };
+    if (w.GetSaveFileNameW(&dialog) == 0) return null;
+    const end = std.mem.indexOfScalar(u16, &file_path, 0) orelse return null;
+    if (end == 0) return null;
+    return std.unicode.utf16LeToUtf8Alloc(a, file_path[0..end]) catch null;
 }
 
 pub fn pickImage(s: *SlidesState) void {

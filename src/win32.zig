@@ -142,6 +142,7 @@ pub const MB_ICONERROR = constants.MB_ICONERROR;
 pub const MB_ICONWARNING = constants.MB_ICONWARNING;
 pub const HEAP_REALLOC_IN_PLACE_ONLY = constants.HEAP_REALLOC_IN_PLACE_ONLY;
 pub const LOAD_LIBRARY_SEARCH_SYSTEM32 = constants.LOAD_LIBRARY_SEARCH_SYSTEM32;
+pub const OFN_OVERWRITEPROMPT = constants.OFN_OVERWRITEPROMPT;
 pub const OFN_NOCHANGEDIR = constants.OFN_NOCHANGEDIR;
 pub const OFN_ALLOWMULTISELECT = constants.OFN_ALLOWMULTISELECT;
 pub const OFN_PATHMUSTEXIST = constants.OFN_PATHMUSTEXIST;
@@ -315,6 +316,7 @@ pub const DwmSetWindowAttribute = gdi.DwmSetWindowAttribute;
 pub const cloakWindow = gdi.cloakWindow;
 pub const RegGetValueW = gdi.RegGetValueW;
 pub const GetOpenFileNameW = gdi.GetOpenFileNameW;
+pub const GetSaveFileNameW = gdi.GetSaveFileNameW;
 pub const getClipboardUtf8 = clipboard.getClipboardUtf8;
 pub const setClipboardUtf8 = clipboard.setClipboardUtf8;
 

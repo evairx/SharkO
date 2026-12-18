@@ -62,11 +62,13 @@ update\       Hidden: a staged set (engine or exe changes) applied on the next s
 data\
   cache.db    Version cache (disposable, TTL 1 h)
   decks.db    The user's presentations (never deleted; additive migrations only)
-  exports\    "Exportar PPTX" output
 ```
 
 A new core found at startup is applied in the same window (hot update). Exe and engine changes wait
 in `update\` for the next start.
+
+"Exportar PPTX" writes nothing under `data\`: it opens the Windows save dialog
+(`GetSaveFileNameW`, on the export thread) and writes the `.pptx` where the user chose.
 
 ## Release pipeline
 

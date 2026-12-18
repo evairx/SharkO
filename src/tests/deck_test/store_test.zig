@@ -218,7 +218,7 @@ test "assets: put, found and not found" {
     try t.expectError(error.Failed, store.deleteDeck("d1"));
 }
 
-test "dataDir comes from the table and exportsDir is created under it" {
+test "dataDir comes from the table" {
     Fake.install();
     defer store.table = null;
     const dir = try store.dataDir(t.allocator);
@@ -235,9 +235,6 @@ test "fallback folders are created from a given base" {
     const data = try store.dataDirIn(t.allocator, base, "demo");
     defer t.allocator.free(data);
     try t.expect(std.mem.endsWith(u8, data, "demo\\data"));
-    const exports = try store.exportsDirIn(t.allocator, data);
-    defer t.allocator.free(exports);
-    try t.expect(std.mem.endsWith(u8, exports, "data\\exports"));
-    var d = try std.fs.openDirAbsolute(exports, .{});
+    var d = try std.fs.openDirAbsolute(data, .{});
     d.close();
 }
