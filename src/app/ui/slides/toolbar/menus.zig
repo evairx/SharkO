@@ -20,7 +20,6 @@ const Icon = icons.Icon;
 const BarState = st.BarState;
 const SlidesState = state.SlidesState;
 
-
 pub const Entry = struct { icon: Icon, label: []const u8 };
 
 pub const lists = [_]Entry{
