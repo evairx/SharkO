@@ -1,3 +1,5 @@
+const std = @import("std");
+
 pub const host_contract: u16 = 2;
 pub const min_host_contract: u16 = 1;
 pub const pak_contract: u16 = 2;
@@ -14,7 +16,8 @@ pub fn parse(comptime text: []const u8) SemVer {
     comptime {
         var parts: [3]u32 = .{ 0, 0, 0 };
         var i: usize = 0;
-        for (text) |c| {
+        const core = if (std.mem.indexOfScalar(u8, text, '-')) |d| text[0..d] else text;
+        for (core) |c| {
             if (c == '.') {
                 i += 1;
                 if (i == 3) @compileError("version must be major.minor.patch: " ++ text);

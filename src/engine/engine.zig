@@ -440,6 +440,22 @@ test "versions order as numbers, not as text" {
     try std.testing.expect(versionKey("") == null);
 }
 
+test "prereleases order like Semantic Versioning" {
+    try std.testing.expect(versionKey("0.1.0-canary.2").? > versionKey("0.1.0-canary.1").?);
+    try std.testing.expect(versionKey("0.1.0-canary.10").? > versionKey("0.1.0-canary.9").?);
+    try std.testing.expect(versionKey("0.1.0-rc.1").? > versionKey("0.1.0-canary.99").?);
+    try std.testing.expect(versionKey("0.1.0").? > versionKey("0.1.0-rc.7").?);
+    try std.testing.expect(versionKey("0.1.1-canary.1").? > versionKey("0.1.0").?);
+    try std.testing.expect(versionKey("0.2.0-canary.1").? > versionKey("0.1.9-rc.3").?);
+    try std.testing.expect(versionKey("0.1.0-beta.1") == null);
+    try std.testing.expect(versionKey("0.1.0-canary") == null);
+    try std.testing.expect(versionKey("0.1.0-canary.0") == null);
+    try std.testing.expect(versionKey("0.1.0-canary.01") == null);
+    try std.testing.expect(versionKey("0.1.0-rc-1") == null);
+    const l = Latest.parse("version=0.1.0-canary.3\ncore.dll=1 " ++ "aa" ** 32 ++ "\nassets.pak=1 " ++ "bb" ** 32 ++ "\n").?;
+    try std.testing.expectEqualStrings("0.1.0-canary.3", l.m.ver());
+}
+
 test "the cache database keeps the version and the block" {
     var dir_buf: [260:0]u8 = undefined;
     const tmp = std.process.getEnvVarOwned(std.testing.allocator, "TEMP") catch return error.SkipZigTest;

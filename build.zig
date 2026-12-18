@@ -16,11 +16,11 @@ pub fn build(b: *std.Build) void {
     const launcher_width = b.option(i32, "launcher_width", "Client width of the launcher window in logical px") orelse 1240;
     const launcher_height = b.option(i32, "launcher_height", "Client height of the launcher window in logical px") orelse 680;
     const update_host = b.option([]const u8, "update_host", "Host of the Worker the launcher updates from (empty = no updates)") orelse "versiones.akongamer14.workers.dev";
-    const update_env = b.option([]const u8, "update_env", "Environment the launcher asks the Worker for (dev or prod; default dev for -Ddevtools builds, prod otherwise)") orelse (if (devtools) "dev" else "prod");
-    const app_version = b.option([]const u8, "app_version", "Version of a launcher build's DLL and pak, major.minor.patch (CI reads it from the versions database; 0.0.0 = local build)") orelse "0.0.0";
-    if (!isVersion(app_version)) std.debug.panic("-Dapp_version must be major.minor.patch, got \"{s}\"", .{app_version});
-    const launcher_version = b.option([]const u8, "launcher_version", "Version of the launcher exe, major.minor.patch (default: -Dapp_version)") orelse app_version;
-    if (!isVersion(launcher_version)) std.debug.panic("-Dlauncher_version must be major.minor.patch, got \"{s}\"", .{launcher_version});
+    const update_env = b.option([]const u8, "update_env", "Release channel the launcher updates from: canary, rc or production") orelse "production";
+    const app_version = b.option([]const u8, "app_version", "Version of a launcher build: major.minor.patch, with -canary.N or -rc.N for prereleases (CI computes it; 0.0.0 = local build, no updates)") orelse "0.0.0";
+    if (!isVersion(app_version)) std.debug.panic("-Dapp_version must be major.minor.patch[-canary.N|-rc.N], got \"{s}\"", .{app_version});
+    const launcher_version = b.option([]const u8, "launcher_version", "Version of the launcher exe, same format as -Dapp_version (default: -Dapp_version)") orelse app_version;
+    if (!isVersion(launcher_version)) std.debug.panic("-Dlauncher_version must be major.minor.patch[-canary.N|-rc.N], got \"{s}\"", .{launcher_version});
     const exe_contract = b.option(u16, "exe_contract", "Host contract the exe runs (0 = abi.zig's)") orelse 0;
     const engine_contract = b.option(u16, "engine_contract", "Contract engine.dll reports (0 = abi.zig's)") orelse 0;
     const min_engine_contract = b.option(u16, "min_engine_contract", "Oldest engine contract the core runs with (0 = abi.zig's)") orelse 0;
@@ -306,7 +306,6 @@ fn addLauncherApp(
 ) LauncherApp {
     const dll_opts = b.addOptions();
     dll_opts.addOption([]const u8, "version", app_version);
-    dll_opts.addOption([]const u8, "channel", update.env);
     dll_opts.addOption(u16, "min_engine_contract", update.min_engine_contract);
     dll_opts.addOption(u16, "host_contract", update.exe_contract);
     const dll_opts_mod = dll_opts.createModule();
@@ -470,143 +469,24 @@ const sqlite_flags = [_][]const u8{
 };
 
 fn isVersion(text: []const u8) bool {
+    const dash = std.mem.indexOfScalar(u8, text, '-');
+    if (dash) |d| {
+        const pre = text[d + 1 ..];
+        const n = if (std.mem.startsWith(u8, pre, "canary.")) pre["canary.".len..] else if (std.mem.startsWith(u8, pre, "rc.")) pre["rc.".len..] else return false;
+        if (n.len == 0 or n.len > 4 or n[0] == '0') return false;
+        for (n) |c| if (c < '0' or c > '9') return false;
+    }
     var dots: usize = 0;
     var digits: usize = 0;
-    for (text) |c| {
+    for (text[0 .. dash orelse text.len]) |c| {
         if (c == '.') {
             if (digits == 0) return false;
             dots += 1;
             digits = 0;
         } else if (c >= '0' and c <= '9') {
             digits += 1;
-            if (digits > 5) return false;
+            if (digits > 4) return false;
         } else return false;
     }
     return dots == 2 and digits > 0;
-}
-
-fn addAppPak(b: *std.Build, glbpack: *std.Build.Step.Compile, app_dir: []const u8, name: []const u8, version: []const u8) std.Build.LazyPath {
-    const found = appModels(b, app_dir);
-    const run = b.addRunArtifact(glbpack);
-    _ = run.addOutputDirectoryArg("models");
-    if (found.clips) |c| {
-        run.addArg("--clips");
-        run.addFileArg(c);
-    }
-    run.addArg("--pak");
-    const pak = run.addOutputFileArg(b.fmt("{s}.pak", .{name}));
-    run.addArg(version);
-    for (found.files) |f| run.addFileArg(f);
-    for (found.fonts) |f| run.addFileArg(f);
-    for (found.images) |f| run.addFileArg(f);
-    return pak;
-}
-
-const AppModels = struct {
-    files: []const std.Build.LazyPath = &.{},
-    clips: ?std.Build.LazyPath = null,
-    fonts: []const std.Build.LazyPath = &.{},
-    images: []const std.Build.LazyPath = &.{},
-};
-
-fn appModels(b: *std.Build, app_dir: []const u8) AppModels {
-    const models_dir = std.fs.path.join(b.allocator, &.{ app_dir, "models" }) catch @panic("OOM");
-    var found: AppModels = .{ .fonts = appFiles(b, app_dir, "fonts", &.{ ".ttf", ".otf", ".woff", ".woff2" }) };
-    found.files = appFiles(b, app_dir, "models", &.{".glb"});
-    found.images = appFiles(b, app_dir, "logos", &.{".png"});
-    var dir = (if (std.fs.path.isAbsolute(models_dir))
-        std.fs.openDirAbsolute(models_dir, .{})
-    else
-        b.build_root.handle.openDir(models_dir, .{})) catch return found;
-    defer dir.close();
-    if (dir.access("clips.txt", .{})) |_| {
-        found.clips = resolvePath(b, b.pathJoin(&.{ models_dir, "clips.txt" }));
-    } else |_| {}
-    return found;
-}
-
-fn appFiles(b: *std.Build, app_dir: []const u8, sub: []const u8, exts: []const []const u8) []const std.Build.LazyPath {
-    const sub_dir = std.fs.path.join(b.allocator, &.{ app_dir, sub }) catch @panic("OOM");
-    var dir = (if (std.fs.path.isAbsolute(sub_dir))
-        std.fs.openDirAbsolute(sub_dir, .{ .iterate = true })
-    else
-        b.build_root.handle.openDir(sub_dir, .{ .iterate = true })) catch return &.{};
-    defer dir.close();
-
-    var names = std.ArrayList([]const u8).init(b.allocator);
-    var it = dir.iterate();
-    while (it.next() catch null) |ent| {
-        if (ent.kind != .file) continue;
-        for (exts) |ext| {
-            if (std.ascii.endsWithIgnoreCase(ent.name, ext)) {
-                names.append(b.allocator.dupe(u8, ent.name) catch @panic("OOM")) catch @panic("OOM");
-                break;
-            }
-        }
-    }
-    std.mem.sort([]const u8, names.items, {}, struct {
-        fn lessThan(_: void, x: []const u8, y: []const u8) bool {
-            return std.mem.lessThan(u8, x, y);
-        }
-    }.lessThan);
-    const files = b.allocator.alloc(std.Build.LazyPath, names.items.len) catch @panic("OOM");
-    for (names.items, files) |n, *f| f.* = resolvePath(b, b.pathJoin(&.{ sub_dir, n }));
-    return files;
-}
-
-fn addAppModels(b: *std.Build, module: *std.Build.Module, glbpack: *std.Build.Step.Compile, app_dir: []const u8) void {
-    const found = appModels(b, app_dir);
-    if (found.files.len == 0 and found.fonts.len == 0 and found.images.len == 0) return;
-    const run = b.addRunArtifact(glbpack);
-    const out_dir = run.addOutputDirectoryArg("models");
-    if (found.clips) |c| {
-        run.addArg("--clips");
-        run.addFileArg(c);
-    }
-    for (found.files) |f| run.addFileArg(f);
-    for (found.fonts) |f| run.addFileArg(f);
-    for (found.images) |f| run.addFileArg(f);
-    module.addAnonymousImport("models", .{ .root_source_file = out_dir.path(b, "models.zig") });
-}
-
-fn resolvePath(b: *std.Build, p: []const u8) std.Build.LazyPath {
-    if (std.fs.path.isAbsolute(p)) {
-        return .{ .cwd_relative = p };
-    }
-    return b.path(p);
-}
-
-fn appendTranslatorFlags(
-    b: *std.Build,
-    run: *std.Build.Step.Run,
-    module_only: bool,
-    title: ?[]const u8,
-    width: ?i32,
-    height: ?i32,
-) void {
-    if (module_only) run.addArg("--module");
-    if (title) |t| run.addArgs(&.{ "--title", t });
-    if (width) |w| run.addArgs(&.{ "--width", b.fmt("{d}", .{w}) });
-    if (height) |h| run.addArgs(&.{ "--height", b.fmt("{d}", .{h}) });
-}
-
-fn configureOptimize(exe: *std.Build.Step.Compile, optimize: std.builtin.OptimizeMode) void {
-    if (optimize != .Debug) {
-        exe.root_module.strip = true;
-        exe.build_id = .none;
-    }
-    if (optimize == .ReleaseSmall) {
-        exe.root_module.unwind_tables = .none;
-        exe.root_module.omit_frame_pointer = true;
-        exe.root_module.error_tracing = false;
-    }
-}
-
-fn linkWin(step: *std.Build.Step.Compile) void {
-    step.linkSystemLibrary("user32");
-    step.linkSystemLibrary("gdi32");
-    step.linkSystemLibrary("kernel32");
-    step.linkSystemLibrary("dwmapi");
-    step.linkSystemLibrary("advapi32");
-    step.linkSystemLibrary("comdlg32");
 }

@@ -112,7 +112,8 @@ fn plainFont(a: std.mem.Allocator, raw: []const u8, path: []const u8) ![]const u
 }
 
 fn parseVersion(text: []const u8) !pak.Version {
-    var it = std.mem.splitScalar(u8, text, '.');
+    const core = if (std.mem.indexOfScalar(u8, text, '-')) |d| text[0..d] else text;
+    var it = std.mem.splitScalar(u8, core, '.');
     const major = try std.fmt.parseInt(u16, it.next() orelse return error.BadVersion, 10);
     const minor = try std.fmt.parseInt(u16, it.next() orelse return error.BadVersion, 10);
     const patch = try std.fmt.parseInt(u32, it.next() orelse return error.BadVersion, 10);

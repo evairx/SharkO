@@ -28,10 +28,7 @@ fn appSemver(out: *abi.SemVer) callconv(.c) void {
     out.* = version;
 }
 
-const version_label = blk: {
-    if (std.mem.eql(u8, build.channel, "prod")) break :blk "v" ++ build.version;
-    break :blk "v" ++ build.version ++ "-" ++ build.channel;
-};
+const version_label = "v" ++ build.version;
 
 fn appRun(host: *const abi.Host) callconv(.c) i32 {
     motor.devtrace.mark("app_run: el core arranca.", .{});

@@ -7,22 +7,39 @@ const latestMatches = engine.latestMatches;
 const exeOutdated = engine.exeOutdated;
 
 pub fn versionKey(text: []const u8) ?u64 {
+    const dash = std.mem.indexOfScalar(u8, text, '-');
+    const core = text[0 .. dash orelse text.len];
     var parts = [3]u64{ 0, 0, 0 };
     var i: usize = 0;
     var digits = false;
-    for (text) |ch| {
+    for (core) |ch| {
         if (ch == '.') {
             if (!digits or i == 2) return null;
             i += 1;
             digits = false;
         } else if (ch >= '0' and ch <= '9') {
             parts[i] = parts[i] * 10 + (ch - '0');
-            if (parts[i] >= 1 << 20) return null;
+            if (parts[i] >= 1 << 16) return null;
             digits = true;
         } else return null;
     }
     if (i != 2 or !digits) return null;
-    return (parts[0] << 40) | (parts[1] << 20) | parts[2];
+    const pre: u64 = if (dash) |d| (preKey(text[d + 1 ..]) orelse return null) else 0xFFFF;
+    return (parts[0] << 48) | (parts[1] << 32) | (parts[2] << 16) | pre;
+}
+
+fn preKey(text: []const u8) ?u64 {
+    const dot = std.mem.indexOfScalar(u8, text, '.') orelse return null;
+    const base: u64 = if (std.mem.eql(u8, text[0..dot], "canary")) 0 else if (std.mem.eql(u8, text[0..dot], "rc")) 0x8000 else return null;
+    const digits = text[dot + 1 ..];
+    if (digits.len == 0 or (digits.len > 1 and digits[0] == '0')) return null;
+    const n = std.fmt.parseInt(u16, digits, 10) catch return null;
+    if (n == 0 or n >= 0x7FFF) return null;
+    return base + n;
+}
+
+pub fn validVersion(text: []const u8) bool {
+    return versionKey(text) != null;
 }
 
 const file_count = files.set_files.len;
@@ -40,7 +57,7 @@ pub const Latest = struct {
 
     pub fn parse(text: []const u8) ?Latest {
         var l: Latest = .{ .m = files.Manifest.parse(text) orelse return null };
-        for (l.m.ver()) |ch| if (!(ch == '.' or (ch >= '0' and ch <= '9'))) return null;
+        if (!validVersion(l.m.ver())) return null;
         var lines = std.mem.splitScalar(u8, text, '\n');
         while (lines.next()) |raw| {
             const line = std.mem.trim(u8, raw, " \t\r");
