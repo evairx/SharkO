@@ -165,7 +165,7 @@ pub fn wndProc(hwnd: w.HWND, msg: u32, wparam: w.WPARAM, lparam: w.LPARAM) callc
                 const ctrl = ctrl_down and !alt_down;
                 const shift = (w.GetKeyState(w.VK_SHIFT) & @as(i16, @bitCast(@as(u16, 0x8000)))) != 0;
                 const is_input_key = (ctrl and vk != @as(u32, @intCast(w.VK_CONTROL))) or switch (vk) {
-                    w.VK_BACK, w.VK_DELETE, w.VK_RETURN, w.VK_ESCAPE, w.VK_LEFT, w.VK_RIGHT, w.VK_UP, w.VK_DOWN, w.VK_HOME, w.VK_END, w.VK_TAB, 0x72 => true,
+                    w.VK_BACK, w.VK_DELETE, w.VK_RETURN, w.VK_ESCAPE, w.VK_LEFT, w.VK_RIGHT, w.VK_UP, w.VK_DOWN, w.VK_HOME, w.VK_END, w.VK_TAB, 0x21, 0x22, 0x72 => true,
                     else => false,
                 };
                 if (is_input_key) {

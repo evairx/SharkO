@@ -3,18 +3,28 @@ const motor = @import("motor");
 const ui = motor.ui;
 const state = @import("state.zig");
 const text_edit = @import("text_edit.zig");
+const pointer = @import("input/pointer.zig");
+const keys = @import("input/keys.zig");
+const types = @import("input/types.zig");
 const SlidesState = state.SlidesState;
+
+pub const Drag = types.Drag;
 
 pub const InputState = struct {
     a: std.mem.Allocator = undefined,
     mouse: [2]f32 = .{ 0, 0 },
+    drag: Drag = .{},
+    pastes: u32 = 0,
 
     pub fn init(self: *InputState, a: std.mem.Allocator) !void {
         self.* = .{ .a = a };
+        try self.drag.saved.ensureTotalCapacity(a, 32);
+        try self.drag.targets.ensureTotalCapacity(a, 64);
+        try self.drag.base.ensureTotalCapacity(a, 32);
     }
 
     pub fn deinit(self: *InputState) void {
-        _ = self;
+        self.drag.deinit(self.a);
     }
 };
 
@@ -38,18 +48,26 @@ fn onWheel(notches: f32, ctx: ?*anyopaque) void {
 }
 
 fn onPointer(kind: ui.TextPointerKind, x: f32, y: f32, shift: bool, clicks: u8, ctx: ?*anyopaque) void {
-    _ = kind;
-    _ = shift;
-    _ = clicks;
-    const s = stateOf(ctx);
-    s.pointer.mouse = .{ x, y };
+    pointer.handle(stateOf(ctx), kind, x, y, shift, clicks);
 }
 
 fn onInput(ev: motor.window.InputEvent, ctx: ?*anyopaque) void {
     const s = stateOf(ctx);
     switch (ev) {
         .char => |cp| text_edit.onChar(s, cp),
-        .key => |k| _ = text_edit.onKey(s, k),
-        .blur => {},
+        .key => |k| {
+            if (s.editing != null) {
+                _ = text_edit.onKey(s, k);
+                return;
+            }
+            _ = keys.onKey(s, k);
+        },
+        .blur => s.pointer.drag.reset(),
     }
+}
+
+test {
+    _ = @import("input/geom.zig");
+    _ = @import("input/snap.zig");
+    _ = @import("input/keys.zig");
 }

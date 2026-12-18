@@ -264,3 +264,12 @@ pub const SlidesState = struct {
 pub fn editKey(comptime tag: []const u8, id: u32) u64 {
     return (@as(u64, std.hash.Crc32.hash(tag)) << 32) | id;
 }
+
+test {
+    _ = @import("input.zig");
+    _ = @import("text_edit.zig");
+    _ = @import("overlay.zig");
+    _ = @import("paint.zig");
+    _ = @import("toolbar.zig");
+    _ = @import("shell.zig");
+}
