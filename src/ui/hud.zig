@@ -5,9 +5,11 @@ const gpu = @import("../renderer.zig");
 const element = @import("element.zig");
 const text = @import("text.zig");
 const rt = @import("render_tree.zig");
+const win32 = @import("../win32.zig");
 
 const hud_refresh_every_ns: i64 = 250 * std.time.ns_per_ms;
 const hud_idle_after_ns: i64 = 1200 * std.time.ns_per_ms;
+const ram_refresh_every_ns: i64 = 1000 * std.time.ns_per_ms;
 
 const col_value: u32 = 0xFFFFFF;
 
@@ -55,7 +57,9 @@ pub const Hud = if (!build_options.devtools) struct {
     fps_el: *element.Element,
     ms_el: *element.Element,
     api_el: *element.Element,
+    ram_el: *element.Element,
     ver_el: *element.Element,
+    ram_since_ns: i64 = 0,
 
     frames: i32 = 0,
     since_ns: i64 = 0,
@@ -87,10 +91,11 @@ pub const Hud = if (!build_options.devtools) struct {
         const l_fps = try makeLine(a, col_value);
         const l_ms = try makeLine(a, col_value);
         const l_api = try makeLine(a, col_value);
+        const l_ram = try makeLine(a, col_value);
         const l_ver = try makeLine(a, col_value);
 
         const panel = try element.Element.create(a, .div);
-        _ = panel.flex().itemsCenter().gap(10).p2(2, 8).rounded(6).bg(0xB4000000).children(&.{ l_fps, l_ms, l_api, l_ver });
+        _ = panel.flex().itemsCenter().gap(10).p2(2, 8).rounded(6).bg(0xB4000000).children(&.{ l_fps, l_ms, l_api, l_ram, l_ver });
 
         const root = try element.Element.create(a, .div);
         _ = root.flex().itemsStart().p4(default_top, 0, 0, default_left).fontSize(12).children(&.{panel});
@@ -103,6 +108,7 @@ pub const Hud = if (!build_options.devtools) struct {
             .fps_el = l_fps.kids.items[0],
             .ms_el = l_ms.kids.items[0],
             .api_el = l_api.kids.items[0],
+            .ram_el = l_ram.kids.items[0],
             .ver_el = l_ver.kids.items[0],
         };
     }
@@ -231,6 +237,11 @@ pub const Hud = if (!build_options.devtools) struct {
             }
         }
 
+        if (just_started or now_ns - self.ram_since_ns >= ram_refresh_every_ns) {
+            self.ram_since_ns = now_ns;
+            self.updateRam(ts);
+        }
+
         if (self.followAnchor()) self.dirty = true;
         if (self.dirty or !self.laid_out or vw != self.lw or vh != self.lh) {
             self.relayout(vw, vh);
@@ -240,6 +251,18 @@ pub const Hud = if (!build_options.devtools) struct {
         const resized = !element.rectEql(cur_box, self.prev_box);
         self.prev_box = cur_box;
         return resized;
+    }
+
+    /// The app's memory as Task Manager's Processes tab shows it (private
+    /// working set), in MB with one decimal and a decimal comma.
+    fn updateRam(self: *Hud, ts: *text.Typesetter) void {
+        const bytes = win32.privateWorkingSetBytes() orelse {
+            self.setStatic(ts, self.ram_el, "");
+            return;
+        };
+        const tenths: u64 = (bytes * 10 + 512 * 1024) / (1024 * 1024);
+        var buf: [32]u8 = undefined;
+        self.setOwned(ts, self.ram_el, std.fmt.bufPrint(&buf, "{d},{d} MB", .{ tenths / 10, tenths % 10 }) catch "");
     }
 
     /// Picks up a new spot from the app. True when it moved.
