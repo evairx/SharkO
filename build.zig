@@ -490,3 +490,129 @@ fn isVersion(text: []const u8) bool {
     }
     return dots == 2 and digits > 0;
 }
+
+fn addAppPak(b: *std.Build, glbpack: *std.Build.Step.Compile, app_dir: []const u8, name: []const u8, version: []const u8) std.Build.LazyPath {
+    const found = appModels(b, app_dir);
+    const run = b.addRunArtifact(glbpack);
+    _ = run.addOutputDirectoryArg("models");
+    if (found.clips) |c| {
+        run.addArg("--clips");
+        run.addFileArg(c);
+    }
+    run.addArg("--pak");
+    const pak = run.addOutputFileArg(b.fmt("{s}.pak", .{name}));
+    run.addArg(version);
+    for (found.files) |f| run.addFileArg(f);
+    for (found.fonts) |f| run.addFileArg(f);
+    for (found.images) |f| run.addFileArg(f);
+    return pak;
+}
+
+const AppModels = struct {
+    files: []const std.Build.LazyPath = &.{},
+    clips: ?std.Build.LazyPath = null,
+    fonts: []const std.Build.LazyPath = &.{},
+    images: []const std.Build.LazyPath = &.{},
+};
+
+fn appModels(b: *std.Build, app_dir: []const u8) AppModels {
+    const models_dir = std.fs.path.join(b.allocator, &.{ app_dir, "models" }) catch @panic("OOM");
+    var found: AppModels = .{ .fonts = appFiles(b, app_dir, "fonts", &.{ ".ttf", ".otf", ".woff", ".woff2" }) };
+    found.files = appFiles(b, app_dir, "models", &.{".glb"});
+    found.images = appFiles(b, app_dir, "logos", &.{".png"});
+    var dir = (if (std.fs.path.isAbsolute(models_dir))
+        std.fs.openDirAbsolute(models_dir, .{})
+    else
+        b.build_root.handle.openDir(models_dir, .{})) catch return found;
+    defer dir.close();
+    if (dir.access("clips.txt", .{})) |_| {
+        found.clips = resolvePath(b, b.pathJoin(&.{ models_dir, "clips.txt" }));
+    } else |_| {}
+    return found;
+}
+
+fn appFiles(b: *std.Build, app_dir: []const u8, sub: []const u8, exts: []const []const u8) []const std.Build.LazyPath {
+    const sub_dir = std.fs.path.join(b.allocator, &.{ app_dir, sub }) catch @panic("OOM");
+    var dir = (if (std.fs.path.isAbsolute(sub_dir))
+        std.fs.openDirAbsolute(sub_dir, .{ .iterate = true })
+    else
+        b.build_root.handle.openDir(sub_dir, .{ .iterate = true })) catch return &.{};
+    defer dir.close();
+
+    var names = std.ArrayList([]const u8).init(b.allocator);
+    var it = dir.iterate();
+    while (it.next() catch null) |ent| {
+        if (ent.kind != .file) continue;
+        for (exts) |ext| {
+            if (std.ascii.endsWithIgnoreCase(ent.name, ext)) {
+                names.append(b.allocator.dupe(u8, ent.name) catch @panic("OOM")) catch @panic("OOM");
+                break;
+            }
+        }
+    }
+    std.mem.sort([]const u8, names.items, {}, struct {
+        fn lessThan(_: void, x: []const u8, y: []const u8) bool {
+            return std.mem.lessThan(u8, x, y);
+        }
+    }.lessThan);
+    const files = b.allocator.alloc(std.Build.LazyPath, names.items.len) catch @panic("OOM");
+    for (names.items, files) |n, *f| f.* = resolvePath(b, b.pathJoin(&.{ sub_dir, n }));
+    return files;
+}
+
+fn addAppModels(b: *std.Build, module: *std.Build.Module, glbpack: *std.Build.Step.Compile, app_dir: []const u8) void {
+    const found = appModels(b, app_dir);
+    if (found.files.len == 0 and found.fonts.len == 0 and found.images.len == 0) return;
+    const run = b.addRunArtifact(glbpack);
+    const out_dir = run.addOutputDirectoryArg("models");
+    if (found.clips) |c| {
+        run.addArg("--clips");
+        run.addFileArg(c);
+    }
+    for (found.files) |f| run.addFileArg(f);
+    for (found.fonts) |f| run.addFileArg(f);
+    for (found.images) |f| run.addFileArg(f);
+    module.addAnonymousImport("models", .{ .root_source_file = out_dir.path(b, "models.zig") });
+}
+
+fn resolvePath(b: *std.Build, p: []const u8) std.Build.LazyPath {
+    if (std.fs.path.isAbsolute(p)) {
+        return .{ .cwd_relative = p };
+    }
+    return b.path(p);
+}
+
+fn appendTranslatorFlags(
+    b: *std.Build,
+    run: *std.Build.Step.Run,
+    module_only: bool,
+    title: ?[]const u8,
+    width: ?i32,
+    height: ?i32,
+) void {
+    if (module_only) run.addArg("--module");
+    if (title) |t| run.addArgs(&.{ "--title", t });
+    if (width) |w| run.addArgs(&.{ "--width", b.fmt("{d}", .{w}) });
+    if (height) |h| run.addArgs(&.{ "--height", b.fmt("{d}", .{h}) });
+}
+
+fn configureOptimize(exe: *std.Build.Step.Compile, optimize: std.builtin.OptimizeMode) void {
+    if (optimize != .Debug) {
+        exe.root_module.strip = true;
+        exe.build_id = .none;
+    }
+    if (optimize == .ReleaseSmall) {
+        exe.root_module.unwind_tables = .none;
+        exe.root_module.omit_frame_pointer = true;
+        exe.root_module.error_tracing = false;
+    }
+}
+
+fn linkWin(step: *std.Build.Step.Compile) void {
+    step.linkSystemLibrary("user32");
+    step.linkSystemLibrary("gdi32");
+    step.linkSystemLibrary("kernel32");
+    step.linkSystemLibrary("dwmapi");
+    step.linkSystemLibrary("advapi32");
+    step.linkSystemLibrary("comdlg32");
+}
