@@ -150,7 +150,14 @@ src/                  Zig UI and rendering engine (imported as `@import("motor")
     hlslpack.zig      Build-time host tool: compiles the joined src/shaders/dx11/*.hlsl with the
                       host's d3dcompiler_47.dll into @import("d3d11_shaders") (bytecode the app embeds)
   packed_asset.zig    Inflates those packed models once at startup (std.compress.flate)
-  tests/              Unit tests (layout, font, raster, ui, translator)
+  deck.zig            motor.deck: presentation documents. deck/model.zig (Deck/Slide/Element on a
+                      1280x720 canvas), json/ (manifest + per-slide texts and skeleton, split like the
+                      reference cloud project), ops/ (edits by element id), history.zig (undo/redo
+                      snapshots), store.zig (app side of engine.dll's DeckStore), pptx/ (our own OOXML
+                      + ZIP writer: shapes, text runs, tables, images, SVG as PNG, embedded EOT fonts)
+  engine/             engine.dll: updater, data\cache.db (disposable) and decks.zig, the user's
+                      presentations in data\decks.db (never deleted; additive migrations only)
+  tests/              Unit tests (layout, font, raster, ui, translator, deck)
   shaders/dx11/       Handwritten HLSL, one part per concern. build.zig joins them with "\n" in the
                       order of `d3d11_shader_parts` into one source (no #include, so the runtime
                       fallback compiles the same text):
@@ -169,11 +176,12 @@ app-html/
   index.html          HTML + Tailwind visual UI (`<body>...</body>` only)
   ui.zig              Editable Zig UI generated from index.html (where AI adds interactivity)
   motion.zig          Tweens and GSAP-style easing curves (written here, no library)
-  ui/slide*.zig       Slide editor on the second screen, left of the chat: a 16:9 slide with a toolbar
-                      under it ("Texto", "Imagen", and "Figuras", whose menu opens upwards with octagon,
-                      pentagon, hexagon, circle and square); items are dragged like app-zig's cards.
-                      Fixed slots shown with displayStore, each shape slot with its own colour;
-                      slide_place.zig holds the tested math and slide_shapes.zig the icons and shapes
+  ui/slides.zig       Slide editor on the second screen, left of the chat ("PPT" mode): one canvas
+                      painting a motor.deck slide, with Figma/Canva-style selection, snapping, resize,
+                      rotation and rich text editing, a floating contextual toolbar, a slide strip, an
+                      insert bar, autosave to data\decks.db and "Exportar PPTX" to data\exports\.
+                      Parts in ui/slides/: state (SlidesState, view mapping), paint + text_layout +
+                      assets (drawing), input + overlay + text_edit (interaction), toolbar/, shell/
   models/             Shark .glb files as exported; clips.txt lists the clips the app plays
   ui.backup.zig       Previous app-html interface preserved before redesign
 README.md             User-facing project overview and quickstart (English)
