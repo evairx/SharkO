@@ -18,7 +18,9 @@ const hint_color = gpu.Color{ .r = 0.58, .g = 0.64, .b = 0.72, .a = 1 };
 const sel_color = gpu.Color{ .r = 0.231 * 0.3, .g = 0.51 * 0.3, .b = 0.965 * 0.3, .a = 0.3 };
 const caret_color = gpu.Color{ .r = 0.145, .g = 0.388, .b = 0.922, .a = 1 };
 const page_color = gpu.Color{ .r = 1, .g = 1, .b = 1, .a = 1 };
-const thumb_color = gpu.Color{ .r = 0.55, .g = 0.7, .b = 0.82, .a = 0.55 };
+const thumb_color = gpu.Color{ .r = 0.9, .g = 0.95, .b = 0.99, .a = 1 };
+/// Opacity of the scrollbar while shown: present, but never in the way.
+const thumb_alpha: f32 = 0.3;
 const hint_text = "Escribe aquí tu documento";
 const match_color = gpu.Color{ .r = 0.98 * 0.35, .g = 0.8 * 0.35, .b = 0.08 * 0.35, .a = 0.35 };
 const current_color = gpu.Color{ .r = 0.98 * 0.6, .g = 0.55 * 0.6, .b = 0.1 * 0.6, .a = 0.6 };
@@ -332,12 +334,16 @@ fn drawCaret(f: *const Frame, s: *DocState) void {
     rect(f, if (s.anim.caretMoving()) sx else @round(sx), py(f, at_xy[1]), cw, ch * f.zk, faded(caret_color, s.anim.pageAlpha(ln.page)));
 }
 
+/// A thin overlay thumb, hidden until the document scrolls: it fades in and
+/// slides in from the edge, then fades back out after a short pause.
 fn drawScrollbar(f: *const Frame, s: *DocState, max_scroll: f32) void {
-    if (max_scroll <= 0) return;
+    const vis = s.anim.scrollbar(s.scroll);
+    if (max_scroll <= 0 or vis <= 0.004) return;
     const view_h = f.clip.y1 - f.clip.y0;
     const total = s.lay.height * f.zk;
     const th = @max(36, view_h * view_h / total);
     const ty = f.clip.y0 + (view_h - th) * (s.scroll / max_scroll);
     const tw = 6 * f.zk / s.zoom;
-    f.rr.rect(f.clip.x1 - tw - 4, ty, tw, th, tw / 2, 0, thumb_color, .{});
+    const slide = (1 - vis) * 4 * f.zk / s.zoom;
+    f.rr.rect(f.clip.x1 - tw - 4 + slide, ty, tw, th, tw / 2, 0, faded(thumb_color, thumb_alpha * vis), .{});
 }

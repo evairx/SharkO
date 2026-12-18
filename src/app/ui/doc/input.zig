@@ -62,6 +62,26 @@ pub fn docPoint(s: *DocState, x: f32, y: f32) [2]f32 {
     return .{ (x - left) / z, y / z + s.scroll };
 }
 
+/// True when the local point (x, y) of the canvas is over a page. Only the
+/// pages take text, so only they show the I-beam; the ocean around them
+/// keeps the arrow.
+pub fn overPage(s: *DocState, x: f32, y: f32) bool {
+    if (!s.ready() or s.zoom <= 0) return false;
+    const p = docPoint(s, x, y);
+    if (p[0] < 0 or p[0] > layout.page_w) return false;
+    var i: u32 = 0;
+    while (i < s.lay.pages) : (i += 1) {
+        const top = layout.pageTop(i) + s.anim.pageDy(i);
+        if (p[1] >= top and p[1] <= top + layout.page_h) return s.anim.pageAlpha(i) > 0.5;
+    }
+    return false;
+}
+
+/// Cursor of the page canvas: the I-beam over a page, the arrow elsewhere.
+pub fn cursorAt(x: f32, y: f32, ctx: ?*anyopaque) motor.renderer.Cursor {
+    return if (overPage(stateOf(ctx), x, y)) .ibeam else .arrow;
+}
+
 fn onPointer(kind: ui.TextPointerKind, x: f32, y: f32, shift: bool, clicks: u8, ctx: ?*anyopaque) void {
     const s = stateOf(ctx);
     if (!s.ready()) return;

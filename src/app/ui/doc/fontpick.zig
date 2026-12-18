@@ -5,7 +5,7 @@ const layout = @import("layout.zig");
 const sysfonts = @import("sysfonts.zig");
 const state_mod = @import("state.zig");
 const fontlist = @import("fontlist.zig");
-const app_view = @import("../view.zig");
+const tools = @import("tools.zig");
 const fx = @import("../fx.zig");
 const motion = @import("../../motion.zig");
 const ui = motor.ui;
@@ -17,7 +17,7 @@ pub const Row = fontlist.Row;
 
 const button_h: f32 = 32;
 const bar_text: u32 = 0xE8F4FA;
-const active_bg: u32 = 0xFF1F5C8E;
+const active_bg: u32 = tools.active_bg;
 const label_max_w: f32 = 94;
 const label_size: f32 = 13;
 const ellipsis = "…";
@@ -351,8 +351,8 @@ pub fn buildButton(a: std.mem.Allocator, s: *DocState) !*ui.Element {
     _ = button.relative().wFull().h(ui.px(button_h)).px(10).rounded(8).colorHex(bar_text).keepFocus()
         .with(.{ .justify = .start });
     _ = try fx.hover(a, button, .{
-        .hover_bg = 0xFF000000 | app_view.chat_attach_hover_bg,
-        .press_bg = 0xFF163F62,
+        .hover_bg = tools.hover_bg,
+        .press_bg = tools.press_bg,
         .fg = 0xFF000000 | bar_text,
         .hover_fg = 0xFFFFFFFF,
         .on_fg = 0xFFFFFFFF,
@@ -384,7 +384,7 @@ pub fn buildPopover(a: std.mem.Allocator, s: *DocState) !*ui.Element {
     const fonts = &s.fonts;
     const search = try ui.inputText(a);
     _ = search.rows(1).multiline(false).submitOnEnter(true).placeholder("Buscar fuente").wFull()
-        .px(10).py(7).rounded(8).bgColor(ui.rgba(app_view.chat_box_bg)).colorHex(0xF0F9FF)
+        .px(10).py(7).rounded(8).bgColor(ui.rgba(tools.field_bg)).border(1, tools.field_border).colorHex(0xF0F9FF)
         .placeholderColorHex(0x799BB8).fontSize(13).scrollbarColorHex(0x1E5685)
         .on_change_fn(onSearch, fonts).on_submit_fn(onSubmit, fonts);
     fonts.search = search;
@@ -399,7 +399,7 @@ pub fn buildPopover(a: std.mem.Allocator, s: *DocState) !*ui.Element {
 
     const panel = try ui.div(a);
     _ = panel.absolute().left(tools_left).top(70).w(ui.px(280)).p(8).flex().flexCol().gap(6).rounded(12).z(25)
-        .bgColor(ui.rgba(app_view.chat_attach_bg)).border(1, app_view.chat_attach_border).keepFocus()
+        .bgColor(ui.rgba(tools.shell_bg)).border(1, tools.shell_border).keepFocus()
         .with(.{ .shadow = .{ .offset_x = 0, .offset_y = 10, .blur = 26, .spread = -6, .color = ui.rgba(0x8C010810) } })
         .children(&.{ search, list });
     _ = try fx.presence(a, panel, &fonts.open, .flex, panel_in);
