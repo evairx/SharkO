@@ -35,7 +35,11 @@ fn down(s: *SlidesState, x: f32, y: f32, shift: bool, clicks: u8) void {
     switch (pick.at(s, x, y)) {
         .resize => |h| return drag.beginResize(s, h, false),
         .group => |h| return drag.beginResize(s, h, true),
-        .rotate => return drag.beginRotate(s),
+        .rotate => |h| {
+            drag.beginRotate(s);
+            d.handle = h;
+            return;
+        },
         .none => {},
     }
     if (ops.hitTest(sl, d.start[0], d.start[1])) |id| {

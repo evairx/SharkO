@@ -97,6 +97,13 @@ src/app/
                       Chat sidebar, attachments and the native file picker
     agents.zig        Agent picker (Antigravity, Codex, Claude...; logos from the pak)
     slides.zig, slides/   Presentaciones mode (state, paint, input, overlay, text edit, toolbar, shell)
+      toolbar.zig, toolbar/  Floating element toolbar, painted immediate-mode on the canvas after the
+                      overlay: bar.zig/bar_items.zig (rows per element kind, text paging), menus.zig
+                      (font, list, align, layer), popovers.zig (border, radius), picker.zig and
+                      picker_grad.zig (color picker, gradients), tip.zig (tooltip), cell.zig (table
+                      row delete), fields.zig/field.zig (inline text fields), input.zig (pointer,
+                      wheel, Escape), anim.zig (GSAP-style timing), gfx.zig (drawing context and hit
+                      list), icons.zig (Tabler SVG icons), theme.zig (ocean palette and metrics)
     doc.zig, doc/         Documento mode (model, layout, paint, input, styles, fonts, find, índice)
     board.zig, board/     Planificación mode (model, paint, input, library, images, export, file)
     dev_console.zig   Dev console lines (dev builds only)

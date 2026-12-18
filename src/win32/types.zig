@@ -98,6 +98,14 @@ pub const BITMAPINFOHEADER = extern struct {
     biClrImportant: u32,
 };
 
+pub const ICONINFO = extern struct {
+    fIcon: i32,
+    xHotspot: u32,
+    yHotspot: u32,
+    hbmMask: ?HBITMAP,
+    hbmColor: ?HBITMAP,
+};
+
 pub const BITMAPINFO = extern struct {
     bmiHeader: BITMAPINFOHEADER,
     bmiColors: [1]u32,

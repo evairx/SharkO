@@ -6,23 +6,17 @@ const state = @import("../state.zig");
 const text_layout = @import("../text_layout.zig");
 const edit = @import("../text_edit/edit.zig");
 const keys = @import("../input/keys.zig");
-const palette = @import("palette.zig");
 
 const SlidesState = state.SlidesState;
-
-pub const Menu = enum(u8) { none, fill, text, border };
-
-pub const Pick = struct {
-    s: *SlidesState,
-    i: u8 = 0,
-};
 
 pub fn of(ctx: ?*anyopaque) *SlidesState {
     return @ptrCast(@alignCast(ctx.?));
 }
 
-fn pickOf(ctx: ?*anyopaque) *Pick {
-    return @ptrCast(@alignCast(ctx.?));
+pub fn single(s: *SlidesState) ?*model.Element {
+    if (s.sel.items.len != 1) return null;
+    const sl = s.slide() orelse return null;
+    return sl.find(s.sel.items[0]);
 }
 
 fn refit(s: *SlidesState) void {
@@ -35,11 +29,6 @@ fn refit(s: *SlidesState) void {
             else => {},
         }
     }
-}
-
-fn range(s: *SlidesState) ?[2]u32 {
-    const f = s.editing orelse return null;
-    return f.range();
 }
 
 pub fn summary(s: *SlidesState) ops.StyleSummary {
@@ -89,9 +78,8 @@ pub fn style(s: *SlidesState, change: ops.StyleChange) void {
     s.changed();
 }
 
-fn toggle(s: *SlidesState, comptime field: []const u8) void {
-    const sum = summary(s);
-    const now = !(@field(sum, field) orelse false);
+pub fn toggle(s: *SlidesState, comptime field: []const u8) void {
+    const now = !(@field(summary(s), field) orelse false);
     style(s, @unionInit(ops.StyleChange, field, now));
 }
 
@@ -107,214 +95,278 @@ pub fn onUnderline(ctx: ?*anyopaque) void {
     toggle(of(ctx), "underline");
 }
 
-const sizes = [_]f32{ 8, 10, 12, 14, 16, 18, 20, 24, 28, 32, 36, 40, 48, 56, 64, 72, 88, 96, 120 };
-
-fn stepSize(s: *SlidesState, up: bool) void {
-    const cur = summary(s).size orelse 24;
-    var next = cur;
-    if (up) {
-        next = sizes[sizes.len - 1];
-        for (sizes) |v| if (v > cur + 0.01) {
-            next = v;
-            break;
-        };
-    } else {
-        next = sizes[0];
-        var i: usize = sizes.len;
-        while (i > 0) {
-            i -= 1;
-            if (sizes[i] < cur - 0.01) {
-                next = sizes[i];
-                break;
-            }
-        }
-    }
-    style(s, .{ .size = next });
+pub fn sizeNow(s: *SlidesState) f32 {
+    return summary(s).size orelse 16;
 }
 
-pub fn onBigger(ctx: ?*anyopaque) void {
-    stepSize(of(ctx), true);
+pub fn setSize(s: *SlidesState, v: f32) void {
+    style(s, .{ .size = std.math.clamp(@round(v), 1, 500) });
 }
 
-pub fn onSmaller(ctx: ?*anyopaque) void {
-    stepSize(of(ctx), false);
+pub fn setFont(s: *SlidesState, name: []const u8) void {
+    style(s, .{ .font = model.FontName.of(name) });
 }
 
-fn setAlign(s: *SlidesState, v: model.Align) void {
-    const sl = s.slide() orelse return;
-    if (s.sel.items.len == 0) return;
-    s.record(state.editKey("bar-align", 0));
-    ops.setAlign(sl, s.sel.items, v);
-    s.changed();
+pub fn textColor(s: *SlidesState) u32 {
+    return summary(s).color orelse 0xFF0F172A;
 }
 
-pub fn onAlign(ctx: ?*anyopaque) void {
-    const p = pickOf(ctx);
-    setAlign(p.s, @enumFromInt(p.i));
+fn textOf(e: *model.Element) ?*model.Text {
+    return switch (e.body) {
+        .text => |*t| t,
+        else => null,
+    };
 }
 
 pub fn listNow(s: *SlidesState) model.ListKind {
-    const sl = s.slide() orelse return .none;
-    for (s.sel.items) |id| {
-        const e = sl.find(id) orelse continue;
-        switch (e.body) {
-            .text => |*t| return t.list,
-            else => {},
-        }
-    }
-    return .none;
+    const e = single(s) orelse return .none;
+    const t = textOf(e) orelse return .none;
+    return t.list;
 }
 
-pub fn alignNow(s: *SlidesState) model.Align {
-    const sl = s.slide() orelse return .left;
-    for (s.sel.items) |id| {
-        const e = sl.find(id) orelse continue;
-        switch (e.body) {
-            .text => |*t| return t.@"align",
-            .table => |*tb| if (tb.cells.items.len > 0) return tb.cells.items[0].text.@"align",
-            else => {},
-        }
-    }
-    return .left;
-}
-
-fn setList(s: *SlidesState, v: model.ListKind) void {
+pub fn setList(s: *SlidesState, v: model.ListKind) void {
     const sl = s.slide() orelse return;
     if (s.sel.items.len == 0) return;
-    const next: model.ListKind = if (listNow(s) == v) .none else v;
     s.record(state.editKey("bar-list", 0));
-    ops.setList(sl, s.sel.items, next);
+    ops.setList(sl, s.sel.items, v);
     refit(s);
     s.changed();
 }
 
-pub fn onBullets(ctx: ?*anyopaque) void {
-    setList(of(ctx), .bullet);
+pub fn alignNow(s: *SlidesState) model.Align {
+    if (s.editingText()) |t| return t.@"align";
+    const e = single(s) orelse return .left;
+    return switch (e.body) {
+        .text => |*t| t.@"align",
+        .table => |*tb| if (tb.cells.items.len > 0) tb.cells.items[0].text.@"align" else .left,
+        else => .left,
+    };
 }
 
-pub fn onNumbers(ctx: ?*anyopaque) void {
-    setList(of(ctx), .number);
+pub fn setAlign(s: *SlidesState, v: model.Align) void {
+    const sl = s.slide() orelse return;
+    if (s.sel.items.len == 0) return;
+    s.record(state.editKey("bar-align", 0));
+    if (s.editingText()) |t| {
+        t.@"align" = v;
+    } else ops.setAlign(sl, s.sel.items, v);
+    s.changed();
 }
 
-pub fn onFront(ctx: ?*anyopaque) void {
-    _ = keys.run(of(ctx), .{ .order = .front });
+fn linkRange(s: *SlidesState, t: *const model.Text) [2]u32 {
+    if (s.editing) |f| {
+        const r = f.range();
+        if (r[0] != r[1]) return r;
+    }
+    return .{ 0, @intCast(t.str().len) };
 }
 
-pub fn onBack(ctx: ?*anyopaque) void {
-    _ = keys.run(of(ctx), .{ .order = .back });
+pub fn linkNow(s: *SlidesState) ?[]const u8 {
+    const e = single(s) orelse return null;
+    const t = textOf(e) orelse return null;
+    const r = linkRange(s, t);
+    return ops.linkAt(t, r[0]);
 }
 
-pub fn onDuplicate(ctx: ?*anyopaque) void {
-    _ = keys.run(of(ctx), .duplicate);
+pub fn setLink(s: *SlidesState, url: []const u8) void {
+    const e = single(s) orelse return;
+    const t = textOf(e) orelse return;
+    const r = linkRange(s, t);
+    if (r[0] == r[1]) return;
+    s.record(state.editKey("bar-link", e.id));
+    ops.setLink(s.a, t, r[0], r[1], std.mem.trim(u8, url, " \t")) catch return;
+    s.changed();
 }
 
-pub fn onDelete(ctx: ?*anyopaque) void {
-    const s = of(ctx);
-    s.stopEditing();
-    _ = keys.run(s, .delete);
+pub fn layerNum(s: *SlidesState) usize {
+    const sl = s.slide() orelse return 1;
+    if (s.sel.items.len == 0) return 1;
+    for (sl.elements.items, 0..) |*e, i| if (e.id == s.sel.items[0]) return i + 1;
+    return 1;
 }
 
-fn uniformLine(s: *SlidesState) model.Line {
-    const sl = s.slide() orelse return .{};
-    for (s.sel.items) |id| {
-        const e = sl.find(id) orelse continue;
-        if (e.borders.uniform()) |l| {
-            if (l.visible()) return l;
+pub fn order(s: *SlidesState, o: ops.Order) void {
+    _ = keys.run(s, .{ .order = o });
+}
+
+pub fn svgColor(s: *SlidesState) u32 {
+    const e = single(s) orelse return 0xFF35547E;
+    return switch (e.body) {
+        .svg => |*v| v.color,
+        else => 0xFF35547E,
+    };
+}
+
+pub fn setSvgColor(s: *SlidesState, c: u32) void {
+    const sl = s.slide() orelse return;
+    s.record(state.editKey("bar-svg-color", 0));
+    ops.setSvgColor(sl, s.sel.items, c);
+    s.changed();
+}
+
+pub fn elemW(s: *SlidesState) f32 {
+    const e = single(s) orelse return 24;
+    return e.w;
+}
+
+pub fn setSvgSize(s: *SlidesState, v: f32) void {
+    const e = single(s) orelse return;
+    const nw = std.math.clamp(@round(v), 1, 1280);
+    if (e.w <= 0) return;
+    const ratio = e.h / e.w;
+    s.record(state.editKey("bar-svg-size", e.id));
+    const cx = e.x + e.w / 2;
+    const cy = e.y + e.h / 2;
+    e.w = nw;
+    e.h = nw * ratio;
+    e.x = cx - e.w / 2;
+    e.y = cy - e.h / 2;
+    s.changed();
+}
+
+pub fn fillNow(s: *SlidesState) model.Fill {
+    const e = single(s) orelse return .none;
+    return e.fill;
+}
+
+pub fn setFill(s: *SlidesState, fill: model.Fill) void {
+    const sl = s.slide() orelse return;
+    s.record(state.editKey("bar-fill", 0));
+    ops.setFill(sl, s.sel.items, fill);
+    s.changed();
+}
+
+pub fn sideOf(i: u8) ?model.Side {
+    return switch (i) {
+        1 => .top,
+        2 => .right,
+        3 => .bottom,
+        4 => .left,
+        else => null,
+    };
+}
+
+pub fn lineNow(s: *SlidesState, side: ?model.Side) model.Line {
+    const e = single(s) orelse return .{};
+    if (side) |sd| return e.borders.side(sd);
+    if (e.borders.uniform()) |l| return l;
+    for (e.borders.sides) |l| if (l.visible()) return l;
+    return e.borders.sides[0];
+}
+
+pub fn defaultSide(s: *SlidesState) u8 {
+    const e = single(s) orelse return 0;
+    if (e.borders.uniform() != null) return 0;
+    var n: u8 = 0;
+    var last: u8 = 0;
+    for (e.borders.sides, 0..) |l, i| {
+        if (l.visible()) {
+            n += 1;
+            last = @intCast(i + 1);
         }
     }
-    return .{};
+    return if (n == 1) last else 0;
 }
 
-pub fn applyColor(s: *SlidesState, menu: Menu, argb: u32) void {
+pub fn setLine(s: *SlidesState, side: ?model.Side, line: model.Line) void {
     const sl = s.slide() orelse return;
-    switch (menu) {
-        .none => {},
-        .text => style(s, .{ .color = if (argb == 0) 0xFF0F172A else argb }),
-        .fill => {
-            if (s.sel.items.len == 0) return;
-            s.record(state.editKey("bar-fill", 0));
-            for (s.sel.items) |id| {
-                const e = sl.find(id) orelse continue;
-                switch (e.body) {
-                    .svg => |*v| v.color = if (argb == 0) 0xFF0F172A else argb,
-                    .table => |*tb| {
-                        if (s.editing) |f| {
-                            if (f.cell) |c| {
-                                if (c.r < tb.rows and c.c < tb.cols) {
-                                    tb.cell(c.r, c.c).fill = argb;
-                                    continue;
-                                }
-                            }
-                        }
-                        e.fill = if (argb == 0) .none else .{ .solid = argb };
-                    },
-                    else => e.fill = if (argb == 0) .none else .{ .solid = argb },
-                }
-            }
-            s.changed();
-        },
-        .border => {
-            if (s.sel.items.len == 0) return;
-            var l = uniformLine(s);
-            if (argb == 0) {
-                l.width = 0;
-            } else {
-                l.color = argb;
-                if (l.width <= 0) l.width = 2;
-            }
-            s.record(state.editKey("bar-border", 0));
-            ops.setBorder(sl, s.sel.items, null, l);
-            s.changed();
-        },
-    }
+    s.record(state.editKey("bar-border", 0));
+    ops.setBorder(sl, s.sel.items, side, line);
+    s.changed();
 }
 
-pub fn applyGradient(s: *SlidesState, i: usize) void {
+pub fn radiiNow(s: *SlidesState) model.Radii {
+    const e = single(s) orelse return .{};
+    return e.radii;
+}
+
+pub fn setRadii(s: *SlidesState, r: model.Radii) void {
     const sl = s.slide() orelse return;
-    if (s.sel.items.len == 0 or i >= palette.gradients.len) return;
-    const g = palette.gradients[i];
-    s.record(state.editKey("bar-grad", 0));
-    for (s.sel.items) |id| {
-        const e = sl.find(id) orelse continue;
-        if (e.body == .svg) continue;
-        const angle: f32 = switch (e.fill) {
-            .gradient => |old| old.angle,
-            else => 135,
-        };
-        e.fill = .{ .gradient = model.Gradient.two(g[0], g[1], angle) };
+    s.record(state.editKey("bar-radius", 0));
+    ops.setRadii(sl, s.sel.items, r);
+    s.changed();
+}
+
+fn cellRef(s: *SlidesState, tb: *const model.Table) ?ops.CellRef {
+    const f = s.editing orelse return null;
+    const c = f.cell orelse return null;
+    if (c.r >= tb.rows or c.c >= tb.cols) return null;
+    return c;
+}
+
+pub fn cellFill(s: *SlidesState) u32 {
+    const e = single(s) orelse return 0;
+    const tb = switch (e.body) {
+        .table => |*t| t,
+        else => return 0,
+    };
+    const c = cellRef(s, tb) orelse return if (tb.cells.items.len > 0) tb.cells.items[0].fill else 0;
+    return tb.cell(c.r, c.c).fill;
+}
+
+pub fn setCellFill(s: *SlidesState, argb: u32) void {
+    const e = single(s) orelse return;
+    const tb = switch (e.body) {
+        .table => |*t| t,
+        else => return,
+    };
+    s.record(state.editKey("bar-cell", e.id));
+    if (cellRef(s, tb)) |c| {
+        tb.cell(c.r, c.c).fill = argb;
+    } else for (tb.cells.items) |*c| {
+        c.fill = argb;
     }
     s.changed();
 }
 
-pub fn turnGradient(s: *SlidesState) void {
-    const sl = s.slide() orelse return;
-    s.record(state.editKey("bar-turn", 0));
-    var any = false;
-    for (s.sel.items) |id| {
-        const e = sl.find(id) orelse continue;
-        switch (e.fill) {
-            .gradient => |*g| {
-                if (g.kind == .radial) {
-                    g.kind = .linear;
-                    g.angle = 0;
-                } else if (g.angle >= 315) {
-                    g.kind = .radial;
-                } else g.angle = @mod(g.angle + 45, 360);
-                any = true;
-            },
-            else => {},
-        }
-    }
-    if (any) s.changed();
+pub fn addRows(s: *SlidesState, count: u16) void {
+    const e = single(s) orelse return;
+    const tb = switch (e.body) {
+        .table => |*t| t,
+        else => return,
+    };
+    const at: usize = if (cellRef(s, tb)) |c| c.r + 1 else tb.rows;
+    s.record(state.editKey("bar-rows", e.id));
+    ops.tableInsertRows(s.a, tb, at, std.math.clamp(count, 1, 50)) catch return;
+    text_layout.fitHeight(s, e);
+    s.changed();
 }
 
-pub fn applyWidth(s: *SlidesState, i: usize) void {
-    const sl = s.slide() orelse return;
-    if (s.sel.items.len == 0 or i >= palette.widths.len) return;
-    var l = uniformLine(s);
-    l.width = palette.widths[i];
-    if ((l.color >> 24) == 0) l.color = 0xFF0F172A;
-    s.record(state.editKey("bar-width", 0));
-    ops.setBorder(sl, s.sel.items, null, l);
+pub fn deleteRow(s: *SlidesState) void {
+    const e = single(s) orelse return;
+    const tb = switch (e.body) {
+        .table => |*t| t,
+        else => return,
+    };
+    const c = cellRef(s, tb) orelse return;
+    if (tb.rows <= 1) return;
+    var total: f32 = 0;
+    for (tb.row_h.items) |h| total += h;
+    const share = if (total > 0) tb.row_h.items[c.r] / total else 0;
+    s.record(state.editKey("bar-del-row", e.id) +% s.revision);
+    e.h = @max(20, e.h - e.h * share);
+    ops.tableDeleteRow(s.a, tb, c.r);
+    text_layout.fitHeight(s, e);
+    s.startEditing(e.id, .{ .r = @min(c.r, tb.rows - 1), .c = c.c }, 0);
     s.changed();
+}
+
+pub fn cellDeletable(s: *SlidesState) ?ops.Box {
+    const e = single(s) orelse return null;
+    if (e.rot != 0) return null;
+    const tb = switch (e.body) {
+        .table => |*t| t,
+        else => return null,
+    };
+    const c = cellRef(s, tb) orelse return null;
+    if (tb.rows <= 1) return null;
+    return ops.tableCellBox(e, c.r, c.c);
+}
+
+pub fn shapeKind(s: *SlidesState) ?model.ShapeKind {
+    const e = single(s) orelse return null;
+    return switch (e.body) {
+        .shape => |k| k,
+        else => null,
+    };
 }

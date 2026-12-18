@@ -4,7 +4,6 @@ const ui = motor.ui;
 const state = @import("state.zig");
 const paint = @import("paint.zig");
 const input = @import("input.zig");
-const toolbar = @import("toolbar.zig");
 const kit = @import("kit.zig");
 const fx = @import("../fx.zig");
 const topbar = @import("../topbar.zig");
@@ -58,7 +57,7 @@ pub fn build(a: std.mem.Allocator, app: *AppState) !*ui.Element {
     const canvas = try ui.canvas(a);
     _ = canvas.absolute().inset(0).paintCanvasText(paint.paint, s, true).textSink(input.sink(s));
     s.canvas = canvas;
-    const bar = try toolbar.build(a, s);
+    s.bar.assistant = .{ .f = openChat, .ctx = &app.top_bar };
     const tip_text = try ui.textStore([]const u8, a, &s.bar.tip_label, "", "");
     _ = tip_text.fontSize(12).fontWeight(700).colorHex(0xFFFFFF);
     const tip_box = try ui.div(a);
@@ -71,7 +70,6 @@ pub fn build(a: std.mem.Allocator, app: *AppState) !*ui.Element {
     _ = area.relative().wFull().flex1().minH(ui.px(0)).children(&.{
         canvas,
         try insert.buildShapes(a, s),
-        bar,
         tip,
     });
     const stage = try ui.div(a);
@@ -84,6 +82,11 @@ pub fn build(a: std.mem.Allocator, app: *AppState) !*ui.Element {
     const root = try ui.div(a);
     _ = root.relative().flex1().hFull().minW(ui.px(0)).flex().children(&.{ slot, stage });
     return root;
+}
+
+fn openChat(ctx: ?*anyopaque) void {
+    const tb: *topbar.TopBar = @ptrCast(@alignCast(ctx.?));
+    tb.showChat(true);
 }
 
 pub fn onChange(s: *SlidesState) void {

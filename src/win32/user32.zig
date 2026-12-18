@@ -35,6 +35,8 @@ pub extern "user32" fn DispatchMessageW(*const MSG) callconv(.winapi) LRESULT;
 pub extern "user32" fn PostQuitMessage(i32) callconv(.winapi) void;
 pub extern "user32" fn PostMessageW(HWND, u32, WPARAM, LPARAM) callconv(.winapi) i32;
 pub extern "user32" fn LoadCursorW(?HINSTANCE, usize) callconv(.winapi) ?HCURSOR;
+pub extern "user32" fn DestroyCursor(HCURSOR) callconv(.winapi) i32;
+pub extern "user32" fn CreateIconIndirect(*const types.ICONINFO) callconv(.winapi) ?HCURSOR;
 pub extern "user32" fn SetCursor(?HCURSOR) callconv(.winapi) ?HCURSOR;
 pub extern "user32" fn GetClientRect(HWND, *RECT) callconv(.winapi) i32;
 pub extern "user32" fn GetActiveWindow() callconv(.winapi) ?HWND;

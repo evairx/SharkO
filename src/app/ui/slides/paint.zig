@@ -103,7 +103,7 @@ pub fn paint(rr: *gpu.Renderer, ts: *ui.Typesetter, x: f32, y: f32, w: f32, h: f
         if (s.slide()) |sl| paintSlide(&sf, &s.doc, sl);
     }
     overlay.paint(&f);
-    toolbar.place(s);
+    toolbar.paint(&f);
 }
 
 pub fn paintSlide(f: *const Frame, d: *const model.Deck, sl: *const model.Slide) void {

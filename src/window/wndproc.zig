@@ -2,6 +2,7 @@ const std = @import("std");
 const w = @import("../win32.zig");
 const r = @import("../renderer.zig");
 const window = @import("../window.zig");
+const cursors = @import("cursors.zig");
 const Key = window.Key;
 const Window = window.Window;
 const exit = window.exit;
@@ -26,20 +27,12 @@ pub fn hiword(lparam: w.LPARAM) i32 {
 }
 
 fn applyCursor(win: *Window) void {
-    if (win.arrow == null) {
-        win.arrow = w.LoadCursorW(null, w.IDC_ARROW);
-        win.pointer = w.LoadCursorW(null, w.IDC_HAND);
-        win.grabbing = w.LoadCursorW(null, w.IDC_SIZEALL);
-        win.ibeam = w.LoadCursorW(null, w.IDC_IBEAM);
-    }
-    const kind: r.Cursor = @enumFromInt(win.cursor_kind.load(.monotonic));
-    const h = switch (kind) {
-        .default, .arrow => win.arrow,
-        .pointer, .grab => win.pointer,
-        .grabbing => win.grabbing,
-        .ibeam => win.ibeam,
-    };
-    _ = w.SetCursor(h);
+    const raw = win.cursor_kind.load(.monotonic);
+    if (raw >= cursors.count) return;
+    const kind: r.Cursor = @enumFromInt(raw);
+    const slot = &win.cursors[raw];
+    if (slot.* == null) slot.* = cursors.load(kind);
+    _ = w.SetCursor(slot.*);
 }
 
 pub fn wndProc(hwnd: w.HWND, msg: u32, wparam: w.WPARAM, lparam: w.LPARAM) callconv(.winapi) w.LRESULT {
@@ -321,6 +314,7 @@ pub fn wndProc(hwnd: w.HWND, msg: u32, wparam: w.WPARAM, lparam: w.LPARAM) callc
             if (win.ends_process) exit.begin(win.close_source orelse "la ventana se destruyó");
             win.quit.store(true, .monotonic);
             win.has_hwnd.store(false, .release);
+            cursors.release(&win.cursors);
             win.signal();
             w.PostQuitMessage(0);
             return 0;

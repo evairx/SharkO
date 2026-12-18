@@ -113,6 +113,7 @@ They all return `*Element` (except `add`, `moveTo` and `deinit`), so calls chain
 - `.z(n: i32)` — z-index and stacking context.
 - `.zAuto()` — resets z-index to automatic (`null`).
 - `.cursorPointer()`, `.cursorGrab()`, `.cursorGrabbing()`, `.cursorIbeam()`.
+- Painted canvases can also call `rr.setCursor` with the directional cursors `.ns_resize`, `.ew_resize`, `.nwse_resize`, `.nesw_resize`, `.crosshair` and the corner rotate cursors `.rotate_nw`, `.rotate_ne`, `.rotate_se`, `.rotate_sw` (built once per window in `src/window/cursors.zig`).
 - Any element with `on_click_fn` shows the hand on hover automatically (window-sized layers excepted); text inputs show the I-beam. `.cursorArrow()` keeps the plain arrow on a clickable container that is not a button. `.cursorAt(f, ctx)` asks a painted canvas for the cursor at a local point (return `.default` for no opinion).
 
 ### Text input (`ui.inputText`)

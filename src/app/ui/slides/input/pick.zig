@@ -7,16 +7,18 @@ const geom = @import("geom.zig");
 
 const SlidesState = state.SlidesState;
 
-pub const handle_radius: f32 = 7;
-pub const knob_gap: f32 = 26;
-pub const knob_radius: f32 = 8;
-pub const rotate_zone: f32 = 24;
+pub const corner_size: f32 = 10;
+pub const edge_long: f32 = 18;
+pub const edge_short: f32 = 7;
+pub const zone_size: f32 = 38;
+pub const zone_out: f32 = 28;
+const slop: f32 = 3;
 
 pub const Pick = union(enum) {
     none,
     resize: geom.Handle,
     group: geom.Handle,
-    rotate,
+    rotate: geom.Handle,
 };
 
 pub const Target = struct {
@@ -47,9 +49,12 @@ pub fn rectOf(e: *const model.Element) geom.Rect {
     return .{ .x = e.x, .y = e.y, .w = e.w, .h = e.h, .rot = e.rot };
 }
 
-pub fn knobPoint(r: geom.Rect, zoom: f32) geom.Vec {
-    const c = r.center();
-    return geom.rotate(.{ c[0], r.y - knob_gap / zoom }, c, r.rot);
+pub fn handleSize(h: geom.Handle) [2]f32 {
+    return switch (h) {
+        .n, .s => .{ edge_long, edge_short },
+        .e, .w => .{ edge_short, edge_long },
+        else => .{ corner_size, corner_size },
+    };
 }
 
 pub fn at(s: *SlidesState, lx: f32, ly: f32) Pick {
@@ -58,30 +63,33 @@ pub fn at(s: *SlidesState, lx: f32, ly: f32) Pick {
     const v = &s.view;
     const r = t.rect;
     const zoom = v.zoom;
-    const rad2 = handle_radius * handle_radius;
-    for (geom.handles) |h| {
-        if (t.group and !geom.isCorner(h)) continue;
-        const sp = geom.handlePoint(r, h);
-        const lp = v.toLocal(sp[0], sp[1]);
-        const dx = lp[0] - lx;
-        const dy = lp[1] - ly;
-        if (dx * dx + dy * dy <= rad2) return if (t.group) .{ .group = h } else .{ .resize = h };
-    }
-    if (t.group) return .none;
-    const kp = v.toLocal(knobPoint(r, zoom)[0], knobPoint(r, zoom)[1]);
-    const kx = kp[0] - lx;
-    const ky = kp[1] - ly;
-    if (kx * kx + ky * ky <= knob_radius * knob_radius) return .rotate;
     const c = r.center();
     const cl = v.toLocal(c[0], c[1]);
     const local = geom.rotate(.{ lx, ly }, cl, -r.rot);
+    const px = local[0] - cl[0];
+    const py = local[1] - cl[1];
     const hw = r.w / 2 * zoom;
     const hh = r.h / 2 * zoom;
+    for (geom.handles) |h| {
+        if (t.group and !geom.isCorner(h)) continue;
+        const d = geom.dir(h);
+        const sz = handleSize(h);
+        if (@abs(px - d[0] * hw) <= sz[0] / 2 + slop and @abs(py - d[1] * hh) <= sz[1] / 2 + slop) {
+            return if (t.group) .{ .group = h } else .{ .resize = h };
+        }
+    }
+    if (t.group) return .none;
+    const inner = zone_size - zone_out;
     for ([_]geom.Handle{ .nw, .ne, .se, .sw }) |h| {
         const d = geom.dir(h);
-        const ox = (local[0] - cl[0]) * d[0] - hw;
-        const oy = (local[1] - cl[1]) * d[1] - hh;
-        if (ox > -2 and oy > -2 and ox * ox + oy * oy <= rotate_zone * rotate_zone) return .rotate;
+        const ox = px * d[0] - hw;
+        const oy = py * d[1] - hh;
+        if (ox >= -inner and ox <= zone_out and oy >= -inner and oy <= zone_out) return .{ .rotate = h };
     }
     return .none;
+}
+
+test "corner zones rotate and handles resize" {
+    try std.testing.expectEqual(@as(f32, 18), handleSize(.n)[0]);
+    try std.testing.expectEqual(@as(f32, 10), handleSize(.se)[1]);
 }

@@ -6,6 +6,7 @@ const cpubackend = @import("cpubackend.zig");
 const d3d11 = @import("d3d11_backend.zig");
 const shark_outline = @import("shark_outline.zig");
 const wndproc = @import("window/wndproc.zig");
+const cursors = @import("window/cursors.zig");
 const pacing = @import("window/pacing.zig");
 const render_loop = @import("window/render_loop.zig");
 const gpu_prewarm = @import("window/gpu_prewarm.zig");
@@ -122,10 +123,7 @@ pub const Window = struct {
     presented_h: std.atomic.Value(i32) = std.atomic.Value(i32).init(-1),
 
     cursor_kind: std.atomic.Value(u8) = std.atomic.Value(u8).init(0),
-    arrow: ?w.HCURSOR = null,
-    pointer: ?w.HCURSOR = null,
-    grabbing: ?w.HCURSOR = null,
-    ibeam: ?w.HCURSOR = null,
+    cursors: [cursors.count]?w.HCURSOR = [_]?w.HCURSOR{null} ** cursors.count,
     tracking: bool = false,
 
     has_expose: bool = false,

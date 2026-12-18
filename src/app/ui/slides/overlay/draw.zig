@@ -5,10 +5,10 @@ const paint_mod = @import("../paint.zig");
 
 pub const Frame = paint_mod.Frame;
 
-pub const select: u32 = 0xFF2563EB;
-pub const accent: u32 = 0xFF0066FF;
-pub const guide: u32 = 0xFFFF3D7F;
-pub const badge_bg: u32 = 0xFF242424;
+const theme = @import("../toolbar/theme.zig");
+
+pub const select: u32 = theme.select;
+pub const accent: u32 = theme.accent;
 pub const white: u32 = 0xFFFFFFFF;
 
 pub fn color(argb: u32, mul: f32) gpu.Color {
@@ -103,8 +103,20 @@ pub fn pill(f: *const Frame, msg: []const u8, cx: f32, top: f32) void {
     const k = f.k;
     const tw = textWidth(f, msg, 12, 700);
     const w = tw + 18 * k;
-    const h = 22 * k;
-    box(f, cx - w / 2, top, w, h, h / 2, 0, color(badge_bg, 1), .{});
+    const h = 23 * k;
+    const x = cx - w / 2;
+    shadowBox(f, x, top + 6 * k, w, h, 6 * k, 18 * k, color(0x6B000000, 1));
+    box(f, x - k, top - k, w + 2 * k, h + 2 * k, 7 * k, k, .{}, color(theme.fgA(14), 1));
+    box(f, x, top, w, h, 6 * k, 0, color(theme.surface, 1), .{});
     const m = f.ts.font.metrics(12 * k);
-    text(f, msg, cx - tw / 2, top + (h - (m.ascent + m.descent)) / 2, 12, 700, color(white, 1));
+    text(f, msg, cx - tw / 2, top + (h - (m.ascent + m.descent)) / 2, 12, 700, color(theme.fg, 1));
+}
+
+fn shadowBox(f: *const Frame, x: f32, y: f32, w: f32, h: f32, r: f32, blur: f32, col: gpu.Color) void {
+    const hw = w / 2;
+    const hh = h / 2;
+    const sigma = @max(blur / 2, 0.5);
+    const pad = blur * 1.5 + 1;
+    const rr = @min(r, @min(hw, hh));
+    cq(f, x - pad, y - pad, x + w + pad, y + h + pad, -hw - pad, -hh - pad, hw + pad, hh + pad, .{ hw, hh, 0, gpu.mode_shadow }, .{ rr, rr, rr, rr }, col, .{}, .{ 1, 0, 0, 0 }, .{ sigma, 0, 0, 0 });
 }

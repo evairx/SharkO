@@ -5,6 +5,7 @@ const state = @import("state.zig");
 const text_edit = @import("text_edit.zig");
 const pointer = @import("input/pointer.zig");
 const keys = @import("input/keys.zig");
+const toolbar = @import("toolbar.zig");
 const types = @import("input/types.zig");
 const SlidesState = state.SlidesState;
 
@@ -43,26 +44,31 @@ fn onFocus(focused: bool, ctx: ?*anyopaque) void {
 }
 
 fn onWheel(notches: f32, ctx: ?*anyopaque) void {
-    _ = notches;
-    _ = ctx;
+    _ = toolbar.wheel(stateOf(ctx), notches);
 }
 
 fn onPointer(kind: ui.TextPointerKind, x: f32, y: f32, shift: bool, clicks: u8, ctx: ?*anyopaque) void {
-    pointer.handle(stateOf(ctx), kind, x, y, shift, clicks);
+    const s = stateOf(ctx);
+    if (toolbar.pointer(s, kind, x, y, shift)) return;
+    pointer.handle(s, kind, x, y, shift, clicks);
 }
 
 fn onInput(ev: motor.window.InputEvent, ctx: ?*anyopaque) void {
     const s = stateOf(ctx);
     switch (ev) {
-        .char => |cp| text_edit.onChar(s, cp),
+        .char => |cp| if (!toolbar.char(s, cp)) text_edit.onChar(s, cp),
         .key => |k| {
+            if (toolbar.key(s, k)) return;
             if (s.editing != null) {
                 _ = text_edit.onKey(s, k);
                 return;
             }
             _ = keys.onKey(s, k);
         },
-        .blur => s.pointer.drag.reset(),
+        .blur => {
+            s.pointer.drag.reset();
+            toolbar.blur(s);
+        },
     }
 }
 

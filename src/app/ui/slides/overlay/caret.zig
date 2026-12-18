@@ -7,11 +7,12 @@ const geom = @import("../input/geom.zig");
 const place = @import("../text_edit/place.zig");
 const text_layout = @import("../text_layout.zig");
 const draw = @import("draw.zig");
+const theme = @import("../toolbar/theme.zig");
 
 const Frame = draw.Frame;
 
 pub const blink_ns: i64 = 530 * std.time.ns_per_ms;
-const selection_color: u32 = 0x592563EB;
+const selection_color: u32 = 0x592B9AE0;
 
 fn rectIn(f: *const Frame, e: *const model.Element, x0: f32, y0: f32, x1: f32, y1: f32, fill: u32) void {
     const c = e.center();
@@ -22,7 +23,7 @@ fn rectIn(f: *const Frame, e: *const model.Element, x0: f32, y0: f32, x1: f32, y
 pub fn cellFrame(f: *const Frame, e: *const model.Element, b: ops.Box) void {
     const c = e.center();
     const mid = geom.rotate(.{ (b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2 }, c, e.rot);
-    draw.turned(f, f.px(mid[0]), f.py(mid[1]), b.w() / 2 * f.zoom, b.h() / 2 * f.zoom, e.rot, 0, 1.5 * f.k, .{}, draw.color(draw.select, 1));
+    draw.turned(f, f.px(mid[0]), f.py(mid[1]), b.w() / 2 * f.zoom, b.h() / 2 * f.zoom, e.rot, 0, 2 * f.k, .{}, draw.color(theme.amber, 1));
 }
 
 pub fn paint(f: *const Frame) void {
