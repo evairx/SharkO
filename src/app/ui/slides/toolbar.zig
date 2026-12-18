@@ -168,6 +168,7 @@ pub fn wheel(s: *SlidesState, notches: f32) bool {
 
 pub fn blur(s: *SlidesState) void {
     if (!s.bar.inited) return;
+    input.release(s, &s.bar);
     fields.commit(s, &s.bar);
     tip.hide(&s.bar);
 }
@@ -177,6 +178,10 @@ pub fn closeMenus(s: *SlidesState) bool {
     const b = &s.bar;
     b.now = w.clockNow();
     if (!b.anyOpen()) return false;
+    // The stage's click comes from the same press when it started on the
+    // toolbar (it fires on release, before the toolbar sees the release), so a
+    // long press or a drag in the color picker must not close the picker.
+    if (b.press != 0) return false;
     if (b.own_press_ns != 0 and b.now - b.own_press_ns < press_window_ns) {
         b.own_press_ns = 0;
         return false;
@@ -202,4 +207,29 @@ test {
     _ = @import("toolbar/fields.zig");
     _ = @import("toolbar/icons.zig");
     _ = @import("toolbar/cell.zig");
+}
+
+test "a drag in the color picker keeps it open and adds the color to the recent colors" {
+    const a = std.testing.allocator;
+    var s: SlidesState = .{ .a = a };
+    s.doc = motor.deck.model.Deck.init(a);
+    defer s.doc.deinit();
+    try s.bar.init(a);
+    const b = &s.bar;
+    b.shown = true;
+    b.picker.pop.show(0, false);
+    // A press in the color square, held longer than a click.
+    b.press = ids.hid(.sv, 0);
+    b.own_press_ns = 0;
+    b.picker.drag = .sv;
+    b.picker.hsv = .{ .h = 0, .s = 1, .v = 1 };
+    b.picker.alpha = 1;
+    // On release the stage's click comes first, then the toolbar's release.
+    try std.testing.expect(!closeMenus(&s));
+    try std.testing.expect(b.picker.pop.open);
+    try std.testing.expect(pointer(&s, .up, 10, 10, false));
+    try std.testing.expectEqualSlices(u32, &.{0xFFFF0000}, s.doc.recent_colors.slice());
+    // With nothing pressed, a click on the stage still closes the picker.
+    try std.testing.expect(closeMenus(&s));
+    try std.testing.expect(!b.picker.pop.open);
 }

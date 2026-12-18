@@ -258,17 +258,25 @@ pub fn pointer(s: *SlidesState, b: *BarState, kind: ui.TextPointerKind, x: f32, 
         .up => {
             if (b.press == 0) return false;
             const p = &b.picker;
-            if (p.drag == .sv or p.drag == .hue or p.drag == .alpha) s.rememberColor(p.current());
             if (p.drag == .angle and !b.press_moved) fields.focus(s, b, hid(.angle, 0));
-            p.drag = .none;
-            b.press = 0;
+            release(s, b);
             return true;
         },
     }
 }
 
+/// Ends the press that started on the toolbar. A color picked by clicking or
+/// dragging in the picker goes into the presentation's recent colors here.
+pub fn release(s: *SlidesState, b: *BarState) void {
+    const p = &b.picker;
+    if (b.press != 0 and (p.drag == .sv or p.drag == .hue or p.drag == .alpha)) s.rememberColor(p.current());
+    p.drag = .none;
+    b.press = 0;
+}
+
 fn down(s: *SlidesState, b: *BarState, x: f32, y: f32) bool {
     tip.hide(b);
+    b.press = 0;
     const hit = b.hits.top(x, y);
     if (hit == null) {
         if (b.picker.eyedrop) {
