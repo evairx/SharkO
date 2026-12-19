@@ -49,14 +49,14 @@ fn failureText(self: *codex.Codex, err: Failure, buf: []u8) []const u8 {
 pub fn run(self: *codex.Codex, text: []u8, files: []wire.FileRef) void {
     const a = self.a;
     self.error_detail_len = 0;
-    const message = wire.Message{ .role = .user, .text = text, .parts = attach.prepare(a, files) };
+    const user_message = wire.Message{ .role = .user, .text = text, .parts = attach.prepare(a, files) };
     attach.freeRefs(a, files);
-    self.history.append(a, message) catch {
-        message.deinit(a);
+    self.history.append(a, user_message) catch {
+        user_message.deinit(a);
         self.finishTurn(msg_failed);
         return;
     };
-    const chars = message.estimateChars();
+    const chars = user_message.estimateChars();
     self.chars_since_usage += chars;
     converse(self) catch |err| {
         const popped = self.history.pop();
