@@ -8,7 +8,6 @@ const dev_console_impl = @import("ui/dev_console.zig");
 const attachments = @import("ui/attachments.zig");
 const picker = @import("ui/picker.zig");
 const chat = @import("ui/chat.zig");
-const chat_media = @import("ui/chat_media.zig");
 const scene = @import("ui/scene.zig");
 const slides_mod = @import("ui/slides.zig");
 const view_impl = @import("ui/view.zig");
@@ -36,8 +35,6 @@ pub const attach_icon =
 ;
 
 pub const attachment_count = 4;
-
-pub const chat_slots = 96;
 
 const dev_console = build_options.devtools;
 
@@ -85,7 +82,6 @@ pub const chat_list_pad_top = view_impl.chat_list_pad_top;
 pub const chat_list_pad_bottom = view_impl.chat_list_pad_bottom;
 pub const chat_list_gap = view_impl.chat_list_gap;
 
-pub const moveAttachmentsToChat = chat.moveAttachmentsToChat;
 pub const sendChatMessage = chat.sendChatMessage;
 pub const showChatFile = chat.showChatFile;
 pub const removeChatFile = chat.removeChatFile;
@@ -154,8 +150,8 @@ fn runApp(console: DevConsole) !void {
         .composer_layer_shown = ui.stores(bool, a, true),
         .workspace_shown = ui.stores(bool, a, false),
         .chat_files_any = ui.stores(bool, a, false),
-        .first_media_any = ui.stores(bool, a, false),
-        .first_text_shown = ui.stores(bool, a, true),
+        .composer_chips_any = ui.stores(bool, a, false),
+        .chat_log = @import("ui/chat_log.zig").Log.init(a),
         .agents_visible = ui.stores(bool, a, false),
         .agents_motion = ui.stores(ui.Motion, a, agents.hidden_pose),
         .agent_card_motion = .{
@@ -178,16 +174,11 @@ fn runApp(console: DevConsole) !void {
     for (&state.attachment_is_image) |*is_image| is_image.* = ui.stores(bool, a, false);
     for (&state.attachment_letters) |*letter| letter.* = ui.stores([]const u8, a, "");
     for (&state.attachment_glows) |*glow| glow.* = ui.stores(ui.NativeGlow, a, .{});
-    for (&state.chat_texts) |*chat_text| chat_text.* = ui.stores([]const u8, a, "");
-    for (&state.chat_visible) |*visible| visible.* = ui.stores(bool, a, false);
-    for (&state.chat_agent) |*agent| agent.* = ui.stores(bool, a, false);
-    for (&state.chat_media) |*slot| slot.* = chat_media.Slot.init(a);
     for (&state.chat_file_names) |*name| name.* = ui.stores([]const u8, a, "");
     for (&state.chat_file_visible) |*visible| visible.* = ui.stores(bool, a, false);
     for (&state.chat_file_is_image) |*is_image| is_image.* = ui.stores(bool, a, false);
-    for (&state.first_media_visible) |*visible| visible.* = ui.stores(bool, a, false);
-    for (&state.first_media_is_image) |*is_image| is_image.* = ui.stores(bool, a, false);
-    for (&state.first_media_names) |*name| name.* = ui.stores([]const u8, a, "");
+    state.chat_view.init(a);
+    state.chat_refs.init(a);
     try state.slides.init(a);
     try state.doc.init(a);
     try state.board.init(a);
@@ -196,14 +187,17 @@ fn runApp(console: DevConsole) !void {
         _ = w.CloseHandle(event);
     };
     state.console = console;
+    motor.devtrace.ram("al empezar la app");
     motor.devtrace.mark("la app carga el océano y sus modelos...", .{});
     try state.ocean.init(a, 1000, 640);
     defer state.deinit();
     state.ocean.hold_intro = true;
     motor.devtrace.mark("océano listo.", .{});
+    motor.devtrace.ram("con el océano cargado");
 
     const root = try buildUi(a, &state);
     motor.devtrace.mark("interfaz armada; abro la ventana.", .{});
+    motor.devtrace.ram("con la interfaz armada");
     defer {
         root.deinit();
         a.destroy(root);

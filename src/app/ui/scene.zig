@@ -43,8 +43,30 @@ pub fn paintOcean(rr: *gpu.Renderer, x: f32, y: f32, width: f32, height: f32, sc
     agents.revealWhenWaiting(self);
     if (self.ocean.takeReveal()) self.composer_visible.set(true);
     if (self.ocean.intro.phase == .settled) self.intro_active.set(false);
+    if (!self.first_frame_painted.load(.acquire)) {
+        motor.devtrace.ram("al pintar el primer cuadro");
+        self.ram_t0 = now;
+    }
     self.first_frame_painted.store(true, .release);
+    ramMarks(self, settled, now);
     if (self.ocean.intro.phase != .loading) self.backend_ready.store(true, .release);
+}
+
+/// Dev console RAM lines after startup, to see where memory goes.
+fn ramMarks(self: *AppState, settled: bool, now: i64) void {
+    const since = now - self.ram_t0;
+    if (self.ram_marks & 1 == 0 and since > 5 * std.time.ns_per_s) {
+        self.ram_marks |= 1;
+        motor.devtrace.ram("5 s después del primer cuadro");
+    }
+    if (self.ram_marks & 2 == 0 and since > 30 * std.time.ns_per_s) {
+        self.ram_marks |= 2;
+        motor.devtrace.ram("30 s después del primer cuadro");
+    }
+    if (self.ram_marks & 4 == 0 and settled) {
+        self.ram_marks |= 4;
+        motor.devtrace.ram("al llegar al espacio de trabajo");
+    }
 }
 
 pub const loader_spinner_size: f32 = 18;

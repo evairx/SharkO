@@ -4,116 +4,96 @@ const motor = @import("motor");
 const app_state = @import("app_state.zig");
 const attachments = @import("attachments.zig");
 const attachment_preview = @import("attachment_preview.zig");
-const ui_file = @import("../ui.zig");
-const ui = motor.ui;
-const chat_fx = @import("chat_fx.zig");
+const chat_icons = @import("chat_icons.zig");
+const chat_log = @import("chat_log.zig");
+const chat_refs = @import("chat_refs.zig");
 const chat_scroll = @import("chat_scroll.zig");
-const chat_media = @import("chat_media.zig");
+const ui_file = @import("../ui.zig");
 const codex = @import("../codex.zig");
 const codex_chat = @import("codex_chat.zig");
+const ui = motor.ui;
+const w = motor.win32;
 const dev_console = build_options.devtools;
 const AppState = app_state.AppState;
 const baseName = attachments.baseName;
 const PickedAttachment = attachments.PickedAttachment;
 const attachment_count = ui_file.attachment_count;
-const chat_slots = ui_file.chat_slots;
-const chat_box_bg = ui_file.chat_box_bg;
-const chat_box_border = ui_file.chat_box_border;
-const chat_attach_bg = ui_file.chat_attach_bg;
-const chat_attach_border = ui_file.chat_attach_border;
-const chat_attach_icon = ui_file.chat_attach_icon;
 
-pub const chat_media_px: f32 = 56;
-
-pub fn buildFirstMessageMedia(a: std.mem.Allocator, state: *AppState) !*ui.Element {
-    var items: [attachment_count]*ui.Element = undefined;
-    for (0..attachment_count) |i| {
-        const picture = try ui.image(a, "");
-        _ = picture.w(ui.px(chat_media_px)).h(ui.px(chat_media_px)).flexShrink(0).rounded(10)
-            .bgColor(ui.rgba(chat_box_bg)).border(1, chat_box_border)
-            .with(.{ .shadow = .{ .offset_x = 0, .offset_y = 3, .blur = 10, .spread = -4, .color = ui.rgba(0x80010810) } });
-        try ui.displayStore(a, picture, &state.first_media_is_image[i], .block, .none);
-        state.first_media_images[i] = picture;
-
-        const name = try ui.textStore([]const u8, a, &state.first_media_names[i], "", "");
-        _ = name.fontSize(13).colorHex(chat_attach_icon);
-        const chip = try ui.div(a);
-        _ = chip.h(ui.px(30)).px(12).flex().itemsCenter().rounded(999)
-            .bgColor(ui.rgba(chat_attach_bg)).border(1, chat_attach_border)
-            .children(&.{name});
-        try ui.displayStore(a, chip, &state.first_media_is_image[i], .none, .flex);
-
-        const item = try ui.div(a);
-        _ = item.flex().itemsCenter().children(&.{ picture, chip });
-        try ui.displayStore(a, item, &state.first_media_visible[i], .flex, .none);
-        items[i] = item;
-    }
-    const strip = try ui.div(a);
-    _ = strip.maxW(ui.pct(85)).flex().with(.{ .wrap = true }).with(.{ .justify = .end })
-        .itemsCenter().gap(8).children(&items);
-    try ui.displayStore(a, strip, &state.first_media_any, .flex, .none);
-    return strip;
+/// The text that goes to the assistant: what the user wrote, then the block
+/// with the slide elements they handed over (if any).
+pub fn promptAlloc(a: std.mem.Allocator, text: []const u8, payload: ?[]const u8) ?[]u8 {
+    const p = payload orelse return a.dupe(u8, text) catch null;
+    if (text.len == 0) return a.dupe(u8, p) catch null;
+    return std.mem.concat(a, u8, &.{ text, "\n\n", p }) catch null;
 }
 
-pub fn moveAttachmentsToChat(state: *AppState) bool {
-    var shown: usize = 0;
+fn composerFiles(state: *AppState, out: *[attachment_count]codex.wire.FileRef) []const codex.wire.FileRef {
+    var count: usize = 0;
+    for (0..attachment_count) |i| {
+        if (!state.chat_file_visible[i].get()) continue;
+        const path = state.chat_file_paths[i] orelse continue;
+        out[count] = .{ .name = baseName(path), .path = path };
+        count += 1;
+    }
+    return out[0..count];
+}
+
+fn homeFiles(state: *AppState, out: *[attachment_count]codex.wire.FileRef) []const codex.wire.FileRef {
+    var count: usize = 0;
     for (0..attachment_count) |i| {
         if (!state.attachment_visible[i].get()) continue;
-        const is_image = state.attachment_is_image[i].get();
-        state.first_media_names[shown].set("");
-        if (state.first_media_owned_names[shown]) |old| state.a.free(old);
-        state.first_media_owned_names[shown] = null;
-        if (is_image) {
-            state.first_media_images[shown].moveImageFrom(state.attachment_images[i]) catch continue;
-        } else {
-            const path = state.attachment_paths[i] orelse continue;
-            const label = state.a.dupe(u8, baseName(path)) catch continue;
-            state.first_media_owned_names[shown] = label;
-            state.first_media_names[shown].set(label);
-        }
-        state.first_media_is_image[shown].set(is_image);
-        state.first_media_visible[shown].set(true);
-        shown += 1;
+        const path = state.attachment_paths[i] orelse continue;
+        out[count] = .{ .name = baseName(path), .path = path };
+        count += 1;
     }
-    state.first_media_any.set(shown > 0);
-    return shown > 0;
+    return out[0..count];
 }
 
-pub fn clearFirstMedia(state: *AppState) void {
-    for (0..attachment_count) |i| {
-        state.first_media_visible[i].set(false);
-        state.first_media_names[i].set("");
-        if (state.first_media_owned_names[i]) |owned| state.a.free(owned);
-        state.first_media_owned_names[i] = null;
-        state.first_media_images[i].setImageSource("") catch {};
+/// Adds the user's message with its files and chips, and hands it to the
+/// assistant. Returns false when nothing was sent.
+fn post(state: *AppState, text: []const u8, files: []const codex.wire.FileRef, with_refs: bool) bool {
+    const payload = if (with_refs) chat_refs.payloadAlloc(state) else null;
+    if (text.len == 0 and files.len == 0 and payload == null) return false;
+    if (dev_console) {
+        for (files) |f| state.console.attachment(f.name, f.path);
+        state.console.message(text);
     }
-    state.first_media_any.set(false);
-    state.first_text_shown.set(true);
+    const index = state.chat_log.push(false, text, w.clockNow()) orelse {
+        if (payload) |p| state.a.free(p);
+        return false;
+    };
+    const m = state.chat_log.at(index);
+    for (files) |f| {
+        const kind = attachments.attachmentType(f.name);
+        const is_image = if (kind) |t| t.kind == .image or t.kind == .svg else false;
+        m.addFile(state.a, f.path, f.name, is_image);
+    }
+    if (with_refs) chat_refs.moveToMessage(state, m);
+    m.payload = payload;
+    chat_scroll.pin();
+    const prompt = promptAlloc(state.a, text, payload) orelse return true;
+    defer state.a.free(prompt);
+    if (payload != null) chat_refs.logPayload(state, prompt);
+    codex_chat.afterUserMessage(state, prompt, files);
+    return true;
 }
 
 pub fn sendChatMessage(state: *AppState, value: []const u8) void {
     const trimmed = std.mem.trim(u8, value, " \t\r\n");
-    const has_files = state.chat_files_any.get();
-    if (trimmed.len == 0 and !has_files) return;
     if (codex_chat.blocksSend(state)) return;
-    if (dev_console) {
-        for (state.chat_file_paths, 0..) |path, index| {
-            if (!state.chat_file_visible[index].get()) continue;
-            if (path) |full| state.console.attachment(baseName(full), full);
-        }
-        state.console.message(trimmed);
-    }
-    var files: [attachment_count]codex.wire.FileRef = undefined;
-    const sent = chat_media.chatFiles(state, &files);
-    appendChat(state, trimmed);
-    if (state.chat_count > 0) {
-        const row = state.chat_count - 1;
-        if (row == 0) state.first_text_shown.set(trimmed.len > 0);
-        chat_media.showSentChatFiles(state, row);
-    }
-    codex_chat.afterUserMessage(state, trimmed, sent);
+    var buf: [attachment_count]codex.wire.FileRef = undefined;
+    const files = composerFiles(state, &buf);
+    if (!post(state, trimmed, files, true)) return;
     for (0..attachment_count) |index| removeChatFile(state, index);
+    chat_refs.clear(state);
     if (state.sidebar_input) |input| _ = input.value("");
+}
+
+/// The first screen's message opens a new chat with it and its files.
+pub fn sendFromHome(state: *AppState, trimmed: []const u8) void {
+    clearChat(state);
+    var buf: [attachment_count]codex.wire.FileRef = undefined;
+    _ = post(state, trimmed, homeFiles(state, &buf), false);
 }
 
 pub fn showChatFile(state: *AppState, item: *PickedAttachment) !void {
@@ -127,7 +107,7 @@ pub fn showChatFile(state: *AppState, item: *PickedAttachment) !void {
     if (item.image) |*prepared| {
         try state.chat_file_images[index].setImagePrepared(prepared);
     } else {
-        try state.chat_file_icons[index].setImageSource(item.kind.page_svg);
+        try state.chat_file_icons[index].setImageSource(chat_icons.file_svg);
     }
     const path = item.path;
     item.path = item.path[0..0];
@@ -142,6 +122,7 @@ pub fn showChatFile(state: *AppState, item: *PickedAttachment) !void {
     state.chat_file_is_image[index].set(shows_image);
     state.chat_file_visible[index].set(true);
     state.chat_files_any.set(true);
+    state.syncComposerChips();
 }
 
 pub fn removeChatFile(state: *AppState, index: usize) void {
@@ -156,87 +137,35 @@ pub fn removeChatFile(state: *AppState, index: usize) void {
     var any = false;
     for (&state.chat_file_visible) |*visible| any = any or visible.get();
     state.chat_files_any.set(any);
+    state.syncComposerChips();
 }
 
 pub fn appendChat(state: *AppState, text: []const u8) void {
-    appendChatRow(state, text, false);
+    _ = state.chat_log.push(false, text, w.clockNow());
+    chat_scroll.pin();
 }
 
 pub fn appendAgentChat(state: *AppState, text: []const u8) void {
-    appendChatRow(state, text, true);
-}
-
-fn shiftRowsUp(state: *AppState) ?[]u8 {
-    const dropped = state.chat_owned[0];
-    std.mem.copyForwards(?[]u8, state.chat_owned[0 .. chat_slots - 1], state.chat_owned[1..]);
-    std.mem.copyForwards(bool, state.chat_roles[0 .. chat_slots - 1], state.chat_roles[1..]);
-    state.chat_owned[chat_slots - 1] = null;
-    state.chat_roles[chat_slots - 1] = false;
-    state.chat_count -= 1;
-    chat_media.shiftUp(&state.chat_media, state.a);
-    return dropped;
-}
-
-fn appendChatRow(state: *AppState, text: []const u8, agent: bool) void {
-    const copy = state.a.dupe(u8, text) catch return;
-    if (state.chat_count == chat_slots) {
-        chat_scroll.dropped(oldestRowSpan(state));
-        const dropped = shiftRowsUp(state);
-        clearFirstMedia(state);
-        state.chat_owned[state.chat_count] = copy;
-        state.chat_roles[state.chat_count] = agent;
-        state.chat_count += 1;
-        syncChat(state, dropped);
-    } else {
-        const index = state.chat_count;
-        state.chat_owned[index] = copy;
-        state.chat_roles[index] = agent;
-        state.chat_count += 1;
-        state.chat_texts[index].set(copy);
-        state.chat_agent[index].set(agent);
-        state.chat_visible[index].set(true);
-    }
-    if (!agent) chat_scroll.pin();
-    chat_fx.popIn(state.chat_count - 1);
-}
-
-/// Height the list loses when its first row leaves: the row plus the gap.
-fn oldestRowSpan(state: *AppState) f32 {
-    const r = state.chat_rows[0].node.getRect();
-    return if (r.h > 0) r.h + ui_file.chat_list_gap else 0;
+    _ = state.chat_log.push(true, text, w.clockNow());
 }
 
 pub fn clearChat(state: *AppState) void {
-    for (&state.chat_texts) |*chat_text| chat_text.set("");
-    for (&state.chat_owned) |*message| {
-        if (message.*) |owned| state.a.free(owned);
-        message.* = null;
-    }
-    state.chat_roles = .{false} ** chat_slots;
-    for (&state.chat_agent) |*agent| agent.set(false);
-    state.chat_count = 0;
-    for (&state.chat_visible) |*visible| visible.set(false);
-    chat_media.clearAll(&state.chat_media, state.a);
-    clearFirstMedia(state);
+    state.chat_log.clear();
     chat_scroll.reset();
 }
 
-pub fn syncChat(state: *AppState, dropped: ?[]u8) void {
-    for (&state.chat_texts) |*chat_text| chat_text.set("");
-    if (dropped) |owned| state.a.free(owned);
-    for (0..chat_slots) |i| {
-        state.chat_texts[i].set(state.chat_owned[i] orelse "");
-        state.chat_agent[i].set(state.chat_roles[i]);
-        state.chat_visible[i].set(i < state.chat_count);
-    }
-    chat_media.syncBubbles(&state.chat_media, &state.chat_owned);
+pub fn replaceLastChat(state: *AppState, text: []const u8) void {
+    const m = state.chat_log.last() orelse return;
+    m.setText(state.a, text);
+    m.sent_ns = w.clockNow();
 }
 
-pub fn replaceLastChat(state: *AppState, text: []const u8) void {
-    if (state.chat_count == 0) return;
-    const index = state.chat_count - 1;
-    const copy = state.a.dupe(u8, text) catch return;
-    state.chat_texts[index].set(copy);
-    if (state.chat_owned[index]) |old| state.a.free(old);
-    state.chat_owned[index] = copy;
+test "the prompt keeps the user's words first" {
+    const a = std.testing.allocator;
+    const p = promptAlloc(a, "hola", "[Elementos]").?;
+    defer a.free(p);
+    try std.testing.expectEqualStrings("hola\n\n[Elementos]", p);
+    const q = promptAlloc(a, "", "[E]").?;
+    defer a.free(q);
+    try std.testing.expectEqualStrings("[E]", q);
 }

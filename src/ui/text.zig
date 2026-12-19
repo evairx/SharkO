@@ -46,6 +46,19 @@ pub fn rasterSize(size: f32) f32 {
     return @max(step, @round(size / step) * step);
 }
 
+/// Where a glyph starts: the whole pixel and the quarter-pixel step of the
+/// pen, so letters keep the font's own spacing.
+pub fn subpixel(pen: f32) struct { x: f32, step: u8 } {
+    const whole = @floor(pen);
+    var q: i32 = @intFromFloat(@round((pen - whole) * @as(f32, @floatFromInt(Typesetter.smooth_steps))));
+    var x = whole;
+    if (q >= Typesetter.smooth_steps) {
+        q = 0;
+        x += 1;
+    }
+    return .{ .x = x, .step = @intCast(@max(0, q)) };
+}
+
 pub fn glyphX(pen: f32, shift: f32) f32 {
     return roundf(pen - shift);
 }
@@ -349,7 +362,10 @@ pub const Typesetter = struct {
                 .max_content => w = e.nat_w,
                 .definite => w = @min(avail_w.v, e.nat_w),
             }
-            w = @max(w, e.min_w);
+            // A word longer than the line is broken by character when drawn
+            // (breakLines), so a definite width never grows past the room:
+            // the box keeps the drawn width and its height counts every line.
+            w = @max(w, if (avail_w.kind == .definite) @min(e.min_w, avail_w.v) else e.min_w);
         }
         var h = known_h.v;
         if (!known_h.ok) {
@@ -440,10 +456,28 @@ pub const Typesetter = struct {
         var it = view.iterator();
         while (it.nextCodepoint()) |cp| {
             const g = self.glyphIndex(cp);
-            const cg = self.cached(rr, g, size);
-            if (cg.w > 0) rr.glyphClipped(glyphX(pen, cg.shift) + cg.left, baseline + cg.top, cg.region, col, cx0, cy0, cx1, cy1);
+            const at = subpixel(pen);
+            const cg = self.cachedSmooth(rr, g, size, at.step);
+            if (cg.w > 0) rr.glyphClipped(at.x + cg.left, baseline + cg.top, cg.region, col, cx0, cy0, cx1, cy1);
             pen += self.font.advance(g, size);
         }
+    }
+
+    /// Draws `s` from `pen_in` on `baseline` (both in device px, `size` too),
+    /// clipped to the box, and returns where the pen ends. For canvases that
+    /// lay their own text out (the chat list).
+    pub fn drawRunClipped(self: *Typesetter, rr: *gpu.Renderer, s: []const u8, size: f32, pen_in: f32, baseline: f32, col: gpu.Color, cx0: f32, cy0: f32, cx1: f32, cy1: f32) f32 {
+        var pen = pen_in;
+        var view = std.unicode.Utf8View.init(s) catch return pen;
+        var it = view.iterator();
+        while (it.nextCodepoint()) |cp| {
+            const g = self.glyphIndex(cp);
+            const at = subpixel(pen);
+            const cg = self.cachedSmooth(rr, g, size, at.step);
+            if (cg.w > 0) rr.glyphClipped(at.x + cg.left, baseline + cg.top, cg.region, col, cx0, cy0, cx1, cy1);
+            pen += self.font.advance(g, size);
+        }
+        return pen;
     }
 
     fn drawRun(self: *Typesetter, rr: *gpu.Renderer, pen_in: f32, baseline: f32, size: f32, col: gpu.Color, s: []const u8) f32 {
@@ -452,8 +486,9 @@ pub const Typesetter = struct {
         var it = view.iterator();
         while (it.nextCodepoint()) |cp| {
             const g = self.glyphIndex(cp);
-            const cg = self.cached(rr, g, size);
-            if (cg.w > 0) rr.glyph(glyphX(pen, cg.shift) + cg.left, baseline + cg.top, cg.region, col);
+            const at = subpixel(pen);
+            const cg = self.cachedSmooth(rr, g, size, at.step);
+            if (cg.w > 0) rr.glyph(at.x + cg.left, baseline + cg.top, cg.region, col);
             pen += self.font.advance(g, size);
         }
         return pen;

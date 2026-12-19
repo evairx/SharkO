@@ -51,6 +51,8 @@ App code uses only `motor.ui` and `motor.win32` (for `w.heap_allocator` and `Mes
 | `ui.outline(w, hex)` | `(f32, u32) -> Outline` | Outer outline for `ui.Style` slices (`.active`, `.hover_of`, etc.). |
 | `ui.Shadow` | value type | Native box shadow with offset, blur, spread and color; the blur is approximated with SDF layers. |
 | `ui.NativeGlow` | value type | State of the native effect: local cursor coordinates, halo intensity, orbit angle and typing intensity. |
+| `ui.TextWord` / `ui.TextSpan` | value types | A measured word and a wrapped line (`Typesetter.wrapInto`), for canvases that lay their own text out; `span.piece(words, i)` is the part of word `i` on the line. |
+| `ts.drawRunClipped(rr, s, size_px, pen, baseline, color, x0, y0, x1, y1)` | `Typesetter` method | Draws `s` in a canvas (device px, quarter-pixel positioned like every UI text) clipped to the box and returns where the pen ends. |
 | `ui.requestFocus(el)` | `*Element -> void` | Gives keyboard focus to `el` (a `ui.inputText` or a text sink) at the start of the next input step of the frame, before queued keys are delivered. Call it from the UI thread, for example in a click handler. Ignored when `el` is hidden (`display: none`). |
 
 ## Chainable `ui.Element` methods

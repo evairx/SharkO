@@ -1,7 +1,5 @@
 const std = @import("std");
-const motor = @import("motor");
 const motion = @import("../motion.zig");
-const ui = motor.ui;
 
 pub const max_letters = 10;
 pub const label_thinking = "Pensando";
@@ -13,8 +11,8 @@ pub const shimmer_band: f32 = 1.5;
 pub const reveal_half_life_s: f32 = 0.09;
 pub const reveal_min_rate: f32 = 55;
 
-const status_color: u32 = 0xB8D9EE;
-const elapsed_color: u32 = 0x5E86A3;
+pub const status_color: u32 = 0xFFB8D9EE;
+pub const elapsed_color: u32 = 0xFF5E86A3;
 
 pub fn letterOpacity(i: usize, n: usize, t_s: f32) f32 {
     if (n == 0) return 1;
@@ -38,70 +36,15 @@ pub fn utf8Floor(text: []const u8, n: usize) usize {
     return end;
 }
 
+/// What the chat shows while Codex works: a label whose letters shimmer and
+/// the seconds since it started. Plain data, painted by `chat_list.zig`.
 pub const Status = struct {
-    a: std.mem.Allocator,
-    letters: [max_letters]ui.Store([]const u8) = undefined,
-    motion: [max_letters]ui.Store(ui.Motion) = undefined,
-    elapsed: ui.Store([]const u8),
-    elapsed_owned: ?[]u8 = null,
-    elapsed_shown: i64 = -1,
-    label_len: usize = 0,
-
-    pub fn init(a: std.mem.Allocator) Status {
-        var self = Status{ .a = a, .elapsed = ui.stores([]const u8, a, "") };
-        for (&self.letters) |*l| l.* = ui.stores([]const u8, a, "");
-        for (&self.motion) |*m| m.* = ui.stores(ui.Motion, a, .{});
-        return self;
-    }
-
-    pub fn deinit(self: *Status) void {
-        for (&self.letters) |*l| l.deinit();
-        for (&self.motion) |*m| m.deinit();
-        self.elapsed.deinit();
-        if (self.elapsed_owned) |e| self.a.free(e);
-        self.elapsed_owned = null;
-    }
+    label: []const u8 = label_thinking,
 
     pub fn setLabel(self: *Status, label: []const u8) void {
-        self.label_len = @min(label.len, max_letters);
-        for (&self.letters, 0..) |*l, i| l.set(if (i < self.label_len) label[i .. i + 1] else "");
-    }
-
-    pub fn animate(self: *Status, t_s: f32) void {
-        for (self.motion[0..self.label_len], 0..) |*m, i| m.set(.{ .opacity = letterOpacity(i, self.label_len, t_s) });
-    }
-
-    pub fn setElapsed(self: *Status, seconds: i64) void {
-        if (seconds == self.elapsed_shown) return;
-        self.elapsed_shown = seconds;
-        const text = if (seconds < 1) self.a.dupe(u8, "") catch return else std.fmt.allocPrint(self.a, "  {d} s", .{seconds}) catch return;
-        self.elapsed.set(text);
-        if (self.elapsed_owned) |old| self.a.free(old);
-        self.elapsed_owned = text;
-    }
-
-    pub fn resetElapsed(self: *Status) void {
-        self.elapsed_shown = -1;
-        self.setElapsed(0);
+        self.label = label[0..@min(label.len, max_letters)];
     }
 };
-
-pub fn build(a: std.mem.Allocator, status: *Status, shown: *ui.Store(bool)) !*ui.Element {
-    var parts: [max_letters + 1]*ui.Element = undefined;
-    for (0..max_letters) |i| {
-        const letter = try ui.textStore([]const u8, a, &status.letters[i], "", "");
-        _ = letter.fontSize(15).fontWeight(700).colorHex(status_color).with(.{ .pointer = false });
-        try ui.motionStore(a, letter, &status.motion[i]);
-        parts[i] = letter;
-    }
-    const elapsed = try ui.textStore([]const u8, a, &status.elapsed, "", "");
-    _ = elapsed.fontSize(13).colorHex(elapsed_color).with(.{ .pointer = false });
-    parts[max_letters] = elapsed;
-    const row = try ui.div(a);
-    _ = row.py(4).flex().itemsCenter().with(.{ .pointer = false }).children(&parts);
-    try ui.displayStore(a, row, shown, .flex, .none);
-    return row;
-}
 
 const testing = std.testing;
 

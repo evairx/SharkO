@@ -4,7 +4,8 @@ const app_state = @import("app_state.zig");
 const effects = @import("effects.zig");
 const attachments = @import("attachments.zig");
 const chat = @import("chat.zig");
-const chat_media = @import("chat_media.zig");
+const chat_list = @import("chat_list.zig");
+const chat_refs = @import("chat_refs.zig");
 const scene = @import("scene.zig");
 const slides = @import("slides.zig");
 const board = @import("board.zig");
@@ -15,7 +16,6 @@ const attachment_preview = @import("attachment_preview.zig");
 const back_fade = @import("back_fade.zig");
 const chat_resize = @import("chat_resize.zig");
 const chat_scroll = @import("chat_scroll.zig");
-const codex_status = @import("codex_status.zig");
 const fx = @import("fx.zig");
 const motion = @import("../motion.zig");
 const panel_anim = @import("panel_anim.zig");
@@ -28,7 +28,6 @@ const buildLoader = scene.buildLoader;
 const buildVersion = scene.buildVersion;
 const paintOceanFront = scene.paintOceanFront;
 const paintTransition = scene.paintTransition;
-const buildFirstMessageMedia = chat.buildFirstMessageMedia;
 const buildAttachmentPreview = attachments.buildAttachmentPreview;
 const menu_open_y = effects.menu_open_y;
 const menu_w = effects.menu_w;
@@ -36,7 +35,6 @@ const ppt_icon_svg = ui_file.ppt_icon_svg;
 const docx_icon_svg = ui_file.docx_icon_svg;
 const attach_icon = ui_file.attach_icon;
 const attachment_count = ui_file.attachment_count;
-const chat_slots = ui_file.chat_slots;
 const control_bg = ui_file.control_bg;
 const control_border = ui_file.control_border;
 const control_hover_bg = ui_file.control_hover_bg;
@@ -313,63 +311,16 @@ const mode_enter: fx.PresenceOpts = .{
     .exit_instant = true,
 };
 
-fn buildAgentText(a: std.mem.Allocator, state: *AppState, i: usize) !*ui.Element {
-    const message = try ui.textStore([]const u8, a, &state.chat_texts[i], "", "");
-    _ = message.fontSize(15).lineHeightMul(1.55).colorHex(chat_bubble_text);
-    const text_wrap = try ui.div(a);
-    _ = text_wrap.wFull().py(4).fontSize(15).lineHeightMul(1.55).colorHex(chat_bubble_text).children(&.{message});
-    try ui.displayStore(a, text_wrap, &state.codex_ui.live.thinking[i], .none, .block);
-    const status = try codex_status.build(a, &state.codex_ui.live.status, &state.codex_ui.live.thinking[i]);
-    const part = try ui.div(a);
-    _ = part.wFull().children(&.{ text_wrap, status });
-    try ui.displayStore(a, part, &state.chat_agent[i], .block, .none);
-    return part;
-}
-
 pub fn buildWorkspaceView(a: std.mem.Allocator, state: *AppState) !*ui.Element {
-    var rows: [chat_slots]*ui.Element = undefined;
-    for (0..chat_slots) |i| {
-        const message = try ui.textStore([]const u8, a, &state.chat_texts[i], "", "");
-        _ = message.fontSize(15).lineHeightMul(1.55).colorHex(chat_bubble_text);
-        const bubble = try ui.div(a);
-        _ = bubble.maxW(ui.pct(85)).px(16).py(10).bgColor(ui.rgba(chat_bubble_bg))
-            .with(.{ .radius = .{ .tl = 18, .tr = 7, .br = 18, .bl = 18 } })
-            .fontSize(15).lineHeightMul(1.55).colorHex(chat_bubble_text)
-            .children(&.{message});
-        const user_part = try ui.div(a);
-        const sent_media = try chat_media.build(a, &state.chat_media[i]);
-        if (i == 0) {
-            try ui.displayStore(a, bubble, &state.first_text_shown, .block, .none);
-            const media = try buildFirstMessageMedia(a, state);
-            _ = user_part.wFull().flexCol().with(.{ .align_items = .end }).gap(8)
-                .children(&.{ media, sent_media, bubble });
-        } else {
-            try ui.displayStore(a, bubble, &state.chat_media[i].bubble_shown, .block, .none);
-            _ = user_part.wFull().flexCol().with(.{ .align_items = .end }).gap(8)
-                .children(&.{ sent_media, bubble });
-        }
-        try ui.displayStore(a, user_part, &state.chat_agent[i], .none, .flex);
-        const agent_part = try buildAgentText(a, state, i);
-        const row = try ui.div(a);
-        _ = row.wFull().flexShrink(0).flexCol().children(&.{ user_part, agent_part });
-        try ui.displayStore(a, row, &state.chat_visible[i], .flex, .none);
-        rows[i] = row;
-    }
-    state.chat_rows = rows;
-
-    const chat_list = try ui.div(a);
-    // Placed by left/top so chat_fx can scroll it with moveTo (no relayout).
-    _ = chat_list.absolute().left(0).top(0).wFull().hFull().p4(chat_list_pad_top, 20, chat_list_pad_bottom, 20).flexCol().gap(chat_list_gap)
-        .children(&rows);
+    const chat_list_el = try chat_list.build(a, state);
     try chat_scroll.init(a, state);
-    try chat_fx.init(a, chat_list, &rows);
 
     const top_mask = try ui.div(a);
     _ = top_mask.absolute().left(0).top(0).wFull().h(ui.px(chat_list_pad_top - 6)).bgColor(ui.rgba(chat_sidebar_bg))
         .with(.{ .pointer = false });
 
     const chat_area = try ui.div(a);
-    _ = chat_area.relative().wFull().flex1().on_wheel_fn(chat_scroll.onWheel, null).children(&.{ chat_list, top_mask });
+    _ = chat_area.relative().wFull().flex1().on_wheel_fn(chat_scroll.onWheel, null).children(&.{ chat_list_el, top_mask });
     state.chat_area = chat_area;
 
     var chips: [attachment_count]*ui.Element = undefined;
@@ -381,12 +332,13 @@ pub fn buildWorkspaceView(a: std.mem.Allocator, state: *AppState) !*ui.Element {
         _ = try fx.presence(a, tile.item, &state.chat_file_visible[i], .flex, .{ .from_scale = 0.8, .enter = motion.springs.bouncy, .exit = motion.SpringConfig.of(0.18, 0) });
         chips[i] = tile.item;
     }
+    const ref_chips = try chat_refs.buildChips(a, state);
     const chips_row = try ui.div(a);
-    _ = chips_row.wFull().flex().with(.{ .wrap = true }).gap(8).children(&chips);
-    try ui.displayStore(a, chips_row, &state.chat_files_any, .flex, .none);
+    _ = chips_row.wFull().mb(4).flex().with(.{ .wrap = true }).gap(8).children(&(chips ++ ref_chips));
+    try ui.displayStore(a, chips_row, &state.composer_chips_any, .flex, .none);
 
     const sidebar_input = try ui.inputText(a);
-    _ = sidebar_input.rows(1).placeholder("Escribe un mensaje...").wFull().maxH(ui.px(132))
+    _ = sidebar_input.rows(1).placeholder("Escribe un mensaje...").wFull().minH(ui.px(44)).maxH(ui.px(132))
         .bgColor(.{ .r = 0, .g = 0, .b = 0, .a = 0 }).colorHex(chat_input_text)
         .placeholderColorHex(chat_placeholder).fontSize(15).lineHeightMul(1.4)
         .scrollbarColorHex(0x143A57)
@@ -417,7 +369,7 @@ pub fn buildWorkspaceView(a: std.mem.Allocator, state: *AppState) !*ui.Element {
         .children(&.{ attach_btn, send_btn });
 
     const chat_box = try ui.div(a);
-    _ = chat_box.wFull().px(14).py(12).flexCol().gap(10).rounded(18)
+    _ = chat_box.wFull().p4(12, 14, 14, 14).flexCol().gap(10).rounded(18)
         .bgColor(ui.rgba(chat_box_bg)).border(1, chat_box_border)
         .focus_within_of(&.{.{ .border = ui.border(1, chat_box_focus_border) }})
         .children(&.{ chips_row, sidebar_input, actions });
