@@ -2,7 +2,6 @@ const std = @import("std");
 const motor = @import("motor");
 const app_state = @import("app_state.zig");
 const picker = @import("picker.zig");
-const chat = @import("chat.zig");
 const slides = @import("slides.zig");
 const agents = @import("agents.zig");
 const codex_chat = @import("codex_chat.zig");
@@ -13,14 +12,12 @@ const ui = motor.ui;
 const layout = motor.layout;
 const gpu = motor.renderer;
 const AppState = app_state.AppState;
-const fitChat = chat.fitChat;
 const showPickedAttachments = picker.showPickedAttachments;
 
 pub fn paintOcean(rr: *gpu.Renderer, x: f32, y: f32, width: f32, height: f32, scale: f32, raw: ?*anyopaque) void {
     const self: *AppState = @ptrCast(@alignCast(raw.?));
     showPickedAttachments(self);
     codex_chat.pump(self);
-    fitChat(self);
     const now = w.clockNow();
     _ = fx.step(now);
     self.top_bar.animatePanels(now);

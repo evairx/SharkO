@@ -7,6 +7,7 @@ const attachment_preview = @import("attachment_preview.zig");
 const ui_file = @import("../ui.zig");
 const ui = motor.ui;
 const chat_fx = @import("chat_fx.zig");
+const chat_scroll = @import("chat_scroll.zig");
 const codex_chat = @import("codex_chat.zig");
 const dev_console = build_options.devtools;
 const AppState = app_state.AppState;
@@ -19,7 +20,6 @@ const chat_box_border = ui_file.chat_box_border;
 const chat_attach_bg = ui_file.chat_attach_bg;
 const chat_attach_border = ui_file.chat_attach_border;
 const chat_attach_icon = ui_file.chat_attach_icon;
-const chat_list_pad_bottom = ui_file.chat_list_pad_bottom;
 
 pub const chat_media_px: f32 = 56;
 
@@ -185,16 +185,24 @@ fn shiftRowsUp(state: *AppState) ?[]u8 {
 
 fn appendChatRow(state: *AppState, text: []const u8, agent: bool) void {
     const copy = state.a.dupe(u8, text) catch return;
-    var dropped: ?[]u8 = null;
     if (state.chat_count == chat_slots) {
-        chat_fx.shiftUp(oldestRowSpan(state));
-        dropped = shiftRowsUp(state);
+        chat_scroll.dropped(oldestRowSpan(state));
+        const dropped = shiftRowsUp(state);
         clearFirstMedia(state);
+        state.chat_owned[state.chat_count] = copy;
+        state.chat_roles[state.chat_count] = agent;
+        state.chat_count += 1;
+        syncChat(state, dropped);
+    } else {
+        const index = state.chat_count;
+        state.chat_owned[index] = copy;
+        state.chat_roles[index] = agent;
+        state.chat_count += 1;
+        state.chat_texts[index].set(copy);
+        state.chat_agent[index].set(agent);
+        state.chat_visible[index].set(true);
     }
-    state.chat_owned[state.chat_count] = copy;
-    state.chat_roles[state.chat_count] = agent;
-    state.chat_count += 1;
-    syncChat(state, dropped);
+    if (!agent) chat_scroll.pin();
     chat_fx.popIn(state.chat_count - 1);
 }
 
@@ -202,14 +210,6 @@ fn appendChatRow(state: *AppState, text: []const u8, agent: bool) void {
 fn oldestRowSpan(state: *AppState) f32 {
     const r = state.chat_rows[0].node.getRect();
     return if (r.h > 0) r.h + ui_file.chat_list_gap else 0;
-}
-
-pub fn dropOldestChat(state: *AppState) void {
-    if (state.chat_count == 0) return;
-    chat_fx.shiftUp(oldestRowSpan(state));
-    const dropped = shiftRowsUp(state);
-    clearFirstMedia(state);
-    syncChat(state, dropped);
 }
 
 pub fn clearChat(state: *AppState) void {
@@ -223,6 +223,7 @@ pub fn clearChat(state: *AppState) void {
     state.chat_count = 0;
     for (&state.chat_visible) |*visible| visible.set(false);
     clearFirstMedia(state);
+    chat_scroll.reset();
 }
 
 pub fn syncChat(state: *AppState, dropped: ?[]u8) void {
@@ -242,13 +243,4 @@ pub fn replaceLastChat(state: *AppState, text: []const u8) void {
     state.chat_texts[index].set(copy);
     if (state.chat_owned[index]) |old| state.a.free(old);
     state.chat_owned[index] = copy;
-}
-
-pub fn fitChat(state: *AppState) void {
-    if (state.chat_count < 2 or !state.workspace_shown.get()) return;
-    const area = state.chat_area orelse return;
-    const ab = area.node.getRect();
-    if (ab.h <= 0) return;
-    const last = state.chat_rows[state.chat_count - 1].node.getRect();
-    if (last.h > 0 and last.y + last.h > ab.y + ab.h - chat_list_pad_bottom + 0.5) dropOldestChat(state);
 }

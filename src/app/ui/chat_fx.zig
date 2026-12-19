@@ -1,28 +1,22 @@
 //! Chat sidebar motion: a new bubble pops in (fades, rises and grows with a
-//! soft overshoot) and, when the oldest message leaves to make room, the
-//! whole list glides up into place instead of jumping by a row.
-//!
-//! The list keeps fixed slots (`chat_slots`); messages shift down a slot when
-//! the oldest one is dropped, so the layout jumps by that row's height. We
-//! cancel the jump with a translate on the list (moveTo, no relayout) and
-//! spring it back to 0.
+//! soft overshoot) and the list is scrolled by translating it up (moveTo, no
+//! relayout) by the offset `chat_scroll.zig` computes each frame.
 
 const std = @import("std");
 const motor = @import("motor");
 const motion = @import("../motion.zig");
 const fx = @import("fx.zig");
 const panel_anim = @import("panel_anim.zig");
+const ui_file = @import("../ui.zig");
 const ui = motor.ui;
 
-const max_rows = 32;
+const max_rows = ui_file.chat_slots;
 
 const pop_cfg = motion.SpringConfig.of(0.42, 0.28);
-const flow_cfg = motion.SpringConfig.of(0.38, 0);
 
 const State = struct {
     list: ?*ui.Element = null,
     list_store: ui.Store(ui.Motion) = undefined,
-    offset: motion.Spring = motion.Spring.init(0, flow_cfg),
     rows: [max_rows]ui.Store(ui.Motion) = undefined,
     pop: motion.SpringN(max_rows) = undefined,
     n: usize = 0,
@@ -34,6 +28,8 @@ const State = struct {
     /// The cascade wrote poses last frame (so the rest pose is written once).
     cascading: bool = false,
     list_x: f32 = 0,
+    list_y: f32 = 0,
+    scroll_y: f32 = 0,
     ready: bool = false,
 };
 
@@ -76,15 +72,9 @@ pub fn popIn(index: usize) void {
     st.rows[index].set(rowPose(0));
 }
 
-/// The oldest row (`height` px plus the list gap) just left the top:
-/// start the list that far down and glide it up.
-pub fn shiftUp(height: f32) void {
-    if (!st.ready or height <= 0) return;
-    const v = st.offset.velocity();
-    st.offset.snap(st.offset.value() + height);
-    st.offset.kick(v);
-    st.offset.to(0);
-    st.list_store.set(.{ .move = true, .x = @round(st.list_x * 2) / 2, .y = @round(st.offset.value() * 2) / 2 });
+/// How far the list is scrolled up, in px (0 shows its top).
+pub fn setScroll(y: f32) void {
+    st.scroll_y = y;
 }
 
 fn rowPose(p: f32) ui.Motion {
@@ -127,10 +117,11 @@ fn stepFn(_: *anyopaque, dt: f32, _: i64) bool {
         moving = true;
     }
     const slide_x: f32 = if (cascade) -st.panel.?.item(0, 1).shift else 0;
-    if (st.offset.active() or cascade or st.list_x != slide_x) {
-        _ = st.offset.step(dt);
+    const slide_y = -st.scroll_y;
+    if (cascade or st.list_x != slide_x or st.list_y != slide_y) {
         st.list_x = slide_x;
-        st.list_store.set(.{ .move = true, .x = @round(slide_x * 2) / 2, .y = @round(st.offset.value() * 2) / 2 });
+        st.list_y = slide_y;
+        st.list_store.set(.{ .move = true, .x = @round(slide_x * 2) / 2, .y = @round(slide_y * 2) / 2 });
         moving = true;
     }
     return moving;
