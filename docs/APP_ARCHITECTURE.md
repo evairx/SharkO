@@ -152,6 +152,12 @@ src/app/
                       Screens, the top bar / window pill, panels and effects
     chat.zig, chat_fx.zig, attachments.zig, picker.zig
                       Chat sidebar, attachments and the native file picker
+    attachment_preview.zig
+                      Composer attachment tile for the chat sidebar: a rounded thumbnail (images and
+                      SVG decoded once when attached, adopted by the image element) or a page icon
+                      for other files, the name shortened in the middle by `shortenMiddle` (start,
+                      ellipsis, extension; UTF-8 safe) and a remove button. `build` returns the
+                      tile; reuse it for any other attachment strip
     agents.zig        Agent picker (Antigravity, Codex, Claude...; logos from the pak); every
                       card has a "Seleccionar" button
     codex_chat.zig    Codex glue on the render thread: sign-in spinner on the Codex card, sign-in

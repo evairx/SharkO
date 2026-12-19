@@ -3,6 +3,7 @@ const build_options = @import("build_options");
 const motor = @import("motor");
 const app_state = @import("app_state.zig");
 const attachments = @import("attachments.zig");
+const attachment_preview = @import("attachment_preview.zig");
 const ui_file = @import("../ui.zig");
 const ui = motor.ui;
 const chat_fx = @import("chat_fx.zig");
@@ -127,8 +128,14 @@ pub fn showChatFile(state: *AppState, item: *PickedAttachment) !void {
         if (!visible.get()) break i;
     } else return error.NoFreeSlot;
     const name = baseName(item.path);
-    const ext_at = std.mem.lastIndexOfScalar(u8, name, '.') orelse name.len;
-    const label = try std.mem.concat(state.a, u8, &.{ item.short_name, name[ext_at..] });
+    const label = try attachment_preview.labelAlloc(state.a, name, attachment_preview.name_max_chars);
+    errdefer state.a.free(label);
+    const shows_image = item.image != null;
+    if (item.image) |*prepared| {
+        try state.chat_file_images[index].setImagePrepared(prepared);
+    } else {
+        try state.chat_file_icons[index].setImageSource(item.kind.page_svg);
+    }
     const path = item.path;
     item.path = item.path[0..0];
     item.deinit(state.a);
@@ -139,6 +146,7 @@ pub fn showChatFile(state: *AppState, item: *PickedAttachment) !void {
     state.chat_file_names[index].set(label);
     if (state.chat_file_paths[index]) |old| state.a.free(old);
     state.chat_file_paths[index] = path;
+    state.chat_file_is_image[index].set(shows_image);
     state.chat_file_visible[index].set(true);
     state.chat_files_any.set(true);
 }
@@ -146,6 +154,8 @@ pub fn showChatFile(state: *AppState, item: *PickedAttachment) !void {
 pub fn removeChatFile(state: *AppState, index: usize) void {
     state.chat_file_visible[index].set(false);
     state.chat_file_names[index].set("");
+    state.chat_file_is_image[index].set(false);
+    state.chat_file_images[index].setImageSource("") catch {};
     if (state.chat_file_owned_names[index]) |name| state.a.free(name);
     state.chat_file_owned_names[index] = null;
     if (state.chat_file_paths[index]) |path| state.a.free(path);

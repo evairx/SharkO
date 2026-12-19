@@ -79,6 +79,7 @@ pub const chat_box_border = view_impl.chat_box_border;
 pub const chat_attach_bg = view_impl.chat_attach_bg;
 pub const chat_attach_border = view_impl.chat_attach_border;
 pub const chat_attach_icon = view_impl.chat_attach_icon;
+pub const chat_attach_hover_bg = view_impl.chat_attach_hover_bg;
 pub const chat_list_pad_bottom = view_impl.chat_list_pad_bottom;
 pub const chat_list_gap = view_impl.chat_list_gap;
 
@@ -180,6 +181,7 @@ fn runApp(console: DevConsole) !void {
     for (&state.chat_agent) |*agent| agent.* = ui.stores(bool, a, false);
     for (&state.chat_file_names) |*name| name.* = ui.stores([]const u8, a, "");
     for (&state.chat_file_visible) |*visible| visible.* = ui.stores(bool, a, false);
+    for (&state.chat_file_is_image) |*is_image| is_image.* = ui.stores(bool, a, false);
     for (&state.first_media_visible) |*visible| visible.* = ui.stores(bool, a, false);
     for (&state.first_media_is_image) |*is_image| is_image.* = ui.stores(bool, a, false);
     for (&state.first_media_names) |*name| name.* = ui.stores([]const u8, a, "");

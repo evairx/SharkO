@@ -10,6 +10,7 @@ const board = @import("board.zig");
 const doc = @import("doc.zig");
 const topbar = @import("topbar.zig");
 const chat_fx = @import("chat_fx.zig");
+const attachment_preview = @import("attachment_preview.zig");
 const back_fade = @import("back_fade.zig");
 const chat_resize = @import("chat_resize.zig");
 const codex_status = @import("codex_status.zig");
@@ -362,22 +363,12 @@ pub fn buildWorkspaceView(a: std.mem.Allocator, state: *AppState) !*ui.Element {
 
     var chips: [attachment_count]*ui.Element = undefined;
     for (0..attachment_count) |i| {
-        const name = try ui.textStore([]const u8, a, &state.chat_file_names[i], "", "");
-        _ = name.fontSize(13).colorHex(chat_attach_icon);
-        const remove_label = try ui.textNode(a, "×");
-        _ = remove_label.fontSize(14).colorHex(chat_attach_icon);
         state.chat_file_context[i] = .{ .state = state, .index = i };
-        const remove = try ui.button(a, "");
-        _ = remove.w(ui.px(22)).h(ui.px(22)).rounded(999)
-            .children(&.{remove_label})
-            .on_click_fn(AppState.onRemoveChatFile, &state.chat_file_context[i]);
-        _ = try fx.hover(a, remove, .{ .hover_bg = chat_attach_hover_bg, .hover_scale = 1.12, .press_scale = 0.82 });
-        const chip = try ui.div(a);
-        _ = chip.h(ui.px(28)).p4(0, 3, 0, 12).gap(4).flex().itemsCenter().rounded(999)
-            .bgColor(ui.rgba(chat_attach_bg)).border(1, chat_attach_border)
-            .children(&.{ name, remove });
-        _ = try fx.presence(a, chip, &state.chat_file_visible[i], .flex, .{ .from_scale = 0.8, .enter = motion.springs.bouncy, .exit = motion.SpringConfig.of(0.18, 0) });
-        chips[i] = chip;
+        const tile = try attachment_preview.build(a, &state.chat_file_names[i], &state.chat_file_is_image[i], &state.chat_file_context[i], AppState.onRemoveChatFile);
+        state.chat_file_images[i] = tile.picture;
+        state.chat_file_icons[i] = tile.doc_icon;
+        _ = try fx.presence(a, tile.item, &state.chat_file_visible[i], .flex, .{ .from_scale = 0.8, .enter = motion.springs.bouncy, .exit = motion.SpringConfig.of(0.18, 0) });
+        chips[i] = tile.item;
     }
     const chips_row = try ui.div(a);
     _ = chips_row.wFull().flex().with(.{ .wrap = true }).gap(8).children(&chips);

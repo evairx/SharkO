@@ -480,4 +480,5 @@ test {
     _ = @import("ui/board/paths.zig");
     _ = @import("codex.zig");
     _ = @import("ui/codex_status.zig");
+    _ = @import("ui/attachment_preview.zig");
 }
