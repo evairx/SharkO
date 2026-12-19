@@ -24,7 +24,6 @@ pub const Event = union(enum) {
 
 pub const Settings = struct {
     model: []const u8,
-    effort: []const u8,
     instructions: []const u8,
 };
 
@@ -79,9 +78,7 @@ pub fn buildRequest(a: std.mem.Allocator, settings: Settings, messages: []const 
         try writeMessage(&out, a, .user, text);
     }
     if (first) try writeMessage(&out, a, .user, "");
-    try out.appendSlice(a, "],\"tools\":[],\"tool_choice\":\"auto\",\"parallel_tool_calls\":false,\"store\":false,\"stream\":true,\"reasoning\":{\"effort\":");
-    try writeJsonString(&out, a, settings.effort);
-    try out.appendSlice(a, "}}");
+    try out.appendSlice(a, "],\"tools\":[],\"tool_choice\":\"auto\",\"parallel_tool_calls\":false,\"store\":false,\"stream\":true}");
     return out.toOwnedSlice(a);
 }
 
@@ -221,10 +218,10 @@ test "request body carries model, instructions, history, store false and stream"
     var user = "Hola \"mundo\"\n".*;
     var reply = "¡Hola!".*;
     const messages = [_]Message{ .{ .role = .user, .text = &user }, .{ .role = .assistant, .text = &reply } };
-    const body = try buildRequest(a, .{ .model = "gpt-5.6-sol", .effort = "high", .instructions = "Sé breve." }, &messages, null);
+    const body = try buildRequest(a, .{ .model = "gpt-6-luna", .instructions = "Sé breve." }, &messages, null);
     defer a.free(body);
     const expected =
-        \\{"model":"gpt-5.6-sol","instructions":"Sé breve.","input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"Hola \"mundo\"\n"}]},{"type":"message","role":"assistant","content":[{"type":"output_text","text":"¡Hola!"}]}],"tools":[],"tool_choice":"auto","parallel_tool_calls":false,"store":false,"stream":true,"reasoning":{"effort":"high"}}
+        \\{"model":"gpt-6-luna","instructions":"Sé breve.","input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"Hola \"mundo\"\n"}]},{"type":"message","role":"assistant","content":[{"type":"output_text","text":"¡Hola!"}]}],"tools":[],"tool_choice":"auto","parallel_tool_calls":false,"store":false,"stream":true}
     ;
     try testing.expectEqualStrings(expected, body);
     const parsed = try std.json.parseFromSlice(std.json.Value, a, body, .{});

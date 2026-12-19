@@ -1,4 +1,5 @@
 const std = @import("std");
+const build_options = @import("build_options");
 const motor = @import("motor");
 const codex = @import("../codex.zig");
 const app_state = @import("app_state.zig");
@@ -24,6 +25,7 @@ pub const CodexUi = struct {
     error_shown: ui.Store(bool),
     seen_seq: u32 = 0,
     live_row: bool = false,
+    prompt_logged: bool = false,
     pending: ?[]u8 = null,
 
     pub fn init(a: std.mem.Allocator) CodexUi {
@@ -54,6 +56,30 @@ pub const CodexUi = struct {
         self.pending = null;
     }
 };
+
+fn log(state: *AppState, label: []const u8, text: []const u8) void {
+    if (!build_options.devtools) return;
+    state.console.write("[codex] ");
+    state.console.write(label);
+    state.console.write(text);
+    state.console.write("\n");
+}
+
+fn logConversationStart(state: *AppState) void {
+    const c = &state.codex_ui;
+    if (c.prompt_logged) return;
+    c.prompt_logged = true;
+    const plan = c.engine.planName(state.a);
+    defer if (plan) |p| state.a.free(p);
+    log(state, "plan: ", plan orelse "desconocido");
+    log(state, "modelo: ", codex.modelForPlan(plan));
+    log(state, "system prompt:\n", codex.instructions);
+}
+
+fn sendToCodex(state: *AppState, text: []const u8) bool {
+    logConversationStart(state);
+    return state.codex_ui.engine.send(text);
+}
 
 pub fn codexChosen(state: *AppState) bool {
     return state.agents_phase.load(.acquire) == @intFromEnum(agents.Phase.chosen) and
@@ -92,6 +118,7 @@ pub fn restart(state: *AppState) void {
     c.engine.reset();
     c.dropPending();
     c.live_row = false;
+    c.prompt_logged = false;
 }
 
 pub fn afterUserMessage(state: *AppState, text: []const u8) void {
@@ -112,7 +139,7 @@ pub fn afterUserMessage(state: *AppState, text: []const u8) void {
         chat.replaceLastChat(state, text_signing_in);
         return;
     }
-    if (!c.engine.send(text)) finishLive(state, codex.send_failed);
+    if (!sendToCodex(state, text)) finishLive(state, codex.send_failed);
 }
 
 fn finishLive(state: *AppState, text: []const u8) void {
@@ -145,7 +172,7 @@ pub fn pump(state: *AppState) void {
                 return;
             };
             defer state.a.free(failure);
-            motor.devtrace.mark("codex: {s}", .{failure});
+            log(state, "error: ", failure);
             finishLive(state, failure);
         },
     }
@@ -170,7 +197,7 @@ fn loginDone(state: *AppState, result: codex.LoginResult) void {
         defer state.a.free(text);
         if (failure) |message| {
             finishLive(state, message);
-        } else if (c.engine.send(text)) {
+        } else if (sendToCodex(state, text)) {
             chat.replaceLastChat(state, text_thinking);
             c.seen_seq = c.engine.reply_seq.load(.acquire);
         } else {
@@ -179,7 +206,10 @@ fn loginDone(state: *AppState, result: codex.LoginResult) void {
         return;
     }
     if (failure) |message| {
-        if (result == .failed) c.showError(message);
+        if (result == .failed) {
+            log(state, "error al iniciar sesión: ", message);
+            c.showError(message);
+        }
         return;
     }
     motor.devtrace.mark("codex: sesión iniciada.", .{});

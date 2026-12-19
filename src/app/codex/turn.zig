@@ -16,8 +16,6 @@ pub const msg_rate_limit = "Codex llegó a su límite de uso por ahora. Inténta
 pub const msg_too_long = "La conversación es demasiado larga para Codex. Empieza un chat nuevo.";
 pub const msg_failed = "Codex no pudo responder. Vuelve a intentarlo.";
 
-const settings = wire.Settings{ .model = codex.model, .effort = codex.reasoning_effort, .instructions = codex.instructions };
-
 const Failure = error{ SignedOut, Network, RateLimited, TooLong, Rejected, Canceled, OutOfMemory };
 
 fn message(err: Failure) ?[]const u8 {
@@ -245,6 +243,7 @@ fn stream(self: *codex.Codex, extra_user: ?[]const u8, collector: *Collector) Fa
         std.crypto.secureZero(u8, headers);
         a.free(headers);
     }
+    const settings = wire.Settings{ .model = self.currentModel(), .instructions = codex.instructions };
     const body = wire.buildRequest(a, settings, self.history.items, extra_user) catch return error.OutOfMemory;
     defer a.free(body);
     var error_body = std.ArrayListUnmanaged(u8){};
