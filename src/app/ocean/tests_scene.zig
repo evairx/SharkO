@@ -387,7 +387,7 @@ test "behind the agent picker the sharks swim nearer than the waiting camera, th
     try std.testing.expectEqual(intro_travel, intro_impl.sharkPull(&intro));
 }
 
-test "behind the agent picker far sharks are shadows and near ones are 3D, and after Usar all turn 3D" {
+test "behind the agent picker far sharks are shadows and near ones are 3D, and after Seleccionar all turn 3D" {
     var o = makeTestOcean(std.testing.allocator);
     o.intro = .{ .phase = .waiting };
     const far = paint_sharks.sharkLayers(&o, 0, 0);

@@ -46,9 +46,12 @@ fix it and prove the improvement.
 An **AI IDE for presentations and documents**, in the spirit of Canva, as one native Windows app:
 
 - The user writes in a chat; AI agents build and edit the work. Agents run through their own
-  official harnesses (ACP or their CLI: Claude Code, Codex, Antigravity, Copilot CLI...), never
-  through AI provider APIs. The app will expose its tools to those agents over MCP. This part is
-  planned; the chat UI and the agent picker exist.
+  official harnesses (ACP or their CLI: Claude Code, Antigravity, Copilot CLI...), never through
+  AI provider APIs. The one exception is **Codex**: the app signs in with the user's ChatGPT
+  account over OAuth (PKCE, local callback on `localhost:1455`), the same flow the Codex CLI uses,
+  and talks to the ChatGPT Codex backend directly (`src/app/codex/`, see
+  `docs/APP_ARCHITECTURE.md`). Today the Codex chat is plain conversation with automatic context
+  compaction; the app will expose its tools to the agents over MCP later.
 - Three work modes on the second screen, next to the chat (right side):
   - **Presentaciones**: native slide editor (`src/app/ui/slides/`) over our own deck model
     (`src/deck/`), saved to `data\decks.db`, exported with our own PPTX compiler
@@ -225,7 +228,8 @@ development; if that merge conflicts, it opens a pull request instead.
 
 1. **No libraries.** Only the Zig standard library, `extern` declarations and Windows system DLLs
    (`user32`, `gdi32`, `kernel32`, `dwmapi`, `advapi32`, `comdlg32`, `d3d11`, `dxgi`, `winhttp`,
-   `gdiplus`...). No packages, no package manager, no C dependency other than SQLite inside
+   `gdiplus`, `ws2_32`, `crypt32`, `shell32`...). Optional ones are loaded at run time with
+   `LoadLibraryW` and `GetProcAddress`. No packages, no package manager, no C dependency other than SQLite inside
    `engine.dll`. Never call SQLite from the exe, the core or code outside `src/engine/`.
 2. **Zero allocations on the hot path.** Render loop, rasterizer, damage diff, incremental layout,
    text measure/draw and `perflog` never allocate per frame. Reuse buffers

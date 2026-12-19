@@ -12,6 +12,7 @@ const scene = @import("ui/scene.zig");
 const slides_mod = @import("ui/slides.zig");
 const view_impl = @import("ui/view.zig");
 const agents = @import("ui/agents.zig");
+const codex_chat = @import("ui/codex_chat.zig");
 const w = motor.win32;
 const ui = motor.ui;
 
@@ -165,6 +166,7 @@ fn runApp(console: DevConsole) !void {
         .agent_arrow_motion = .{ ui.stores(ui.Motion, a, agents.arrowPose(false, 0)), ui.stores(ui.Motion, a, agents.arrowPose(true, 0)) },
         .agent_arrow_visible = .{ ui.stores(bool, a, agents.arrowVisible(false, 0)), ui.stores(bool, a, agents.arrowVisible(true, 0)) },
         .agent_dot_motion = .{ ui.stores(ui.Motion, a, agents.dotPose(0, 0)), ui.stores(ui.Motion, a, agents.dotPose(1, 0)) },
+        .codex_ui = codex_chat.CodexUi.init(a),
     };
     for (&state.attachment_names) |*name| name.* = ui.stores([]const u8, a, "");
     for (&state.attachment_visible) |*visible| visible.* = ui.stores(bool, a, false);
@@ -175,6 +177,7 @@ fn runApp(console: DevConsole) !void {
     for (&state.attachment_glows) |*glow| glow.* = ui.stores(ui.NativeGlow, a, .{});
     for (&state.chat_texts) |*chat_text| chat_text.* = ui.stores([]const u8, a, "");
     for (&state.chat_visible) |*visible| visible.* = ui.stores(bool, a, false);
+    for (&state.chat_agent) |*agent| agent.* = ui.stores(bool, a, false);
     for (&state.chat_file_names) |*name| name.* = ui.stores([]const u8, a, "");
     for (&state.chat_file_visible) |*visible| visible.* = ui.stores(bool, a, false);
     for (&state.first_media_visible) |*visible| visible.* = ui.stores(bool, a, false);

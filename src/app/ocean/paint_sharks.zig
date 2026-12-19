@@ -247,7 +247,7 @@ pub fn sharkLayers(ocean: *const Ocean, slot: usize, still: f32) SharkLayers {
         return .{ .outline = @min(1.0, 2.0 * still), .mesh = @min(1.0, 2.0 * (1.0 - still)) };
     }
     // Behind the agent picker: the far sharks are dim shadows, a few near ones swim in 3D,
-    // faded as if far away. After "Usar" the shadows hand over to the 3D sharks.
+    // faded as if far away. After "Seleccionar" the shadows hand over to the 3D sharks.
     const h = pickerHandoff(&ocean.intro);
     if (slot < ocean_file.picker_mesh_from) {
         return .{ .outline = ocean_file.picker_shadow_alpha * (1 - h), .mesh = h };

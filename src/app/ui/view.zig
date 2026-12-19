@@ -267,6 +267,8 @@ pub const chat_bubble_bg: u32 = 0xFF0E4A6B;
 
 pub const chat_bubble_text: u32 = 0xF2FAFD;
 
+pub const chat_agent_bubble_bg: u32 = 0xFF082A44;
+
 pub const chat_box_bg: u32 = 0xFF072138;
 
 pub const chat_box_border: u32 = 0xFF1B4B72;
@@ -308,6 +310,20 @@ const mode_enter: fx.PresenceOpts = .{
     .exit_instant = true,
 };
 
+fn buildAgentBubble(a: std.mem.Allocator, state: *AppState, i: usize) !*ui.Element {
+    const message = try ui.textStore([]const u8, a, &state.chat_texts[i], "", "");
+    _ = message.fontSize(15).lineHeightMul(1.55).colorHex(chat_bubble_text);
+    const bubble = try ui.div(a);
+    _ = bubble.maxW(ui.pct(92)).px(16).py(10).bgColor(ui.rgba(chat_agent_bubble_bg)).border(1, chat_box_border)
+        .with(.{ .radius = .{ .tl = 7, .tr = 18, .br = 18, .bl = 18 } })
+        .fontSize(15).lineHeightMul(1.55).colorHex(chat_bubble_text)
+        .children(&.{message});
+    const part = try ui.div(a);
+    _ = part.wFull().flex().with(.{ .justify = .start }).children(&.{bubble});
+    try ui.displayStore(a, part, &state.chat_agent[i], .flex, .none);
+    return part;
+}
+
 pub fn buildWorkspaceView(a: std.mem.Allocator, state: *AppState) !*ui.Element {
     var rows: [chat_slots]*ui.Element = undefined;
     for (0..chat_slots) |i| {
@@ -318,15 +334,19 @@ pub fn buildWorkspaceView(a: std.mem.Allocator, state: *AppState) !*ui.Element {
             .with(.{ .radius = .{ .tl = 18, .tr = 7, .br = 18, .bl = 18 } })
             .fontSize(15).lineHeightMul(1.55).colorHex(chat_bubble_text)
             .children(&.{message});
-        const row = try ui.div(a);
+        const user_part = try ui.div(a);
         if (i == 0) {
             try ui.displayStore(a, bubble, &state.first_text_shown, .block, .none);
             const media = try buildFirstMessageMedia(a, state);
-            _ = row.wFull().flexShrink(0).flexCol().with(.{ .align_items = .end }).gap(8)
+            _ = user_part.wFull().flexCol().with(.{ .align_items = .end }).gap(8)
                 .children(&.{ media, bubble });
         } else {
-            _ = row.wFull().flexShrink(0).flex().with(.{ .justify = .end }).children(&.{bubble});
+            _ = user_part.wFull().flex().with(.{ .justify = .end }).children(&.{bubble});
         }
+        try ui.displayStore(a, user_part, &state.chat_agent[i], .none, .flex);
+        const agent_part = try buildAgentBubble(a, state, i);
+        const row = try ui.div(a);
+        _ = row.wFull().flexShrink(0).flexCol().children(&.{ user_part, agent_part });
         try ui.displayStore(a, row, &state.chat_visible[i], .flex, .none);
         rows[i] = row;
     }

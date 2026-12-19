@@ -99,6 +99,8 @@ update\       Hidden: a staged set (engine or exe changes) applied on the next s
 data\
   cache.db    Version cache (disposable, TTL 1 h)
   decks.db    The user's presentations (never deleted; additive migrations only)
+  codex_auth.bin  Codex sign-in (access, refresh and id tokens, account id) as JSON sealed
+              with DPAPI for the current Windows user; deleted when the refresh is refused
   boards\     Planificación boards: board-<n>.board (JSON), boards.json (file -> name
               shown in the app), last.txt, images\ (imported images by content hash)
 ```
@@ -150,7 +152,23 @@ src/app/
                       Screens, the top bar / window pill, panels and effects
     chat.zig, chat_fx.zig, attachments.zig, picker.zig
                       Chat sidebar, attachments and the native file picker
-    agents.zig        Agent picker (Antigravity, Codex, Claude...; logos from the pak)
+    agents.zig        Agent picker (Antigravity, Codex, Claude...; logos from the pak); every
+                      card has a "Seleccionar" button
+    codex_chat.zig    Codex glue on the render thread: sign-in spinner on the Codex card, sign-in
+                      errors under the cards, the agent's live reply in the chat (pumped from
+                      scene.zig `paintOcean` every frame)
+  codex.zig, codex/   Codex over ChatGPT OAuth, like the Codex CLI and openclaude. oauth.zig (PKCE,
+                      authorize URL, code exchange and refresh at auth.openai.com, client
+                      app_EMoamEEZ73f0CkXaXp7hrann, account id from the JWT), loopback.zig (ws2_32
+                      listener on 127.0.0.1 and ::1 port 1455, /auth/callback, 5 min timeout),
+                      login.zig (login thread; opens the default browser with ShellExecuteW),
+                      http.zig (winhttp POST with streaming and cancel), wire.zig (Responses API
+                      body and SSE events), turn.zig (one chat turn on a worker thread: POST
+                      https://chatgpt.com/backend-api/codex/responses with Bearer token and
+                      chatgpt-account-id, refresh 60 s before expiry, retry once after 401),
+                      compact.zig (openclaude's auto-compact: threshold for a 272k window is
+                      222k tokens, 3-failure breaker with 5 min cooldown, same summary prompt),
+                      vault.zig (data\codex_auth.bin)
     slides.zig, slides/   Presentaciones mode (state, paint, input, overlay, text edit, toolbar, shell)
       toolbar.zig, toolbar/  Floating element toolbar, painted immediate-mode on the canvas after the
                       overlay: bar.zig/bar_items.zig (rows per element kind, text paging), menus.zig

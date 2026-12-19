@@ -9,6 +9,7 @@ const board = @import("board.zig");
 const ui_file = @import("../ui.zig");
 const topbar = @import("topbar.zig");
 const back_fade = @import("back_fade.zig");
+const codex_chat = @import("codex_chat.zig");
 const w = motor.win32;
 const ui = motor.ui;
 const dev_console = build_options.devtools;
@@ -87,6 +88,8 @@ pub const AppState = struct {
     chat_texts: [chat_slots]ui.Store([]const u8) = undefined,
     chat_visible: [chat_slots]ui.Store(bool) = undefined,
     chat_owned: [chat_slots]?[]u8 = .{null} ** chat_slots,
+    chat_agent: [chat_slots]ui.Store(bool) = undefined,
+    chat_roles: [chat_slots]bool = .{false} ** chat_slots,
     chat_count: usize = 0,
     chat_rows: [chat_slots]*ui.Element = undefined,
     chat_file_names: [attachment_count]ui.Store([]const u8) = undefined,
@@ -135,8 +138,10 @@ pub const AppState = struct {
     agent_arrow_motion: [2]ui.Store(ui.Motion),
     agent_arrow_visible: [2]ui.Store(bool),
     agent_dot_motion: [agents.page_count]ui.Store(ui.Motion),
+    codex_ui: codex_chat.CodexUi,
 
     pub fn deinit(self: *AppState) void {
+        self.codex_ui.deinit();
         self.top_bar.deinit();
         for (&self.attachment_names) |*name| name.deinit();
         for (&self.attachment_visible) |*visible| visible.deinit();
@@ -155,6 +160,7 @@ pub const AppState = struct {
         }
         for (&self.chat_texts) |*chat_text| chat_text.deinit();
         for (&self.chat_visible) |*visible| visible.deinit();
+        for (&self.chat_agent) |*agent| agent.deinit();
         for (&self.chat_owned) |*message| {
             if (message.*) |owned| self.a.free(owned);
         }
@@ -295,10 +301,12 @@ pub const AppState = struct {
             }
             self.console.message(trimmed);
         }
+        codex_chat.restart(self);
         clearChat(self);
         const has_media = moveAttachmentsToChat(self);
         if (trimmed.len > 0 or has_media) appendChat(self, trimmed);
         self.first_text_shown.set(trimmed.len > 0);
+        codex_chat.afterUserMessage(self, trimmed);
 
         self.menu_open.set(false);
         self.menu_visible.set(false);
