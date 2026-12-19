@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "channel": "production",
+  "version": null,
+  "tag": null,
+  "commit": null,
+  "published_at": null,
+  "contracts": {
+    "exe_contract": 2,
+    "min_exe": 1,
+    "engine_contract": 2,
+    "min_engine": 1
+  },
+  "assets": []
+}
