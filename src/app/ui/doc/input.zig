@@ -77,6 +77,16 @@ pub fn overPage(s: *DocState, x: f32, y: f32) bool {
     return false;
 }
 
+/// Click count of a press on a page, not counting presses on the ocean
+/// just before it: a click outside then a click on the page is one click,
+/// never a double click that selects a word.
+pub fn pageClicks(s: *DocState, clicks: u8) u8 {
+    if (s.click_base == 0) return clicks;
+    if (clicks > s.click_base) return clicks - s.click_base;
+    s.click_base = 0;
+    return clicks;
+}
+
 /// Cursor of the page canvas: the I-beam over a page, the arrow elsewhere.
 pub fn cursorAt(x: f32, y: f32, ctx: ?*anyopaque) motor.renderer.Cursor {
     return if (overPage(stateOf(ctx), x, y)) .ibeam else .arrow;
@@ -92,20 +102,28 @@ fn onPointer(kind: ui.TextPointerKind, x: f32, y: f32, shift: bool, clicks: u8, 
         .down => {
             s.fonts.close();
             s.color_open.set(false);
+            // Only the pages take clicks: a press on the ocean beside them
+            // leaves the caret and the selection where they were.
+            if (!overPage(s, x, y)) {
+                s.selecting = false;
+                s.click_base = clicks;
+                return;
+            }
+            const n = pageClicks(s, clicks);
             s.goal_x = null;
-            if (clicks == 1 and !shift and s.doc.block(pos.block).toc > 0 and toc.jump(s, pos.block)) {
+            if (n == 1 and !shift and s.doc.block(pos.block).toc > 0 and toc.jump(s, pos.block)) {
                 s.selecting = false;
                 s.syncToolbar();
                 return;
             }
             s.selecting = true;
-            if (clicks == 2) {
+            if (n == 2) {
                 const r = s.doc.wordAt(pos);
                 s.anchor = r[0];
                 s.caret = r[1];
                 s.typing = null;
                 s.touch();
-            } else if (clicks >= 3) {
+            } else if (n >= 3) {
                 s.anchor = .{ .block = pos.block, .off = 0 };
                 s.caret = .{ .block = pos.block, .off = s.doc.block(pos.block).len() };
                 s.typing = null;
@@ -115,7 +133,7 @@ fn onPointer(kind: ui.TextPointerKind, x: f32, y: f32, shift: bool, clicks: u8, 
             }
             s.down_x = x;
             s.down_y = y;
-            s.drag_armed = clicks >= 2 or shift;
+            s.drag_armed = n >= 2 or shift;
             s.syncToolbar();
         },
         .drag => {

@@ -59,6 +59,8 @@ pub const DocState = struct {
     down_x: f32 = 0,
     down_y: f32 = 0,
     drag_armed: bool = false,
+    /// Click count of the last press outside the pages (0 when none counts).
+    click_base: u8 = 0,
     images: std.ArrayListUnmanaged(*DocImage) = .{},
     picked_mutex: std.Thread.Mutex = .{},
     picked: ?ui.PreparedImage = null,
