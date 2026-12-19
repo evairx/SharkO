@@ -151,7 +151,12 @@ pub const Message = struct {
 /// Breaks `text` into `lines` `max_w` logical px wide and returns the width
 /// of the widest line.
 pub fn wrap(a: std.mem.Allocator, ts: *ui.Typesetter, text: []const u8, words: *std.ArrayListUnmanaged(ui.TextWord), lines: *std.ArrayListUnmanaged(ui.TextSpan), max_w: f32, size: f32) f32 {
-    const prev = ts.useWeight(400);
+    return wrapWeight(a, ts, text, words, lines, max_w, size, 400);
+}
+
+/// `wrap` measured in another weight of the font (700 for bold text).
+pub fn wrapWeight(a: std.mem.Allocator, ts: *ui.Typesetter, text: []const u8, words: *std.ArrayListUnmanaged(ui.TextWord), lines: *std.ArrayListUnmanaged(ui.TextSpan), max_w: f32, size: f32, weight: u16) f32 {
+    const prev = ts.useWeight(weight);
     defer ts.restoreFace(prev);
     words.clearRetainingCapacity();
     var para: usize = 0;
@@ -205,11 +210,16 @@ pub const Para = struct {
     }
 
     pub fn layout(self: *Para, a: std.mem.Allocator, ts: *ui.Typesetter, max_w: f32, size: f32) void {
+        self.layoutWeight(a, ts, max_w, size, 400);
+    }
+
+    /// Lines measured in `weight` (always the same weight for one Para).
+    pub fn layoutWeight(self: *Para, a: std.mem.Allocator, ts: *ui.Typesetter, max_w: f32, size: f32, weight: u16) void {
         if (self.laid_rev == self.rev and self.laid_w == max_w and self.laid_size == size) return;
         self.laid_rev = self.rev;
         self.laid_w = max_w;
         self.laid_size = size;
-        self.text_w = wrap(a, ts, self.text.items, &self.words, &self.lines, max_w, size);
+        self.text_w = wrapWeight(a, ts, self.text.items, &self.words, &self.lines, max_w, size, weight);
     }
 
     pub fn lineCount(self: *const Para) usize {
@@ -230,7 +240,7 @@ pub const StepKind = enum(u8) {
 
 pub const StepState = enum(u8) { running, ok, failed };
 
-pub const ActionIcon = enum(u8) { read, slide, text, shape, vector, photo, edit, delete, background, order, move, duplicate, other };
+pub const ActionIcon = enum(u8) { read, slide, text, shape, vector, photo, edit, delete, background, order, move, duplicate, ask, other };
 
 pub const PlanStatus = enum(u8) { pending, in_progress, completed };
 

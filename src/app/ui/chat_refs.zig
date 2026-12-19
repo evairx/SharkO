@@ -15,6 +15,8 @@ const motion = @import("../motion.zig");
 const ui_file = @import("../ui.zig");
 const ui = motor.ui;
 const model = motor.deck.model;
+const ask = @import("../ask.zig");
+const deck_tools = @import("codex_deck_tools.zig");
 const AppState = app_state.AppState;
 
 pub const max_refs = chat_log.max_refs;
@@ -211,7 +213,7 @@ pub fn onAssistant(ctx: ?*anyopaque) void {
 /// Everything the assistant reads besides the user's own words is English
 /// and sits in its own tagged block, so it never mixes with what the user
 /// wrote (in their language).
-pub const open_tag = "<selected_elements>";
+pub const open_tag = ask.selected_open_tag;
 pub const close_tag = "</selected_elements>";
 pub const instruction =
     \\The user selected these elements of the presentation for you to edit. Change only these elements (find each one by its "id" on the given slide) and leave the rest of the presentation as it is, unless the user asks for something else.
@@ -268,6 +270,21 @@ pub fn restore(state: *AppState, m: *const chat_log.Message) void {
         const e = sl.find(r.id) orelse continue;
         add(state, r.slide, e, r.label);
     }
+}
+
+/// The elements handed over with the message that started the turn now
+/// running (the last message the user sent): the turn may change only
+/// these existing elements. Empty when that message had none.
+pub fn turnScope(state: *AppState, out: *[max_refs]deck_tools.Scoped) []const deck_tools.Scoped {
+    var i = state.chat_log.len();
+    while (i > 0) {
+        i -= 1;
+        const m = state.chat_log.at(i);
+        if (m.agent) continue;
+        for (m.refs[0..m.ref_count], 0..) |r, k| out[k] = .{ .slide = r.slide, .id = r.id };
+        return out[0..m.ref_count];
+    }
+    return out[0..0];
 }
 
 pub fn logPayload(state: *AppState, prompt: []const u8) void {

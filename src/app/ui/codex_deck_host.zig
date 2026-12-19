@@ -70,13 +70,14 @@ pub fn available(state: *AppState) bool {
     return state.is_ppt.get() and state.slides.inited and state.slides.frame.inited;
 }
 
-pub fn execute(state: *AppState, calls: []const wire.Call) std.mem.Allocator.Error![][]u8 {
+pub fn execute(state: *AppState, calls: []const wire.Call, scope: []const tools.Scoped) std.mem.Allocator.Error![][]u8 {
     const s = &state.slides;
     if (!s.frame.files.started) files.start(s);
     var ex = tools.Exec{
         .a = state.a,
         .deck = &s.doc,
         .current = &s.current,
+        .scope = scope,
         .hooks = .{
             .ctx = s,
             .record = record,

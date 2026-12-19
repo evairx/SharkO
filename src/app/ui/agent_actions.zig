@@ -101,6 +101,7 @@ pub fn describe(a: std.mem.Allocator, buf: []u8, name: []const u8, args: []const
     const slide = onSlide(&sb, obj);
     const eq = std.mem.eql;
     const fmt = std.fmt.bufPrint;
+    if (eq(u8, name, "request_user_input")) return askLabel(buf, &qb, obj);
     if (eq(u8, name, "get_deck")) {
         const n = if (obj) |o| num(o, "slide") else null;
         if (n) |k| return .{ .label = fmt(buf, "Revisó la diapositiva {d}", .{k}) catch "Revisó la diapositiva", .icon = .read };
@@ -148,6 +149,31 @@ pub fn describe(a: std.mem.Allocator, buf: []u8, name: []const u8, args: []const
         return .{ .label = fmt(buf, "Movió un elemento {s}{s}", .{ where, slide }) catch "Cambió el orden", .icon = .order };
     }
     return .{ .label = fmt(buf, "Usó {s}", .{name[0..@min(name.len, 48)]}) catch "Usó una herramienta", .icon = .other };
+}
+
+/// The row of a question to the user: "Te pregunta «¿…?»" while it waits
+/// (the tool's own arguments), "Preguntó «¿…?» · Elegiste «…»" once
+/// answered (the summary the app put in its place, see ask.zig).
+fn askLabel(buf: []u8, qb: []u8, obj: ?std.json.ObjectMap) Described {
+    const icon: ActionIcon = .ask;
+    const o = obj orelse return .{ .label = "Te hizo una pregunta", .icon = icon };
+    if (str(o, "question")) |q| {
+        const qq = quote(qb, q);
+        var ab: [max_quote * 4 + 8]u8 = undefined;
+        if (str(o, "answer")) |ans| return .{ .label = std.fmt.bufPrint(buf, "Preguntó «{s}» · Respondiste «{s}»", .{ qq, quote(&ab, ans) }) catch "Respondiste su pregunta", .icon = icon };
+        return .{ .label = std.fmt.bufPrint(buf, "Preguntó «{s}» · La omitiste", .{qq}) catch "Omitiste su pregunta", .icon = icon };
+    }
+    const list = switch (o.get("questions") orelse return .{ .label = "Te hizo una pregunta", .icon = icon }) {
+        .array => |l| l.items,
+        else => return .{ .label = "Te hizo una pregunta", .icon = icon },
+    };
+    if (list.len == 0) return .{ .label = "Te hizo una pregunta", .icon = icon };
+    const first = switch (list[0]) {
+        .object => |x| x,
+        else => return .{ .label = "Te hizo una pregunta", .icon = icon },
+    };
+    const q = str(first, "question") orelse return .{ .label = "Te hizo una pregunta", .icon = icon };
+    return .{ .label = std.fmt.bufPrint(buf, "Te pregunta «{s}»", .{quote(qb, q)}) catch "Te hizo una pregunta", .icon = icon };
 }
 
 pub const ParsedPlan = struct {
@@ -211,6 +237,9 @@ test "tool calls read like what a person did on the slide" {
     try testing.expectEqualStrings("Eliminó la diapositiva 4", try label("delete_slide", "{\"slide\":4}"));
     try testing.expectEqualStrings("Movió la diapositiva 1 a la posición 3", try label("move_slide", "{\"from\":1,\"to\":3}"));
     try testing.expectEqualStrings("Usó magic", try label("magic", "not json"));
+    try testing.expectEqualStrings("Te pregunta «¿Qué texto cambio?»", try label("request_user_input", "{\"questions\":[{\"id\":\"a\",\"question\":\"¿Qué texto cambio?\",\"options\":[]}]}"));
+    try testing.expectEqualStrings("Preguntó «¿Qué texto cambio?» · Respondiste «El título»", try label("request_user_input", "{\"question\":\"¿Qué texto cambio?\",\"answer\":\"El título\",\"count\":1}"));
+    try testing.expectEqualStrings("Preguntó «¿Qué tono?» · La omitiste", try label("request_user_input", "{\"question\":\"¿Qué tono?\",\"skipped\":true,\"count\":1}"));
 }
 
 test "long texts are cut to their first line" {

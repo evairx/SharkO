@@ -180,6 +180,7 @@ fn runApp(console: DevConsole) !void {
     for (&state.chat_file_is_image) |*is_image| is_image.* = ui.stores(bool, a, false);
     state.chat_view.init(a);
     state.chat_refs.init(a);
+    state.questions.init(a);
     try state.slides.init(a);
     try state.doc.init(a);
     try state.board.init(a);

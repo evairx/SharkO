@@ -25,6 +25,9 @@ pub const Hooks = struct {
     put_image: *const fn (?*anyopaque, []const u8) ?ImageAsset,
 };
 
+/// A selected element: its 0-based slide and its id.
+pub const Scoped = struct { slide: usize, id: u32 };
+
 pub const Exec = struct {
     a: std.mem.Allocator,
     deck: *model.Deck,
@@ -35,6 +38,9 @@ pub const Exec = struct {
     out: std.ArrayListUnmanaged(u8) = .{},
     msg: [240]u8 = undefined,
     msg_len: usize = 0,
+    /// The elements the user handed over with the message (Asistente): when
+    /// any, the turn may change only these existing elements.
+    scope: []const Scoped = &.{},
 
     pub fn deinit(self: *Exec) void {
         self.out.deinit(self.a);
@@ -94,7 +100,17 @@ pub const Exec = struct {
         const id = (try args.int("id")) orelse return self.fail("id is required", .{});
         if (id < 0 or id > std.math.maxInt(u32)) return self.fail("element {d} does not exist on this slide", .{id});
         const e = sl.find(@intCast(id)) orelse return self.fail("element {d} does not exist on slide {d}; call get_deck for the ids", .{ id, self.current.* + 1 });
+        if (!self.inScope(self.current.*, e.id)) return self.fail("the user selected the elements to edit with this message; element {d} on slide {d} is not one of them, so leave it as it is", .{ e.id, self.current.* + 1 });
         return e;
+    }
+
+    /// True when the turn has no selected elements, or (slide, id) is one.
+    pub fn inScope(self: *const Exec, slide: usize, id: u32) bool {
+        if (self.scope.len == 0) return true;
+        for (self.scope) |r| {
+            if (r.slide == slide and r.id == id) return true;
+        }
+        return false;
     }
 
     pub fn editable(self: *Exec, e: *const model.Element) Fail!void {

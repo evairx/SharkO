@@ -82,6 +82,14 @@ fn post(state: *AppState, text: []const u8, files: []const codex.wire.FileRef, w
 
 pub fn sendChatMessage(state: *AppState, value: []const u8) void {
     const trimmed = std.mem.trim(u8, value, " \t\r\n");
+    // While the agent asks something, what the user sends is the answer.
+    if (state.questions.isOpen()) {
+        if (trimmed.len == 0) return;
+        if (state.questions.answerText(trimmed)) {
+            if (state.sidebar_input) |input| _ = input.value("");
+        }
+        return;
+    }
     if (codex_chat.blocksSend(state)) return;
     var buf: [attachment_count]codex.wire.FileRef = undefined;
     const files = composerFiles(state, &buf);
