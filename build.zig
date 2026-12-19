@@ -15,7 +15,7 @@ pub fn build(b: *std.Build) void {
     const launcher_title = b.option([]const u8, "launcher_title", "Window title of the launcher exe (the app's)") orelse "Crear un documento";
     const launcher_width = b.option(i32, "launcher_width", "Client width of the launcher window in logical px") orelse 1240;
     const launcher_height = b.option(i32, "launcher_height", "Client height of the launcher window in logical px") orelse 680;
-    const update_host = b.option([]const u8, "update_host", "Host of the Worker the launcher updates from (empty = no updates)") orelse "versiones.akongamer14.workers.dev";
+    const update_repo = b.option([]const u8, "update_repo", "GitHub repository (owner/name) whose channel branch holds version.json and whose releases hold the files (empty = no updates)") orelse "evairx/SharkO";
     const update_env = b.option([]const u8, "update_env", "Release channel the launcher updates from: canary, rc or production") orelse "production";
     const app_version = b.option([]const u8, "app_version", "Version of a launcher build: major.minor.patch, with -canary.N or -rc.N for prereleases (CI computes it; 0.0.0 = local build, no updates)") orelse "0.0.0";
     if (!isVersion(app_version)) std.debug.panic("-Dapp_version must be major.minor.patch[-canary.N|-rc.N], got \"{s}\"", .{app_version});
@@ -147,7 +147,7 @@ pub fn build(b: *std.Build) void {
             .width = launcher_width,
             .height = launcher_height,
         }, .{
-            .host = update_host,
+            .repo = update_repo,
             .env = update_env,
             .exe_contract = if (exe_contract != 0) exe_contract else abi.host_contract,
             .engine_contract = if (engine_contract != 0) engine_contract else abi.engine_contract,
@@ -276,7 +276,7 @@ const LauncherWindow = struct {
 };
 
 const LauncherUpdate = struct {
-    host: []const u8,
+    repo: []const u8,
     env: []const u8,
     exe_contract: u16,
     engine_contract: u16,
@@ -313,12 +313,12 @@ fn addLauncherApp(
     const launcher_opts = b.addOptions();
     launcher_opts.addOption([]const u8, "app_name", name);
     launcher_opts.addOption([]const u8, "launcher_version", launcher_version);
-    launcher_opts.addOption(bool, "update_enabled", update.host.len != 0 and !std.mem.eql(u8, app_version, "0.0.0"));
+    launcher_opts.addOption(bool, "update_enabled", update.repo.len != 0 and !std.mem.eql(u8, app_version, "0.0.0"));
     launcher_opts.addOption(bool, "devtools", devtools);
     launcher_opts.addOption([]const u8, "window_title", window.title);
     launcher_opts.addOption(i32, "window_width", window.width);
     launcher_opts.addOption(i32, "window_height", window.height);
-    launcher_opts.addOption([]const u8, "update_host", update.host);
+    launcher_opts.addOption([]const u8, "update_repo", update.repo);
     launcher_opts.addOption([]const u8, "update_env", update.env);
     launcher_opts.addOption(u16, "exe_contract", update.exe_contract);
     launcher_opts.addOption(u32, "cache_ttl_s", update.cache_ttl_s);
@@ -384,6 +384,9 @@ fn addLauncherApp(
     exe.root_module.addImport("engine_api", api_mod);
     exe.root_module.addImport("files", files_mod);
     exe.root_module.addImport("engine_net", b.createModule(.{ .root_source_file = b.path("src/engine/net.zig"), .target = target, .optimize = optimize }));
+    const feed_mod = b.createModule(.{ .root_source_file = b.path("src/engine/feed.zig"), .target = target, .optimize = optimize });
+    feed_mod.addImport("engine_api", api_mod);
+    exe.root_module.addImport("engine_feed", feed_mod);
     exe.root_module.addImport("launcher_blobs", blobs_mod);
     exe.linkSystemLibrary("kernel32");
     exe.linkSystemLibrary("user32");
@@ -427,6 +430,7 @@ fn addEngineDeps(
     engine_opts.addOption(u16, "contract", update.engine_contract);
     engine_opts.addOption([]const u8, "salt", update.engine_salt);
     engine_opts.addOption(u32, "retry_s", update.retry_s);
+    engine_opts.addOption([]const u8, "update_repo", update.repo);
     step.root_module.addImport("win32", win32_mod);
     step.root_module.addImport("engine_api", api_mod);
     step.root_module.addImport("files", files_mod);

@@ -1,90 +1,135 @@
-# Native AI IDE for presentations and documents, in Zig
+# SharkO
 
-The project does not have a name yet.
+SharkO is an open-source **AI IDE for presentations and documents**, in the spirit of Canva, built
+as one native Windows app. You write in a chat, AI agents build and edit the work, and you keep
+editing it by hand in a native slide editor, a Word-like document editor or a free planning board.
 
-A native Windows app, written from scratch in **Zig 0.14.1** (no browser, no Electron, no libraries; the only external code is SQLite, inside `engine.dll`): an AI IDE where the user creates presentations, documents and plans with AI agents, with our own UI framework, our own Direct3D 11 renderer, a native slide editor and our own PPTX compiler.
+Everything is written from scratch in **Zig 0.14.1**: no browser, no Electron, no frameworks and no
+libraries. The window, layout, fonts, text, SVG, images, 3D sharks, UI framework, CPU rasterizer,
+**Direct3D 11 renderer** with hand-written HLSL, PPTX compiler and updater are our own code. The only
+external code is SQLite, vendored in `third_party/sqlite/` and compiled only into `engine.dll`.
 
-AI agents working on this repository start with [`AGENTS.md`](AGENTS.md). Every change goes through its own branch and a pull request to `canary`: GitHub Actions builds and tests it, and once merged it reaches the canary app. `canary` then moves to `rc` and `production` (see [`docs/GIT_WORKFLOW.md`](docs/GIT_WORKFLOW.md)).
+**AI agents:** start with [`AGENTS.md`](AGENTS.md). It holds the rules that every change must
+follow (branches, Conventional Commits, versions, what never to do on the developer's PC) and points
+to the guides in [`docs/`](docs/).
 
-## Project layout
+## What the app does
+
+- **Chat** on the right: the user talks to AI agents. Agents run through their own official
+  harnesses (ACP or their CLI). Codex is the one exception: the app signs in with the user's ChatGPT
+  account and, in Presentaciones, gives Codex tools to edit the open presentation.
+- **Presentaciones**: native slide editor over our own deck model, saved in `data\decks.db`,
+  exported to PPTX by our own compiler (OOXML + ZIP written by hand) or to PDF.
+- **Documento**: Word-like editor.
+- **Planificación**: free board with Figma/Excalidraw-like editing.
+
+## Repository layout
 
 ```text
-/src          The whole application, engine and app together. Engine (@import("motor")): Win32, layout, TTF fonts,
-              CPU rasterizer, HLSL shaders (src/shaders), UI and the html2zig translator.
-              Every file longer than 500 lines is a facade with its parts in the folder of the same name
-/src/app      The app itself: ui.zig (entry), ui/ (screens and modes), plus its fonts, models and logos
-/docs         Technical documentation in Markdown, written for AI agents
-/third_party  SQLite 3.55.0 amalgamation (engine.dll only)
-/worker       Cloudflare Worker that serves versions to the launcher
-/.github      Branch checks, PR title check and the canary/rc/production release workflow
-AGENTS.md     Rules, architecture and the strict branch workflow for AI agents
-build.zig     Zig build script for the app (src/app/ui.zig), run only by GitHub Actions
+src/                The whole application, engine and app together
+  app/              The app: ui.zig (entry), ui/ (screens and modes), codex/, motion.zig,
+                    ocean.zig, fonts/ (Lato), logos/, models/ (3D sharks)
+  launcher/         The exe: first frame on the CPU, window, single instance, loads core.dll;
+                    abi.zig holds the contracts between the shipped files
+  engine/           engine.dll: SQLite, version cache, updater, the user's presentations
+  deck/ + deck.zig  Presentation model, JSON, edit ops, undo/redo, PPTX and PDF writers
+  ui/               Our UI framework (elements, styles, stores, input, run loop, HUD, DevTools)
+  window/, renderer/, raster/, cpubackend/, d3d11_backend/, shaders/dx11/
+                    Window, frame recording, CPU rasterizer, CPU and Direct3D 11 backends, HLSL
+  layout/, font/, svg/, media/, model3d/, translator/, tools/, tests/
+docs/               Technical guides, written for AI agents and useful for humans
+third_party/sqlite/ SQLite amalgamation, unmodified (engine.dll only)
+.github/            Branch checks, PR title check and the release workflow
+version.json        The newest release of this branch's channel (written by CI)
+AGENTS.md           Rules for AI agents (humans should read it too)
+build.zig           Build script, run by GitHub Actions
 ```
 
-## How the app is built
+Every source file over 500 lines is a facade: its public names stay in the file and its parts live
+in the folder of the same name next to it (`src/svg.zig` + `src/svg/`).
 
-Nothing is compiled on the developer's PC. There are no local build scripts: every build and every test runs in GitHub Actions on Windows runners.
+## What ships
 
-- **Every task branch** (`.github/workflows/branch-ci.yml`): `zig fmt --check`, every test, a release build and a canary launcher build. Nothing is uploaded or published.
-- **`canary`, `rc`, `production`** (`.github/workflows/release.yml`): computes the Semantic Versioning number from the Conventional Commit types (`0.1.0-canary.3`, `0.1.0-rc.1`, `0.1.0`), builds that channel's app and publishes it as the release `v<version>`. Each channel has its own exe and data folder (`app-html-canary`, `app-html-rc`, `app-html`), and each updates only to its own channel's releases.
+Each release has four files:
 
-The UI is written directly in Zig, in `src/app/ui.zig` and `src/app/ui/`, with `@import("motor").ui`. The repository keeps no HTML files. The `html2zig` translator (`src/translator/`) remains as an optional tool for an HTML + Tailwind sketch the developer hands over: `zig build html-to-zig -Dhtml=<file> -Dout=<file.zig>` (see [`docs/HTML_TAILWIND.md`](docs/HTML_TAILWIND.md)).
+| File | Role |
+|---|---|
+| `app-x86_64-windows.exe` | Launcher: opens the window, draws the first frame on the CPU, picks the version to run and hands the window to the app. |
+| `core.dll` | The app itself, drawn with Direct3D 11. |
+| `engine.dll` | SQLite: version cache, updates and the user's presentations. |
+| `assets.pak` | 3D models, Lato fonts and logos. |
 
-## What CI runs
+The user only downloads the exe. The first time it downloads the other three files; after that the
+app updates itself, checking every file's size and SHA-256. Each channel installs into its own
+folder under `%LOCALAPPDATA%` (`app-html-canary`, `app-html-rc`, `app-html`), so the three can live
+side by side. Architecture details: [`docs/APP_ARCHITECTURE.md`](docs/APP_ARCHITECTURE.md).
 
-These are listed so agents know what CI does; run them only in your own cloud sandbox, never on the developer's PC.
+## Branches, versions and releases
+
+| Branch | Role | Releases |
+|---|---|---|
+| `canary` | Default branch, day-to-day development. Every pull request goes here. | `X.Y.Z-canary.N` (prerelease) |
+| `rc` | Stabilization: receives `canary` when it is ready, then only fixes. | `X.Y.Z-rc.N` (prerelease) |
+| `production` | What users run: receives `rc` when it is ready. | `X.Y.Z` (latest release) |
+
+- Versions follow Semantic Versioning 2.0 and nobody types them: CI computes them from the
+  Conventional Commit types merged since the last production release (`feat` = minor, `fix`/`perf`
+  = patch, `!` or `BREAKING CHANGE` = major).
+- Every push to one of the three branches builds that channel's app on a Windows runner and
+  publishes it as the GitHub release `v<version>`. Pushes that change only docs, Markdown,
+  `.github/` or `version.json` publish nothing.
+- After publishing, CI writes the release into `version.json` at the root of the same branch. The
+  app of each channel reads `version.json` from its own branch
+  (`https://raw.githubusercontent.com/evairx/SharkO/<channel>/version.json`) and downloads the files
+  from GitHub Releases. There is no other server.
+- Promotions (`canary` -> `rc` -> `production`) are pull requests the maintainer merges.
+
+Exact steps: [`docs/GIT_WORKFLOW.md`](docs/GIT_WORKFLOW.md).
+
+## Contributing
+
+1. Read [`AGENTS.md`](AGENTS.md) and the guide in [`docs/`](docs/) for the part you will touch.
+2. Branch from the latest `canary`: `<type>/<short-kebab-description>` (`fix/doc-caret-jump`).
+3. Commit with Conventional Commits: `<type>(<scope>): <description>`. Types: `feat`, `fix`,
+   `perf`, `refactor`, `docs`, `test`, `ci`, `build`, `chore`, `style`.
+4. Push. `branch-ci.yml` runs `zig fmt --check`, every test and the release builds on Windows.
+5. Open a pull request to `canary` with a Conventional Commit title once CI is green. Its squash
+   merge publishes the next canary build.
+
+Rules that always hold: no libraries, zero allocations on the hot path, explicit memory ownership,
+no comments in code, files of 500 lines or fewer, and the user's data is never deleted. Text shown in
+the app is Spanish; code, `AGENTS.md`, `README.md` and `docs/` are English.
+
+## Building
+
+Builds and tests run in GitHub Actions. Contributors with Windows and Zig 0.14.1 can run the same
+commands CI runs (the maintainer never builds on their own PC, and agents working there never
+download or compile anything):
 
 ```bat
 zig fmt --check src build.zig
-zig build test                                    :: every unit test (layout, font, raster, ui, translator, deck)
-zig build test-ocean                              :: the app's scene tests
-zig build test-d3d11                              :: hidden-window Direct3D 11 test
-zig build test-engine -Dlauncher=true             :: engine.dll tests
+zig build test
+zig build test-ocean
+zig build test-d3d11
+zig build test-engine -Dlauncher=true
 
-zig build -Dname=app-html -Doptimize=ReleaseSmall -Dgui -Ddevtools=false -Dperflog=false
-zig build -Dname=app-html-canary -Dlauncher=true -Dupdate_env=canary -Dapp_version=<v> -Doptimize=ReleaseSmall -Dgui -Ddevtools=true -Dperflog=true
+zig build -Dname=app-html-canary -Dlauncher=true -Dupdate_env=canary -Dapp_version=<version> -Doptimize=ReleaseSmall -Dgui -Ddevtools=true -Dperflog=true
 ```
 
-## Launcher: exe, DLL and pak
+A build without `-Dapp_version` is version `0.0.0`, which turns updates off.
 
-With `launcher` (how CI builds every release), the app ships as four files:
+Keys in canary and rc builds: **F1** HUD (FPS, ms per frame, render API, RAM, version), **F2**
+components panel.
 
-- `<name>.exe`: only the first frame. It opens the app's window (same title, maximized), draws on the CPU the ocean with a little 2D motion (light under the surface, swaying kelp, distant sharks swimming with their shadow on the seafloor, using the silhouette measured on their 3D models) and the spinner at the bottom right, at the screen's refresh rate up to 120 Hz, and carries nothing of the app. "Actualizando" shows next to the spinner only while it really is looking for or downloading a version.
-- `<name>.dll`: Direct3D 11 and the whole app.
-- `<name>.pak`: the 3D models with their textures, which the DLL loads at startup.
-- `<name>.engine.dll`: the local database (SQLite) and updates. The exe does not carry it: it downloads it the first time.
+## Documentation
 
-How it starts:
-
-- The exe looks for the `.dll` and the `.pak` in its own folder. If either is missing, the DLL does not load or the app says no, it stays on "Actualizando" and checks again every 2 s; it retries as soon as either file changes.
-- The exe does not carry `engine.dll`. The first time (nothing in `%LOCALAPPDATA%\<app>\latest`) it downloads `engine.dll` from the versions server, checked against its size and SHA-256, and the engine downloads the core and the pak; that time it shows "Actualizando".
-- On later runs, before the first frame the exe loads `engine.dll` and looks at `latest\` and the versions cache, without the network. The cache lasts 1 hour (`-Dcache_ttl`, and the engine never keeps it longer, whatever an older exe asks). If the cache is fresh and `latest\` holds that same version, complete and intact, the first frame shows only the spinner and the core loads right away; the engine asks the server again in the background when the cache expires, and a newer version found then waits in `update\` and is applied the next time the app opens.
-- If the cache has expired, is missing or names another version, the window opens with only the spinner and the engine asks the server before loading anything. If there is a newer version, "Actualizando" shows at the bottom right while it downloads (checked against size and SHA-256), `update\` becomes `latest\` (the previous one goes to `old\`) and the new core loads into the same window, without closing the exe. A new exe is downloaded too when its contract changes, and takes its place the next time the app opens. With no connection, the app opens what `latest\` has.
-- The DX11 shaders are compiled once, at build time (`src/tools/hlslpack.zig`), and the app ships them ready; DX11 prepares the device while the CPU draws the first frames.
-- A version older than the exe itself is never the target: if the cache names one, the engine asks the server; if the server names one, the app opens what it already has without going back.
-- There is a single window: the app takes over the exe's window and draws into it, first on the CPU and then with DX11. Nothing closes and no other window opens.
-- The spinner is drawn by its own thread, so it stays smooth while you drag or resize the window.
-- The exe does not check versions: the DLL decides whether it runs on that exe and with that pak (`src/launcher/abi.zig`: `host_contract` for the exe, `pak_contract` for the pak). If it says no, the exe stays on "Actualizando". That way the exe can stay the same for many releases; a new DLL keeps accepting old exes from `min_host_contract` up.
-- Versions: the DLL and the pak carry the release's version. CI computes it before building (`-Dapp_version`, `.github/scripts/next_version.py`): Semantic Versioning from the commit types since the last production release, with `-canary.N` or `-rc.N` on those channels. The updater orders `canary < rc < final` for the same number and never goes back. Builds without a version use 0.0.0, which turns updates off. The exe carries the same version as its release's DLL and pak (`-Dlauncher_version` overrides it). Every version is backward compatible: an older exe (for example 0.0.1) loads any newer DLL and pak; only the exe's own CPU first frame needs the new exe to show.
-- To empty the versions database: the "Turso reset" workflow in Actions, typing `BORRAR TODO`. Version numbers come from the git tags, so emptying it does not change them.
-- In canary and rc builds (DevTools on), the dev console shows every launcher step (`[launcher] ...`): which files it found, their versions, every error and when it opens the app. The app keeps writing to the same console. No log file is written in `%LOCALAPPDATA%\<app>` (launcher builds carry no perflog).
-- The exe's "Actualizando" label comes from `src/launcher/loader_text.bin`; regenerate it with `zig build loader-text` (on Windows it reads the Lato WOFF2; on other systems pass a TTF with `-Dloader_font`).
-
-## Keys and variables in canary and rc builds
-
-- **F1**: on-screen HUD: FPS, ms per frame, render API, RAM and the version.
-- **VSync** is always on: FPS follow the monitor's refresh rate (60 Hz → 60, 75 Hz → 75). Monitors faster than 120 Hz (144, 165, 200, 240 Hz) run at 120 FPS.
-- **F2**: separate DevTools-style components window (layout/paint per element).
-- **Log console** (the app): opens behind the app and shows every input submission: first the attached files as `[name.extension](full path)` and then the message.
-- `GOLAYOUT_LOG`: path of the performance log file (by default next to the `.exe`).
-- `GOLAYOUT_PROFILE_CSV`: writes one CSV row per frame with the time of each phase in ms.
-
-## Documentation for AI agents (`/docs`)
-
-- [`docs/APP_ARCHITECTURE.md`](docs/APP_ARCHITECTURE.md) — The four shipped files, contracts, versions, data folders, release pipeline and the map of `src/`.
-- [`docs/GIT_WORKFLOW.md`](docs/GIT_WORKFLOW.md) — Task branches, pull requests to `canary`, automatic versions, promotions to `rc` and `production`: exact steps.
-- [`docs/AI_WORKFLOW.md`](docs/AI_WORKFLOW.md) — How the UI is written in Zig (`ui.zig`) and brought to life.
-- [`docs/UI_API.md`](docs/UI_API.md) — Complete, exact reference of `@import("motor").ui`, `Element` and `Style`.
-- [`docs/INTERACTIVITY.md`](docs/INTERACTIVITY.md) — Compilable recipes for drag, solid collisions, `z-index`, `Store(T)`, `textStore` and clicks.
-- [`docs/HTML_TAILWIND.md`](docs/HTML_TAILWIND.md) — Reference of the optional `html2zig` translator and the supported Tailwind classes.
-- [`docs/ARCHITECTURE_PERFORMANCE.md`](docs/ARCHITECTURE_PERFORMANCE.md) — Internal architecture of `/src`, memory rules, partial repaint and safe testing on Windows.
+- [`docs/APP_ARCHITECTURE.md`](docs/APP_ARCHITECTURE.md): the four shipped files, contracts,
+  versions, `version.json`, data folders, release pipeline and the map of `src/`.
+- [`docs/GIT_WORKFLOW.md`](docs/GIT_WORKFLOW.md): branches, pull requests, versions and promotions,
+  step by step.
+- [`docs/ARCHITECTURE_PERFORMANCE.md`](docs/ARCHITECTURE_PERFORMANCE.md): engine internals, memory
+  rules, partial repaint, safe testing on Windows.
+- [`docs/UI_API.md`](docs/UI_API.md): the `@import("motor").ui` API.
+- [`docs/INTERACTIVITY.md`](docs/INTERACTIVITY.md): drag, collisions, z-index, stores, clicks.
+- [`docs/AI_WORKFLOW.md`](docs/AI_WORKFLOW.md): how the UI is written in Zig.
+- [`docs/HTML_TAILWIND.md`](docs/HTML_TAILWIND.md): the optional `html2zig` translator.

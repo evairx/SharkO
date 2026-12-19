@@ -75,7 +75,7 @@ pub const Latest = struct {
 };
 
 pub const TextSink = struct {
-    buf: [4096]u8 = undefined,
+    buf: [8192]u8 = undefined,
     len: usize = 0,
     pub const WriteError = error{TooLarge};
 
@@ -86,17 +86,18 @@ pub const TextSink = struct {
     }
 };
 
-pub const FetchError = net.Error || error{ TooLarge, NoVersions };
+pub const FetchError = net.Error || error{ TooLarge, NoVersions, WrongChannel };
 
 pub fn describe(err: anyerror) []const u8 {
     return switch (err) {
-        error.Offline => "sin conexión con el servidor de versiones",
+        error.Offline => "sin conexión con GitHub",
         error.HttpUnavailable => "Windows no tiene WinHTTP",
-        error.NotFound => "el servidor no tiene ese archivo",
-        error.NoVersions => "el entorno no tiene versiones publicadas",
-        error.Gone => "se publicó otra versión mientras descargaba",
-        error.HttpStatus => "el servidor de versiones respondió con un error",
-        error.BadAnswer, error.TooLarge => "la respuesta del servidor no es válida",
+        error.NotFound => "la release no tiene ese archivo",
+        error.NoVersions => "el canal no tiene versiones publicadas",
+        error.WrongChannel => "el version.json de la rama es de otro canal",
+        error.Gone => "la release ya no está (salió otra versión mientras descargaba)",
+        error.HttpStatus => "GitHub respondió con un error",
+        error.BadAnswer, error.TooLarge => "el version.json no es válido",
         error.WriteFailed => "no pude escribir en update",
         error.SizeMismatch => "la descarga se cortó o llegó con otro tamaño",
         error.HashMismatch => "el archivo llegó dañado (SHA-256 distinto)",

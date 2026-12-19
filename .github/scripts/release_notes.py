@@ -62,6 +62,7 @@ def commits(since, sha):
     out = run("git", "log", "--no-merges", "--pretty=format:%H%x1f%an%x1f%ad%x1f%s",
               "--date=short", *rng.split())
     rows = [line.split("\x1f") for line in out.splitlines() if line.strip()]
+    rows = [r for r in rows if not r[3].startswith("chore(release): version.json")]
     if not rows:
         out = run("git", "log", "-1", "--pretty=format:%H%x1f%an%x1f%ad%x1f%s", "--date=short", sha)
         rows = [out.split("\x1f")]

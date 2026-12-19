@@ -4,6 +4,7 @@ const api = @import("engine_api");
 const files = @import("files");
 const opts = @import("engine_options");
 const net = @import("net.zig");
+const feed = @import("feed.zig");
 const db_mod = @import("db.zig");
 const decks = @import("decks.zig");
 const engine_versions = @import("engine_versions.zig");
@@ -14,11 +15,11 @@ pub const panic = std.debug.no_panic;
 const Path = files.Path;
 
 pub var cfg: api.Config = undefined;
-var host_buf: [256]u8 = undefined;
+var repo_buf: [160]u8 = undefined;
+var repo_len: usize = 0;
 var env_buf: [16]u8 = undefined;
 var env_len: usize = 0;
 
-pub var target: net.Target = .{};
 pub var agent: [96:0]u16 = undefined;
 var log_fn: ?api.LogFn = null;
 var status_fn: ?api.StatusFn = null;
@@ -62,6 +63,10 @@ pub fn env() []const u8 {
     return env_buf[0..env_len];
 }
 
+pub fn repo() []const u8 {
+    return repo_buf[0..repo_len];
+}
+
 pub fn log(comptime fmt: []const u8, args: anytype) void {
     const f = log_fn orelse return;
     var buf: [1024]u8 = undefined;
@@ -91,17 +96,19 @@ fn open(c: *const api.Config) callconv(.c) i32 {
     status_fn = if (c.size >= @offsetOf(api.Config, "status") + @sizeOf(?api.StatusFn)) c.status else null;
     exe_key = if (c.size >= @offsetOf(api.Config, "exe_version") + @sizeOf([*:0]const u8)) versionKey(std.mem.span(c.exe_version)) else null;
     enabled = c.update_enabled != 0;
-    const host = std.mem.span(c.host);
+    const given = std.mem.span(c.host);
+    const r = if (feed.validRepo(given)) given else opts.update_repo;
     const e = std.mem.span(c.env);
-    if (host.len >= host_buf.len or e.len > env_buf.len) return 1;
-    @memcpy(host_buf[0..host.len], host);
+    if (r.len > repo_buf.len or e.len > env_buf.len) return 1;
+    @memcpy(repo_buf[0..r.len], r);
+    repo_len = r.len;
     @memcpy(env_buf[0..e.len], e);
     env_len = e.len;
-    if (enabled) target = net.Target.parse(host) orelse {
-        log("No entiendo el servidor de versiones \"{s}\": no actualizo.", .{host});
+    if (enabled and (!feed.validRepo(r) or !feed.validChannel(e))) {
+        log("No entiendo el repositorio \"{s}\" o el canal \"{s}\": no actualizo.", .{ given, e });
         enabled = false;
         return 1;
-    };
+    }
     var ag_buf: [96]u8 = undefined;
     const ag = std.fmt.bufPrint(&ag_buf, "{s}-engine/{d}", .{ std.mem.span(c.app_name), opts.contract }) catch "engine";
     for (ag, 0..) |ch, i| agent[i] = ch;
@@ -236,10 +243,10 @@ fn startup(plan: *api.Plan) callconv(.c) void {
         }
     }
     if (latest_v == null) {
-        log("Pregunto al servidor de versiones por la última de {s}...", .{env()});
+        log("Leo el version.json de la rama {s} en {s}...", .{ env(), repo() });
         if (fetchLatest()) |l| {
             if (olderThanExe(l.m.ver())) {
-                log("El servidor dice que la última es {s}, más vieja que este exe: no vuelvo atrás y abro lo que tiene latest\\.", .{l.m.ver()});
+                log("El version.json dice que la última es {s}, más vieja que este exe: no vuelvo atrás y abro lo que tiene latest\\.", .{l.m.ver()});
             } else {
                 latest_v = l;
                 from_net = true;
@@ -353,12 +360,12 @@ fn peek(plan: *api.Plan) callconv(.c) void {
     }
     var cached: db_mod.CachedVersion = .{};
     if (!db_ok or !(db_mod.getVersion(&db, env(), &cached) catch false)) {
-        log("latest\\ tiene la versión {s}, pero no hay versión en caché: pregunto al servidor antes de abrir.", .{m.ver()});
+        log("latest\\ tiene la versión {s}, pero no hay versión en caché: leo el version.json antes de abrir.", .{m.ver()});
         return;
     }
     const age = nowMs() - cached.fetched_at;
     if (age < 0 or age >= ttlMs()) {
-        log("La versión en caché venció (de hace {d} min; dura {d} min): pregunto al servidor antes de abrir.", .{ @divTrunc(@max(age, 0), 60_000), @divTrunc(ttlMs(), 60_000) });
+        log("La versión en caché venció (de hace {d} min; dura {d} min): leo el version.json antes de abrir.", .{ @divTrunc(@max(age, 0), 60_000), @divTrunc(ttlMs(), 60_000) });
         return;
     }
     const cl = Latest.parse(cached.text()) orelse return;
@@ -400,7 +407,7 @@ fn watchMain(_: ?*anyopaque) callconv(.winapi) u32 {
             continue;
         };
         if (olderThanExe(l.m.ver())) {
-            log("Revisión en segundo plano: el servidor dice {s}, más vieja que este exe; no la bajo.", .{l.m.ver()});
+            log("Revisión en segundo plano: el version.json dice {s}, más vieja que este exe; no la bajo.", .{l.m.ver()});
             continue;
         }
         var needs = computeNeeds(&l);
@@ -418,9 +425,16 @@ fn watchMain(_: ?*anyopaque) callconv(.winapi) u32 {
     }
 }
 
-test "parse the Worker's answer" {
-    const text = "version=0.0.12\nenv=dev\nengine.dll=10 " ++ "aa" ** 32 ++ "\ncore.dll=200 " ++ "bb" ** 32 ++
-        "\nassets.pak=300 " ++ "cc" ** 32 ++ "\nexe_contract=2\nmin_exe=1\nmin_engine=1\nengine_contract=1\n";
+test "parse a channel's version.json" {
+    const json =
+        \\{"schema":1,"channel":"production","version":"0.0.12","tag":"v0.0.12",
+        \\ "contracts":{"exe_contract":2,"min_exe":1,"engine_contract":1,"min_engine":1},
+        \\ "assets":[
+    ++ "{\"name\":\"engine.dll\",\"size\":10,\"sha256\":\"" ++ "aa" ** 32 ++ "\"}," ++
+        "{\"name\":\"core.dll\",\"size\":200,\"sha256\":\"" ++ "bb" ** 32 ++ "\"}," ++
+        "{\"name\":\"assets.pak\",\"size\":300,\"sha256\":\"" ++ "cc" ** 32 ++ "\"}]}";
+    var buf: [1024]u8 = undefined;
+    const text = try feed.toText(json, "production", &buf);
     const l = Latest.parse(text).?;
     try std.testing.expectEqualStrings("0.0.12", l.m.ver());
     try std.testing.expect(l.m.entries[i_engine].present and l.m.entries[i_core].size == 200);
@@ -486,6 +500,7 @@ test "the cache database keeps the version and the block" {
 
 test {
     _ = net;
+    _ = feed;
     _ = files;
     _ = decks;
 }

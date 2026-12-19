@@ -3,6 +3,7 @@ const w = @import("win32");
 const api = @import("engine_api");
 const files = @import("files");
 const net = @import("net.zig");
+const feed = @import("feed.zig");
 const db_mod = @import("db.zig");
 const engine_versions = @import("engine_versions.zig");
 const engine = @import("engine.zig");
@@ -28,14 +29,15 @@ pub fn olderThanExe(ver: []const u8) bool {
 }
 
 pub fn fetchLatest() FetchError!Latest {
-    var hbuf: [128]u8 = undefined;
-    const headers = std.fmt.bufPrint(&hbuf, "v: latest\r\nenv: {s}\r\nAccept: text/plain\r\n", .{env()}) catch return error.BadAnswer;
-    var text: TextSink = .{};
-    net.get(&engine.target, &engine.agent, headers, &text) catch |err| {
+    var ubuf: [256]u8 = undefined;
+    const url = feed.versionUrl(&ubuf, engine.repo(), env()) catch return error.BadAnswer;
+    var json: TextSink = .{};
+    net.get(url, &engine.agent, &json) catch |err| {
         if (err == error.NotFound) return error.NoVersions;
         return err;
     };
-    const body = text.buf[0..text.len];
+    var tbuf: [1024]u8 = undefined;
+    const body = try feed.toText(json.buf[0..json.len], env(), &tbuf);
     const l = Latest.parse(body) orelse return error.BadAnswer;
     if (engine.db_ok) {
         const now = nowMs();
@@ -77,17 +79,17 @@ pub fn alreadyStaged(l: *const Latest) bool {
 }
 
 pub fn download(ver: []const u8, name: []const u8, e: api.Entry) StageError!void {
-    var hbuf: [192]u8 = undefined;
-    const headers = std.fmt.bufPrint(&hbuf, "v: {s}\r\nenv: {s}\r\nf: {s}\r\n", .{ ver, env(), name }) catch return error.BadAnswer;
+    var ubuf: [256]u8 = undefined;
+    const url = feed.assetUrl(&ubuf, engine.repo(), ver, name) catch return error.BadAnswer;
     engine.part.join(&engine.update, name) catch return error.PathTooLong;
     engine.part.append(".part") catch return error.PathTooLong;
     const h = files.createWrite(engine.part.z()) orelse return error.WriteFailed;
     var sink: FileSink = .{ .h = h, .limit = e.size };
-    const result = net.get(&engine.target, &engine.agent, headers, &sink);
+    const result = net.get(url, &engine.agent, &sink);
     const flushed = w.FlushFileBuffers(h) != 0;
     _ = w.CloseHandle(h);
     errdefer _ = w.DeleteFileW(engine.part.z());
-    try result;
+    result catch |err| return if (err == error.NotFound) error.Gone else err;
     if (!flushed) return error.WriteFailed;
     if (sink.total != e.size) return error.SizeMismatch;
     var sum: [32]u8 = undefined;
@@ -147,7 +149,7 @@ pub fn stageLatest(l: *Latest, needs: *Needs) StageError!void {
         log("Salió otra versión mientras descargaba: pregunto de nuevo.", .{});
         l.* = fetchLatest() catch |e2| return switch (e2) {
             error.NoVersions => error.NotFound,
-            error.TooLarge => error.BadAnswer,
+            error.TooLarge, error.WrongChannel => error.BadAnswer,
             else => |x| x,
         };
         needs.* = computeNeeds(l);
