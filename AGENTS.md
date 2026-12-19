@@ -4,6 +4,29 @@ Read this whole file before you touch anything. Then read the guides in `docs/` 
 part you will change. `docs/` is written for AI agents: it is the project's working memory, not
 end-user documentation.
 
+## On the developer's PC: write code, download nothing (strict)
+
+If you run on the developer's own computer (a local coding agent in their checkout), you only read
+and write code. This rule has no exceptions:
+
+- **Download and install nothing.** No Zig (not "only for `zig fmt`", not "only to check syntax",
+  not into a scratch folder, not even with a verified checksum), no other compiler or toolchain, no
+  packages, no package managers, no tools, no editor extensions, no scripts from the internet. Zig
+  missing on the developer's PC is expected: never fetch it.
+- **Compile and run nothing.** No `zig build`, no `zig fmt`, no tests, no app, no scripts.
+- **Test through GitHub.** Commit on your own task branch (`<type>/<short-kebab-description>`) and
+  push it. `branch-ci.yml` formats, compiles and tests it on a Windows runner; that result is your
+  test.
+- **CI green: open the pull request to `canary` and merge it.** The merge publishes a canary build,
+  and the developer tries it in the canary app.
+- **CI red, or the canary build is not what the developer wants:** keep working on your own branch
+  (a new one from the latest `canary` if yours was already merged and deleted), push until CI is
+  green, and open a new pull request to `canary`. Its merge publishes the next canary build.
+- Never commit or push straight to `canary`, `rc` or `production`.
+
+An agent in its own cloud container, never the developer's PC, may install Zig 0.14.1 there for a
+quick check; only the CI result counts. The full flow is in "Every task, step by step" below.
+
 ## Who you are
 
 You are an expert **Zig** programmer (Zig **0.14.1**) working on a native Windows application that
@@ -142,20 +165,24 @@ request is merged. Details in [`docs/APP_ARCHITECTURE.md`](docs/APP_ARCHITECTURE
 5. **Build and test only in GitHub Actions.** Every push to a task branch runs
    `.github/workflows/branch-ci.yml` on a Windows runner: `zig fmt --check`, `zig build test`,
    `test-ocean`, `test-d3d11`, `test-engine`, a release build and a canary launcher build. **Never
-   run builds, tests or the app on the developer's PC.** (An agent in its own cloud sandbox may
-   compile there for a quick check; only the CI result counts.)
+   download, install, build, format-check, test or run anything on the developer's PC** (see "On
+   the developer's PC" above). An agent in its own cloud container may install Zig there for a
+   quick check; only the CI result counts.
 6. **Open a pull request to `canary`** (or `rc` for a release fix) once CI is green. Its title is a
    Conventional Commit, written like a commit message: it becomes the squash commit and it decides
    the next version. The `PR title` check refuses titles that do not follow the format. The body
    says in Spanish what changes and what to try.
-7. **Hand it over.** Send the developer the pull request link and, in Spanish, what it changes and
-   what to try once it is in the canary app.
-8. **Merge after the developer's go-ahead** on that pull request. Rebase on the latest target
-   branch (keep the other agents' work, never drop or revert a change you did not make),
-   force-push only your own branch, wait for CI to be green on that exact commit, then squash-merge
-   the pull request. The merge publishes the next canary (or rc); tell the developer its version.
-9. **Clean up:** delete your branch after the merge. Do not create or delete anyone else's
-   branches, tags or releases.
+7. **Merge into `canary` once CI is green.** Rebase on the latest `canary` (keep the other agents'
+   work, never drop or revert a change you did not make), force-push only your own branch, wait for
+   CI to be green on that exact commit, then squash-merge the pull request. The merge publishes the
+   next canary build. A release fix for `rc` waits for the developer's go-ahead before it is merged.
+8. **Hand it over.** Tell the developer, in Spanish, the canary version, the pull request link and
+   what to try in the canary app.
+9. **If the build fails or is not what the developer wants,** keep working on your own branch (or
+   a new one from the latest `canary`), push until CI is green and open a new pull request to
+   `canary`; its merge publishes the next canary build.
+10. **Clean up:** delete your branch after the merge. Do not create or delete anyone else's
+    branches, tags or releases.
 
 ### Promotions: `canary` -> `rc` -> `production`
 
