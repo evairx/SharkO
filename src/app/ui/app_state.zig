@@ -94,6 +94,9 @@ pub const AppState = struct {
     chat_rows: [chat_slots]*ui.Element = undefined,
     chat_file_names: [attachment_count]ui.Store([]const u8) = undefined,
     chat_file_visible: [attachment_count]ui.Store(bool) = undefined,
+    chat_file_is_image: [attachment_count]ui.Store(bool) = undefined,
+    chat_file_images: [attachment_count]*ui.Element = undefined,
+    chat_file_icons: [attachment_count]*ui.Element = undefined,
     chat_file_owned_names: [attachment_count]?[]u8 = .{null} ** attachment_count,
     chat_file_paths: [attachment_count]?[]u8 = .{null} ** attachment_count,
     chat_files_any: ui.Store(bool),
@@ -166,6 +169,7 @@ pub const AppState = struct {
         }
         for (&self.chat_file_names) |*name| name.deinit();
         for (&self.chat_file_visible) |*visible| visible.deinit();
+        for (&self.chat_file_is_image) |*is_image| is_image.deinit();
         for (&self.chat_file_owned_names) |*name| {
             if (name.*) |owned| self.a.free(owned);
         }

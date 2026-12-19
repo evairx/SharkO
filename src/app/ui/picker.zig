@@ -75,7 +75,7 @@ pub fn prepareAttachment(a: std.mem.Allocator, path: []const u8, for_chat: bool)
     }
 
     var image: ?ui.PreparedImage = null;
-    if (!for_chat and (kind.kind == .image or kind.kind == .svg)) {
+    if (kind.kind == .image or kind.kind == .svg) {
         var prepared = try ui.prepareImageThumbnail(a, path, attachment_thumb_px);
         if (!prepared.decoded()) {
             prepared.deinit();
