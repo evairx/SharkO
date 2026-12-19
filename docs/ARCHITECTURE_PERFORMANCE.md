@@ -13,6 +13,10 @@ src/
   window.zig          Win32 window, message loop + dedicated render thread (0% CPU when idle)
   layout.zig          CSS block + flexbox engine (incremental, arena scratch, `moveAbsolute`)
   font.zig            TrueType (TTF) reader and glyph rasterizer (memory-mapped font)
+                      font/fallback.zig: when the cmap has no glyph, `Font.glyphIndex` maps NBSP and
+                      other spaces to a space, full-width ASCII to ASCII, typographic marks and emoji to
+                      ASCII lookalikes, and zero-width characters to `Font.no_glyph` (advance 0, no bitmap);
+                      `.notdef` (0) is the last resort. Measure and draw share `glyphIndex`, so wrapping matches.
   renderer.zig        Immutable frame recorder: quads (24 f32), ops, atlas, partial clips
   raster.zig          CPU rasterizer: SDF rounded corners, occlusion culling, parallel bands
   cpubackend.zig      Amortized DIB (1.25x growth aligned to 256), multiset diff and partial BitBlt
