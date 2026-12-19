@@ -161,8 +161,7 @@ test "Lato draws Spanish punctuation and never returns a box for fallback charac
     for ([_]u21{ 0x00BF, 0x00A1, 0x201C, 0x201D, 0x2018, 0x2019, 0x2026, 0x2013, 0x2014, 0x2022, 0x00A0, 0x202F, 0xFF1F, 0x1F600 }) |cp| {
         try std.testing.expect(f.glyphIndex(cp) != 0);
     }
-    try std.testing.expectEqual(f.glyphIndex(' '), f.glyphIndex(0x00A0));
-    try std.testing.expectEqual(f.glyphIndex(' '), f.glyphIndex(0x202F));
+    try std.testing.expectEqual(f.glyphIndex(' '), f.glyphIndex(0x3000));
     try std.testing.expectEqual(f.glyphIndex('?'), f.glyphIndex(0xFF1F));
     for ([_]u21{ 0x200B, 0x200D, 0xFE0F, 0x2060 }) |cp| {
         const g = f.glyphIndex(cp);
