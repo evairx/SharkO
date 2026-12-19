@@ -4,14 +4,27 @@ const model = @import("model.zig");
 const state_mod = @import("state.zig");
 const toc = @import("toc.zig");
 const findbar = @import("findbar.zig");
-const app_view = @import("../view.zig");
 const fx = @import("../fx.zig");
 const motion = @import("../../motion.zig");
+const topbar = @import("../topbar.zig");
 const ui = motor.ui;
 const DocState = state_mod.DocState;
 
 pub const popover_left: f32 = 192;
 const tip_bg: u32 = 0xF0061B2E;
+
+// ---- palette ---------------------------------------------------------------
+// The left toolbar and the panels it opens share the window pill's dark
+// navy with a thin border, the same as the board's and the slides' bars.
+pub const shell_bg: u32 = topbar.pill_bg;
+pub const shell_border: u32 = 0xFF1B3E5C;
+pub const shell_shadow: ui.Shadow = .{ .offset_x = 0, .offset_y = 8, .blur = 22, .spread = -6, .color = ui.rgba(0x8C010810) };
+pub const field_bg: u32 = 0xFF0C2A44;
+pub const field_border: u32 = 0xFF1E4565;
+pub const hover_bg: u32 = topbar.button_hover_bg;
+pub const press_bg: u32 = 0xFF0E3554;
+pub const active_bg: u32 = topbar.chat_on_bg;
+pub const divider: u32 = 0xFF24496B;
 
 const tip_in: fx.PresenceOpts = .{
     .from_scale = 0.92,
@@ -138,7 +151,7 @@ fn swatchButton(a: std.mem.Allocator, s: *DocState, color: u24) !*ui.Element {
     const sw = try a.create(Swatch);
     sw.* = .{ .state = s, .color = color };
     const b = try ui.button(a, "");
-    _ = b.w(ui.px(30)).h(ui.px(30)).rounded(8).border(2, 0x1E5685).keepFocus()
+    _ = b.w(ui.px(30)).h(ui.px(30)).rounded(8).border(2, field_border).keepFocus()
         .bgColor(ui.rgba(0xFF000000 | @as(u32, color))).on_click_fn(onSwatch, sw);
     _ = try fx.hover(a, b, .{ .hover_scale = 1.12, .press_scale = 0.88 });
     return b;
@@ -161,13 +174,13 @@ pub fn buildColorPopover(a: std.mem.Allocator, s: *DocState, top: f32) !*ui.Elem
     _ = auto_text.fontSize(13).fontWeight(700).relative();
     const auto_b = try ui.button(a, "");
     _ = auto_b.wFull().h(ui.px(30)).rounded(8).colorHex(0xE8F4FA).keepFocus()
-        .bgColor(ui.rgba(app_view.chat_box_bg)).children(&.{auto_text}).on_click_fn(onSwatch, auto_sw);
+        .bgColor(ui.rgba(field_bg)).border(1, field_border).children(&.{auto_text}).on_click_fn(onSwatch, auto_sw);
     _ = try fx.hover(a, auto_b, .{ .hover_scale = 1.03, .press_scale = 0.95 });
     const title = try ui.textNode(a, "Color del texto");
     _ = title.fontSize(12).fontWeight(700).colorHex(0x9CC3E0);
     const panel = try ui.div(a);
     _ = panel.absolute().left(popover_left).top(top).w(ui.px(198)).p(10).flex().flexCol().gap(8).rounded(12).z(25)
-        .bgColor(ui.rgba(app_view.chat_attach_bg)).border(1, app_view.chat_attach_border).keepFocus()
+        .bgColor(ui.rgba(shell_bg)).border(1, shell_border).keepFocus()
         .with(.{ .shadow = .{ .offset_x = 0, .offset_y = 10, .blur = 26, .spread = -6, .color = ui.rgba(0x8C010810) } })
         .children(&.{ title, rows[0], rows[1], auto_b });
     _ = try fx.presence(a, panel, &s.color_open, .flex, panel_in);

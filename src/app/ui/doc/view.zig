@@ -7,7 +7,6 @@ const tools = @import("tools.zig");
 const fontpick = @import("fontpick.zig");
 const findbar = @import("findbar.zig");
 const paint = @import("paint.zig");
-const app_view = @import("../view.zig");
 const fx = @import("../fx.zig");
 const motion = @import("../../motion.zig");
 const topbar = @import("../topbar.zig");
@@ -17,8 +16,8 @@ const DocState = state_mod.DocState;
 const bar_w: f32 = 168;
 const button_h: f32 = 32;
 const bar_text: u32 = 0xE8F4FA;
-const active_bg: u32 = 0xFF1F5C8E;
-const divider: u32 = 0xFF2B5F88;
+const active_bg: u32 = tools.active_bg;
+const divider: u32 = tools.divider;
 
 // ---- motion --------------------------------------------------------------
 // Same feel as the board's toolbar: buttons lift on hover, sink on press and
@@ -26,8 +25,8 @@ const divider: u32 = 0xFF2B5F88;
 
 fn buttonStyle(on: ?*ui.Store(bool)) fx.HoverStyle {
     return .{
-        .hover_bg = 0xFF000000 | app_view.chat_attach_hover_bg,
-        .press_bg = 0xFF163F62,
+        .hover_bg = tools.hover_bg,
+        .press_bg = tools.press_bg,
         .fg = 0xFF000000 | bar_text,
         .hover_fg = 0xFFFFFFFF,
         .on_fg = 0xFFFFFFFF,
@@ -209,7 +208,7 @@ fn valueBox(a: std.mem.Allocator, store: *ui.Store([]const u8), w: f32) !*ui.Ele
     _ = t.fontSize(13).fontWeight(700).colorHex(bar_text);
     const box = try ui.div(a);
     _ = box.w(ui.px(w)).h(ui.px(button_h)).flexShrink(0).flex().itemsCenter().justifyCenter().rounded(6)
-        .bgColor(ui.rgba(app_view.chat_box_bg)).children(&.{t});
+        .bgColor(ui.rgba(tools.field_bg)).border(1, tools.field_border).children(&.{t});
     return box;
 }
 
@@ -281,8 +280,8 @@ pub fn build(a: std.mem.Allocator, s: *DocState) !*ui.Element {
 
     const bar = try ui.div(a);
     _ = bar.flexShrink(0).w(ui.px(bar_w)).p(10).flex().flexCol().gap(5).rounded(14)
-        .bgColor(ui.rgba(app_view.chat_attach_bg)).border(1, app_view.chat_attach_border).keepFocus()
-        .with(.{ .shadow = .{ .offset_x = 0, .offset_y = 8, .blur = 22, .spread = -6, .color = ui.rgba(0x8C010810) } })
+        .bgColor(ui.rgba(tools.shell_bg)).border(1, tools.shell_border).keepFocus()
+        .with(.{ .shadow = tools.shell_shadow })
         .children(&.{
         top_row,    try fontpick.buildButton(a, s), size_row,                style_row,
         try sep(a), kinds[0],                       kinds[1],                kinds[2],
@@ -291,7 +290,8 @@ pub fn build(a: std.mem.Allocator, s: *DocState) !*ui.Element {
     });
 
     const canvas = try ui.canvas(a);
-    _ = canvas.hFull().flex1().minW(ui.px(0)).cursorIbeam()
+    // The I-beam shows only over the pages, not over the ocean beside them.
+    _ = canvas.hFull().flex1().minW(ui.px(0)).cursorAt(input.cursorAt, s)
         .paintCanvasText(paint.paint, s, true)
         .textSink(input.sink(s));
 

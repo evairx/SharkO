@@ -7,6 +7,8 @@
 //! - A page being removed fades and shrinks first; only then is it taken
 //!   out, and the pages under it glide up to close the gap.
 //! - The caret glides to its new place instead of jumping.
+//! - The scrollbar stays hidden; it fades in while the document scrolls
+//!   (wheel, keyboard, a jump) and fades out after a short pause.
 const std = @import("std");
 const motion = @import("../../motion.zig");
 const layout = @import("layout.zig");
@@ -18,6 +20,12 @@ const caret_cfg: motion.SpringConfig = .{ .stiffness = 1500, .damping = 78, .res
 
 /// How far (document units) a new page rises from.
 const rise: f32 = 36;
+
+/// The scrollbar comes in quickly and leaves slowly, like a native overlay
+/// scrollbar; it stays while scrolling and for `bar_hold_ns` after.
+const bar_in = motion.SpringConfig.of(0.18, 0);
+const bar_out = motion.SpringConfig.of(0.55, 0);
+const bar_hold_ns: i64 = 750 * std.time.ns_per_ms;
 
 pub const Anim = struct {
     clock: motion.Clock = .{},
@@ -38,8 +46,31 @@ pub const Anim = struct {
     caret: motion.Vec2Spring = motion.Vec2Spring.init(.{ 0, 0 }, caret_cfg),
     caret_ready: bool = false,
 
+    bar: motion.Spring = motion.Spring.init(0, bar_in),
+    bar_scroll: f32 = 0,
+    bar_seen: bool = false,
+    bar_moved_ns: i64 = 0,
+    now: i64 = 0,
+
     pub fn tick(self: *Anim, now: i64) void {
         self.dt = self.clock.tick(now);
+        self.now = now;
+    }
+
+    /// Visibility of the scrollbar (0 hidden, 1 shown) for this frame, given
+    /// the document's current scroll. The first frame never shows it.
+    pub fn scrollbar(self: *Anim, scroll: f32) f32 {
+        if (self.bar_seen and @abs(scroll - self.bar_scroll) > 0.01) self.bar_moved_ns = self.now;
+        self.bar_seen = true;
+        self.bar_scroll = scroll;
+        const shown = self.bar_moved_ns != 0 and self.now - self.bar_moved_ns < bar_hold_ns;
+        const target: f32 = if (shown) 1 else 0;
+        if (self.bar.target() != target) {
+            self.bar.setConfig(if (shown) bar_in else bar_out);
+            self.bar.to(target);
+        }
+        _ = self.bar.step(self.dt);
+        return std.math.clamp(self.bar.value(), 0, 1);
     }
 
     /// Starts the exit of `page`; the caller removes it once `removeDue`.
@@ -141,4 +172,27 @@ test "a new page rises, a removed page closes its gap" {
     try std.testing.expectEqual(@as(f32, 0), a.pageDy(0));
     a.closeGap(1);
     try std.testing.expect(a.pageDy(1) > layout.page_h);
+}
+
+test "the scrollbar shows only while scrolling, then fades out" {
+    var a = Anim{};
+    const ms = std.time.ns_per_ms;
+    var now: i64 = 1;
+    a.tick(now);
+    try std.testing.expectEqual(@as(f32, 0), a.scrollbar(0));
+    var i: usize = 0;
+    var v: f32 = 0;
+    while (i < 20) : (i += 1) {
+        now += 16 * ms;
+        a.tick(now);
+        v = a.scrollbar(@as(f32, @floatFromInt(i + 1)) * 40);
+    }
+    try std.testing.expect(v > 0.9);
+    i = 0;
+    while (i < 120) : (i += 1) {
+        now += 16 * ms;
+        a.tick(now);
+        v = a.scrollbar(800);
+    }
+    try std.testing.expect(v < 0.02);
 }
