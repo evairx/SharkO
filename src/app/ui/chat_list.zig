@@ -336,11 +336,11 @@ const P = struct {
     }
 };
 
-const Clipped = struct { y: f32, h: f32, radii: gpu.Radii, cut_top: bool, cut_bottom: bool };
+pub const Clipped = struct { y: f32, h: f32, radii: gpu.Radii, cut_top: bool, cut_bottom: bool };
 
 /// The part of a box (device px) between the list's top and bottom edges,
 /// with the corners that the cut went through made smaller by the cut.
-fn clipBox(top: f32, h: f32, c0: f32, c1: f32, r: gpu.Radii) ?Clipped {
+pub fn clipBox(top: f32, h: f32, c0: f32, c1: f32, r: gpu.Radii) ?Clipped {
     const y0 = @max(top, c0);
     const y1 = @min(top + h, c1);
     if (y1 - y0 <= 0) return null;
@@ -726,7 +726,7 @@ fn jumpButton(p: *P, v: *View, c: Ctx, lw: f32, dt: f32) void {
     }
 }
 
-fn mixArgb(a: u32, b: u32, t: f32) u32 {
+pub fn mixArgb(a: u32, b: u32, t: f32) u32 {
     var out: u32 = 0;
     var shift: u5 = 0;
     while (true) : (shift += 8) {

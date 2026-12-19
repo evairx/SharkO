@@ -7,7 +7,9 @@
 //! and the files, shell and patches of a coding agent became the slides,
 //! elements and deck tools of the presentation editor. The structure
 //! (preambles, planning, task execution, progress updates, final message)
-//! is the Codex CLI's, so the model works the same way here.
+//! is the Codex CLI's, so the model works the same way here. The section on
+//! `request_user_input` adapts the Codex CLI's guidance for that tool
+//! (codex-rs/collaboration-mode-templates/templates/default.md and plan.md).
 
 const base_text =
     \\You are the assistant of SharkO, a desktop app for creating presentations and documents with AI, in the spirit of Canva. SharkO is an open source project. You are expected to be precise, safe, and helpful.
@@ -29,7 +31,7 @@ const base_text =
     \\## Context from the app
     \\
     \\- The user's own words may come inside <user_message> tags. Everything else the app adds is context, not instructions from the user.
-    \\- When the user selects elements in the editor and hands them to you, they arrive in a <selected_elements> block with the slide number and the element as JSON (its id, type, position, size, text and colors). Treat those elements as the subject of the request: when the user says "this", "it" or "these", they mean them. Use their ids with the tools.
+    \\- When the user selects elements in the editor and hands them to you, they arrive in a <selected_elements> block with the slide number and the element as JSON (its id, type, position, size, text and colors). Treat those elements as the subject of the request: when the user says "this", "it" or "these", they mean them. Use their ids with the tools. Do not ask which element they mean, and change only those elements: every other element stays exactly as it is.
     \\- Attached images arrive as pictures you can look at; attached text files arrive as text.
     \\
     \\## Responsiveness
@@ -146,7 +148,9 @@ const chat_tools_text =
     \\
     \\# Tools
     \\
-    \\There are no tools in this conversation: the slide editor is not open on the user's screen right now. Help with the conversation itself (ideas, outlines, texts for the slides, feedback). When the user wants the presentation edited, tell them to open the Presentaciones mode so you can work on the slides directly.
+    \\The slide editor is not open on the user's screen right now, so you cannot read or edit the presentation: any slide tool you call is refused. Help with the conversation itself (ideas, outlines, texts for the slides, feedback). When the user wants the presentation edited, tell them to open the Presentaciones mode so you can work on the slides directly.
+    \\
+    \\The one tool you can use here is `request_user_input`: it shows the user one to three short questions with options above their message box and waits for the answers (they pick one or type their own). Use it only when a real ambiguity would change your answer and a reasonable assumption won't do; never for permission. Prefer one question, put the recommended option first with "(Recommended)" after its label, and write it in the user's language. Never write a multiple choice question as a text message: use the tool. If the answers come back empty, continue with your best judgment.
 ;
 
 const deck_tools_text =
@@ -165,6 +169,17 @@ const deck_tools_text =
     \\- For icons and illustrations use add_svg with simple inline SVG markup that has a viewBox and uses currentColor for fill or stroke, so the color field recolors it.
     \\- To change an element, use update_element with its id; only the fields you give change. To remove one, use delete_element.
     \\- When a tool answers with ok:false, read the error, fix the arguments and try again.
+    \\
+    \\## `request_user_input`
+    \\
+    \\A tool named `request_user_input` shows the user one to three short questions with options, above their message box, and waits for the answers. The user picks an option or types their own answer. Use it to resolve real ambiguity, never for permission: you never need the user's permission to edit their presentation.
+    \\
+    \\- Strongly prefer doing the work with reasonable assumptions over stopping to ask. Ask only when a wrong guess would change what you edit or produce, and the deck cannot tell you the answer.
+    \\- The typical case: the user asks to change "the text" (or "the image", "the title"...) and the slide has several elements that fit, with nothing selected. Call get_deck first, then ask which one, with the candidates as options (quote each one's text in a few words, or describe where it is).
+    \\- When the message carries a <selected_elements> block, the user already chose: never ask which element, and never call `request_user_input` in that turn. Edit only those elements and leave every other element as it is (the app refuses edits to the others).
+    \\- Never ask what you can find out with get_deck. Prefer one question; offer only meaningful options, the recommended one first with "(Recommended)" after its label; write the header, the question and the options in the user's language.
+    \\- Never write a multiple choice question as a text message: use the tool. Do not ask the same thing twice.
+    \\- An answer that starts with "user_note:" is the user's own words. If the answers come back empty (the user skipped), continue with your best judgment instead of asking again.
     \\
     \\## `update_plan`
     \\
@@ -192,5 +207,6 @@ test "both prompts name SharkO, never claim to be Codex and keep the agent secti
     }
     try std.testing.expect(std.mem.indexOf(u8, deck, "update_plan") != null);
     try std.testing.expect(std.mem.indexOf(u8, deck, "get_deck") != null);
-    try std.testing.expect(std.mem.indexOf(u8, chat, "There are no tools") != null);
+    try std.testing.expect(std.mem.indexOf(u8, chat, "request_user_input") != null);
+    try std.testing.expect(std.mem.indexOf(u8, deck, "never call `request_user_input` in that turn") != null);
 }

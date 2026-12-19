@@ -301,6 +301,19 @@ src/app/
                       as a note (`reply_gen`), shows the status row while nothing is being
                       written, and types the received text in smoothly (exponential catch-up with
                       a minimum speed, never splitting a UTF-8 character)
+    agent_questions.zig
+                      The agent's question card above the message box (one canvas between the
+                      list and the box, its height a spring through `heightStore`, so the list
+                      glides up as it grows): header, question, one row per option (number badge,
+                      label, description, "Recomendada" pill for the option the agent marked
+                      "(Recommended)"), "O escribe tu respuesta abajo" and "Omitir". The card
+                      rises from behind the box while it fades in and its pieces come in one after
+                      another (the slide element menu's stagger); a hovered row lifts a pixel; a
+                      picked row lights up, then the card sinks back and closes. The next question
+                      of a request slides in from the right. While it shows, what the user sends
+                      from the message box answers it (a lone number picks that option) and the
+                      placeholder reads "Escribe tu respuesta...". If the chat sidebar is closed
+                      when a question arrives it opens. Agent-agnostic: it answers any `ask.Ask`
     agent_actions.zig What a tool call did, in Spanish ("Agregó el texto «Hola» en la diapositiva
                       2"), with its icon, from the tool name and JSON arguments; and update_plan's
                       arguments as plan items
@@ -472,8 +485,8 @@ src/                  The whole application: the Zig UI and rendering engine (im
 
 Codex edits the open presentation through Responses API function calling, like the Codex CLI. This
 is on only when the user is on the Presentaciones screen (`codex_deck_host.available`: `is_ppt` and
-the slide editor built); on Documento and Planificación Codex stays a plain chat and the request
-keeps `"tools":[]`.
+the slide editor built); on Documento and Planificación Codex stays a plain chat whose only tool is `request_user_input`
+(see "Questions" below).
 
 - **Request.** `wire.Settings.tools` is the raw JSON array from `codex/tools.zig` (`tools_json`,
   built at compile time from `tools.defs`: `{"type":"function","name","description","strict":false,
@@ -516,6 +529,20 @@ keeps `"tools":[]`.
   batch calls `SlidesState.changed()` once (dirty flag, autosave, toolbar and strip sync, repaint). So
   Ctrl+Z undoes a whole batch. Text boxes are refit with `text_layout.fitHeight`; images go to
   `data\decks.db` through `store.putAsset` like the file picker.
+- **Questions.** `request_user_input` is the Codex CLI's question tool (same name and schema,
+  up to five options; `src/app/ask.zig`, Apache-2.0 notice in `third_party/openai-codex/`), offered
+  on every screen (without the editor it is the only tool: `tools.chat_tools_json`). SharkO only
+  asks, never for permission. The worker parses the arguments (`ask.parse`: one to three questions,
+  each with options; the "(Recommended)" mark becomes a flag), adds an action step ("Te pregunta
+  «…»"), sets phase `.asking` (status "Esperando tu respuesta") and waits in `Ask.submit`;
+  `codex_chat.pump` takes a copy (`Ask.take`), shows it in `ui/agent_questions.zig` and opens the
+  chat; the answer comes back with `Ask.complete` as the Codex CLI's result
+  (`{"answers":{"<id>":{"answers":["<label>" | "user_note: <text>"]}}}`, empty lists when skipped)
+  and the step becomes "Preguntó «…» · Respondiste «…»". `stopTurn` calls `Ask.abort` and the card
+  leaves. A turn whose user message carries a `<selected_elements>` block never asks (the tool
+  answers with an error) and may change only those existing elements: `Exec.scope`, filled by
+  `chat_refs.turnScope`, makes `update_element`, `delete_element` and `reorder_element` refuse any
+  other element.
 - **Tools.** `get_deck`, `add_slide`, `delete_slide`, `duplicate_slide`, `move_slide`,
   `select_slide`, `set_slide_background`, `add_text`, `add_shape`, `add_svg`, `add_image` (local
   path or `data:` URL), `update_element`, `delete_element`, `reorder_element`. Slides are 1280 x 720

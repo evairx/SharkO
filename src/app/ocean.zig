@@ -493,4 +493,6 @@ test {
     _ = @import("ui/chat_list.zig");
     _ = @import("ui/back_fade.zig");
     _ = @import("ui/agent_actions.zig");
+    _ = @import("ui/agent_questions.zig");
+    _ = @import("ask.zig");
 }

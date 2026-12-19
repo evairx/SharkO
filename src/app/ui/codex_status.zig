@@ -6,6 +6,7 @@ pub const max_label = 72;
 pub const label_thinking = "Pensando";
 pub const label_compacting = "Resumiendo";
 pub const label_editing = "Editando";
+pub const label_asking = "Esperando tu respuesta";
 pub const shimmer_period_s: f32 = 1.8;
 pub const shimmer_low: f32 = 0.32;
 pub const shimmer_band: f32 = 1.5;

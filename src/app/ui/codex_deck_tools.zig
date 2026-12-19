@@ -11,6 +11,7 @@ const elements = @import("codex_deck_elements.zig");
 pub const Exec = exec.Exec;
 pub const Hooks = exec.Hooks;
 pub const ImageAsset = exec.ImageAsset;
+pub const Scoped = exec.Scoped;
 
 const Handler = *const fn (*Exec, *exec.Args) exec.Fail!void;
 
@@ -245,6 +246,36 @@ test "update_element changes text, geometry and colors and delete_element remove
     defer removed.deinit();
     _ = try expectOk(removed);
     try std.testing.expectEqual(@as(usize, 0), deck.slides.items[0].elements.items.len);
+}
+
+test "with selected elements the turn changes only those" {
+    const a = std.testing.allocator;
+    var deck = model.Deck.init(a);
+    defer deck.deinit();
+    _ = try ops.addSlide(a, &deck, null);
+    var fake = Fake{};
+    var ex = Exec{ .a = a, .deck = &deck, .current = &fake.current, .hooks = hooksFor(&fake) };
+    defer ex.deinit();
+    var first = try callTool(&ex, "add_text", "{\"text\":\"Uno\"}");
+    defer first.deinit();
+    const id1 = (try expectOk(first)).get("id").?.integer;
+    var second = try callTool(&ex, "add_text", "{\"text\":\"Dos\"}");
+    defer second.deinit();
+    const id2 = (try expectOk(second)).get("id").?.integer;
+    const scope = [_]Scoped{.{ .slide = 0, .id = @intCast(id2) }};
+    ex.scope = &scope;
+    var buf: [120]u8 = undefined;
+    var other = try callTool(&ex, "update_element", try std.fmt.bufPrint(&buf, "{{\"id\":{d},\"text\":\"X\"}}", .{id1}));
+    defer other.deinit();
+    try std.testing.expect(!other.value.object.get("ok").?.bool);
+    var gone = try callTool(&ex, "delete_element", try std.fmt.bufPrint(&buf, "{{\"id\":{d}}}", .{id1}));
+    defer gone.deinit();
+    try std.testing.expect(!gone.value.object.get("ok").?.bool);
+    var mine = try callTool(&ex, "update_element", try std.fmt.bufPrint(&buf, "{{\"id\":{d},\"text\":\"Nuevo\"}}", .{id2}));
+    defer mine.deinit();
+    _ = try expectOk(mine);
+    try std.testing.expectEqualStrings("Uno", deck.slides.items[0].elements.items[0].body.text.str());
+    try std.testing.expectEqualStrings("Nuevo", deck.slides.items[0].elements.items[1].body.text.str());
 }
 
 test "slides can be added, duplicated, moved, selected and deleted" {

@@ -6,6 +6,7 @@ const attachments = @import("attachments.zig");
 const chat = @import("chat.zig");
 const chat_list = @import("chat_list.zig");
 const chat_refs = @import("chat_refs.zig");
+const agent_questions = @import("agent_questions.zig");
 const scene = @import("scene.zig");
 const slides = @import("slides.zig");
 const board = @import("board.zig");
@@ -279,6 +280,8 @@ pub const chat_input_text: u32 = 0xE8F4FA;
 
 pub const chat_placeholder: u32 = 0x7FA6C2;
 
+pub const chat_placeholder_text = "Escribe un mensaje...";
+
 pub const chat_attach_bg: u32 = 0xFF123A5C;
 
 pub const chat_attach_hover_bg: u32 = 0xFF194D78;
@@ -340,7 +343,7 @@ pub fn buildWorkspaceView(a: std.mem.Allocator, state: *AppState) !*ui.Element {
     try ui.displayStore(a, chips_row, &state.composer_chips_any, .flex, .none);
 
     const sidebar_input = try ui.inputText(a);
-    _ = sidebar_input.rows(1).placeholder("Escribe un mensaje...").wFull().minH(ui.px(44)).maxH(ui.px(132))
+    _ = sidebar_input.rows(1).placeholder(chat_placeholder_text).wFull().minH(ui.px(44)).maxH(ui.px(132))
         .bgColor(.{ .r = 0, .g = 0, .b = 0, .a = 0 }).colorHex(chat_input_text)
         .placeholderColorHex(chat_placeholder).fontSize(15).lineHeightMul(1.4)
         .scrollbarColorHex(0x143A57)
@@ -376,8 +379,14 @@ pub fn buildWorkspaceView(a: std.mem.Allocator, state: *AppState) !*ui.Element {
         .focus_within_of(&.{.{ .border = ui.border(1, chat_box_focus_border) }})
         .children(&.{ chips_row, sidebar_input, actions });
 
+    // The agent's question rises above the message box (its own canvas,
+    // zero tall while there is none).
+    state.questions.input = sidebar_input;
+    state.questions.placeholder = chat_placeholder_text;
+    const question_card = try agent_questions.build(a, &state.questions);
+
     const chat_footer = try ui.div(a);
-    _ = chat_footer.wFull().flexShrink(0).p4(8, 16, 16, 16).children(&.{chat_box});
+    _ = chat_footer.wFull().flexShrink(0).p4(8, 16, 16, 16).flexCol().children(&.{ question_card, chat_box });
 
     const body = try ui.div(a);
     const chat_handle = try chat_resize.build(a, &state.top_bar, body);

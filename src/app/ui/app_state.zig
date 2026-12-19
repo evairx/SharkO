@@ -13,6 +13,7 @@ const codex_chat = @import("codex_chat.zig");
 const chat_log = @import("chat_log.zig");
 const chat_list = @import("chat_list.zig");
 const chat_refs = @import("chat_refs.zig");
+const agent_questions = @import("agent_questions.zig");
 const chat = @import("chat.zig");
 const codex = @import("../codex.zig");
 const w = motor.win32;
@@ -93,6 +94,8 @@ pub const AppState = struct {
     chat_log: chat_log.Log,
     chat_view: chat_list.View = .{},
     chat_refs: chat_refs.Refs = .{},
+    /// The agent's question above the message box, while one waits.
+    questions: agent_questions.Panel = .{},
     /// Files or slide elements wait in the message box.
     composer_chips_any: ui.Store(bool),
     chat_file_names: [attachment_count]ui.Store([]const u8) = undefined,
@@ -160,6 +163,7 @@ pub const AppState = struct {
         self.chat_log.deinit();
         self.chat_view.deinit();
         self.chat_refs.deinit();
+        self.questions.deinit();
         self.composer_chips_any.deinit();
         for (&self.chat_file_names) |*name| name.deinit();
         for (&self.chat_file_visible) |*visible| visible.deinit();

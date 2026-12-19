@@ -8,6 +8,7 @@ const attach = @import("attach.zig");
 const vault = @import("vault.zig");
 const tools = @import("tools.zig");
 const bridge = @import("bridge.zig");
+const ask = @import("../ask.zig");
 
 const host = "chatgpt.com";
 const path = "/backend-api/codex/responses";
@@ -235,10 +236,16 @@ fn runTools(self: *codex.Codex, collector: *Collector) Failure!void {
     defer deck_at.deinit(a);
     var steps = std.ArrayListUnmanaged(?usize){};
     defer steps.deinit(a);
+    var asks = std.ArrayListUnmanaged(usize){};
+    defer asks.deinit(a);
     for (calls, 0..) |c, i| {
         if (std.mem.eql(u8, c.name, tools.plan_tool)) {
             self.setPlan(c.arguments);
             results[i] = a.dupe(u8, tools.plan_reply) catch return error.OutOfMemory;
+            continue;
+        }
+        if (std.mem.eql(u8, c.name, tools.ask_tool)) {
+            asks.append(a, i) catch return error.OutOfMemory;
             continue;
         }
         deck.append(a, c) catch return error.OutOfMemory;
@@ -259,11 +266,48 @@ fn runTools(self: *codex.Codex, collector: *Collector) Failure!void {
             if (step) |si| self.finishAction(si, resultOk(r));
         }
     }
+    for (asks.items) |at| results[at] = try askUser(self, calls[at].arguments);
     self.setPhase(.thinking);
     for (results) |r| if (r.len == 0) return error.Rejected;
     const base = self.history.items.len;
     errdefer truncateHistory(self, base);
     try commitOutputs(self, collector, results);
+}
+
+pub const ask_refused_selected = "{\"ok\":false,\"error\":\"The user already selected the elements to edit with this message (the <selected_elements> block). Do not ask the user anything: edit only those elements.\"}";
+
+/// The message that started this turn handed over slide elements: the
+/// user already said which, so the agent does not ask.
+fn turnHasSelection(self: *codex.Codex) bool {
+    const items = self.history.items;
+    if (items.len == 0) return false;
+    const m = items[lastUser(items)];
+    return m.role == .user and std.mem.indexOf(u8, m.text, ask.selected_open_tag) != null;
+}
+
+/// request_user_input: shows the questions above the chat's message box
+/// (a step in the chat while it waits) and returns the answers as the
+/// tool's result. Stopping the turn while it waits cancels the turn.
+fn askUser(self: *codex.Codex, arguments: []const u8) Failure![]u8 {
+    const a = self.a;
+    if (turnHasSelection(self)) return a.dupe(u8, ask_refused_selected) catch error.OutOfMemory;
+    var req = ask.parse(a, arguments) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.Invalid => return a.dupe(u8, "{\"ok\":false,\"error\":\"request_user_input requires one to three questions, each with a question and non-empty options\"}") catch error.OutOfMemory,
+    };
+    defer req.deinit();
+    const step = self.addAction(tools.ask_tool, arguments);
+    self.setPhase(.asking);
+    const reply = self.questions.submit(&req) catch {
+        if (step) |si| self.finishAction(si, false);
+        return error.Canceled;
+    };
+    defer a.free(reply.summary);
+    if (step) |si| {
+        self.setActionArgs(si, reply.summary);
+        self.finishAction(si, true);
+    }
+    return reply.result;
 }
 
 fn currentTokens(self: *codex.Codex) u64 {
@@ -552,8 +596,11 @@ fn stream(self: *codex.Codex, extra_user: ?[]const u8, collector: *Collector) Fa
     const settings = wire.Settings{
         .model = self.currentModel(),
         .instructions = if (with_tools) codex.instructions_deck else codex.instructions,
-        .tools = if (keep_tools) tools.tools_json else "[]",
-        .tool_choice = if (keep_tools and (!with_tools or extra_user != null)) "none" else "auto",
+        // Without the editor only the question tool is offered (all of them
+        // once the history holds calls, which the backend checks); slide
+        // tools called from here are refused by the app.
+        .tools = if (keep_tools) tools.tools_json else tools.chat_tools_json,
+        .tool_choice = if (extra_user != null) "none" else "auto",
         .reasoning = !self.reasoning_off and extra_user == null,
     };
     const body = wire.buildRequest(a, settings, self.history.items, extra_user) catch return error.OutOfMemory;

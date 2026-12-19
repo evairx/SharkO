@@ -13,4 +13,13 @@ vs. precision, progress updates, final message) keep the Codex CLI's structure a
 wording. The `update_plan` tool in `src/app/codex/tools.zig` keeps the Codex CLI's name,
 description and schema.
 
+Since 0.1.0-canary.22 the question tool follows the Codex CLI's `request_user_input`: the tool
+schema in `src/app/codex/tools.zig` keeps its name and most of its schema wording
+(`codex-rs/core/src/tools/handlers/request_user_input_spec.rs`), allowing up to five options and
+saying the user can type their own answer; `src/app/ask.zig` keeps its request and answer shapes
+(`codex-rs/protocol/src/request_user_input.rs`, answers as `{"answers":{"<id>":{"answers":[...]}}}`
+with "user_note: " before a typed answer); the guidance on when to ask in `src/app/codex/prompt.zig`
+is adapted from `codex-rs/collaboration-mode-templates/templates/default.md` and `plan.md`. The
+code that shows and answers the questions is SharkO's own Zig.
+
 No Codex source code is compiled into SharkO.

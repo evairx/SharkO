@@ -8,6 +8,7 @@ pub const vault = @import("codex/vault.zig");
 pub const tools = @import("codex/tools.zig");
 pub const bridge = @import("codex/bridge.zig");
 pub const prompt = @import("codex/prompt.zig");
+pub const ask = @import("ask.zig");
 const login = @import("codex/login.zig");
 const turn = @import("codex/turn.zig");
 
@@ -30,7 +31,7 @@ pub const send_failed = "Codex no pudo responder. Vuelve a intentarlo.";
 
 pub const LoginResult = enum(u8) { none, ok, canceled, failed };
 
-pub const Phase = enum(u8) { idle, thinking, compacting, streaming, done, failed, editing };
+pub const Phase = enum(u8) { idle, thinking, compacting, streaming, done, failed, editing, asking };
 
 /// What the agent did during the turn, in order, as the chat shows it: a
 /// note it wrote before or between its tool calls, a tool call it made, or
@@ -73,6 +74,8 @@ pub const Codex = struct {
     busy: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
     tools_on: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
     bridge: bridge.Bridge = .{},
+    /// A question waiting for the user (request_user_input).
+    questions: ask.Ask = .{},
     phase: std.atomic.Value(Phase) = std.atomic.Value(Phase).init(.idle),
     /// The message being written now (the next note or the answer).
     reply: std.ArrayListUnmanaged(u8) = .{},
@@ -225,6 +228,7 @@ pub const Codex = struct {
         self.turn_dropped_user = false;
         self.turn_http.arm();
         self.bridge.reset();
+        self.questions.reset();
         self.busy.store(true, .release);
         self.turn_thread = std.Thread.spawn(.{}, turn.run, .{ self, owned, refs }) catch {
             self.busy.store(false, .release);
@@ -243,6 +247,7 @@ pub const Codex = struct {
     pub fn stopTurn(self: *Codex) void {
         self.turn_http.cancel();
         self.bridge.abort();
+        self.questions.abort();
         if (self.turn_thread) |thread| {
             thread.join();
             self.turn_thread = null;
@@ -392,6 +397,20 @@ pub const Codex = struct {
         self.bump();
     }
 
+    /// A step's arguments changed (a question got its answer): the chat
+    /// rewrites its row.
+    pub fn setActionArgs(self: *Codex, index: usize, args: []const u8) void {
+        self.mutex.lock();
+        defer self.mutex.unlock();
+        if (index >= self.steps.items.len) return;
+        const copy = self.a.dupe(u8, args) catch return;
+        const st = &self.steps.items[index];
+        self.a.free(st.args);
+        st.args = copy;
+        st.rev +%= 1;
+        self.bump();
+    }
+
     /// update_plan: the turn keeps one plan, replaced by each call.
     pub fn setPlan(self: *Codex, args: []const u8) void {
         self.mutex.lock();
@@ -506,6 +525,7 @@ test {
     _ = tools;
     _ = bridge;
     _ = prompt;
+    _ = ask;
     _ = @import("codex/loopback.zig");
     _ = turn;
 }

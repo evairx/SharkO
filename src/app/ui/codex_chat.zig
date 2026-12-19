@@ -5,6 +5,8 @@ const codex = @import("../codex.zig");
 const app_state = @import("app_state.zig");
 const agents = @import("agents.zig");
 const chat = @import("chat.zig");
+const chat_refs = @import("chat_refs.zig");
+const chat_scroll = @import("chat_scroll.zig");
 const scene = @import("scene.zig");
 const codex_live = @import("codex_live.zig");
 const codex_status = @import("codex_status.zig");
@@ -92,7 +94,9 @@ fn sendToCodex(state: *AppState, text: []const u8, files: []const codex.wire.Fil
 fn drainTools(state: *AppState) void {
     const engine = &state.codex_ui.engine;
     const calls = engine.bridge.take() orelse return;
-    const results = (if (deck_host.available(state)) deck_host.execute(state, calls) else deck_host.refuse(engine.a, calls.len)) catch {
+    var scope_buf: [chat_refs.max_refs]@import("codex_deck_tools.zig").Scoped = undefined;
+    const scope = chat_refs.turnScope(state, &scope_buf);
+    const results = (if (deck_host.available(state)) deck_host.execute(state, calls, scope) else deck_host.refuse(engine.a, calls.len)) catch {
         engine.bridge.abort();
         return;
     };
@@ -213,9 +217,22 @@ fn finishLive(state: *AppState, text: []const u8) void {
     codex_live.finish(state, text);
 }
 
+/// A question the agent asks shows above the message box; the chat opens
+/// for it if it was closed. A question the agent stopped waiting for leaves.
+fn drainQuestions(state: *AppState) void {
+    const engine = &state.codex_ui.engine;
+    state.questions.sync();
+    const taken = engine.questions.take(state.a) orelse return;
+    state.questions.show(&engine.questions, taken);
+    log(state, "pregunta al usuario: ", taken.request.questions[0].question);
+    state.top_bar.showChat(true);
+    chat_scroll.jumpToLatest();
+}
+
 pub fn pump(state: *AppState) void {
     const c = &state.codex_ui;
     drainTools(state);
+    drainQuestions(state);
     switch (c.engine.takeLoginResult()) {
         .none => {},
         else => |result| loginDone(state, result),
@@ -230,6 +247,7 @@ pub fn pump(state: *AppState) void {
             .thinking => codex_live.setStatus(state, codex_live.heading(state) orelse codex_status.label_thinking),
             .compacting => codex_live.setStatus(state, codex_status.label_compacting),
             .editing => codex_live.setStatus(state, codex_status.label_editing),
+            .asking => codex_live.setStatus(state, codex_status.label_asking),
             .done => c.live.stream_done = true,
             .failed => {
                 const failure = c.engine.copyFailure(state.a) orelse {

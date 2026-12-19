@@ -144,6 +144,25 @@ const plan_json = "{\"type\":\"function\",\"name\":\"" ++ plan_tool ++ "\",\"des
 
 pub const plan_reply = "Plan updated";
 
+pub const ask_tool = "request_user_input";
+
+/// The Codex CLI's question tool (same name and schema; see `../ask.zig`):
+/// the app shows the questions above the message box and the turn waits for
+/// the answers. SharkO allows up to five options (pick one of many elements)
+/// and only asks: never for permission.
+const ask_json = "{\"type\":\"function\",\"name\":\"" ++ ask_tool ++ "\",\"description\":\"Ask the user one to three short questions and wait for the answers. Use it only for real ambiguity that changes what you do (for example which of several elements the user means). Never use it for permission.\"," ++
+    "\"strict\":false,\"parameters\":{\"type\":\"object\",\"properties\":{\"questions\":{\"type\":\"array\",\"description\":\"Questions to show the user. Prefer 1 and do not exceed 3\",\"items\":{\"type\":\"object\",\"properties\":{" ++
+    "\"id\":{\"type\":\"string\",\"description\":\"Stable identifier for mapping answers (snake_case).\"}," ++
+    "\"header\":{\"type\":\"string\",\"description\":\"Short header label shown in the UI (12 or fewer chars), in the user's language.\"}," ++
+    "\"question\":{\"type\":\"string\",\"description\":\"Single-sentence prompt shown to the user, in the user's language.\"}," ++
+    "\"options\":{\"type\":\"array\",\"description\":\"Provide 2-5 mutually exclusive choices. Put the recommended option first and suffix its label with \\\"(Recommended)\\\". Do not include an \\\"Other\\\" option in this list; the user can always type their own answer.\",\"items\":{\"type\":\"object\",\"properties\":{" ++
+    "\"label\":{\"type\":\"string\",\"description\":\"User-facing label (1-5 words).\"}," ++
+    "\"description\":{\"type\":\"string\",\"description\":\"One short sentence explaining impact/tradeoff if selected.\"}},\"required\":[\"label\",\"description\"],\"additionalProperties\":false}}}," ++
+    "\"required\":[\"id\",\"header\",\"question\",\"options\"],\"additionalProperties\":false}}},\"required\":[\"questions\"],\"additionalProperties\":false}}";
+
+/// Plain conversation (no editor open): only the question tool.
+pub const chat_tools_json: []const u8 = "[" ++ ask_json ++ "]";
+
 pub const tools_json: []const u8 = blk: {
     @setEvalBranchQuota(200_000);
     var out: []const u8 = "[";
@@ -151,7 +170,7 @@ pub const tools_json: []const u8 = blk: {
         out = out ++ "{\"type\":\"function\",\"name\":\"" ++ d.name ++ "\",\"description\":\"" ++ d.description ++
             "\",\"strict\":false,\"parameters\":{\"type\":\"object\",\"properties\":{" ++ d.props ++ "},\"required\":[" ++ d.required ++ "],\"additionalProperties\":false}},";
     }
-    break :blk out ++ plan_json ++ "]";
+    break :blk out ++ plan_json ++ "," ++ ask_json ++ "]";
 };
 
 pub fn isDeckTool(name: []const u8) bool {
@@ -164,8 +183,14 @@ test "the tool list is valid json and every tool is a function with an object sc
     const parsed = try std.json.parseFromSlice(std.json.Value, a, tools_json, .{});
     defer parsed.deinit();
     const list = parsed.value.array.items;
-    try std.testing.expectEqual(defs.len + 1, list.len);
+    try std.testing.expectEqual(defs.len + 2, list.len);
     try std.testing.expectEqualStrings(plan_tool, list[defs.len].object.get("name").?.string);
+    try std.testing.expectEqualStrings(ask_tool, list[defs.len + 1].object.get("name").?.string);
+    const chat_list = try std.json.parseFromSlice(std.json.Value, a, chat_tools_json, .{});
+    defer chat_list.deinit();
+    const ask_params = chat_list.value.array.items[0].object.get("parameters").?.object;
+    const q_items = ask_params.get("properties").?.object.get("questions").?.object.get("items").?.object;
+    try std.testing.expect(q_items.get("properties").?.object.get("options") != null);
     for (list[0..defs.len], 0..) |item, i| {
         const obj = item.object;
         try std.testing.expectEqualStrings("function", obj.get("type").?.string);
