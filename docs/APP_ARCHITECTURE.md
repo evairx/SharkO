@@ -159,6 +159,12 @@ src/app/
                       (only the user's messages sit in bubbles), pumped from scene.zig
                       `paintOcean` every frame; in dev builds it writes the plan, the model, the
                       system prompt and every error to the dev console
+    codex_live.zig    The reply being written: shows the status row until the first text, then
+                      types the received text in smoothly (exponential catch-up with a minimum
+                      speed, never splitting a UTF-8 character)
+    codex_status.zig  The "Pensando" / "Resumiendo" status: a light band sweeps across the letters
+                      (per-letter opacity through motion stores, eased with motion.zig) next to
+                      the seconds elapsed
   codex.zig, codex/   Codex over ChatGPT OAuth, like the Codex CLI and openclaude. oauth.zig (PKCE,
                       authorize URL, code exchange and refresh at auth.openai.com, client
                       app_EMoamEEZ73f0CkXaXp7hrann, account id from the JWT), loopback.zig (ws2_32
@@ -172,7 +178,7 @@ src/app/
                       window, 3-failure breaker with 5 min cooldown; the Codex CLI's compaction
                       prompt and summary prefix). Model by plan, from the JWT claim
                       chatgpt_plan_type: free and go (or no plan) use gpt-6-luna, plus and higher
-                      use gpt-6.1-terra. The system prompt is a short version of the Codex CLI's.
+                      use gpt-6.1-terra. The system prompt is one short Codex persona line.
                       vault.zig keeps data\codex_auth.bin
     slides.zig, slides/   Presentaciones mode (state, paint, input, overlay, text edit, toolbar, shell)
       toolbar.zig, toolbar/  Floating element toolbar, painted immediate-mode on the canvas after the

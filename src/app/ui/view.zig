@@ -12,6 +12,7 @@ const topbar = @import("topbar.zig");
 const chat_fx = @import("chat_fx.zig");
 const back_fade = @import("back_fade.zig");
 const chat_resize = @import("chat_resize.zig");
+const codex_status = @import("codex_status.zig");
 const fx = @import("fx.zig");
 const motion = @import("../motion.zig");
 const panel_anim = @import("panel_anim.zig");
@@ -311,8 +312,12 @@ const mode_enter: fx.PresenceOpts = .{
 fn buildAgentText(a: std.mem.Allocator, state: *AppState, i: usize) !*ui.Element {
     const message = try ui.textStore([]const u8, a, &state.chat_texts[i], "", "");
     _ = message.fontSize(15).lineHeightMul(1.55).colorHex(chat_bubble_text);
+    const text_wrap = try ui.div(a);
+    _ = text_wrap.wFull().py(4).fontSize(15).lineHeightMul(1.55).colorHex(chat_bubble_text).children(&.{message});
+    try ui.displayStore(a, text_wrap, &state.codex_ui.live.thinking[i], .none, .block);
+    const status = try codex_status.build(a, &state.codex_ui.live.status, &state.codex_ui.live.thinking[i]);
     const part = try ui.div(a);
-    _ = part.wFull().py(4).fontSize(15).lineHeightMul(1.55).colorHex(chat_bubble_text).children(&.{message});
+    _ = part.wFull().children(&.{ text_wrap, status });
     try ui.displayStore(a, part, &state.chat_agent[i], .block, .none);
     return part;
 }

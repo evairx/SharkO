@@ -6,13 +6,13 @@ const app_state = @import("app_state.zig");
 const agents = @import("agents.zig");
 const chat = @import("chat.zig");
 const scene = @import("scene.zig");
+const codex_live = @import("codex_live.zig");
+const codex_status = @import("codex_status.zig");
 const ui = motor.ui;
 const AppState = app_state.AppState;
 
 pub const codex_index: usize = 1;
 
-pub const text_thinking = "Pensando…";
-pub const text_compacting = "Resumiendo la conversación…";
 pub const text_signing_in = "Abriendo el navegador para iniciar sesión en Codex…";
 pub const text_login_canceled = "No se inició sesión en Codex.";
 pub const text_busy = "Codex todavía está respondiendo.";
@@ -24,7 +24,7 @@ pub const CodexUi = struct {
     login_error: ui.Store([]const u8),
     error_shown: ui.Store(bool),
     seen_seq: u32 = 0,
-    live_row: bool = false,
+    live: codex_live.Live,
     prompt_logged: bool = false,
     pending: ?[]u8 = null,
 
@@ -34,6 +34,7 @@ pub const CodexUi = struct {
             .login_busy = ui.stores(bool, a, false),
             .login_error = ui.stores([]const u8, a, ""),
             .error_shown = ui.stores(bool, a, false),
+            .live = codex_live.Live.init(a),
         };
     }
 
@@ -44,6 +45,7 @@ pub const CodexUi = struct {
         self.login_busy.deinit();
         self.login_error.deinit();
         self.error_shown.deinit();
+        self.live.deinit();
     }
 
     fn showError(self: *CodexUi, text: []const u8) void {
@@ -117,15 +119,15 @@ pub fn restart(state: *AppState) void {
     const c = &state.codex_ui;
     c.engine.reset();
     c.dropPending();
-    c.live_row = false;
+    codex_live.finish(state, null);
     c.prompt_logged = false;
 }
 
 pub fn afterUserMessage(state: *AppState, text: []const u8) void {
     if (!codexChosen(state) or text.len == 0) return;
     const c = &state.codex_ui;
-    chat.appendAgentChat(state, text_thinking);
-    c.live_row = true;
+    chat.appendAgentChat(state, "");
+    codex_live.start(state);
     c.seen_seq = c.engine.reply_seq.load(.acquire);
     if (!c.engine.hasCredentials()) {
         c.dropPending();
@@ -136,15 +138,14 @@ pub fn afterUserMessage(state: *AppState, text: []const u8) void {
             return;
         }
         c.login_busy.set(true);
-        chat.replaceLastChat(state, text_signing_in);
+        codex_live.showText(state, text_signing_in);
         return;
     }
     if (!sendToCodex(state, text)) finishLive(state, codex.send_failed);
 }
 
 fn finishLive(state: *AppState, text: []const u8) void {
-    chat.replaceLastChat(state, text);
-    state.codex_ui.live_row = false;
+    codex_live.finish(state, text);
 }
 
 pub fn pump(state: *AppState) void {
@@ -153,35 +154,32 @@ pub fn pump(state: *AppState) void {
         .none => {},
         else => |result| loginDone(state, result),
     }
-    if (!c.live_row) return;
+    if (!c.live.active) return;
     const seq = c.engine.reply_seq.load(.acquire);
-    if (seq == c.seen_seq) return;
-    c.seen_seq = seq;
-    switch (c.engine.phase.load(.acquire)) {
-        .idle => {},
-        .thinking => chat.replaceLastChat(state, text_thinking),
-        .compacting => chat.replaceLastChat(state, text_compacting),
-        .streaming => showReply(state),
-        .done => {
-            showReply(state);
-            c.live_row = false;
-        },
-        .failed => {
-            const failure = c.engine.copyFailure(state.a) orelse {
-                c.live_row = false;
+    if (seq != c.seen_seq) {
+        c.seen_seq = seq;
+        switch (c.engine.phase.load(.acquire)) {
+            .idle => {},
+            .thinking => codex_live.setStatus(state, codex_status.label_thinking),
+            .compacting => codex_live.setStatus(state, codex_status.label_compacting),
+            .streaming => codex_live.sync(state),
+            .done => {
+                codex_live.sync(state);
+                c.live.stream_done = true;
+            },
+            .failed => {
+                const failure = c.engine.copyFailure(state.a) orelse {
+                    codex_live.finish(state, null);
+                    return;
+                };
+                defer state.a.free(failure);
+                log(state, "error: ", failure);
+                finishLive(state, failure);
                 return;
-            };
-            defer state.a.free(failure);
-            log(state, "error: ", failure);
-            finishLive(state, failure);
-        },
+            },
+        }
     }
-}
-
-fn showReply(state: *AppState) void {
-    const reply = state.codex_ui.engine.copyReply(state.a) orelse return;
-    defer state.a.free(reply);
-    chat.replaceLastChat(state, if (reply.len > 0) reply else text_thinking);
+    codex_live.frame(state);
 }
 
 fn loginDone(state: *AppState, result: codex.LoginResult) void {
@@ -198,7 +196,7 @@ fn loginDone(state: *AppState, result: codex.LoginResult) void {
         if (failure) |message| {
             finishLive(state, message);
         } else if (sendToCodex(state, text)) {
-            chat.replaceLastChat(state, text_thinking);
+            codex_live.start(state);
             c.seen_seq = c.engine.reply_seq.load(.acquire);
         } else {
             finishLive(state, codex.send_failed);
