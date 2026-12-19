@@ -45,6 +45,12 @@ pub extern "user32" fn GetWindowThreadProcessId(HWND, ?*u32) callconv(.winapi) u
 pub extern "user32" fn IsWindowVisible(HWND) callconv(.winapi) i32;
 pub extern "user32" fn IsWindow(?HWND) callconv(.winapi) i32;
 pub extern "user32" fn EnumThreadWindows(u32, *const fn (HWND, LPARAM) callconv(.winapi) i32, LPARAM) callconv(.winapi) i32;
+pub extern "user32" fn EnumWindows(*const fn (HWND, LPARAM) callconv(.winapi) i32, LPARAM) callconv(.winapi) i32;
+pub extern "user32" fn GetWindow(HWND, u32) callconv(.winapi) ?HWND;
+pub extern "user32" fn GetClassNameW(HWND, [*]u16, i32) callconv(.winapi) i32;
+pub extern "user32" fn GetLastActivePopup(HWND) callconv(.winapi) ?HWND;
+pub extern "user32" fn AllowSetForegroundWindow(u32) callconv(.winapi) i32;
+pub extern "user32" fn SetForegroundWindow(HWND) callconv(.winapi) i32;
 pub extern "user32" fn GetDC(HWND) callconv(.winapi) ?HDC;
 pub extern "user32" fn ReleaseDC(HWND, HDC) callconv(.winapi) i32;
 pub extern "user32" fn BeginPaint(HWND, *PAINTSTRUCT) callconv(.winapi) ?HDC;
