@@ -23,7 +23,9 @@ pub const shape_svg = tabler("2", "<path d=\"M12 3l-4 7h8z\" /><path d=\"M14 17a
 pub const vector_svg = tabler("2", "<path d=\"M3 4a1 1 0 0 1 1 -1h2a1 1 0 0 1 1 1v2a1 1 0 0 1 -1 1h-2a1 1 0 0 1 -1 -1z\" /><path d=\"M17 18a1 1 0 0 1 1 -1h2a1 1 0 0 1 1 1v2a1 1 0 0 1 -1 1h-2a1 1 0 0 1 -1 -1z\" /><path d=\"M7 5h7\" /><path d=\"M10 19h7\" /><path d=\"M7 5.5a5 6.5 0 0 1 5 6.5a5 6.5 0 0 0 5 6.5\" />");
 pub const table_svg = tabler("2", "<path d=\"M3 5a2 2 0 0 1 2 -2h14a2 2 0 0 1 2 2v14a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-14z\" /><path d=\"M3 10h18\" /><path d=\"M10 3v18\" />");
 
-pub const Icon = enum(u8) { copy, check, undo, refresh, file, text_size, photo, shape, vector, table };
+pub const arrow_down_svg = tabler("2", "<path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\" /><path d=\"M12 5l0 14\" /><path d=\"M18 13l-6 6\" /><path d=\"M6 13l6 6\" />");
+
+pub const Icon = enum(u8) { copy, check, undo, refresh, file, text_size, photo, shape, vector, table, arrow_down };
 
 pub fn source(ic: Icon) []const u8 {
     return switch (ic) {
@@ -37,6 +39,7 @@ pub fn source(ic: Icon) []const u8 {
         .shape => shape_svg,
         .vector => vector_svg,
         .table => table_svg,
+        .arrow_down => arrow_down_svg,
     };
 }
 

@@ -237,17 +237,29 @@ src/app/
                       message and everything after it from the chat and from Codex's history and
                       puts its text, files and chips back in the message box) and regenerate (drops
                       the reply and asks the question before it again). `chat_icons.zig` holds the
-                      Tabler icons and rasterizes them once per size. `chat_scroll.zig` computes the
-                      scroll offset from the canvas's content height; `chat_fx.zig` runs the
-                      sidebar's opening cascade for the message box and tells the canvas each
-                      message's pose. The framework has no container clipping, so an opaque band
-                      over the list top and the opaque footer hide what scrolls out. In dev builds
+                      Tabler icons and rasterizes them once per size. `chat_scroll.zig` scrolls the
+                      list with the Codex app's reading contract (`Follow`, unit-tested): it follows
+                      the newest message on a critically damped spring while a reply streams (any
+                      agent: it only reads the canvas's content height); a wheel turn up hands the
+                      list to the reader at once, mid-reply too, and new text then arrives below
+                      without moving what they read; back at the bottom, the round "back to the
+                      newest" button the canvas draws (a dot on it when something new arrived) or a
+                      sent message follow again. `chat_fx.zig` runs the sidebar's opening cascade
+                      for the message box and tells the canvas each message's pose. The framework
+                      has no container clipping, so the canvas clips itself: nothing above
+                      `chat_list_mask_h` (under the top bar's pill) and nothing below its own
+                      bottom (`clipBox` cuts boxes; text, icons and images are drawn clipped). The
+                      sidebar keeps ONE background: an extra layer of the same color fades in
+                      darker while the panel fades, which looked like a delayed background. The
+                      sidebar opens with the workspace (closing the slide strip). In dev builds
                       the dev console prints the RAM at each startup stage (`devtrace.ram`)
     chat_refs.zig     "Asistente" on a slide element's bar: every selected element becomes a chip
                       in the message box (Tabler icon by kind and its text or "Imagen 2"); on send
-                      the prompt gets the user's text, then an instruction to change only those
-                      elements and `{"selected_elements":[{"slide":N,"element":{...}}]}` with every
-                      property (`codex_deck_read.writeElement`). Codex receives it; for every
+                      the prompt gets the user's text in `<user_message>` tags (their language),
+                      then a `<selected_elements>` block in English: an instruction to change only
+                      those elements and `{"selected_elements":[{"slide":N,"element":{...}}]}` with
+                      every property (`codex_deck_read.writeElement`). Everything the agent reads
+                      besides the user's own words is English. Codex receives it; for every
                       other agent the dev console prints exactly what would be sent
     attachment_preview.zig
                       Composer attachment chip for the chat sidebar: a 24 px thumbnail (images and

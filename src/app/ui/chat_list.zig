@@ -48,6 +48,17 @@ const icon_color: u32 = 0xFF9EC3DC;
 const btn_hover_bg: u32 = 0x2E8CC4EC;
 const chip_text: u32 = 0xFFD4EBF9;
 
+/// The round "back to the newest" button at the bottom of the list.
+const jump_size: f32 = 34;
+const jump_icon: f32 = 18;
+const jump_mb: f32 = 12;
+const jump_rise: f32 = 10;
+const jump_bg: u32 = 0xFF0B2E49;
+const jump_hover_bg: u32 = 0xFF134468;
+const jump_border: u32 = 0xFF265E8A;
+const jump_dot: f32 = 9;
+const jump_dot_color: u32 = 0xFF4FC3F7;
+
 pub const Action = enum(u8) { copy, undo, regenerate };
 
 const Hit = struct { msg: usize, action: Action, x: f32, y: f32 };
@@ -66,6 +77,12 @@ pub const View = struct {
     content_h: f32 = 0,
     view_h: f32 = 0,
     seen_count: usize = 0,
+    /// The "back to the newest" button: how far it is in (0..1), whether
+    /// the pointer is on it, and where it was last drawn (list px).
+    jump_in: motion.Spring = motion.Spring.init(0, motion.springs.smooth),
+    jump_hover: motion.Spring = motion.Spring.init(0, motion.springs.color),
+    jump_on: bool = false,
+    jump_at: [2]f32 = .{ 0, 0 },
 
     pub fn init(self: *View, a: std.mem.Allocator) void {
         self.* = .{ .a = a, .icons = chat_icons.Cache.init(a) };
@@ -92,6 +109,14 @@ fn of(ctx: ?*anyopaque) *AppState {
     return @ptrCast(@alignCast(ctx.?));
 }
 
+fn onJump(v: *const View, x: f32, y: f32) bool {
+    if (v.jump_in.value() < 0.5) return false;
+    const cx = v.jump_at[0] + jump_size / 2;
+    const cy = v.jump_at[1] + jump_size / 2;
+    const r = jump_size / 2 + 2;
+    return (x - cx) * (x - cx) + (y - cy) * (y - cy) <= r * r;
+}
+
 fn hitAt(v: *const View, x: f32, y: f32) ?Hit {
     for (v.hits[0..v.hit_count]) |h| {
         if (x >= h.x and x <= h.x + action_btn and y >= h.y and y <= h.y + action_btn) return h;
@@ -111,6 +136,7 @@ fn onMove(x: f32, y: f32, ctx: ?*anyopaque) bool {
     const state = of(ctx);
     const v = &state.chat_view;
     v.mouse = .{ x, y };
+    v.jump_on = onJump(v, x, y);
     v.hovered = messageAt(&state.chat_log, y);
     const h = hitAt(v, x, y);
     if (!std.meta.eql(h, v.btn)) {
@@ -127,12 +153,17 @@ fn onHover(hovered: bool, ctx: ?*anyopaque) void {
     v.mouse = null;
     v.hovered = null;
     v.btn = null;
+    v.jump_on = false;
 }
 
 fn onClick(ctx: ?*anyopaque) void {
     const state = of(ctx);
     const v = &state.chat_view;
     const m = v.mouse orelse return;
+    if (onJump(v, m[0], m[1])) {
+        chat_scroll.jumpToLatest();
+        return;
+    }
     const h = hitAt(v, m[0], m[1]) orelse return;
     v.btn = null;
     switch (h.action) {
@@ -143,7 +174,8 @@ fn onClick(ctx: ?*anyopaque) void {
 }
 
 fn cursorAt(x: f32, y: f32, ctx: ?*anyopaque) gpu.Cursor {
-    return if (hitAt(&of(ctx).chat_view, x, y) != null) .pointer else .default;
+    const v = &of(ctx).chat_view;
+    return if (onJump(v, x, y) or hitAt(v, x, y) != null) .pointer else .default;
 }
 
 /// Draws in logical px: (x, y) is a point of the list, scrolled.
@@ -186,7 +218,26 @@ const P = struct {
     fn box(p: *const P, x: f32, y: f32, bw: f32, bh: f32, radii: gpu.Radii, fill: u32, border: u32, mul: f32) void {
         if (!p.visible(y, bh)) return;
         const k = p.k;
-        p.rr.rectRounded(p.X(x), p.Y(y), bw * k, bh * k, .{ .tl = radii.tl * k, .tr = radii.tr * k, .br = radii.br * k, .bl = radii.bl * k }, if (border != 0) k else 0, p.col(fill, mul), p.col(border, mul));
+        const top = p.Y(y);
+        const r: gpu.Radii = .{ .tl = radii.tl * k, .tr = radii.tr * k, .br = radii.br * k, .bl = radii.bl * k };
+        const c = clipBox(top, bh * k, p.clip[1], p.clip[3], r) orelse return;
+        if (!c.cut_top and !c.cut_bottom) {
+            p.rr.rectRounded(p.X(x), top, bw * k, bh * k, r, if (border != 0) k else 0, p.col(fill, mul), p.col(border, mul));
+            return;
+        }
+        // Cut by the list's edge: the part inside, with no border drawn
+        // along the cut (the edge hides the rest, as a mask would).
+        const left = p.X(x);
+        const wd = bw * k;
+        if (border == 0) {
+            p.rr.rectRounded(left, c.y, wd, c.h, c.radii, 0, p.col(fill, mul), p.col(fill, mul));
+            return;
+        }
+        p.rr.rectRounded(left, c.y, wd, c.h, c.radii, 0, p.col(border, mul), p.col(border, mul));
+        const it: f32 = if (c.cut_top) 0 else k;
+        const ib: f32 = if (c.cut_bottom) 0 else k;
+        const inner: gpu.Radii = .{ .tl = @max(0, c.radii.tl - k), .tr = @max(0, c.radii.tr - k), .br = @max(0, c.radii.br - k), .bl = @max(0, c.radii.bl - k) };
+        p.rr.rectRounded(left + k, c.y + it, wd - 2 * k, c.h - it - ib, inner, 0, p.col(fill, mul), p.col(fill, mul));
     }
 
     /// One line of text whose box starts at `y`, `h` tall.
@@ -245,6 +296,25 @@ const P = struct {
         }
     }
 };
+
+const Clipped = struct { y: f32, h: f32, radii: gpu.Radii, cut_top: bool, cut_bottom: bool };
+
+/// The part of a box (device px) between the list's top and bottom edges,
+/// with the corners that the cut went through made smaller by the cut.
+fn clipBox(top: f32, h: f32, c0: f32, c1: f32, r: gpu.Radii) ?Clipped {
+    const y0 = @max(top, c0);
+    const y1 = @min(top + h, c1);
+    if (y1 - y0 <= 0) return null;
+    const cut_t = y0 - top;
+    const cut_b = top + h - y1;
+    return .{
+        .y = y0,
+        .h = y1 - y0,
+        .cut_top = cut_t > 0,
+        .cut_bottom = cut_b > 0,
+        .radii = .{ .tl = @max(0, r.tl - cut_t), .tr = @max(0, r.tr - cut_t), .br = @max(0, r.br - cut_b), .bl = @max(0, r.bl - cut_b) },
+    };
+}
 
 fn addHit(v: *View, h: Hit) void {
     if (v.hit_count >= max_hits) return;
@@ -423,11 +493,22 @@ pub const Ctx = struct {
     view: *View,
     log: *chat_log.Log,
     live: *const codex_live.Live,
+    /// The reader is up in the history: the "back to the newest" button
+    /// shows, with a dot when something new arrived below.
+    jump: bool = false,
+    unseen: bool = false,
 };
 
 fn paint(rr: *gpu.Renderer, ts: *ui.Typesetter, x: f32, y: f32, wpx: f32, hpx: f32, k: f32, ctx: ?*anyopaque) void {
     const state = of(ctx);
-    paintWith(rr, ts, x, y, wpx, hpx, k, .{ .a = state.a, .view = &state.chat_view, .log = &state.chat_log, .live = &state.codex_ui.live }, w.clockNow(), chat_scroll.offset());
+    paintWith(rr, ts, x, y, wpx, hpx, k, .{
+        .a = state.a,
+        .view = &state.chat_view,
+        .log = &state.chat_log,
+        .live = &state.codex_ui.live,
+        .jump = chat_scroll.showsJump(),
+        .unseen = chat_scroll.unseen(),
+    }, w.clockNow(), chat_scroll.offset());
 }
 
 pub fn paintWith(rr: *gpu.Renderer, ts: *ui.Typesetter, x: f32, y: f32, wpx: f32, hpx: f32, k: f32, c: Ctx, now: i64, scroll: f32) void {
@@ -438,7 +519,9 @@ pub fn paintWith(rr: *gpu.Renderer, ts: *ui.Typesetter, x: f32, y: f32, wpx: f32
     const lw = wpx / k;
     v.view_h = hpx / k;
     const cw = @max(lw - 2 * pad_x, 40);
-    var p = P{ .rr = rr, .ts = ts, .v = v, .x0 = x, .y0 = y, .k = k, .scroll = scroll, .clip = .{ x, y, x + wpx, y + hpx } };
+    // Nothing is drawn under the top bar's pill: the list clips there.
+    const mask = @min(ui_file.chat_list_mask_h * k, hpx);
+    var p = P{ .rr = rr, .ts = ts, .v = v, .x0 = x, .y0 = y, .k = k, .scroll = scroll, .clip = .{ x, y + mask, x + wpx, y + hpx } };
     v.hit_count = 0;
     if (v.mouse) |mm| v.hovered = messageAt(c.log, mm[1]);
     const log = c.log;
@@ -469,4 +552,70 @@ pub fn paintWith(rr: *gpu.Renderer, ts: *ui.Typesetter, x: f32, y: f32, wpx: f32
     if (log.len() > 0) cy -= message_gap;
     v.content_h = cy + ui_file.chat_list_pad_bottom;
     chat_fx.reportShown(shown);
+    jumpButton(&p, v, c, lw, dt);
+}
+
+/// The round button that brings the list back to the newest message, at
+/// the bottom center while the reader is up in the history. It rises and
+/// fades in on a spring; a dot on it says something new arrived below.
+fn jumpButton(p: *P, v: *View, c: Ctx, lw: f32, dt: f32) void {
+    v.jump_in.to(if (c.jump) 1 else 0);
+    _ = v.jump_in.step(dt);
+    v.jump_hover.to(if (v.jump_on and c.jump) 1 else 0);
+    _ = v.jump_hover.step(dt);
+    const g = std.math.clamp(v.jump_in.value(), 0, 1);
+    v.jump_at = .{ (lw - jump_size) / 2, v.view_h - jump_mb - jump_size };
+    if (g < 0.01) return;
+    p.scroll = 0;
+    p.dx = 0;
+    p.dy = (1 - g) * jump_rise;
+    p.alpha = g;
+    const bx = v.jump_at[0];
+    const by = v.jump_at[1];
+    const hv = std.math.clamp(v.jump_hover.value(), 0, 1);
+    const round: gpu.Radii = .{ .tl = 999, .tr = 999, .br = 999, .bl = 999 };
+    p.box(bx, by, jump_size, jump_size, round, mixArgb(jump_bg, jump_hover_bg, hv), jump_border, 1);
+    p.icon(.arrow_down, bx + (jump_size - jump_icon) / 2, by + (jump_size - jump_icon) / 2 + hv * 1.5, jump_icon, chip_text, 1);
+    if (c.unseen) {
+        const d = jump_dot;
+        p.box(bx + jump_size - d + 1, by - 1, d, d, round, jump_dot_color, view.chat_sidebar_bg, 1);
+    }
+}
+
+fn mixArgb(a: u32, b: u32, t: f32) u32 {
+    var out: u32 = 0;
+    var shift: u5 = 0;
+    while (true) : (shift += 8) {
+        const ca: f32 = @floatFromInt((a >> shift) & 0xFF);
+        const cb: f32 = @floatFromInt((b >> shift) & 0xFF);
+        const v: u32 = @intFromFloat(@round(ca + (cb - ca) * t));
+        out |= v << shift;
+        if (shift == 24) break;
+    }
+    return out;
+}
+
+test "a box cut by the list's edges keeps the part inside, corners shrunk by the cut" {
+    const r: gpu.Radii = .{ .tl = 18, .tr = 7, .br = 18, .bl = 18 };
+    const whole = clipBox(100, 50, 80, 400, r).?;
+    try std.testing.expect(!whole.cut_top and !whole.cut_bottom);
+    try std.testing.expectEqual(@as(f32, 50), whole.h);
+    const top = clipBox(100, 50, 110, 400, r).?;
+    try std.testing.expect(top.cut_top and !top.cut_bottom);
+    try std.testing.expectEqual(@as(f32, 110), top.y);
+    try std.testing.expectEqual(@as(f32, 40), top.h);
+    try std.testing.expectEqual(@as(f32, 8), top.radii.tl);
+    try std.testing.expectEqual(@as(f32, 0), top.radii.tr);
+    try std.testing.expectEqual(@as(f32, 18), top.radii.bl);
+    const bottom = clipBox(100, 50, 0, 130, r).?;
+    try std.testing.expect(bottom.cut_bottom and !bottom.cut_top);
+    try std.testing.expectEqual(@as(f32, 30), bottom.h);
+    try std.testing.expectEqual(@as(f32, 0), bottom.radii.br);
+    try std.testing.expect(clipBox(100, 50, 160, 400, r) == null);
+}
+
+test "the button color blends channel by channel" {
+    try std.testing.expectEqual(@as(u32, 0xFF0B2E49), mixArgb(0xFF0B2E49, 0xFF134468, 0));
+    try std.testing.expectEqual(@as(u32, 0xFF134468), mixArgb(0xFF0B2E49, 0xFF134468, 1));
+    try std.testing.expectEqual(@as(u32, 0xFF808080), mixArgb(0xFF000000, 0xFFFFFFFF, 0.5025));
 }

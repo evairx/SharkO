@@ -80,6 +80,7 @@ pub const chat_attach_icon = view_impl.chat_attach_icon;
 pub const chat_attach_hover_bg = view_impl.chat_attach_hover_bg;
 pub const chat_list_pad_top = view_impl.chat_list_pad_top;
 pub const chat_list_pad_bottom = view_impl.chat_list_pad_bottom;
+pub const chat_list_mask_h = view_impl.chat_list_mask_h;
 pub const chat_list_gap = view_impl.chat_list_gap;
 
 pub const sendChatMessage = chat.sendChatMessage;

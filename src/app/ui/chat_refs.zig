@@ -208,13 +208,18 @@ pub fn onAssistant(ctx: ?*anyopaque) void {
     state.top_bar.showChat(true);
 }
 
+/// Everything the assistant reads besides the user's own words is English
+/// and sits in its own tagged block, so it never mixes with what the user
+/// wrote (in their language).
+pub const open_tag = "<selected_elements>";
+pub const close_tag = "</selected_elements>";
 pub const instruction =
-    \\[Elementos seleccionados]
-    \\El usuario seleccionó estos elementos de la presentación para que los edites. Cambia solo estos elementos (búscalos por su "id" en la diapositiva indicada) y deja el resto de la presentación como está, salvo que el usuario pida otra cosa.
+    \\The user selected these elements of the presentation for you to edit. Change only these elements (find each one by its "id" on the given slide) and leave the rest of the presentation as it is, unless the user asks for something else.
 ;
 
 /// The block that goes after the user's text: the instruction and every
-/// chipped element as JSON with all its properties. Null when no chip.
+/// chipped element as JSON with all its properties, inside its own tags.
+/// Null when no chip.
 pub fn payloadAlloc(state: *AppState) ?[]u8 {
     const a = state.a;
     var out = std.ArrayListUnmanaged(u8){};
@@ -225,8 +230,7 @@ pub fn payloadAlloc(state: *AppState) ?[]u8 {
         const sl = &state.slides.doc.slides.items[s.slide];
         const e = sl.find(s.id) orelse continue;
         if (n == 0) {
-            out.appendSlice(a, instruction) catch return null;
-            out.appendSlice(a, "\n{\"selected_elements\":[") catch return null;
+            out.appendSlice(a, open_tag ++ "\n" ++ instruction ++ "\n{\"selected_elements\":[") catch return null;
         } else out.append(a, ',') catch return null;
         out.writer(a).print("{{\"slide\":{d},\"element\":", .{s.slide + 1}) catch return null;
         deck_read.writeElement(&out, a, e) catch return null;
@@ -237,7 +241,7 @@ pub fn payloadAlloc(state: *AppState) ?[]u8 {
         out.deinit(a);
         return null;
     }
-    out.appendSlice(a, "]}") catch {
+    out.appendSlice(a, "]}\n" ++ close_tag) catch {
         out.deinit(a);
         return null;
     };
@@ -268,7 +272,7 @@ pub fn restore(state: *AppState, m: *const chat_log.Message) void {
 
 pub fn logPayload(state: *AppState, prompt: []const u8) void {
     if (!build_options.devtools) return;
-    state.console.write("[chat] lo que recibe la IA (texto + elementos seleccionados):\n");
+    state.console.write("[chat] prompt sent to the agent (user message + selected elements):\n");
     state.console.write(prompt);
     state.console.write("\n\n");
 }
