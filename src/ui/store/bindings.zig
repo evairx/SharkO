@@ -29,6 +29,10 @@ pub fn bindPositionStore(a: std.mem.Allocator, elem: *element.Element, st: *Stor
 /// Binds the element's width (px) to a store. A width of 0 or less hides
 /// the element (display none); anything above shows it as flex. Every change
 /// is reported as a layout change so the frame relayouts the same frame.
+pub fn bindHeightStore(a: std.mem.Allocator, elem: *element.Element, st: *Store(f32)) !void {
+    try bindElementValueStore(f32, a, elem, st, applyHeight);
+}
+
 pub fn bindWidthStore(a: std.mem.Allocator, elem: *element.Element, st: *Store(f32)) !void {
     try bindElementValueStore(f32, a, elem, st, applyWidth);
 }
@@ -144,6 +148,13 @@ fn applyWidth(elem: *element.Element, width: f32) element.Change {
     } else {
         c.merge(elem.setBaseStyle(.{ .display = .none }) catch .{});
     }
+    return c;
+}
+
+fn applyHeight(elem: *element.Element, height: f32) element.Change {
+    var c = element.Change{ .layout = true, .paint = true };
+    const h = if (height > 0) height else 0;
+    c.merge(elem.setBaseStyle(.{ .height = .{ .unit = .px, .v = h } }) catch .{});
     return c;
 }
 

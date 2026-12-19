@@ -65,6 +65,10 @@ pub fn positionStore(a: std.mem.Allocator, e: *Element, state: *Store([2]f32)) !
     try store_mod.bindPositionStore(a, e, state);
 }
 
+pub fn heightStore(a: std.mem.Allocator, e: *Element, state: *Store(f32)) !void {
+    try store_mod.bindHeightStore(a, e, state);
+}
+
 pub fn widthStore(a: std.mem.Allocator, e: *Element, state: *Store(f32)) !void {
     try store_mod.bindWidthStore(a, e, state);
 }
