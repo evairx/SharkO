@@ -4,12 +4,17 @@ const motion = @import("../motion.zig");
 const app_state = @import("app_state.zig");
 const chat = @import("chat.zig");
 const status_mod = @import("codex_status.zig");
+const chat_log = @import("chat_log.zig");
+const agent_actions = @import("agent_actions.zig");
+const codex = @import("../codex.zig");
 const w = motor.win32;
 const AppState = app_state.AppState;
 
-/// Codex's reply while it is written: the status shown before the first
-/// words ("Pensando", "Editando"...) and the text revealed at a steady pace.
-/// The reply is always the last message of the chat log.
+/// Codex's turn while it runs, as the Codex CLI shows one: the steps of its
+/// work (notes before its tool calls, each call, its plan), the status while
+/// it thinks ("Pensando", "Editando" or its reasoning's heading, with the
+/// seconds since the turn started) and the message being written, revealed
+/// at a steady pace. The turn is always the last message of the chat log.
 pub const Live = struct {
     a: std.mem.Allocator,
     status: status_mod.Status = .{},
@@ -22,6 +27,12 @@ pub const Live = struct {
     shown_bytes: usize = 0,
     stream_done: bool = false,
     active: bool = false,
+    /// The engine's message number the text above belongs to.
+    gen: u32 = 0,
+    /// The revision of each engine step already copied into the chat.
+    revs: std.ArrayListUnmanaged(u32) = .{},
+    heading: [codex.max_heading]u8 = undefined,
+    heading_len: usize = 0,
 
     pub fn init(a: std.mem.Allocator) Live {
         return .{ .a = a };
@@ -29,6 +40,12 @@ pub const Live = struct {
 
     pub fn deinit(self: *Live) void {
         self.received.deinit(self.a);
+        self.revs.deinit(self.a);
+    }
+
+    /// Seconds since the turn started (beside the status).
+    pub fn workSeconds(self: *const Live, now_ns: i64) f32 {
+        return @floatCast(@as(f64, @floatFromInt(@max(now_ns - self.turn_started_ns, 0))) / std.time.ns_per_s);
     }
 
     /// Seconds the status has been on (what the chat shows beside it).
@@ -55,6 +72,9 @@ pub fn start(state: *AppState) void {
     l.shown_bytes = 0;
     l.stream_done = false;
     l.active = true;
+    l.revs.clearRetainingCapacity();
+    l.heading_len = 0;
+    l.gen = state.codex_ui.engine.reply_gen;
     l.clock.reset();
     l.turn_started_ns = w.clockNow();
     chat.replaceLastChat(state, "");
@@ -86,6 +106,11 @@ pub fn finish(state: *AppState, text: ?[]const u8) void {
             if (m.agent and m.live) {
                 const ns = w.clockNow() - l.turn_started_ns;
                 m.worked_s = @divFloor(ns, std.time.ns_per_s);
+                // A call that never came back (the turn failed) stops
+                // shimmering.
+                for (m.steps.items) |*st| {
+                    if (st.state == .running) st.state = .failed;
+                }
             }
         }
     }
@@ -102,9 +127,82 @@ pub fn drop(state: *AppState) void {
     setLive(state, false);
 }
 
+fn turnMessage(state: *AppState) ?*chat_log.Message {
+    const m = state.chat_log.last() orelse return null;
+    return if (m.agent and m.live) m else null;
+}
+
+fn fillStep(state: *AppState, dst: *chat_log.Step, src: codex.Step) void {
+    const a = state.a;
+    switch (src.kind) {
+        .note => dst.para.set(a, src.text),
+        .action => {
+            var buf: [200]u8 = undefined;
+            const d = agent_actions.describe(a, &buf, src.text, src.args);
+            dst.para.set(a, d.label);
+            dst.icon = d.icon;
+            dst.state = switch (src.state) {
+                .running => .running,
+                .ok => .ok,
+                .failed => .failed,
+            };
+        },
+        .plan => {
+            var plan = agent_actions.parsePlan(a, src.text);
+            defer plan.deinit();
+            dst.setPlan(a, plan.items());
+        },
+    }
+}
+
+fn stepKind(k: codex.StepKind) chat_log.StepKind {
+    return switch (k) {
+        .note => .note,
+        .action => .action,
+        .plan => .plan,
+    };
+}
+
+/// Copies what the engine has now into the turn's message: new and changed
+/// steps, the message being written (from empty when a note took the last
+/// one) and the reasoning heading.
 pub fn sync(state: *AppState) void {
     const l = live(state);
-    state.codex_ui.engine.syncReply(&l.received, l.a);
+    const e = &state.codex_ui.engine;
+    const m = turnMessage(state) orelse {
+        e.syncReply(&l.received, l.a);
+        return;
+    };
+    e.mutex.lock();
+    defer e.mutex.unlock();
+    for (e.steps.items, 0..) |src, i| {
+        if (i < l.revs.items.len) {
+            if (l.revs.items[i] == src.rev or i >= m.steps.items.len) continue;
+            l.revs.items[i] = src.rev;
+            fillStep(state, &m.steps.items[i], src);
+            continue;
+        }
+        const dst = m.addStep(state.a, stepKind(src.kind)) orelse break;
+        l.revs.append(l.a, src.rev) catch {};
+        fillStep(state, dst, src);
+    }
+    if (e.reply_gen != l.gen) {
+        l.gen = e.reply_gen;
+        l.received.clearRetainingCapacity();
+        l.shown = 0;
+        l.shown_bytes = 0;
+        m.setText(state.a, "");
+    }
+    if (e.reply.items.len > l.received.items.len) l.received.appendSlice(l.a, e.reply.items[l.received.items.len..]) catch {};
+    l.heading_len = e.heading_len;
+    @memcpy(l.heading[0..e.heading_len], e.heading[0..e.heading_len]);
+}
+
+/// The reasoning's heading, or null before one arrived.
+pub fn heading(state: *AppState) ?[]const u8 {
+    const l = live(state);
+    if (l.heading_len == 0) return null;
+    return l.heading[0..l.heading_len];
 }
 
 pub fn frame(state: *AppState) void {

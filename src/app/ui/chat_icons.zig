@@ -25,7 +25,20 @@ pub const table_svg = tabler("2", "<path d=\"M3 5a2 2 0 0 1 2 -2h14a2 2 0 0 1 2 
 
 pub const arrow_down_svg = tabler("2", "<path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\" /><path d=\"M12 5l0 14\" /><path d=\"M18 13l-6 6\" /><path d=\"M6 13l6 6\" />");
 
-pub const Icon = enum(u8) { copy, check, undo, refresh, file, text_size, photo, shape, vector, table, arrow_down };
+pub const eye_svg = tabler("2", "<path d=\"M10 12a2 2 0 1 0 4 0a2 2 0 0 0 -4 0\" /><path d=\"M21 12c-2.4 4 -5.4 6 -9 6c-3.6 0 -6.6 -2 -9 -6c2.4 -4 5.4 -6 9 -6c3.6 0 6.6 2 9 6\" />");
+pub const presentation_svg = tabler("2", "<path d=\"M3 4l18 0\" /><path d=\"M4 4v10a2 2 0 0 0 2 2h12a2 2 0 0 0 2 -2v-10\" /><path d=\"M12 16l0 4\" /><path d=\"M9 20l6 0\" /><path d=\"M8 12l3 -3l2 2l3 -3\" />");
+pub const pencil_svg = tabler("2", "<path d=\"M4 20h4l10.5 -10.5a2.828 2.828 0 1 0 -4 -4l-10.5 10.5v4\" /><path d=\"M13.5 6.5l4 4\" />");
+pub const trash_svg = tabler("2", "<path d=\"M4 7l16 0\" /><path d=\"M10 11l0 6\" /><path d=\"M14 11l0 6\" /><path d=\"M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2 -2l1 -12\" /><path d=\"M9 7v-3a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v3\" />");
+pub const palette_svg = tabler("2", "<path d=\"M12 21a9 9 0 0 1 0 -18c4.97 0 9 3.582 9 8c0 1.06 -.474 2.078 -1.318 2.828c-.844 .75 -1.989 1.172 -3.182 1.172h-2.5a2 2 0 0 0 -1 3.75a1.3 1.3 0 0 1 -1 2.25\" /><path d=\"M7.5 10.5a1 1 0 1 0 2 0a1 1 0 1 0 -2 0\" /><path d=\"M11.5 7.5a1 1 0 1 0 2 0a1 1 0 1 0 -2 0\" /><path d=\"M15.5 10.5a1 1 0 1 0 2 0a1 1 0 1 0 -2 0\" />");
+pub const stack_svg = tabler("2", "<path d=\"M12 4l-8 4l8 4l8 -4l-8 -4\" /><path d=\"M4 12l8 4l8 -4\" /><path d=\"M4 16l8 4l8 -4\" />");
+pub const arrows_svg = tabler("2", "<path d=\"M3 8l4 -4l4 4\" /><path d=\"M7 4l0 9\" /><path d=\"M13 16l4 4l4 -4\" /><path d=\"M17 10l0 10\" />");
+pub const circle_svg = tabler("2", "<path d=\"M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0\" />");
+pub const circle_check_svg = tabler("2", "<path d=\"M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0\" /><path d=\"M9 12l2 2l4 -4\" />");
+pub const circle_dot_svg = tabler("2", "<path d=\"M10.5 12a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0 -3 0\" /><path d=\"M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0\" />");
+pub const x_svg = tabler("2", "<path d=\"M18 6l-12 12\" /><path d=\"M6 6l12 12\" />");
+pub const list_check_svg = tabler("2", "<path d=\"M3.5 5.5l1.5 1.5l2.5 -2.5\" /><path d=\"M3.5 11.5l1.5 1.5l2.5 -2.5\" /><path d=\"M3.5 17.5l1.5 1.5l2.5 -2.5\" /><path d=\"M11 6l9 0\" /><path d=\"M11 12l9 0\" /><path d=\"M11 18l9 0\" />");
+
+pub const Icon = enum(u8) { copy, check, undo, refresh, file, text_size, photo, shape, vector, table, arrow_down, eye, presentation, pencil, trash, palette, stack, arrows, circle, circle_check, circle_dot, x, list_check };
 
 pub fn source(ic: Icon) []const u8 {
     return switch (ic) {
@@ -40,6 +53,18 @@ pub fn source(ic: Icon) []const u8 {
         .vector => vector_svg,
         .table => table_svg,
         .arrow_down => arrow_down_svg,
+        .eye => eye_svg,
+        .presentation => presentation_svg,
+        .pencil => pencil_svg,
+        .trash => trash_svg,
+        .palette => palette_svg,
+        .stack => stack_svg,
+        .arrows => arrows_svg,
+        .circle => circle_svg,
+        .circle_check => circle_check_svg,
+        .circle_dot => circle_dot_svg,
+        .x => x_svg,
+        .list_check => list_check_svg,
     };
 }
 
@@ -53,11 +78,30 @@ pub fn forRef(kind: chat_log.RefKind) Icon {
     };
 }
 
+/// The icon of an agent's action in the chat.
+pub fn forAction(icon: chat_log.ActionIcon) Icon {
+    return switch (icon) {
+        .read => .eye,
+        .slide => .presentation,
+        .text => .text_size,
+        .shape => .shape,
+        .vector => .vector,
+        .photo => .photo,
+        .edit => .pencil,
+        .delete => .trash,
+        .background => .palette,
+        .order => .stack,
+        .move => .arrows,
+        .duplicate => .copy,
+        .other => .check,
+    };
+}
+
 pub fn refSource(kind: chat_log.RefKind) []const u8 {
     return source(forRef(kind));
 }
 
-const max_entries = 48;
+const max_entries = 96;
 
 const Entry = struct {
     key: u64,

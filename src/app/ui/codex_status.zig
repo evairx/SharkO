@@ -1,7 +1,8 @@
 const std = @import("std");
 const motion = @import("../motion.zig");
 
-pub const max_letters = 10;
+/// The longest status label kept, in bytes (a reasoning heading can be long).
+pub const max_label = 72;
 pub const label_thinking = "Pensando";
 pub const label_compacting = "Resumiendo";
 pub const label_editing = "Editando";
@@ -36,13 +37,22 @@ pub fn utf8Floor(text: []const u8, n: usize) usize {
     return end;
 }
 
-/// What the chat shows while Codex works: a label whose letters shimmer and
-/// the seconds since it started. Plain data, painted by `chat_list.zig`.
+/// What the chat shows while the agent works: a label whose letters shimmer
+/// ("Pensando", "Editando" or the heading of its reasoning) and the seconds
+/// since the turn started. Plain data, painted by `chat_list.zig`.
 pub const Status = struct {
-    label: []const u8 = label_thinking,
+    buf: [max_label]u8 = undefined,
+    len: usize = 0,
 
     pub fn setLabel(self: *Status, label: []const u8) void {
-        self.label = label[0..@min(label.len, max_letters)];
+        const n = utf8Floor(label, @min(label.len, max_label));
+        @memcpy(self.buf[0..n], label[0..n]);
+        self.len = n;
+    }
+
+    pub fn text(self: *const Status) []const u8 {
+        if (self.len == 0) return label_thinking;
+        return self.buf[0..self.len];
     }
 };
 
@@ -83,4 +93,15 @@ test "the reveal never cuts a character in half" {
     try testing.expectEqual(@as(usize, 1), utf8Floor(text, 2));
     try testing.expectEqual(@as(usize, 3), utf8Floor(text, 3));
     try testing.expectEqual(@as(usize, 4), utf8Floor(text, 9));
+}
+
+test "the status keeps whole characters and falls back to thinking" {
+    var st = Status{};
+    try testing.expectEqualStrings(label_thinking, st.text());
+    st.setLabel("Editando");
+    try testing.expectEqualStrings("Editando", st.text());
+    const long = "ñ" ** 40;
+    st.setLabel(long);
+    try testing.expect(st.text().len <= max_label);
+    try testing.expect(std.unicode.utf8ValidateSlice(st.text()));
 }

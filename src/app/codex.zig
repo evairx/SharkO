@@ -7,6 +7,7 @@ pub const attach = @import("codex/attach.zig");
 pub const vault = @import("codex/vault.zig");
 pub const tools = @import("codex/tools.zig");
 pub const bridge = @import("codex/bridge.zig");
+pub const prompt = @import("codex/prompt.zig");
 const login = @import("codex/login.zig");
 const turn = @import("codex/turn.zig");
 
@@ -14,10 +15,10 @@ pub const model_free = "gpt-6-luna";
 pub const model_paid = "gpt-6.1-terra";
 pub const context_window: u64 = 272_000;
 pub const max_output_tokens: u64 = 128_000;
-pub const instructions =
-    \\You are Codex, a helpful assistant with a warm, friendly and direct character. Be concise, reply in plain text and in the user's language.
-;
-pub const instructions_deck = instructions ++ "\n\n" ++ tools.deck_prompt;
+/// SharkO's system prompt, adapted from the Codex CLI's (see
+/// `codex/prompt.zig`): without the slide tools, and with them.
+pub const instructions = prompt.chat;
+pub const instructions_deck = prompt.deck;
 
 pub fn modelForPlan(plan: ?[]const u8) []const u8 {
     const name = plan orelse return model_free;
@@ -30,6 +31,30 @@ pub const send_failed = "Codex no pudo responder. Vuelve a intentarlo.";
 pub const LoginResult = enum(u8) { none, ok, canceled, failed };
 
 pub const Phase = enum(u8) { idle, thinking, compacting, streaming, done, failed, editing };
+
+/// What the agent did during the turn, in order, as the chat shows it: a
+/// note it wrote before or between its tool calls, a tool call it made, or
+/// its plan. The chat copies these (see `ui/codex_live.zig`).
+pub const StepKind = enum(u8) { note, action, plan };
+pub const StepState = enum(u8) { running, ok, failed };
+
+pub const Step = struct {
+    kind: StepKind,
+    state: StepState = .ok,
+    /// note: its text; action: the tool's name; plan: update_plan's arguments.
+    text: []u8,
+    /// action: the tool's arguments (JSON).
+    args: []u8 = &.{},
+    /// Raised whenever the step changes.
+    rev: u32 = 1,
+
+    fn deinit(self: Step, a: std.mem.Allocator) void {
+        a.free(self.text);
+        a.free(self.args);
+    }
+};
+
+pub const max_heading = 72;
 
 pub const Codex = struct {
     a: std.mem.Allocator,
@@ -49,8 +74,19 @@ pub const Codex = struct {
     tools_on: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
     bridge: bridge.Bridge = .{},
     phase: std.atomic.Value(Phase) = std.atomic.Value(Phase).init(.idle),
+    /// The message being written now (the next note or the answer).
     reply: std.ArrayListUnmanaged(u8) = .{},
+    /// Raised each time the message being written became a note, so the
+    /// chat starts the next one from empty.
+    reply_gen: u32 = 0,
     reply_seq: std.atomic.Value(u32) = std.atomic.Value(u32).init(0),
+    steps: std.ArrayListUnmanaged(Step) = .{},
+    /// The heading of the model's latest reasoning summary ("Planning the
+    /// slides"), shown while it thinks.
+    heading: [max_heading]u8 = undefined,
+    heading_len: usize = 0,
+    /// The backend refused reasoning summaries once: ask without them.
+    reasoning_off: bool = false,
     failure_buf: [600]u8 = undefined,
     failure_len: usize = 0,
     error_detail: [400]u8 = undefined,
@@ -79,6 +115,8 @@ pub const Codex = struct {
         self.clearHistory();
         self.history.deinit(self.a);
         self.reply.deinit(self.a);
+        self.clearSteps();
+        self.steps.deinit(self.a);
         if (self.tokens) |*t| t.deinit(self.a);
         self.tokens = null;
     }
@@ -176,6 +214,9 @@ pub const Codex = struct {
         };
         self.mutex.lock();
         self.reply.clearRetainingCapacity();
+        self.reply_gen +%= 1;
+        self.clearStepsLocked();
+        self.heading_len = 0;
         self.failure_len = 0;
         self.mutex.unlock();
         self.phase.store(.thinking, .release);
@@ -292,6 +333,99 @@ pub const Codex = struct {
         _ = self.reply_seq.fetchAdd(1, .acq_rel);
     }
 
+    fn clearStepsLocked(self: *Codex) void {
+        for (self.steps.items) |st| st.deinit(self.a);
+        self.steps.clearRetainingCapacity();
+    }
+
+    fn clearSteps(self: *Codex) void {
+        self.mutex.lock();
+        defer self.mutex.unlock();
+        self.clearStepsLocked();
+    }
+
+    fn bump(self: *Codex) void {
+        _ = self.reply_seq.fetchAdd(1, .acq_rel);
+    }
+
+    /// The message being written was a note (a preamble before tool calls):
+    /// it becomes a step and the next message starts empty.
+    pub fn sealNote(self: *Codex) void {
+        self.mutex.lock();
+        defer self.mutex.unlock();
+        const text = std.mem.trim(u8, self.reply.items, " \t\r\n");
+        if (text.len > 0) {
+            if (self.a.dupe(u8, text)) |copy| {
+                self.steps.append(self.a, .{ .kind = .note, .text = copy }) catch self.a.free(copy);
+            } else |_| {}
+        }
+        self.reply.clearRetainingCapacity();
+        self.reply_gen +%= 1;
+        self.bump();
+    }
+
+    /// A tool call starts. Returns its step's index.
+    pub fn addAction(self: *Codex, name: []const u8, args: []const u8) ?usize {
+        self.mutex.lock();
+        defer self.mutex.unlock();
+        const n = self.a.dupe(u8, name) catch return null;
+        const g = self.a.dupe(u8, args) catch {
+            self.a.free(n);
+            return null;
+        };
+        self.steps.append(self.a, .{ .kind = .action, .state = .running, .text = n, .args = g }) catch {
+            self.a.free(n);
+            self.a.free(g);
+            return null;
+        };
+        self.bump();
+        return self.steps.items.len - 1;
+    }
+
+    pub fn finishAction(self: *Codex, index: usize, ok: bool) void {
+        self.mutex.lock();
+        defer self.mutex.unlock();
+        if (index >= self.steps.items.len) return;
+        const st = &self.steps.items[index];
+        st.state = if (ok) .ok else .failed;
+        st.rev +%= 1;
+        self.bump();
+    }
+
+    /// update_plan: the turn keeps one plan, replaced by each call.
+    pub fn setPlan(self: *Codex, args: []const u8) void {
+        self.mutex.lock();
+        defer self.mutex.unlock();
+        const copy = self.a.dupe(u8, args) catch return;
+        var i = self.steps.items.len;
+        while (i > 0) {
+            i -= 1;
+            const st = &self.steps.items[i];
+            if (st.kind != .plan) continue;
+            self.a.free(st.text);
+            st.text = copy;
+            st.rev +%= 1;
+            self.bump();
+            return;
+        }
+        self.steps.append(self.a, .{ .kind = .plan, .text = copy }) catch {
+            self.a.free(copy);
+            return;
+        };
+        self.bump();
+    }
+
+    pub fn setHeading(self: *Codex, text: []const u8) void {
+        self.mutex.lock();
+        defer self.mutex.unlock();
+        var n = @min(text.len, max_heading);
+        while (n > 0 and n < text.len and (text[n] & 0xC0) == 0x80) n -= 1;
+        if (n == self.heading_len and std.mem.eql(u8, self.heading[0..n], text[0..n])) return;
+        @memcpy(self.heading[0..n], text[0..n]);
+        self.heading_len = n;
+        self.bump();
+    }
+
     pub fn finishTurn(self: *Codex, failure: ?[]const u8) void {
         self.mutex.lock();
         const text = failure orelse "";
@@ -331,6 +465,30 @@ test "free accounts use luna and plus or higher use terra" {
     try std.testing.expectEqualStrings(model_paid, modelForPlan("team"));
 }
 
+test "a note seals the text being written and the next one starts empty" {
+    var c = Codex.init(std.testing.allocator);
+    defer c.deinit();
+    c.appendReply("  Voy a cambiar el título.\n");
+    const gen = c.reply_gen;
+    c.sealNote();
+    try std.testing.expectEqual(@as(usize, 0), c.reply.items.len);
+    try std.testing.expect(c.reply_gen != gen);
+    try std.testing.expectEqual(StepKind.note, c.steps.items[0].kind);
+    try std.testing.expectEqualStrings("Voy a cambiar el título.", c.steps.items[0].text);
+    c.sealNote();
+    try std.testing.expectEqual(@as(usize, 1), c.steps.items.len);
+    const at = c.addAction("add_text", "{\"text\":\"Hola\"}").?;
+    try std.testing.expectEqual(StepState.running, c.steps.items[at].state);
+    c.finishAction(at, false);
+    try std.testing.expectEqual(StepState.failed, c.steps.items[at].state);
+    c.setPlan("{\"plan\":[]}");
+    c.setPlan("{\"plan\":[{\"step\":\"a\",\"status\":\"pending\"}]}");
+    try std.testing.expectEqual(@as(usize, 3), c.steps.items.len);
+    try std.testing.expect(std.mem.indexOf(u8, c.steps.items[2].text, "pending") != null);
+    c.setHeading("Planning the slides");
+    try std.testing.expectEqualStrings("Planning the slides", c.heading[0..c.heading_len]);
+}
+
 test "session ids are version 4 uuids" {
     var id: [36]u8 = undefined;
     newSession(&id);
@@ -347,6 +505,7 @@ test {
     _ = vault;
     _ = tools;
     _ = bridge;
+    _ = prompt;
     _ = @import("codex/loopback.zig");
     _ = turn;
 }

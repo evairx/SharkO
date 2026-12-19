@@ -98,8 +98,16 @@ fn converse(self: *codex.Codex) Failure!void {
                 try compactIfNeeded(self, true);
                 continue;
             },
+            error.Rejected => {
+                // A backend that does not take reasoning summaries: ask
+                // again without them for the rest of the session.
+                if (self.reasoning_off or collector.produced or !mentionsReasoning(self)) return err;
+                self.reasoning_off = true;
+                continue;
+            },
             else => return err,
         };
+        collector.closeMessage();
         if (!collector.produced) {
             noteDetail(self, null, "la respuesta llegó vacía");
             return error.Rejected;
@@ -107,13 +115,19 @@ fn converse(self: *codex.Codex) Failure!void {
         noteUsage(self, &collector);
         if (collector.calls.items.len == 0) return finishReply(self, &collector, rounds);
         if (rounds >= tools.max_rounds) {
-            try commitReply(self, collector.text.items);
+            self.sealNote();
+            try commitOutputs(self, &collector, &.{});
             self.appendReply(msg_round_limit);
-            return commitReply(self, msg_round_limit);
+            return commitText(self, msg_round_limit, .final_answer);
         }
         try runTools(self, &collector);
         rounds += 1;
     }
+}
+
+fn mentionsReasoning(self: *codex.Codex) bool {
+    const detail = self.error_detail[0..self.error_detail_len];
+    return std.mem.indexOf(u8, detail, "reasoning") != null or std.mem.indexOf(u8, detail, "include") != null;
 }
 
 fn noteUsage(self: *codex.Codex, collector: *Collector) void {
@@ -126,25 +140,57 @@ fn noteUsage(self: *codex.Codex, collector: *Collector) void {
     for (collector.calls.items) |c| self.chars_since_usage += c.arguments.len + c.name.len;
 }
 
-fn commitReply(self: *codex.Codex, text: []const u8) Failure!void {
+fn commitText(self: *codex.Codex, text: []const u8, phase: wire.Phase) Failure!void {
     if (text.len == 0) return;
     const copy = self.a.dupe(u8, text) catch return error.OutOfMemory;
-    self.history.append(self.a, .{ .role = .assistant, .text = copy }) catch {
+    self.history.append(self.a, .{ .role = .assistant, .text = copy, .phase = phase }) catch {
         self.a.free(copy);
         return error.OutOfMemory;
     };
 }
 
-fn finishReply(self: *codex.Codex, collector: *Collector, rounds: usize) Failure!void {
-    if (collector.text.items.len == 0 and rounds > 0) {
-        self.appendReply(msg_edited);
-        return commitReply(self, msg_edited);
-    }
-    const copy = self.a.dupe(u8, collector.text.items) catch return error.OutOfMemory;
-    self.history.append(self.a, .{ .role = .assistant, .text = copy }) catch {
+fn commitReasoning(self: *codex.Codex, json: []const u8) Failure!void {
+    const copy = self.a.dupe(u8, json) catch return error.OutOfMemory;
+    self.history.append(self.a, .{ .role = .reasoning, .text = copy }) catch {
         self.a.free(copy);
         return error.OutOfMemory;
     };
+}
+
+/// Puts what the response produced into the history in its order: the
+/// reasoning items, the messages (notes before tool calls, the answer last)
+/// and each tool call with its result.
+fn commitOutputs(self: *codex.Codex, collector: *Collector, results: []const []const u8) Failure!void {
+    const outs = collector.outputs.items;
+    var last_message: ?usize = null;
+    for (outs, 0..) |o, i| if (o.kind == .message) {
+        last_message = i;
+    };
+    const has_calls = collector.calls.items.len > 0;
+    for (outs, 0..) |o, i| switch (o.kind) {
+        .reasoning => try commitReasoning(self, o.text),
+        .message => {
+            const phase: wire.Phase = if (o.phase != .none) o.phase else if (!has_calls and last_message == i) .final_answer else .commentary;
+            try commitText(self, o.text, phase);
+        },
+        .call => {
+            const c = collector.calls.items[o.call];
+            try appendTool(self, .tool_call, c.arguments, c.call_id, c.name);
+            const r: []const u8 = if (o.call < results.len) results[o.call] else "{\"ok\":false,\"error\":\"not run\"}";
+            try appendTool(self, .tool_output, r, c.call_id, "");
+        },
+    };
+}
+
+fn finishReply(self: *codex.Codex, collector: *Collector, rounds: usize) Failure!void {
+    try commitOutputs(self, collector, &.{});
+    self.mutex.lock();
+    const answered = std.mem.trim(u8, self.reply.items, " \t\r\n").len > 0;
+    self.mutex.unlock();
+    if (!answered and rounds > 0) {
+        self.appendReply(msg_edited);
+        try commitText(self, msg_edited, .final_answer);
+    }
 }
 
 fn truncateHistory(self: *codex.Codex, len: usize) void {
@@ -165,20 +211,59 @@ fn appendTool(self: *codex.Codex, role: wire.Role, text: []const u8, call_id: []
     self.chars_since_usage += text.len + name.len;
 }
 
+fn resultOk(result: []const u8) bool {
+    return std.mem.indexOf(u8, result, "\"ok\":false") == null;
+}
+
+/// Runs the response's tool calls: update_plan here (the chat shows the
+/// plan), the slide tools in the editor through the bridge. Each call is a
+/// step in the chat, running until its result is back.
 fn runTools(self: *codex.Codex, collector: *Collector) Failure!void {
+    const a = self.a;
     const calls = collector.calls.items;
-    self.setPhase(.editing);
-    const results = self.bridge.submit(calls) catch return error.Canceled;
-    defer bridge.freeResults(self.a, results);
+    self.sealNote();
+    const results = a.alloc([]u8, calls.len) catch return error.OutOfMemory;
+    var filled: usize = 0;
+    defer {
+        for (results[0..filled]) |r| a.free(r);
+        a.free(results);
+    }
+    for (results) |*r| r.* = &.{};
+    var deck = std.ArrayListUnmanaged(wire.Call){};
+    defer deck.deinit(a);
+    var deck_at = std.ArrayListUnmanaged(usize){};
+    defer deck_at.deinit(a);
+    var steps = std.ArrayListUnmanaged(?usize){};
+    defer steps.deinit(a);
+    for (calls, 0..) |c, i| {
+        if (std.mem.eql(u8, c.name, tools.plan_tool)) {
+            self.setPlan(c.arguments);
+            results[i] = a.dupe(u8, tools.plan_reply) catch return error.OutOfMemory;
+            continue;
+        }
+        deck.append(a, c) catch return error.OutOfMemory;
+        deck_at.append(a, i) catch return error.OutOfMemory;
+        steps.append(a, self.addAction(c.name, c.arguments)) catch return error.OutOfMemory;
+    }
+    filled = calls.len;
+    if (deck.items.len > 0) {
+        self.setPhase(.editing);
+        const got = self.bridge.submit(deck.items) catch return error.Canceled;
+        defer a.free(got);
+        if (got.len != deck.items.len) {
+            for (got) |r| a.free(r);
+            return error.Rejected;
+        }
+        for (got, deck_at.items, steps.items) |r, at, step| {
+            results[at] = r;
+            if (step) |si| self.finishAction(si, resultOk(r));
+        }
+    }
     self.setPhase(.thinking);
-    if (results.len != calls.len) return error.Rejected;
+    for (results) |r| if (r.len == 0) return error.Rejected;
     const base = self.history.items.len;
     errdefer truncateHistory(self, base);
-    try commitReply(self, collector.text.items);
-    for (calls, results) |c, r| {
-        try appendTool(self, .tool_call, c.arguments, c.call_id, c.name);
-        try appendTool(self, .tool_output, r, c.call_id, "");
-    }
+    try commitOutputs(self, collector, results);
 }
 
 fn currentTokens(self: *codex.Codex) u64 {
@@ -278,29 +363,81 @@ fn refreshTokens(self: *codex.Codex, force: bool) Failure!void {
     self.setTokens(fresh);
 }
 
+const OutputKind = enum { message, call, reasoning };
+
+/// One output item of a response, in the order it came.
+const Output = struct {
+    kind: OutputKind,
+    /// message: its text; reasoning: the item to send back.
+    text: []u8 = &.{},
+    phase: wire.Phase = .none,
+    call: usize = 0,
+};
+
 const Collector = struct {
     codex: *codex.Codex,
+    /// Show what arrives in the chat (false while summarizing).
     forward: bool,
     parser: wire.SseParser = .{},
+    /// Every word of every message (usage estimate, compaction summary).
     text: std.ArrayListUnmanaged(u8) = .{},
+    /// The message being written.
+    current: std.ArrayListUnmanaged(u8) = .{},
+    in_message: bool = false,
+    outputs: std.ArrayListUnmanaged(Output) = .{},
+    reasoning: std.ArrayListUnmanaged(u8) = .{},
     usage: wire.Usage = .{},
     failed: bool = false,
     overflow: bool = false,
     produced: bool = false,
     oom: bool = false,
-    started: bool = false,
     calls: std.ArrayListUnmanaged(wire.Call) = .{},
 
     fn deinit(self: *Collector) void {
         const a = self.codex.a;
         self.parser.deinit(a);
         self.text.deinit(a);
+        self.current.deinit(a);
+        self.reasoning.deinit(a);
+        for (self.outputs.items) |o| a.free(o.text);
+        self.outputs.deinit(a);
         for (self.calls.items) |c| {
             a.free(c.call_id);
             a.free(c.name);
             a.free(c.arguments);
         }
         self.calls.deinit(a);
+    }
+
+    fn push(self: *Collector, o: Output) void {
+        self.outputs.append(self.codex.a, o) catch {
+            self.codex.a.free(o.text);
+            self.oom = true;
+        };
+    }
+
+    /// The message being written is complete (its item ended, a new one
+    /// started or the response ended). A note before tool calls leaves the
+    /// chat's open text for a step of its own.
+    fn closeMessage(self: *Collector) void {
+        self.closeMessageAs(.none);
+    }
+
+    fn closeMessageAs(self: *Collector, phase: wire.Phase) void {
+        const had = self.in_message or self.current.items.len > 0;
+        self.in_message = false;
+        if (!had) return;
+        const text = self.codex.a.dupe(u8, std.mem.trim(u8, self.current.items, " \t\r\n")) catch {
+            self.oom = true;
+            return;
+        };
+        self.current.clearRetainingCapacity();
+        if (text.len == 0) {
+            self.codex.a.free(text);
+            return;
+        }
+        self.push(.{ .kind = .message, .text = text, .phase = phase });
+        if (self.forward and phase == .commentary) self.codex.sealNote();
     }
 
     fn addCall(self: *Collector, c: wire.Call) void {
@@ -327,25 +464,53 @@ const Collector = struct {
             self.oom = true;
             return;
         };
+        self.push(.{ .kind = .call, .call = self.calls.items.len - 1 });
         self.produced = true;
+    }
+
+    fn onReasoning(self: *Collector, delta: []const u8) void {
+        self.reasoning.appendSlice(self.codex.a, delta) catch return;
+        if (!self.forward) return;
+        if (wire.firstBold(self.reasoning.items)) |heading| self.codex.setHeading(heading);
     }
 
     fn onEvent(raw: *anyopaque, event: wire.Event) void {
         const self: *Collector = @ptrCast(@alignCast(raw));
+        const a = self.codex.a;
         switch (event) {
             .delta => |d| {
                 self.produced = true;
-                self.text.appendSlice(self.codex.a, d) catch {
+                self.in_message = true;
+                self.text.appendSlice(a, d) catch {
                     self.oom = true;
                 };
-                if (!self.forward) return;
-                if (!self.started) {
-                    self.started = true;
-                    if (self.codex.reply.items.len > 0) self.codex.appendReply("\n\n");
-                }
-                self.codex.appendReply(d);
+                self.current.appendSlice(a, d) catch {
+                    self.oom = true;
+                };
+                if (self.forward) self.codex.appendReply(d);
             },
-            .call => |c| self.addCall(c),
+            .message_added => {
+                // A second message in the same response: the first one was
+                // a note.
+                if (self.current.items.len > 0) {
+                    self.closeMessageAs(.commentary);
+                }
+                self.in_message = true;
+            },
+            .message_done => |phase| self.closeMessageAs(phase),
+            .call => |c| {
+                if (self.current.items.len > 0) self.closeMessageAs(.commentary);
+                self.addCall(c);
+            },
+            .reasoning_part => self.reasoning.clearRetainingCapacity(),
+            .reasoning_delta => |d| self.onReasoning(d),
+            .reasoning_item => |json| {
+                const copy = a.dupe(u8, json) catch {
+                    self.oom = true;
+                    return;
+                };
+                self.push(.{ .kind = .reasoning, .text = copy });
+            },
             .completed => |u| self.usage = u,
             .failed => |m| {
                 if (std.mem.eql(u8, m, "context_length_exceeded")) self.overflow = true;
@@ -389,6 +554,7 @@ fn stream(self: *codex.Codex, extra_user: ?[]const u8, collector: *Collector) Fa
         .instructions = if (with_tools) codex.instructions_deck else codex.instructions,
         .tools = if (keep_tools) tools.tools_json else "[]",
         .tool_choice = if (keep_tools and (!with_tools or extra_user != null)) "none" else "auto",
+        .reasoning = !self.reasoning_off and extra_user == null,
     };
     const body = wire.buildRequest(a, settings, self.history.items, extra_user) catch return error.OutOfMemory;
     defer a.free(body);
@@ -429,4 +595,55 @@ test "turn failures map to spanish messages" {
     try std.testing.expect(message(error.Canceled) == null);
     try std.testing.expectEqualStrings(msg_signed_out, message(error.SignedOut).?);
     try std.testing.expectEqualStrings(msg_failed, message(error.Rejected).?);
+}
+
+test "a preamble before a tool call becomes a note and the history keeps the response's order" {
+    const a = std.testing.allocator;
+    var c = codex.Codex.init(a);
+    defer c.deinit();
+    var col = Collector{ .codex = &c, .forward = true };
+    defer col.deinit();
+    const sse =
+        "data: {\"type\":\"response.output_item.done\",\"item\":{\"type\":\"reasoning\",\"summary\":[],\"encrypted_content\":\"e1\"}}\n\n" ++
+        "data: {\"type\":\"response.output_item.added\",\"item\":{\"type\":\"message\",\"role\":\"assistant\"}}\n\n" ++
+        "data: {\"type\":\"response.output_text.delta\",\"delta\":\"Voy a poner el título.\"}\n\n" ++
+        "data: {\"type\":\"response.output_item.done\",\"item\":{\"type\":\"message\",\"role\":\"assistant\"}}\n\n" ++
+        "data: {\"type\":\"response.output_item.done\",\"item\":{\"type\":\"function_call\",\"call_id\":\"c1\",\"name\":\"add_text\",\"arguments\":\"{}\"}}\n\n";
+    try std.testing.expect(Collector.onChunk(&col, sse));
+    col.closeMessage();
+    try std.testing.expectEqual(@as(usize, 3), col.outputs.items.len);
+    try std.testing.expectEqual(OutputKind.reasoning, col.outputs.items[0].kind);
+    try std.testing.expectEqual(OutputKind.message, col.outputs.items[1].kind);
+    try std.testing.expectEqual(OutputKind.call, col.outputs.items[2].kind);
+    try std.testing.expectEqualStrings("Voy a poner el título.", c.reply.items);
+    c.sealNote();
+    try std.testing.expectEqualStrings("Voy a poner el título.", c.steps.items[0].text);
+    try commitOutputs(&c, &col, &.{"{\"ok\":true}"});
+    const h = c.history.items;
+    try std.testing.expectEqual(@as(usize, 4), h.len);
+    try std.testing.expectEqual(wire.Role.reasoning, h[0].role);
+    try std.testing.expectEqual(wire.Phase.commentary, h[1].phase);
+    try std.testing.expectEqual(wire.Role.tool_call, h[2].role);
+    try std.testing.expectEqualStrings("{\"ok\":true}", h[3].text);
+}
+
+test "the last message of a response without tool calls is the final answer; a marked note seals at once" {
+    const a = std.testing.allocator;
+    var c = codex.Codex.init(a);
+    defer c.deinit();
+    var col = Collector{ .codex = &c, .forward = true };
+    defer col.deinit();
+    const sse =
+        "data: {\"type\":\"response.output_text.delta\",\"delta\":\"Miro primero.\"}\n\n" ++
+        "data: {\"type\":\"response.output_item.done\",\"item\":{\"type\":\"message\",\"role\":\"assistant\",\"phase\":\"commentary\"}}\n\n" ++
+        "data: {\"type\":\"response.output_item.added\",\"item\":{\"type\":\"message\",\"role\":\"assistant\"}}\n\n" ++
+        "data: {\"type\":\"response.output_text.delta\",\"delta\":\"Listo.\"}\n\n";
+    try std.testing.expect(Collector.onChunk(&col, sse));
+    col.closeMessage();
+    try std.testing.expectEqual(@as(usize, 1), c.steps.items.len);
+    try std.testing.expectEqualStrings("Listo.", c.reply.items);
+    try finishReply(&c, &col, 0);
+    try std.testing.expectEqual(wire.Phase.commentary, c.history.items[0].phase);
+    try std.testing.expectEqual(wire.Phase.final_answer, c.history.items[1].phase);
+    try std.testing.expectEqualStrings("Listo.", c.history.items[1].text);
 }

@@ -38,8 +38,10 @@ pub fn slideArea(slide: Area, window: Area) Area {
 
 pub const Spot = struct { x: f32, y: f32, flipped: bool };
 
-pub fn bar(a: Area, w: f32, h: f32, gap: f32, left: f32, box_top: f32, box_bottom: f32) Spot {
-    const x = span(left, w, a.x0, a.x1);
+/// Where the element's bar goes: centered over the element (`center` is
+/// the middle of its box), kept inside the area, above it or flipped under.
+pub fn bar(a: Area, w: f32, h: f32, gap: f32, center: f32, box_top: f32, box_bottom: f32) Spot {
+    const x = span(center - w / 2, w, a.x0, a.x1);
     const above = box_top - gap - h;
     if (above >= a.y0 and above + h <= a.y1) return .{ .x = x, .y = above, .flipped = false };
     const under = box_bottom + gap;
@@ -91,6 +93,13 @@ test "the bar stays inside the slide on the left and right edges" {
     try testing.expectEqual(@as(f32, 400), r.x);
     try testing.expectEqual(@as(f32, 244), r.y);
     try testing.expect(!r.flipped);
+}
+
+test "the bar is centered over the element when there is room" {
+    const c = bar(slide_area, 200, 46, 10, 500, 300, 340);
+    try testing.expectEqual(@as(f32, 400), c.x);
+    const near_left = bar(slide_area, 200, 46, 10, 150, 300, 340);
+    try testing.expectEqual(@as(f32, 100), near_left.x);
 }
 
 test "the bar flips under the element at the top of the slide" {

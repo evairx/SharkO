@@ -42,11 +42,25 @@ const action_step: f32 = 28;
 const meta_size: f32 = 12;
 const status_h: f32 = 24;
 const copied_ms: i64 = 1400;
+const step_gap: f32 = 10;
+const answer_gap: f32 = 12;
+const small_size: f32 = 13.5;
+const small_line_h: f32 = 20;
+const step_icon: f32 = 16;
+const step_icon_gap: f32 = 9;
+const plan_icon: f32 = 15;
+const sep_line_gap: f32 = 10;
 
 const meta_color: u32 = 0xFF6F93AE;
 const icon_color: u32 = 0xFF9EC3DC;
 const btn_hover_bg: u32 = 0x2E8CC4EC;
 const chip_text: u32 = 0xFFD4EBF9;
+const action_text: u32 = 0xFFA9CDE6;
+const failed_text: u32 = 0xFFF0A8A8;
+const plan_text: u32 = 0xFFCFE6F5;
+const plan_done_text: u32 = 0xFF7FA6C2;
+const plan_now: u32 = 0xFF4FC3F7;
+const sep_color: u32 = 0x334F86AE;
 
 /// The round "back to the newest" button at the bottom of the list.
 const jump_size: f32 = 34;
@@ -175,7 +189,9 @@ fn onClick(ctx: ?*anyopaque) void {
 
 fn cursorAt(x: f32, y: f32, ctx: ?*anyopaque) gpu.Cursor {
     const v = &of(ctx).chat_view;
-    return if (onJump(v, x, y) or hitAt(v, x, y) != null) .pointer else .default;
+    // The arrow everywhere else: the canvas takes clicks, so without it the
+    // whole list would show the hand.
+    return if (onJump(v, x, y) or hitAt(v, x, y) != null) .pointer else .arrow;
 }
 
 /// Draws in logical px: (x, y) is a point of the list, scrolled.
@@ -279,21 +295,44 @@ const P = struct {
 
     /// Text broken into the message's lines, first line box at `y`.
     fn lines(p: *const P, m: *const Message, x: f32, y: f32, argb: u32) void {
-        const space = p.ts.width(" ", text_size * p.k);
-        for (m.lines.items, 0..) |l, li| {
-            const ly = y + @as(f32, @floatFromInt(li)) * line_h;
-            if (!p.visible(ly, line_h)) continue;
-            const px = text_size * p.k;
+        p.wrapped(m.words.items, m.lines.items, x, y, text_size, line_h, argb, 1);
+    }
+
+    fn para(p: *const P, t: *const chat_log.Para, x: f32, y: f32, size: f32, lh: f32, argb: u32, mul: f32) void {
+        p.wrapped(t.words.items, t.lines.items, x, y, size, lh, argb, mul);
+    }
+
+    fn wrapped(p: *const P, words: []const ui.TextWord, spans: []const ui.TextSpan, x: f32, y: f32, size: f32, lh: f32, argb: u32, mul: f32) void {
+        const px = size * p.k;
+        const space = p.ts.width(" ", px);
+        for (spans, 0..) |l, li| {
+            const ly = y + @as(f32, @floatFromInt(li)) * lh;
+            if (!p.visible(ly, lh)) continue;
             const fm = p.ts.font.metrics(px);
             const nat = fm.ascent + fm.descent + fm.line_gap;
-            const baseline = @round(p.Y(ly) + (line_h * p.k - nat) / 2 + fm.ascent);
+            const baseline = @round(p.Y(ly) + (lh * p.k - nat) / 2 + fm.ascent);
             var pen = p.X(x);
             var wi = l.start;
             while (wi < l.end) : (wi += 1) {
                 if (wi > l.start) pen += space;
-                pen = p.ts.drawRunClipped(p.rr, l.piece(m.words.items, wi), px, pen, baseline, p.col(argb, 1), p.clip[0], p.clip[1], p.clip[2], p.clip[3]);
+                pen = p.ts.drawRunClipped(p.rr, l.piece(words, wi), px, pen, baseline, p.col(argb, mul), p.clip[0], p.clip[1], p.clip[2], p.clip[3]);
             }
         }
+    }
+
+    /// A shimmering label (the status while the agent works), letter by
+    /// letter, whole characters only. Returns where it ends.
+    fn shimmer(p: *const P, label: []const u8, x: f32, y: f32, h: f32, size: f32, weight: u16, argb: u32, t: f32) f32 {
+        const n = std.unicode.utf8CountCodepoints(label) catch label.len;
+        var pen = x;
+        var at: usize = 0;
+        var i: usize = 0;
+        while (at < label.len) : (i += 1) {
+            const len = @min(std.unicode.utf8ByteSequenceLength(label[at]) catch 1, label.len - at);
+            pen = p.text(label[at .. at + len], pen, y, h, size, weight, argb, status_mod.letterOpacity(i, n, t));
+            at += len;
+        }
+        return pen;
     }
 };
 
@@ -416,11 +455,14 @@ fn userBlock(p: *const P, v: *View, c: Ctx, i: usize, m: *Message, cw: f32, y: f
         }
         h += bh;
     }
-    h += user_actions_mt;
+    // The row under the bubble takes room only while it shows: its height
+    // follows the reveal spring, so the reply below glides with it.
+    const open = std.math.clamp(m.reveal.value(), 0, 1);
+    const row_h = (user_actions_mt + action_btn) * open;
     if (draw) {
-        const fade = m.hover.value();
+        const fade = m.hover.value() * motion.ease(.power2_out, open);
         if (fade > 0.01) {
-            const ry = y + h;
+            const ry = y + h + user_actions_mt * open - (1 - open) * 6;
             const undo_x = right - action_btn + 5;
             const copy_x = undo_x - action_step;
             button(p, v, i, .undo, .undo, undo_x, ry, fade, fade > 0.5);
@@ -433,56 +475,148 @@ fn userBlock(p: *const P, v: *View, c: Ctx, i: usize, m: *Message, cw: f32, y: f
             _ = p.text(label, tx, ry, action_btn, meta_size, 400, meta_color, fade);
         }
     }
-    return h + action_btn;
+    return h + row_h;
 }
 
-fn agentBlock(p: *const P, v: *View, c: Ctx, i: usize, m: *Message, cw: f32, y: f32, draw: bool, now: i64) f32 {
+/// "Trabajó durante 12 s" with a thin line after it, between the agent's
+/// work and its answer (as the Codex CLI marks it).
+fn workedLine(p: *const P, m: *const Message, cw: f32, y: f32, draw: bool) f32 {
+    if (draw) {
+        var buf: [48]u8 = undefined;
+        const end = p.text(chat_log.worked(&buf, m.worked_s), pad_x, y, status_h, 13, 400, meta_color, 1);
+        const lx = end + sep_line_gap;
+        const right = pad_x + cw;
+        if (right - lx > 8) p.box(lx, y + status_h / 2, right - lx, 1, .{}, sep_color, 0, 1);
+    }
+    return status_h;
+}
+
+fn stepAlpha(st: *const chat_log.Step) f32 {
+    return motion.ease(.power2_out, std.math.clamp(st.pop.value(), 0, 1));
+}
+
+/// One step of the agent's work. Returns its height.
+fn stepBlock(p: *P, c: Ctx, st: *chat_log.Step, cw: f32, y: f32, draw: bool, now: i64) f32 {
+    const base_alpha = p.alpha;
+    const base_dy = p.dy;
+    defer {
+        p.alpha = base_alpha;
+        p.dy = base_dy;
+    }
+    if (draw) {
+        const g = stepAlpha(st);
+        p.alpha = base_alpha * g;
+        p.dy = base_dy + (1 - std.math.clamp(st.pop.value(), 0, 1)) * 6;
+    }
+    switch (st.kind) {
+        .note => {
+            st.para.layout(c.a, p.ts, cw, text_size);
+            if (draw) p.para(&st.para, pad_x, y, text_size, line_h, 0xFF000000 | view.chat_bubble_text, 1);
+            return @as(f32, @floatFromInt(st.para.lineCount())) * line_h;
+        },
+        .action => {
+            const tx = pad_x + step_icon + step_icon_gap;
+            st.para.layout(c.a, p.ts, cw - (tx - pad_x), small_size);
+            const th = @as(f32, @floatFromInt(st.para.lineCount())) * small_line_h;
+            if (draw) {
+                const failed = st.state == .failed;
+                const ic: Icon = if (failed) .x else chat_icons.forAction(st.icon);
+                const color: u32 = if (failed) failed_text else action_text;
+                p.icon(ic, pad_x, y + (small_line_h - step_icon) / 2, step_icon, color, 0.9);
+                if (st.state == .running) {
+                    const t: f32 = @floatCast(@as(f64, @floatFromInt(@mod(now, 60 * std.time.ns_per_s))) / std.time.ns_per_s);
+                    _ = p.shimmer(st.para.str(), tx, y, small_line_h, small_size, 400, color, t);
+                } else {
+                    p.para(&st.para, tx, y, small_size, small_line_h, color, 1);
+                }
+            }
+            return th;
+        },
+        .plan => {
+            var h: f32 = small_line_h;
+            if (draw) {
+                p.icon(.list_check, pad_x, y + (small_line_h - step_icon) / 2, step_icon, action_text, 0.9);
+                _ = p.text("Plan", pad_x + step_icon + step_icon_gap, y, small_line_h, small_size, 700, action_text, 1);
+            }
+            const tx = pad_x + step_icon + step_icon_gap;
+            for (st.items.items) |*it| {
+                h += 4;
+                const ix = tx + plan_icon + 8;
+                it.para.layout(c.a, p.ts, cw - (ix - pad_x), small_size);
+                if (draw) {
+                    const ic: Icon = switch (it.status) {
+                        .pending => .circle,
+                        .in_progress => .circle_dot,
+                        .completed => .circle_check,
+                    };
+                    const ic_color: u32 = switch (it.status) {
+                        .pending => plan_done_text,
+                        .in_progress => plan_now,
+                        .completed => action_text,
+                    };
+                    const tc: u32 = if (it.status == .completed) plan_done_text else plan_text;
+                    p.icon(ic, tx, y + h + (small_line_h - plan_icon) / 2, plan_icon, ic_color, 1);
+                    p.para(&it.para, ix, y + h, small_size, small_line_h, tc, 1);
+                }
+                h += @as(f32, @floatFromInt(it.para.lineCount())) * small_line_h;
+            }
+            return h;
+        },
+    }
+}
+
+fn agentBlock(p: *P, v: *View, c: Ctx, i: usize, m: *Message, cw: f32, y: f32, draw: bool, now: i64) f32 {
     var h: f32 = 0;
     const l = c.live;
     const thinking = m.live and l.status_on and i + 1 == c.log.len();
-    if (thinking) {
-        if (draw) {
-            const t = l.statusSeconds(now);
-            const label = l.status.label;
-            var x: f32 = pad_x;
-            var at: usize = 0;
-            while (at < label.len) : (at += 1) {
-                const o = status_mod.letterOpacity(at, label.len, t);
-                x = p.text(label[at .. at + 1], x, y, status_h, text_size, 700, status_mod.status_color, o);
-            }
-            const secs: i64 = @intFromFloat(@floor(t));
-            if (secs >= 1) {
-                var buf: [24]u8 = undefined;
-                const s = std.fmt.bufPrint(&buf, "  {d} s", .{secs}) catch "";
-                _ = p.text(s, x, y, status_h, 13, 400, status_mod.elapsed_color, 1);
-            }
-        }
-        h += status_h;
-    } else if (m.worked_s >= 1) {
-        if (draw) {
-            var buf: [48]u8 = undefined;
-            _ = p.text(chat_log.worked(&buf, m.worked_s), pad_x, y, status_h - 4, 13, 400, meta_color, 1);
-        }
-        h += status_h;
+    const worked = !m.live and m.worked_s >= 1;
+    // With no steps the work time leads the reply, as before; with steps it
+    // sits between the work and the answer.
+    if (worked and m.steps.items.len == 0) h += workedLine(p, m, cw, y, draw);
+    for (m.steps.items) |*st| {
+        if (h > 0) h += step_gap;
+        h += stepBlock(p, c, st, cw, y + h, draw, now);
+    }
+    if (worked and m.steps.items.len > 0) {
+        h += answer_gap;
+        h += workedLine(p, m, cw, y + h, draw);
     }
     if (m.str().len > 0) {
+        if (h > 0) h += if (m.steps.items.len > 0 and !worked) step_gap else 4;
         m.layout(c.a, p.ts, cw, text_size);
         const th = @as(f32, @floatFromInt(m.lines.items.len)) * line_h;
         if (draw) p.lines(m, pad_x, y + h, 0xFF000000 | view.chat_bubble_text);
         h += th;
-        if (!m.live) {
-            h += agent_actions_mt;
-            if (draw) {
-                const copied = now - m.copied_ns < copied_ms * std.time.ns_per_ms;
-                const bx = pad_x - 5;
-                button(p, v, i, .copy, if (copied) .check else .copy, bx, y + h, 1, true);
-                button(p, v, i, .regenerate, .refresh, bx + action_step, y + h, 1, true);
-                var buf: [48]u8 = undefined;
-                const label = if (copied) "Copiado" else ago(&buf, m, now);
-                _ = p.text(label, bx + 2 * action_step + 4, y + h, action_btn, meta_size, 400, meta_color, 1);
+    }
+    if (thinking) {
+        if (h > 0) h += step_gap;
+        if (draw) {
+            const t = l.statusSeconds(now);
+            const x = p.shimmer(l.status.text(), pad_x, y + h, status_h, text_size, 700, status_mod.status_color, t);
+            const secs: i64 = @intFromFloat(@floor(l.workSeconds(now)));
+            if (secs >= 1) {
+                var buf: [24]u8 = undefined;
+                const s = std.fmt.bufPrint(&buf, "  {d} s", .{secs}) catch "";
+                _ = p.text(s, x, y + h, status_h, 13, 400, status_mod.elapsed_color, 1);
             }
-            h += action_btn;
         }
+        h += status_h;
+    }
+    if (!m.live and (m.str().len > 0 or m.steps.items.len > 0)) {
+        h += agent_actions_mt;
+        if (draw) {
+            const copied = now - m.copied_ns < copied_ms * std.time.ns_per_ms;
+            var bx = pad_x - 5;
+            if (m.str().len > 0) {
+                button(p, v, i, .copy, if (copied) .check else .copy, bx, y + h, 1, true);
+                bx += action_step;
+            }
+            button(p, v, i, .regenerate, .refresh, bx, y + h, 1, true);
+            var buf: [48]u8 = undefined;
+            const label = if (copied) "Copiado" else ago(&buf, m, now);
+            _ = p.text(label, bx + action_step + 4, y + h, action_btn, meta_size, 400, meta_color, 1);
+        }
+        h += action_btn;
     }
     return @max(h, status_h);
 }
@@ -529,8 +663,18 @@ pub fn paintWith(rr: *gpu.Renderer, ts: *ui.Typesetter, x: f32, y: f32, wpx: f32
     var shown: usize = 0;
     for (log.items.items, 0..) |*m, i| {
         _ = m.pop.step(dt);
-        m.hover.to(if (v.hovered == i) 1 else 0);
+        const hot = v.hovered == i;
+        m.hover.to(if (hot) 1 else 0);
         _ = m.hover.step(dt);
+        if (!m.agent) {
+            const want: f32 = if (hot) 1 else 0;
+            if (m.reveal.target() != want) {
+                m.reveal.setConfig(if (hot) chat_log.reveal_open_cfg else chat_log.reveal_close_cfg);
+                m.reveal.to(want);
+            }
+            _ = m.reveal.step(dt);
+        }
+        for (m.steps.items) |*st| _ = st.pop.step(dt);
         const pop = std.math.clamp(m.pop.value(), 0, 1.2);
         // Measure first (no drawing), then draw where it lands.
         p.alpha = 1;

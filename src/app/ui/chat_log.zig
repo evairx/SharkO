@@ -39,6 +39,8 @@ pub const Ref = struct {
 
 const pop_cfg = motion.SpringConfig.of(0.42, 0.28);
 const hover_cfg = motion.SpringConfig.of(0.2, 0);
+pub const reveal_open_cfg = motion.SpringConfig.of(0.32, 0);
+pub const reveal_close_cfg = motion.SpringConfig.of(0.26, 0);
 
 pub const Message = struct {
     agent: bool,
@@ -59,6 +61,12 @@ pub const Message = struct {
     live: bool = false,
     pop: motion.Spring = motion.Spring.init(0, pop_cfg),
     hover: motion.Spring = motion.Spring.init(0, hover_cfg),
+    /// How far the row under a user's bubble (time, copy, undo) is open,
+    /// 0..1: it takes room only while it shows, so the reply below glides
+    /// up when it hides and down when it opens.
+    reveal: motion.Spring = motion.Spring.init(0, reveal_open_cfg),
+    /// The agent's work before its answer (notes, actions, plan).
+    steps: std.ArrayListUnmanaged(Step) = .{},
     copied_ns: i64 = 0,
 
     words: std.ArrayListUnmanaged(ui.TextWord) = .{},
@@ -79,6 +87,7 @@ pub const Message = struct {
         for (self.files[0..self.file_count]) |*f| freeFile(a, f);
         for (self.refs[0..self.ref_count]) |*r| a.free(r.label);
         if (self.payload) |p| a.free(p);
+        self.deinitSteps(a);
         self.* = undefined;
     }
 
@@ -120,31 +129,151 @@ pub const Message = struct {
         if (self.laid_rev == self.rev and self.laid_w == max_w) return;
         self.laid_rev = self.rev;
         self.laid_w = max_w;
-        const prev = ts.useWeight(400);
-        defer ts.restoreFace(prev);
-        self.words.clearRetainingCapacity();
-        const text = self.text.items;
-        var para: usize = 0;
-        var start: usize = 0;
-        var i: usize = 0;
-        while (i <= text.len) : (i += 1) {
-            if (i < text.len and text[i] != '\n') continue;
-            var fields = std.mem.tokenizeAny(u8, text[start..i], " \t\r");
-            var first = true;
-            while (fields.next()) |f| {
-                self.words.append(a, .{ .s = f, .w = ts.width(f, size), .para = para > 0 and first }) catch {};
-                first = false;
-            }
-            if (first and para > 0) self.words.append(a, .{ .s = "", .w = 0, .para = true }) catch {};
-            para += 1;
-            start = i + 1;
-        }
-        ts.wrapInto(&self.lines, self.words.items, ts.width(" ", size), max_w + 1, size);
-        var widest: f32 = 0;
-        for (self.lines.items) |l| widest = @max(widest, l.w);
-        self.text_w = @min(widest, max_w);
+        self.text_w = wrap(a, ts, self.text.items, &self.words, &self.lines, max_w, size);
+    }
+
+    pub fn deinitSteps(self: *Message, a: std.mem.Allocator) void {
+        for (self.steps.items) |*st| st.deinit(a);
+        self.steps.deinit(a);
+        self.steps = .{};
+    }
+
+    /// Adds a step of the agent's work (a note, an action, a plan).
+    pub fn addStep(self: *Message, a: std.mem.Allocator, kind: StepKind) ?*Step {
+        if (self.steps.items.len >= max_steps) return null;
+        var st = Step{ .kind = kind };
+        st.pop.to(1);
+        self.steps.append(a, st) catch return null;
+        return &self.steps.items[self.steps.items.len - 1];
     }
 };
+
+/// Breaks `text` into `lines` `max_w` logical px wide and returns the width
+/// of the widest line.
+pub fn wrap(a: std.mem.Allocator, ts: *ui.Typesetter, text: []const u8, words: *std.ArrayListUnmanaged(ui.TextWord), lines: *std.ArrayListUnmanaged(ui.TextSpan), max_w: f32, size: f32) f32 {
+    const prev = ts.useWeight(400);
+    defer ts.restoreFace(prev);
+    words.clearRetainingCapacity();
+    var para: usize = 0;
+    var start: usize = 0;
+    var i: usize = 0;
+    while (i <= text.len) : (i += 1) {
+        if (i < text.len and text[i] != '\n') continue;
+        var fields = std.mem.tokenizeAny(u8, text[start..i], " \t\r");
+        var first = true;
+        while (fields.next()) |f| {
+            words.append(a, .{ .s = f, .w = ts.width(f, size), .para = para > 0 and first }) catch {};
+            first = false;
+        }
+        if (first and para > 0) words.append(a, .{ .s = "", .w = 0, .para = true }) catch {};
+        para += 1;
+        start = i + 1;
+    }
+    ts.wrapInto(lines, words.items, ts.width(" ", size), max_w + 1, size);
+    var widest: f32 = 0;
+    for (lines.items) |l| widest = @max(widest, l.w);
+    return @min(widest, max_w);
+}
+
+/// A piece of text with its own line layout (a note, an action's label, a
+/// plan item).
+pub const Para = struct {
+    text: std.ArrayListUnmanaged(u8) = .{},
+    words: std.ArrayListUnmanaged(ui.TextWord) = .{},
+    lines: std.ArrayListUnmanaged(ui.TextSpan) = .{},
+    rev: u32 = 1,
+    laid_rev: u32 = 0,
+    laid_w: f32 = -1,
+    laid_size: f32 = 0,
+    text_w: f32 = 0,
+
+    pub fn deinit(self: *Para, a: std.mem.Allocator) void {
+        self.text.deinit(a);
+        self.words.deinit(a);
+        self.lines.deinit(a);
+    }
+
+    pub fn str(self: *const Para) []const u8 {
+        return self.text.items;
+    }
+
+    pub fn set(self: *Para, a: std.mem.Allocator, s: []const u8) void {
+        if (std.mem.eql(u8, self.text.items, s)) return;
+        self.text.clearRetainingCapacity();
+        self.text.appendSlice(a, s) catch {};
+        self.rev +%= 1;
+    }
+
+    pub fn layout(self: *Para, a: std.mem.Allocator, ts: *ui.Typesetter, max_w: f32, size: f32) void {
+        if (self.laid_rev == self.rev and self.laid_w == max_w and self.laid_size == size) return;
+        self.laid_rev = self.rev;
+        self.laid_w = max_w;
+        self.laid_size = size;
+        self.text_w = wrap(a, ts, self.text.items, &self.words, &self.lines, max_w, size);
+    }
+
+    pub fn lineCount(self: *const Para) usize {
+        return @max(self.lines.items.len, 1);
+    }
+};
+
+/// What an agent did while it worked, shown in order above its answer. Any
+/// agent fills these the same way (Codex today).
+pub const StepKind = enum(u8) {
+    /// A message it wrote before or between its actions ("Voy a...").
+    note,
+    /// Something it did in the app (added a text, read the deck...).
+    action,
+    /// Its plan: a list of items with their progress.
+    plan,
+};
+
+pub const StepState = enum(u8) { running, ok, failed };
+
+pub const ActionIcon = enum(u8) { read, slide, text, shape, vector, photo, edit, delete, background, order, move, duplicate, other };
+
+pub const PlanStatus = enum(u8) { pending, in_progress, completed };
+
+pub const PlanItem = struct {
+    status: PlanStatus = .pending,
+    para: Para = .{},
+};
+
+pub const max_steps = 160;
+pub const max_plan_items = 12;
+
+const step_pop_cfg = motion.SpringConfig.of(0.36, 0.1);
+
+pub const Step = struct {
+    kind: StepKind,
+    state: StepState = .ok,
+    icon: ActionIcon = .other,
+    para: Para = .{},
+    items: std.ArrayListUnmanaged(PlanItem) = .{},
+    pop: motion.Spring = motion.Spring.init(0, step_pop_cfg),
+
+    pub fn deinit(self: *Step, a: std.mem.Allocator) void {
+        self.para.deinit(a);
+        for (self.items.items) |*it| it.para.deinit(a);
+        self.items.deinit(a);
+    }
+
+    /// Replaces the plan's items (texts are copied).
+    pub fn setPlan(self: *Step, a: std.mem.Allocator, entries: []const PlanEntry) void {
+        const n = @min(entries.len, max_plan_items);
+        while (self.items.items.len > n) {
+            var it = self.items.pop().?;
+            it.para.deinit(a);
+        }
+        while (self.items.items.len < n) self.items.append(a, .{}) catch return;
+        for (entries[0..n], self.items.items) |e, *it| {
+            it.status = e.status;
+            it.para.set(a, e.text);
+        }
+    }
+};
+
+pub const PlanEntry = struct { status: PlanStatus, text: []const u8 };
 
 fn freeFile(a: std.mem.Allocator, f: *File) void {
     a.free(f.name);
@@ -259,48 +388,70 @@ pub const Log = struct {
     }
 };
 
-/// "hace unos segundos", "hace 14 minutos", "hace 1 hora"... for `elapsed_s`.
+/// "hace 5 s", "hace 14 m", "hace 2 h", "hace 3 d" for `elapsed_s`.
 pub fn ago(buf: []u8, elapsed_s: i64) []const u8 {
-    const s = @max(elapsed_s, 0);
-    if (s < 60) return "hace unos segundos";
-    const min = @divFloor(s, 60);
-    if (min < 60) return plural(buf, min, "minuto", "minutos");
-    const hours = @divFloor(min, 60);
-    if (hours < 24) return plural(buf, hours, "hora", "horas");
-    return plural(buf, @divFloor(hours, 24), "día", "días");
+    const s = @max(elapsed_s, 1);
+    const n, const unit = if (s < 60)
+        .{ s, "s" }
+    else if (s < 3600)
+        .{ @divFloor(s, 60), "m" }
+    else if (s < 86400)
+        .{ @divFloor(s, 3600), "h" }
+    else
+        .{ @divFloor(s, 86400), "d" };
+    return std.fmt.bufPrint(buf, "hace {d} {s}", .{ n, unit }) catch "hace un rato";
 }
 
-fn plural(buf: []u8, n: i64, one: []const u8, many: []const u8) []const u8 {
-    return std.fmt.bufPrint(buf, "hace {d} {s}", .{ n, if (n == 1) one else many }) catch "hace un rato";
-}
-
-/// "Trabajó durante 12 s" / "Trabajó durante 2 min 5 s".
+/// "Trabajó durante 12 s" / "Trabajó durante 2 m 5 s" / "Trabajó durante 1 h 3 m".
 pub fn worked(buf: []u8, seconds: i64) []const u8 {
     const s = @max(seconds, 0);
     if (s < 60) return std.fmt.bufPrint(buf, "Trabajó durante {d} s", .{s}) catch "";
-    const min = @divFloor(s, 60);
-    const rest = @mod(s, 60);
-    if (rest == 0) return std.fmt.bufPrint(buf, "Trabajó durante {d} min", .{min}) catch "";
-    return std.fmt.bufPrint(buf, "Trabajó durante {d} min {d} s", .{ min, rest }) catch "";
+    if (s < 3600) {
+        const rest = @mod(s, 60);
+        if (rest == 0) return std.fmt.bufPrint(buf, "Trabajó durante {d} m", .{@divFloor(s, 60)}) catch "";
+        return std.fmt.bufPrint(buf, "Trabajó durante {d} m {d} s", .{ @divFloor(s, 60), rest }) catch "";
+    }
+    const min = @mod(@divFloor(s, 60), 60);
+    if (min == 0) return std.fmt.bufPrint(buf, "Trabajó durante {d} h", .{@divFloor(s, 3600)}) catch "";
+    return std.fmt.bufPrint(buf, "Trabajó durante {d} h {d} m", .{ @divFloor(s, 3600), min }) catch "";
 }
 
 const testing = std.testing;
 
-test "relative times read like a person says them" {
+test "relative times are short: s, m, h and d" {
     var buf: [48]u8 = undefined;
-    try testing.expectEqualStrings("hace unos segundos", ago(&buf, 5));
-    try testing.expectEqualStrings("hace 1 minuto", ago(&buf, 61));
-    try testing.expectEqualStrings("hace 14 minutos", ago(&buf, 14 * 60 + 30));
-    try testing.expectEqualStrings("hace 1 hora", ago(&buf, 3600));
-    try testing.expectEqualStrings("hace 3 horas", ago(&buf, 3 * 3600 + 10));
-    try testing.expectEqualStrings("hace 2 días", ago(&buf, 2 * 86400));
+    try testing.expectEqualStrings("hace 1 s", ago(&buf, 0));
+    try testing.expectEqualStrings("hace 5 s", ago(&buf, 5));
+    try testing.expectEqualStrings("hace 1 m", ago(&buf, 61));
+    try testing.expectEqualStrings("hace 14 m", ago(&buf, 14 * 60 + 30));
+    try testing.expectEqualStrings("hace 1 h", ago(&buf, 3600));
+    try testing.expectEqualStrings("hace 3 h", ago(&buf, 3 * 3600 + 10));
+    try testing.expectEqualStrings("hace 2 d", ago(&buf, 2 * 86400));
 }
 
-test "the work time keeps minutes and seconds" {
+test "the work time keeps the two biggest units" {
     var buf: [48]u8 = undefined;
     try testing.expectEqualStrings("Trabajó durante 12 s", worked(&buf, 12));
-    try testing.expectEqualStrings("Trabajó durante 2 min", worked(&buf, 120));
-    try testing.expectEqualStrings("Trabajó durante 2 min 5 s", worked(&buf, 125));
+    try testing.expectEqualStrings("Trabajó durante 2 m", worked(&buf, 120));
+    try testing.expectEqualStrings("Trabajó durante 2 m 5 s", worked(&buf, 125));
+    try testing.expectEqualStrings("Trabajó durante 1 h", worked(&buf, 3600));
+    try testing.expectEqualStrings("Trabajó durante 1 h 3 m", worked(&buf, 3600 + 190));
+}
+
+test "a plan step keeps its items in order and shrinks when the plan does" {
+    const a = testing.allocator;
+    var m = Message{ .agent = true };
+    defer m.deinit(a);
+    const st = m.addStep(a, .plan).?;
+    st.setPlan(a, &.{ .{ .status = .completed, .text = "Leer" }, .{ .status = .in_progress, .text = "Editar" }, .{ .status = .pending, .text = "Revisar" } });
+    try testing.expectEqual(@as(usize, 3), st.items.items.len);
+    try testing.expectEqualStrings("Editar", st.items.items[1].para.str());
+    st.setPlan(a, &.{.{ .status = .completed, .text = "Todo" }});
+    try testing.expectEqual(@as(usize, 1), st.items.items.len);
+    try testing.expectEqual(PlanStatus.completed, st.items.items[0].status);
+    const note = m.addStep(a, .note).?;
+    note.para.set(a, "Voy a cambiar el título.");
+    try testing.expectEqual(@as(usize, 2), m.steps.items.len);
 }
 
 test "the log keeps the newest messages and counts history turns" {

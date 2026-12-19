@@ -228,10 +228,23 @@ src/app/
                       data (`chat_log.zig`: text, files with a small decoded thumbnail, slide
                       element chips, send time, work time; at most 96, the oldest leaves) painted
                       on ONE canvas (`chat_list.zig`), so no element is built per message: the
-                      user's bubble on the right with its chips above and, on hover (fading in),
-                      the time, copy and undo under it; Codex's reply on the left under "Trabajó
-                      durante N s" (or the shimmering "Pensando" while it works) with copy,
-                      regenerate and the time always under it. Text is laid out by the canvas with
+                      user's bubble on the right with its chips above and, on hover, the time,
+                      copy and undo under it: that row takes room only while it shows (its height
+                      follows `Message.reveal`, a critically damped spring), so the reply below
+                      glides down when it opens and back up when it hides. The agent's turn on
+                      the left reads like the Codex CLI's: its steps in order (`Message.steps`:
+                      notes it wrote before its tool calls, one row per tool call with a Tabler
+                      icon and a Spanish label from `agent_actions.zig`, shimmering while it
+                      runs and red with an X when it failed, and its plan with a circle, a dot or
+                      a check per item), then "Trabajó durante N s" with a thin line, then the
+                      answer, with copy, regenerate and the time under it. While it works the
+                      shimmering status sits last ("Pensando", "Editando" or the heading of the
+                      model's reasoning summary) with the seconds since the turn started. Steps
+                      are agent-agnostic data in `chat_log.zig`, so other agents fill the same
+                      rows. Relative times are short: "hace 5 s", "hace 14 m", "hace 2 h",
+                      "hace 3 d"; the work time "12 s", "2 m 5 s", "1 h 3 m". Over empty space
+                      the canvas asks for the arrow cursor (it takes clicks, so the framework
+                      would show the hand). Text is laid out by the canvas with
                       the Typesetter (Lato from the pak) and cached per message until its text or
                       the width changes. `chat_actions.zig` holds copy (clipboard), undo (drops the
                       message and everything after it from the chat and from Codex's history and
@@ -283,9 +296,14 @@ src/app/
                       in-memory deck; exec holds `Exec` (one batch) and `Hooks`; slides and
                       elements are the tool bodies; read writes `get_deck`; args types the JSON
                       arguments and parses colors
-    codex_live.zig    The reply being written: shows the status row until the first text, then
-                      types the received text in smoothly (exponential catch-up with a minimum
-                      speed, never splitting a UTF-8 character)
+    codex_live.zig    The turn being run: copies the engine's steps (new ones and changed ones, by
+                      revision) into the message, resets the open text when the engine sealed it
+                      as a note (`reply_gen`), shows the status row while nothing is being
+                      written, and types the received text in smoothly (exponential catch-up with
+                      a minimum speed, never splitting a UTF-8 character)
+    agent_actions.zig What a tool call did, in Spanish ("Agregó el texto «Hola» en la diapositiva
+                      2"), with its icon, from the tool name and JSON arguments; and update_plan's
+                      arguments as plan items
     codex_status.zig  The "Pensando" / "Resumiendo" status: a light band sweeps across the letters
                       (per-letter opacity eased with motion.zig, painted by chat_list.zig) next to
                       the seconds elapsed
@@ -302,10 +320,14 @@ src/app/
                       window, 3-failure breaker with 5 min cooldown; the Codex CLI's compaction
                       prompt and summary prefix). Model by plan, from the JWT claim
                       chatgpt_plan_type: free and go (or no plan) use gpt-6-luna, plus and higher
-                      use gpt-6.1-terra. The system prompt is one short Codex persona line, plus the
-                      deck instructions when the tools are on. bridge.zig is the mutex and
+                      use gpt-6.1-terra. The system prompt (`codex/prompt.zig`) is the Codex CLI's
+                      base instructions adapted to SharkO (Apache-2.0, notice in
+                      `third_party/openai-codex/`): SharkO's assistant, preambles, planning with
+                      update_plan, task execution on the slides, progress updates and a plain-text
+                      final message; `prompt.chat` without the editor, `prompt.deck` with the
+                      slide tools. bridge.zig is the mutex and
                       condition queue between the worker thread and the UI thread, and tools.zig
-                      holds the tool schemas and the deck prompt (see below).
+                      holds the tool schemas (see below).
                       vault.zig keeps data\codex_auth.bin. attach.zig turns the attached files of
                       a message into wire.Part values on the worker thread: images go out as
                       input_image data URLs (PNG or JPEG up to 2048 px kept as is, otherwise
@@ -455,19 +477,31 @@ keeps `"tools":[]`.
 
 - **Request.** `wire.Settings.tools` is the raw JSON array from `codex/tools.zig` (`tools_json`,
   built at compile time from `tools.defs`: `{"type":"function","name","description","strict":false,
-  "parameters"}`), `instructions` becomes `codex.instructions_deck` (persona + `tools.deck_prompt`),
-  and `parallel_tool_calls` stays false. Summaries (compaction) and chats that already hold tool
+  "parameters"}`, plus the Codex CLI's `update_plan`), `instructions` becomes
+  `codex.instructions_deck`, and `parallel_tool_calls` stays false. Like the Codex CLI the request
+  asks for reasoning summaries (`"reasoning":{"summary":"auto"}`) and the encrypted reasoning items
+  (`"include":["reasoning.encrypted_content"]`); if the backend refuses that, the session asks
+  without it (`Codex.reasoning_off`). Summaries (compaction) and chats that already hold tool
   items but run with tools off send the list with `tool_choice:"none"`.
 - **Stream.** `response.output_item.done` with `item.type == "function_call"` becomes a
-  `wire.Event.call` (`call_id`, `name`, `arguments` as a JSON string). The turn collects the calls
+  `wire.Event.call` (`call_id`, `name`, `arguments` as a JSON string). Messages are tracked one by
+  one (`message_added`, `message_done` with the item's `phase`, `commentary` or `final_answer`):
+  a message marked commentary, a message followed by another one, or a message followed by a tool
+  call is a note (`Codex.sealNote` turns the open text into a step and the next message starts
+  empty); the last message of a response without calls is the answer. Reasoning summary deltas
+  give the status heading (the first **bold** text, as the Codex CLI's status line); each tool
+  call is an action step, running until its result comes back; `update_plan` is answered by the
+  engine itself ("Plan updated") and replaces the turn's plan step. The turn collects the calls
   of one response, and `turn.converse` loops: run the batch, append the round to the history, send
   again, until a response has no calls (cap `tools.max_rounds` = 24 per user message; at the cap the
   chat gets a notice and the unanswered calls are dropped). With `store:false` the whole item list is
   sent every time.
-- **History.** `wire.Message.role` is `user`, `assistant`, `tool_call` or `tool_output`; the tool
-  kinds carry `call_id` (and `name` for calls) next to `text` (arguments / result). A round is
-  appended atomically after the UI answered, as assistant text, then every call, then every output,
-  so a call never lacks its output. Items are echoed as `{"type":"function_call","call_id","name",
+- **History.** `wire.Message.role` is `user`, `assistant`, `tool_call`, `tool_output` or
+  `reasoning`; the tool kinds carry `call_id` (and `name` for calls) next to `text` (arguments /
+  result); assistant messages carry their phase and are echoed with it; reasoning items are kept as
+  `{"type":"reasoning","summary":[...],"encrypted_content":"..."}` (no id) and sent back only while
+  reasoning is on. A round is appended atomically after the UI answered, in the response's own
+  order (reasoning, notes, each call followed by its output), so a call never lacks its output. Items are echoed as `{"type":"function_call","call_id","name",
   "arguments"}` and `{"type":"function_call_output","call_id","output"}` (no item ids). Compaction
   summarizes everything before the last user message and keeps the current turn's items untouched.
   Token estimates add call arguments, names and outputs.

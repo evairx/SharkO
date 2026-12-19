@@ -86,6 +86,7 @@ pub fn paint(f: *const paint_mod.Frame) void {
         if (!s.isSelected(id)) select.hover(&sf, id);
     }
     select.outlines(&sf);
+    select.editing(&sf);
     const t = pick.target(s);
     if (t) |tg| {
         if (!(d.mode == .move and d.started)) select.handles(&sf, tg);
