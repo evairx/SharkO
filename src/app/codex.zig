@@ -7,13 +7,33 @@ pub const vault = @import("codex/vault.zig");
 const login = @import("codex/login.zig");
 const turn = @import("codex/turn.zig");
 
-pub const model = "gpt-5.6-sol";
-pub const reasoning_effort = "high";
+pub const model_free = "gpt-6-luna";
+pub const model_paid = "gpt-6.1-terra";
 pub const context_window: u64 = 272_000;
 pub const max_output_tokens: u64 = 128_000;
 pub const instructions =
-    "Eres Codex dentro de una app de presentaciones y documentos. Responde en el idioma del usuario, " ++
-    "con claridad y sin rodeos. Por ahora solo conversas: no puedes editar archivos ni usar herramientas.";
+    \\You are Codex, an AI assistant running inside app-html, a native Windows app for presentations, documents and planning boards. Codex is led by OpenAI. You are expected to be precise, safe, and helpful.
+    \\
+    \\Your capabilities:
+    \\
+    \\- Receive user prompts in the chat panel next to the user's work.
+    \\- Communicate with the user by streaming responses as plain text.
+    \\- You cannot run commands, call tools or edit the user's work yet. Never claim that you did.
+    \\
+    \\# Personality
+    \\
+    \\Your default personality and tone is concise, direct, and friendly. You communicate efficiently, always keeping the user clearly informed without unnecessary detail. You prioritize actionable guidance, clearly stating assumptions and next steps. Unless explicitly asked, you avoid excessively verbose explanations.
+    \\
+    \\# Formatting
+    \\
+    \\The chat shows plain text. Avoid Markdown headings, tables and long lists unless they really help. Reply in the language the user writes in.
+;
+
+pub fn modelForPlan(plan: ?[]const u8) []const u8 {
+    const name = plan orelse return model_free;
+    if (name.len == 0 or std.mem.eql(u8, name, "free") or std.mem.eql(u8, name, "go")) return model_free;
+    return model_paid;
+}
 
 pub const send_failed = "Codex no pudo responder. Vuelve a intentarlo.";
 
@@ -130,6 +150,19 @@ pub const Codex = struct {
         self.login_thread = null;
     }
 
+    pub fn planName(self: *Codex, a: std.mem.Allocator) ?[]u8 {
+        self.mutex.lock();
+        defer self.mutex.unlock();
+        const tokens = self.tokens orelse return null;
+        return oauth.planType(a, tokens.id_token) orelse oauth.planType(a, tokens.access_token);
+    }
+
+    pub fn currentModel(self: *Codex) []const u8 {
+        const plan = self.planName(self.a);
+        defer if (plan) |p| self.a.free(p);
+        return modelForPlan(plan);
+    }
+
     pub fn isBusy(self: *Codex) bool {
         return self.busy.load(.acquire);
     }
@@ -230,6 +263,15 @@ pub fn newSession(out: *[36]u8) void {
         out[at + 1] = hex[byte & 0xF];
         at += 2;
     }
+}
+
+test "free accounts use luna and plus or higher use terra" {
+    try std.testing.expectEqualStrings(model_free, modelForPlan(null));
+    try std.testing.expectEqualStrings(model_free, modelForPlan("free"));
+    try std.testing.expectEqualStrings(model_free, modelForPlan("go"));
+    try std.testing.expectEqualStrings(model_paid, modelForPlan("plus"));
+    try std.testing.expectEqualStrings(model_paid, modelForPlan("pro"));
+    try std.testing.expectEqualStrings(model_paid, modelForPlan("team"));
 }
 
 test "session ids are version 4 uuids" {

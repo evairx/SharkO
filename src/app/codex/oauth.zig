@@ -164,6 +164,15 @@ pub fn accountId(a: std.mem.Allocator, jwt: []const u8) ?[]u8 {
     return a.dupe(u8, found orelse return null) catch null;
 }
 
+pub fn planType(a: std.mem.Allocator, jwt: []const u8) ?[]u8 {
+    const parsed = decodeClaims(a, jwt) orelse return null;
+    defer parsed.deinit();
+    if (parsed.value != .object) return null;
+    const auth = parsed.value.object.get("https://api.openai.com/auth") orelse return null;
+    if (auth != .object) return null;
+    return a.dupe(u8, stringOf(auth.object.get("chatgpt_plan_type")) orelse return null) catch null;
+}
+
 pub const Tokens = struct {
     access_token: []u8,
     refresh_token: []u8,
@@ -312,6 +321,12 @@ test "jwt claims give the expiry and the chatgpt account" {
     defer a.free(second);
     try testing.expectEqualStrings("acc-2", second);
     try testing.expect(accountId(a, "not-a-jwt") == null);
+    const paid = try testJwt(a, "{\"https://api.openai.com/auth\":{\"chatgpt_plan_type\":\"plus\"}}");
+    defer a.free(paid);
+    const plan = planType(a, paid).?;
+    defer a.free(plan);
+    try testing.expectEqualStrings("plus", plan);
+    try testing.expect(planType(a, jwt) == null);
 }
 
 test "a refresh reply without a new refresh token keeps the old one" {
