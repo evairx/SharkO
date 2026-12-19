@@ -46,7 +46,7 @@ pub fn areaHeight(stage_w: f32, canvas_w: f32, canvas_h: f32, left: f32, right: 
 
 test "the area height follows the slide fitted to the stage width" {
     try std.testing.expectEqual(@as(f32, 1150), areaHeight(1952, 1920, 1080, 16, 16, 60, 10));
-    try std.testing.expectEqual(@as(f32, 635), areaHeight(992, 1920, 1080, 16, 16, 60, 10));
+    try std.testing.expectEqual(@as(f32, 610), areaHeight(992, 1920, 1080, 16, 16, 60, 10));
 }
 
 test "the gap below the slide is constant at any stage width" {
