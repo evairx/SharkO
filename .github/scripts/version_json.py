@@ -62,7 +62,8 @@ def main():
                 current = {}
         have = key(current.get("version")) if current.get("channel") == channel else None
         if have and have > key(version):
-            sys.exit(f"version.json ya dice {current['version']}, más nueva que {version}: no lo piso")
+            print(f"version.json ya dice {current['version']}, más nueva que {version}: no lo piso")
+            return
 
     assets = []
     for name in ASSETS:
