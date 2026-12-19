@@ -170,6 +170,9 @@ src/app/
                       (only the user's messages sit in bubbles), pumped from scene.zig
                       `paintOcean` every frame; in dev builds it writes the plan, the model, the
                       system prompt and every error to the dev console
+    chat_media.zig    Thumbnails and file chips inside the sent user bubbles of the chat sidebar
+                      (one slot per chat row, shifted with the rows) and the file lists that
+                      home and sidebar submits hand to codex_chat.afterUserMessage
     codex_live.zig    The reply being written: shows the status row until the first text, then
                       types the received text in smoothly (exponential catch-up with a minimum
                       speed, never splitting a UTF-8 character)
@@ -190,7 +193,13 @@ src/app/
                       prompt and summary prefix). Model by plan, from the JWT claim
                       chatgpt_plan_type: free and go (or no plan) use gpt-6-luna, plus and higher
                       use gpt-6.1-terra. The system prompt is one short Codex persona line.
-                      vault.zig keeps data\codex_auth.bin
+                      vault.zig keeps data\codex_auth.bin. attach.zig turns the attached files of
+                      a message into wire.Part values on the worker thread: images go out as
+                      input_image data URLs (PNG or JPEG up to 2048 px kept as is, otherwise
+                      decoded with GDI+, scaled and re-encoded as PNG), text files (txt, md, csv,
+                      json, code...) as an extra input_text part capped at 100 KB, other files as
+                      a short note with the name. wire.Message owns its parts (deinit frees
+                      them) and an image counts as a fixed 1500 tokens in the compaction estimate
     slides.zig, slides/   Presentaciones mode (state, paint, input, overlay, text edit, toolbar, shell)
       toolbar.zig, toolbar/  Floating element toolbar, painted immediate-mode on the canvas after the
                       overlay: bar.zig/bar_items.zig (rows per element kind, text paging), menus.zig

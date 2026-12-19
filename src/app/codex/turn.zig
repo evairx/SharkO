@@ -4,6 +4,7 @@ const oauth = @import("oauth.zig");
 const http = @import("http.zig");
 const wire = @import("wire.zig");
 const compact = @import("compact.zig");
+const attach = @import("attach.zig");
 const vault = @import("vault.zig");
 
 const host = "chatgpt.com";
@@ -45,19 +46,22 @@ fn failureText(self: *codex.Codex, err: Failure, buf: []u8) []const u8 {
     return std.fmt.bufPrint(buf, "{s} ({s})", .{ base, self.error_detail[0..self.error_detail_len] }) catch base;
 }
 
-pub fn run(self: *codex.Codex, text: []u8) void {
+pub fn run(self: *codex.Codex, text: []u8, files: []wire.FileRef) void {
     const a = self.a;
     self.error_detail_len = 0;
-    self.history.append(a, .{ .role = .user, .text = text }) catch {
-        a.free(text);
+    const user_message = wire.Message{ .role = .user, .text = text, .parts = attach.prepare(a, files) };
+    attach.freeRefs(a, files);
+    self.history.append(a, user_message) catch {
+        user_message.deinit(a);
         self.finishTurn(msg_failed);
         return;
     };
-    self.chars_since_usage += text.len;
+    const chars = user_message.estimateChars();
+    self.chars_since_usage += chars;
     converse(self) catch |err| {
         const popped = self.history.pop();
-        if (popped) |m| a.free(m.text);
-        self.chars_since_usage -|= text.len;
+        if (popped) |m| m.deinit(a);
+        self.chars_since_usage -|= chars;
         var buf: [600]u8 = undefined;
         self.finishTurn(failureText(self, err, &buf));
         return;
@@ -129,7 +133,7 @@ fn compactIfNeeded(self: *codex.Codex, forced: bool) Failure!void {
         _ = self.reply_seq.fetchAdd(1, .acq_rel);
     }
     const latest = self.history.pop().?;
-    defer self.history.append(self.a, latest) catch self.a.free(latest.text);
+    defer self.history.append(self.a, latest) catch latest.deinit(self.a);
     summarize(self) catch |err| {
         self.tracker.recordFailure(nowMs());
         if (err == error.Canceled) return error.Canceled;
@@ -153,7 +157,7 @@ fn summarize(self: *codex.Codex) Failure!void {
     };
     if (std.mem.trim(u8, collector.text.items, " \t\r\n").len == 0) return error.Rejected;
     const summary = compact.summaryMessage(a, collector.text.items) catch return error.OutOfMemory;
-    for (self.history.items) |m| a.free(m.text);
+    for (self.history.items) |m| m.deinit(a);
     self.history.clearRetainingCapacity();
     self.history.append(a, .{ .role = .user, .text = summary }) catch {
         a.free(summary);

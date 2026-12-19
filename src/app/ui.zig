@@ -8,6 +8,7 @@ const dev_console_impl = @import("ui/dev_console.zig");
 const attachments = @import("ui/attachments.zig");
 const picker = @import("ui/picker.zig");
 const chat = @import("ui/chat.zig");
+const chat_media = @import("ui/chat_media.zig");
 const scene = @import("ui/scene.zig");
 const slides_mod = @import("ui/slides.zig");
 const view_impl = @import("ui/view.zig");
@@ -180,6 +181,7 @@ fn runApp(console: DevConsole) !void {
     for (&state.chat_texts) |*chat_text| chat_text.* = ui.stores([]const u8, a, "");
     for (&state.chat_visible) |*visible| visible.* = ui.stores(bool, a, false);
     for (&state.chat_agent) |*agent| agent.* = ui.stores(bool, a, false);
+    for (&state.chat_media) |*slot| slot.* = chat_media.Slot.init(a);
     for (&state.chat_file_names) |*name| name.* = ui.stores([]const u8, a, "");
     for (&state.chat_file_visible) |*visible| visible.* = ui.stores(bool, a, false);
     for (&state.chat_file_is_image) |*is_image| is_image.* = ui.stores(bool, a, false);

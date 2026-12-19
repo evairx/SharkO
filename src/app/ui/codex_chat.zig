@@ -27,6 +27,7 @@ pub const CodexUi = struct {
     live: codex_live.Live,
     prompt_logged: bool = false,
     pending: ?[]u8 = null,
+    pending_files: []codex.wire.FileRef = &.{},
 
     pub fn init(a: std.mem.Allocator) CodexUi {
         return .{
@@ -40,8 +41,7 @@ pub const CodexUi = struct {
 
     pub fn deinit(self: *CodexUi) void {
         self.engine.deinit();
-        if (self.pending) |p| self.engine.a.free(p);
-        self.pending = null;
+        self.dropPending();
         self.login_busy.deinit();
         self.login_error.deinit();
         self.error_shown.deinit();
@@ -56,6 +56,8 @@ pub const CodexUi = struct {
     fn dropPending(self: *CodexUi) void {
         if (self.pending) |p| self.engine.a.free(p);
         self.pending = null;
+        codex.attach.freeRefs(self.engine.a, self.pending_files);
+        self.pending_files = &.{};
     }
 };
 
@@ -78,9 +80,9 @@ fn logConversationStart(state: *AppState) void {
     log(state, "system prompt:\n", codex.instructions);
 }
 
-fn sendToCodex(state: *AppState, text: []const u8) bool {
+fn sendToCodex(state: *AppState, text: []const u8, files: []const codex.wire.FileRef) bool {
     logConversationStart(state);
-    return state.codex_ui.engine.send(text);
+    return state.codex_ui.engine.send(text, files);
 }
 
 pub fn codexChosen(state: *AppState) bool {
@@ -123,8 +125,8 @@ pub fn restart(state: *AppState) void {
     c.prompt_logged = false;
 }
 
-pub fn afterUserMessage(state: *AppState, text: []const u8) void {
-    if (!codexChosen(state) or text.len == 0) return;
+pub fn afterUserMessage(state: *AppState, text: []const u8, files: []const codex.wire.FileRef) void {
+    if (!codexChosen(state) or (text.len == 0 and files.len == 0)) return;
     const c = &state.codex_ui;
     chat.appendAgentChat(state, "");
     codex_live.start(state);
@@ -132,7 +134,8 @@ pub fn afterUserMessage(state: *AppState, text: []const u8) void {
     if (!c.engine.hasCredentials()) {
         c.dropPending();
         c.pending = state.a.dupe(u8, text) catch null;
-        if (c.pending == null or !c.engine.startLogin()) {
+        c.pending_files = codex.attach.dupeRefs(state.a, files) catch &.{};
+        if (c.pending == null or (c.pending_files.len != files.len) or !c.engine.startLogin()) {
             c.dropPending();
             finishLive(state, login_start_failed);
             return;
@@ -141,7 +144,7 @@ pub fn afterUserMessage(state: *AppState, text: []const u8) void {
         codex_live.showText(state, text_signing_in);
         return;
     }
-    if (!sendToCodex(state, text)) finishLive(state, codex.send_failed);
+    if (!sendToCodex(state, text, files)) finishLive(state, codex.send_failed);
 }
 
 fn finishLive(state: *AppState, text: []const u8) void {
@@ -192,10 +195,11 @@ fn loginDone(state: *AppState, result: codex.LoginResult) void {
     c.login_busy.set(false);
     if (c.pending) |text| {
         c.pending = null;
+        defer c.dropPending();
         defer state.a.free(text);
         if (failure) |message| {
             finishLive(state, message);
-        } else if (sendToCodex(state, text)) {
+        } else if (sendToCodex(state, text, c.pending_files)) {
             codex_live.start(state);
             c.seen_seq = c.engine.reply_seq.load(.acquire);
         } else {
