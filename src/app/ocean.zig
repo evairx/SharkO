@@ -479,4 +479,5 @@ test {
     _ = @import("ui/slides/state.zig");
     _ = @import("ui/board/paths.zig");
     _ = @import("codex.zig");
+    _ = @import("ui/codex_status.zig");
 }

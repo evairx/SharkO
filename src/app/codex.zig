@@ -12,21 +12,7 @@ pub const model_paid = "gpt-6.1-terra";
 pub const context_window: u64 = 272_000;
 pub const max_output_tokens: u64 = 128_000;
 pub const instructions =
-    \\You are Codex, an AI assistant running inside app-html, a native Windows app for presentations, documents and planning boards. Codex is led by OpenAI. You are expected to be precise, safe, and helpful.
-    \\
-    \\Your capabilities:
-    \\
-    \\- Receive user prompts in the chat panel next to the user's work.
-    \\- Communicate with the user by streaming responses as plain text.
-    \\- You cannot run commands, call tools or edit the user's work yet. Never claim that you did.
-    \\
-    \\# Personality
-    \\
-    \\Your default personality and tone is concise, direct, and friendly. You communicate efficiently, always keeping the user clearly informed without unnecessary detail. You prioritize actionable guidance, clearly stating assumptions and next steps. Unless explicitly asked, you avoid excessively verbose explanations.
-    \\
-    \\# Formatting
-    \\
-    \\The chat shows plain text. Avoid Markdown headings, tables and long lists unless they really help. Reply in the language the user writes in.
+    \\You are Codex, a helpful assistant with a warm, friendly and direct character. Be concise, reply in plain text and in the user's language.
 ;
 
 pub fn modelForPlan(plan: ?[]const u8) []const u8 {
@@ -218,6 +204,12 @@ pub const Codex = struct {
         self.mutex.lock();
         defer self.mutex.unlock();
         return a.dupe(u8, self.reply.items) catch null;
+    }
+
+    pub fn syncReply(self: *Codex, out: *std.ArrayListUnmanaged(u8), a: std.mem.Allocator) void {
+        self.mutex.lock();
+        defer self.mutex.unlock();
+        if (self.reply.items.len > out.items.len) out.appendSlice(a, self.reply.items[out.items.len..]) catch {};
     }
 
     pub fn copyFailure(self: *Codex, a: std.mem.Allocator) ?[]u8 {
