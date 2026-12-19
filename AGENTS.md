@@ -50,8 +50,10 @@ An **AI IDE for presentations and documents**, in the spirit of Canva, as one na
   AI provider APIs. The one exception is **Codex**: the app signs in with the user's ChatGPT
   account over OAuth (PKCE, local callback on `localhost:1455`), the same flow the Codex CLI uses,
   and talks to the ChatGPT Codex backend directly (`src/app/codex/`, see
-  `docs/APP_ARCHITECTURE.md`). Today the Codex chat is plain conversation with automatic context
-  compaction; the app will expose its tools to the agents over MCP later.
+  `docs/APP_ARCHITECTURE.md`). Codex chat is plain conversation with automatic context
+  compaction everywhere except the Presentaciones screen, where Codex also gets function tools to
+  edit the open presentation (slides, text, shapes, SVG, images, colors; see
+  `docs/APP_ARCHITECTURE.md`). Exposing the app's tools to the other agents over MCP comes later.
 - Three work modes on the second screen, next to the chat (right side):
   - **Presentaciones**: native slide editor (`src/app/ui/slides/`) over our own deck model
     (`src/deck/`), saved to `data\decks.db`, exported with our own PPTX compiler

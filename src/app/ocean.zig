@@ -482,4 +482,8 @@ test {
     _ = @import("ui/codex_status.zig");
     _ = @import("ui/attachment_preview.zig");
     _ = @import("ui/chat_scroll.zig");
+    _ = @import("ui/codex_deck_args.zig");
+    _ = @import("ui/codex_deck_read.zig");
+    _ = @import("ui/codex_deck_tools.zig");
+    _ = @import("ui/codex_deck_host.zig");
 }

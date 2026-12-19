@@ -5,6 +5,8 @@ pub const wire = @import("codex/wire.zig");
 pub const compact = @import("codex/compact.zig");
 pub const attach = @import("codex/attach.zig");
 pub const vault = @import("codex/vault.zig");
+pub const tools = @import("codex/tools.zig");
+pub const bridge = @import("codex/bridge.zig");
 const login = @import("codex/login.zig");
 const turn = @import("codex/turn.zig");
 
@@ -15,6 +17,7 @@ pub const max_output_tokens: u64 = 128_000;
 pub const instructions =
     \\You are Codex, a helpful assistant with a warm, friendly and direct character. Be concise, reply in plain text and in the user's language.
 ;
+pub const instructions_deck = instructions ++ "\n\n" ++ tools.deck_prompt;
 
 pub fn modelForPlan(plan: ?[]const u8) []const u8 {
     const name = plan orelse return model_free;
@@ -26,7 +29,7 @@ pub const send_failed = "Codex no pudo responder. Vuelve a intentarlo.";
 
 pub const LoginResult = enum(u8) { none, ok, canceled, failed };
 
-pub const Phase = enum(u8) { idle, thinking, compacting, streaming, done, failed };
+pub const Phase = enum(u8) { idle, thinking, compacting, streaming, done, failed, editing };
 
 pub const Codex = struct {
     a: std.mem.Allocator,
@@ -43,6 +46,8 @@ pub const Codex = struct {
     turn_thread: ?std.Thread = null,
     turn_http: http.Cancel = .{},
     busy: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
+    tools_on: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
+    bridge: bridge.Bridge = .{},
     phase: std.atomic.Value(Phase) = std.atomic.Value(Phase).init(.idle),
     reply: std.ArrayListUnmanaged(u8) = .{},
     reply_seq: std.atomic.Value(u32) = std.atomic.Value(u32).init(0),
@@ -172,6 +177,7 @@ pub const Codex = struct {
         self.phase.store(.thinking, .release);
         _ = self.reply_seq.fetchAdd(1, .acq_rel);
         self.turn_http.arm();
+        self.bridge.reset();
         self.busy.store(true, .release);
         self.turn_thread = std.Thread.spawn(.{}, turn.run, .{ self, owned, refs }) catch {
             self.busy.store(false, .release);
@@ -183,8 +189,13 @@ pub const Codex = struct {
         return true;
     }
 
+    pub fn setTools(self: *Codex, on: bool) void {
+        self.tools_on.store(on, .release);
+    }
+
     pub fn stopTurn(self: *Codex) void {
         self.turn_http.cancel();
+        self.bridge.abort();
         if (self.turn_thread) |thread| {
             thread.join();
             self.turn_thread = null;
@@ -230,6 +241,11 @@ pub const Codex = struct {
         self.reply.appendSlice(self.a, bytes) catch {};
         self.mutex.unlock();
         self.phase.store(.streaming, .release);
+        _ = self.reply_seq.fetchAdd(1, .acq_rel);
+    }
+
+    pub fn setPhase(self: *Codex, phase: Phase) void {
+        self.phase.store(phase, .release);
         _ = self.reply_seq.fetchAdd(1, .acq_rel);
     }
 
@@ -286,6 +302,8 @@ test {
     _ = compact;
     _ = attach;
     _ = vault;
+    _ = tools;
+    _ = bridge;
     _ = @import("codex/loopback.zig");
     _ = turn;
 }

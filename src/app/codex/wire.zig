@@ -1,7 +1,7 @@
 const std = @import("std");
 const compact = @import("compact.zig");
 
-pub const Role = enum { user, assistant };
+pub const Role = enum { user, assistant, tool_call, tool_output };
 
 pub const PartKind = enum { image, text };
 
@@ -20,18 +20,28 @@ pub const Message = struct {
     role: Role,
     text: []u8,
     parts: []Part = &.{},
+    call_id: []const u8 = "",
+    name: []const u8 = "",
 
     pub fn deinit(self: Message, a: std.mem.Allocator) void {
         for (self.parts) |part| a.free(part.data);
         if (self.parts.len > 0) a.free(self.parts);
         a.free(self.text);
+        a.free(self.call_id);
+        a.free(self.name);
     }
 
     pub fn estimateChars(self: Message) usize {
-        var total = self.text.len;
+        var total = self.text.len + self.call_id.len + self.name.len;
         for (self.parts) |part| total += if (part.kind == .image) compact.image_chars else part.data.len;
         return total;
     }
+};
+
+pub const Call = struct {
+    call_id: []const u8,
+    name: []const u8,
+    arguments: []const u8,
 };
 
 pub const Usage = struct {
@@ -47,11 +57,14 @@ pub const Event = union(enum) {
     delta: []const u8,
     completed: Usage,
     failed: []const u8,
+    call: Call,
 };
 
 pub const Settings = struct {
     model: []const u8,
     instructions: []const u8,
+    tools: []const u8 = "[]",
+    tool_choice: []const u8 = "auto",
 };
 
 pub fn writeJsonString(out: *std.ArrayListUnmanaged(u8), a: std.mem.Allocator, s: []const u8) !void {
@@ -114,6 +127,28 @@ fn writeMessage(out: *std.ArrayListUnmanaged(u8), a: std.mem.Allocator, role: Ro
     try out.appendSlice(a, "]}");
 }
 
+fn writeItem(out: *std.ArrayListUnmanaged(u8), a: std.mem.Allocator, m: Message) !void {
+    switch (m.role) {
+        .user, .assistant => try writeMessage(out, a, m.role, m.text, m.parts),
+        .tool_call => {
+            try out.appendSlice(a, "{\"type\":\"function_call\",\"call_id\":");
+            try writeJsonString(out, a, m.call_id);
+            try out.appendSlice(a, ",\"name\":");
+            try writeJsonString(out, a, m.name);
+            try out.appendSlice(a, ",\"arguments\":");
+            try writeJsonString(out, a, m.text);
+            try out.append(a, '}');
+        },
+        .tool_output => {
+            try out.appendSlice(a, "{\"type\":\"function_call_output\",\"call_id\":");
+            try writeJsonString(out, a, m.call_id);
+            try out.appendSlice(a, ",\"output\":");
+            try writeJsonString(out, a, m.text);
+            try out.append(a, '}');
+        },
+    }
+}
+
 pub fn buildRequest(a: std.mem.Allocator, settings: Settings, messages: []const Message, extra_user: ?[]const u8) ![]u8 {
     var out = std.ArrayListUnmanaged(u8){};
     errdefer out.deinit(a);
@@ -126,7 +161,7 @@ pub fn buildRequest(a: std.mem.Allocator, settings: Settings, messages: []const 
     for (messages) |m| {
         if (!first) try out.append(a, ',');
         first = false;
-        try writeMessage(&out, a, m.role, m.text, m.parts);
+        try writeItem(&out, a, m);
     }
     if (extra_user) |text| {
         if (!first) try out.append(a, ',');
@@ -134,7 +169,11 @@ pub fn buildRequest(a: std.mem.Allocator, settings: Settings, messages: []const 
         try writeMessage(&out, a, .user, text, &.{});
     }
     if (first) try writeMessage(&out, a, .user, "", &.{});
-    try out.appendSlice(a, "],\"tools\":[],\"tool_choice\":\"auto\",\"parallel_tool_calls\":false,\"store\":false,\"stream\":true}");
+    try out.appendSlice(a, "],\"tools\":");
+    try out.appendSlice(a, settings.tools);
+    try out.appendSlice(a, ",\"tool_choice\":");
+    try writeJsonString(&out, a, settings.tool_choice);
+    try out.appendSlice(a, ",\"parallel_tool_calls\":false,\"store\":false,\"stream\":true}");
     return out.toOwnedSlice(a);
 }
 
@@ -238,6 +277,13 @@ pub fn interpret(a: std.mem.Allocator, payload: []const u8, handler: Handler) !v
         handler.on_event(handler.ctx, .{ .completed = usage });
     } else if (std.mem.eql(u8, kind, "response.failed") or std.mem.eql(u8, kind, "error")) {
         handler.on_event(handler.ctx, .{ .failed = if (std.mem.indexOf(u8, payload, "context_length_exceeded") != null) "context_length_exceeded" else errorMessage(root) });
+    } else if (std.mem.eql(u8, kind, "response.output_item.done")) {
+        const item = field(root, "item") orelse return;
+        const item_type = stringField(item, "type") orelse return;
+        if (!std.mem.eql(u8, item_type, "function_call")) return;
+        const name = stringField(item, "name") orelse return;
+        const call_id = stringField(item, "call_id") orelse return;
+        handler.on_event(handler.ctx, .{ .call = .{ .call_id = call_id, .name = name, .arguments = stringField(item, "arguments") orelse "" } });
     }
 }
 
@@ -258,6 +304,8 @@ const Collector = struct {
     text: std.ArrayListUnmanaged(u8) = .{},
     usage: ?Usage = null,
     failed: ?[]const u8 = null,
+    calls: usize = 0,
+    last_call: ?Call = null,
 
     fn on(raw: *anyopaque, event: Event) void {
         const self: *Collector = @ptrCast(@alignCast(raw));
@@ -265,6 +313,10 @@ const Collector = struct {
             .delta => |d| self.text.appendSlice(testing.allocator, d) catch {},
             .completed => |u| self.usage = u,
             .failed => |m| self.failed = if (std.mem.eql(u8, m, "context_length_exceeded")) "overflow" else "failed",
+            .call => |c| {
+                self.calls += 1;
+                self.last_call = c;
+            },
         }
     }
 };
@@ -370,4 +422,44 @@ test "error detail reads the API message" {
     defer a.free(detail);
     try testing.expectEqualStrings("Rate limit reached", detail);
     try testing.expect(errorDetail(a, "not json") == null);
+}
+
+test "request body sends tools and echoes function calls with their outputs" {
+    const a = testing.allocator;
+    var user = "Pon un título".*;
+    var args = "{\"text\":\"Hola\"}".*;
+    var result = "{\"ok\":true}".*;
+    const messages = [_]Message{
+        .{ .role = .user, .text = &user },
+        .{ .role = .tool_call, .text = &args, .call_id = "call_1", .name = "add_text" },
+        .{ .role = .tool_output, .text = &result, .call_id = "call_1" },
+    };
+    const tools = "[{\"type\":\"function\",\"name\":\"get_deck\",\"description\":\"d\",\"strict\":false,\"parameters\":{\"type\":\"object\",\"properties\":{}}}]";
+    const body = try buildRequest(a, .{ .model = "m", .instructions = "i", .tools = tools, .tool_choice = "none" }, &messages, null);
+    defer a.free(body);
+    const expected =
+        \\{"model":"m","instructions":"i","input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"Pon un título"}]},{"type":"function_call","call_id":"call_1","name":"add_text","arguments":"{\"text\":\"Hola\"}"},{"type":"function_call_output","call_id":"call_1","output":"{\"ok\":true}"}],"tools":[{"type":"function","name":"get_deck","description":"d","strict":false,"parameters":{"type":"object","properties":{}}}],"tool_choice":"none","parallel_tool_calls":false,"store":false,"stream":true}
+    ;
+    try testing.expectEqualStrings(expected, body);
+    const parsed = try std.json.parseFromSlice(std.json.Value, a, body, .{});
+    parsed.deinit();
+}
+
+test "a function call output item becomes a call event and other items are ignored" {
+    const a = testing.allocator;
+    var parser = SseParser{};
+    defer parser.deinit(a);
+    var got = Collector{};
+    defer got.text.deinit(a);
+    const handler = Handler{ .ctx = &got, .on_event = Collector.on };
+    const stream =
+        "data: {\"type\":\"response.output_item.added\",\"item\":{\"type\":\"function_call\",\"call_id\":\"x\",\"name\":\"n\",\"arguments\":\"\"}}\n\n" ++
+        "data: {\"type\":\"response.output_item.done\",\"item\":{\"type\":\"message\",\"role\":\"assistant\"}}\n\n" ++
+        "data: {\"type\":\"response.output_item.done\",\"item\":{\"type\":\"function_call\",\"id\":\"fc_1\",\"call_id\":\"call_9\",\"name\":\"add_slide\",\"arguments\":\"{\\\"after\\\":2}\"}}\n\n";
+    var i: usize = 0;
+    while (i < stream.len) : (i += 11) try parser.feed(a, stream[i..@min(i + 11, stream.len)], handler);
+    try testing.expectEqual(@as(usize, 1), got.calls);
+    try testing.expectEqualStrings("call_9", got.last_call.?.call_id);
+    try testing.expectEqualStrings("add_slide", got.last_call.?.name);
+    try testing.expectEqualStrings("{\"after\":2}", got.last_call.?.arguments);
 }
