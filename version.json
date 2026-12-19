@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "channel": "canary",
-  "version": "0.1.0-canary.19",
-  "tag": "v0.1.0-canary.19",
-  "commit": "565c0c7b21546aab663cd1955397500866cf1e35",
-  "published_at": "2026-12-19T16:57:48Z",
+  "version": "0.1.0-canary.20",
+  "tag": "v0.1.0-canary.20",
+  "commit": "581df5e8be8fb3e81a0cd385b7e35fb755876bf5",
+  "published_at": "2026-12-19T17:39:35Z",
   "contracts": {
     "exe_contract": 2,
     "min_exe": 1,
@@ -13,32 +13,32 @@
   },
   "assets": [
     {
-      "name": "SharkO-0.1.0-canary.19-windows-x64.exe",
+      "name": "SharkO-0.1.0-canary.20-windows-x64.exe",
       "file": "app.exe",
       "size": 200704,
-      "sha256": "e0272d7479287ed755cb5664840eb2bfb61deb4fe59acd8406efdda0297e1660",
-      "url": "https://github.com/evairx/SharkO/releases/download/v0.1.0-canary.19/SharkO-0.1.0-canary.19-windows-x64.exe"
+      "sha256": "76a5e41acce7470b20830ba127ecfcaadc6ab26ea853f20010b68ae294721222",
+      "url": "https://github.com/evairx/SharkO/releases/download/v0.1.0-canary.20/SharkO-0.1.0-canary.20-windows-x64.exe"
     },
     {
       "name": "engine.dll",
       "file": "engine.dll",
       "size": 810496,
       "sha256": "16f332591faeffd813691d33cd907bb06488857c52e8948cac2052cc8ebaf556",
-      "url": "https://github.com/evairx/SharkO/releases/download/v0.1.0-canary.19/engine.dll"
+      "url": "https://github.com/evairx/SharkO/releases/download/v0.1.0-canary.20/engine.dll"
     },
     {
       "name": "core.dll",
       "file": "core.dll",
-      "size": 1853440,
-      "sha256": "2d8480c9a8a224c34906de3377d49dcf11c62113b79af763f93062bfc829dad8",
-      "url": "https://github.com/evairx/SharkO/releases/download/v0.1.0-canary.19/core.dll"
+      "size": 1855488,
+      "sha256": "5f4b1e092647ed9ed872787c03bf636dfbe3103eb0382d73bbfcdddc9ac8fb3f",
+      "url": "https://github.com/evairx/SharkO/releases/download/v0.1.0-canary.20/core.dll"
     },
     {
       "name": "assets.pak",
       "file": "assets.pak",
       "size": 1769216,
       "sha256": "4a17a5fb48ff3c25e3c1cd02bd3b422001bd771f12e0982237323841306ffa79",
-      "url": "https://github.com/evairx/SharkO/releases/download/v0.1.0-canary.19/assets.pak"
+      "url": "https://github.com/evairx/SharkO/releases/download/v0.1.0-canary.20/assets.pak"
     }
   ]
 }
