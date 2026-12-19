@@ -53,7 +53,7 @@ pub const Generator = struct {
 
     pub fn emitFile(self: *Generator) !void {
         const w = self.writer();
-        const title = self.opts.title orelse self.doc.title orelse "app-html";
+        const title = self.opts.title orelse self.doc.title orelse "SharkO";
         const width = self.opts.width orelse self.doc.width orelse 800;
         const height = self.opts.height orelse self.doc.height orelse 600;
 

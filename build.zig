@@ -9,7 +9,7 @@ pub fn build(b: *std.Build) void {
     const devtools = b.option(bool, "devtools", "Include F1 HUD and F2 DevTools panel") orelse true;
     const perflog_opt = b.option(bool, "perflog", "Write golayout.log performance log (never in launcher builds)") orelse devtools;
 
-    const app_name = b.option([]const u8, "name", "Output name of the app (default: app-html; the launcher's data folder under %LOCALAPPDATA% uses it)") orelse default_app_name;
+    const app_name = b.option([]const u8, "name", "Output name of the app (default: SharkO; the launcher's data folder under %LOCALAPPDATA% uses it: SharkO, SharkO-canary, SharkO-rc)") orelse default_app_name;
     const launcher = b.option(bool, "launcher", "Build the app as <name>.exe (first frame) + <name>.dll + <name>.pak") orelse false;
     const perflog = perflog_opt and !launcher;
     const launcher_title = b.option([]const u8, "launcher_title", "Window title of the launcher exe (the app's)") orelse "Crear un documento";
@@ -234,9 +234,20 @@ const d3d11_shader_parts = [_][]const u8{
 
 /// The app's sources and assets (ui.zig, fonts, models, logos) live here, next to the engine.
 const app_src_dir = "src/app";
-/// Kept as "app-html" so the exe/dll/pak names in bin/ and the launcher's data folder
-/// (%LOCALAPPDATA%\app-html-dev for dev builds) stay the same after the move into src/.
-const default_app_name = "app-html";
+const default_app_name = "SharkO";
+
+fn installedExe(env: []const u8) []const u8 {
+    if (std.mem.eql(u8, env, "canary")) return "SharkO Canary.exe";
+    if (std.mem.eql(u8, env, "rc")) return "SharkO RC.exe";
+    return "SharkO.exe";
+}
+
+fn legacyName(env: []const u8) []const u8 {
+    if (std.mem.eql(u8, env, "canary")) return "app-html-canary";
+    if (std.mem.eql(u8, env, "rc")) return "app-html-rc";
+    if (std.mem.eql(u8, env, "production")) return "app-html";
+    return "";
+}
 
 fn addMotorApp(
     b: *std.Build,
@@ -320,6 +331,8 @@ fn addLauncherApp(
     launcher_opts.addOption(i32, "window_height", window.height);
     launcher_opts.addOption([]const u8, "update_repo", update.repo);
     launcher_opts.addOption([]const u8, "update_env", update.env);
+    launcher_opts.addOption([]const u8, "exe_file", installedExe(update.env));
+    launcher_opts.addOption([]const u8, "legacy_name", legacyName(update.env));
     launcher_opts.addOption(u16, "exe_contract", update.exe_contract);
     launcher_opts.addOption(u32, "cache_ttl_s", update.cache_ttl_s);
     const launcher_opts_mod = launcher_opts.createModule();

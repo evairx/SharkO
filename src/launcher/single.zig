@@ -4,7 +4,13 @@ const opts = @import("launcher_options");
 const win = @import("single_window.zig");
 const legacy = @import("single_legacy.zig");
 
-const name = std.unicode.utf8ToUtf16LeStringLiteral("Local\\" ++ opts.app_name ++ "-instance");
+const name = instanceName(opts.app_name);
+const legacy_name = instanceName(opts.legacy_name);
+const has_legacy = opts.update_enabled and opts.legacy_name.len != 0;
+
+fn instanceName(comptime app: []const u8) [:0]const u16 {
+    return std.unicode.utf8ToUtf16LeStringLiteral("Local\\" ++ app ++ "-instance");
+}
 
 const error_already_exists: u32 = 183;
 const page_readwrite: u32 = 0x04;
@@ -16,6 +22,7 @@ const parent_wait_ms: u32 = 30_000;
 const max_tries: u32 = 40;
 
 var mapping: ?w.HANDLE = null;
+var legacy_mapping: ?w.HANDLE = null;
 
 const Claim = union(enum) {
     mine,
@@ -24,11 +31,15 @@ const Claim = union(enum) {
 
 pub fn claimOrFocus(after: u32) void {
     if (after != 0) waitExit(after, parent_wait_ms);
-    switch (claim()) {
-        .mine => if (legacy.find()) |h| {
-            win.raise(h);
-            w.ExitProcess(0);
-        },
+    focusIfTaken(claim(name, &mapping));
+    if (!has_legacy) return;
+    focusIfTaken(claim(legacy_name, &legacy_mapping));
+    if (legacy.find(opts.legacy_name)) |h| raiseAndExit(h);
+}
+
+fn focusIfTaken(c: Claim) void {
+    switch (c) {
+        .mine => {},
         .taken => |owner| {
             focus(owner);
             w.ExitProcess(0);
@@ -36,11 +47,16 @@ pub fn claimOrFocus(after: u32) void {
     }
 }
 
-fn claim() Claim {
+fn raiseAndExit(h: w.HWND) noreturn {
+    win.raise(h);
+    w.ExitProcess(0);
+}
+
+fn claim(object: [:0]const u16, keep: *?w.HANDLE) Claim {
     var tries: u32 = 0;
     while (tries < max_tries) : (tries += 1) {
         const anon: w.HANDLE = @ptrFromInt(@as(usize, @bitCast(w.INVALID_HANDLE_VALUE)));
-        const h = w.CreateFileMappingW(anon, null, page_readwrite, 0, @sizeOf(u32), name) orelse return .mine;
+        const h = w.CreateFileMappingW(anon, null, page_readwrite, 0, @sizeOf(u32), object) orelse return .mine;
         const existed = w.GetLastError() == error_already_exists;
         const view = w.MapViewOfFile(h, file_map_write, 0, 0, @sizeOf(u32)) orelse {
             if (existed) {
@@ -48,13 +64,13 @@ fn claim() Claim {
                 w.Sleep(step_ms);
                 continue;
             }
-            mapping = h;
+            keep.* = h;
             return .mine;
         };
         const slot: *u32 = @ptrCast(@alignCast(view));
         if (!existed) {
             @atomicStore(u32, slot, w.GetCurrentProcessId(), .release);
-            mapping = h;
+            keep.* = h;
             return .mine;
         }
         const owner = readOwner(slot);

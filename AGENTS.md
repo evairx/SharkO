@@ -110,15 +110,30 @@ another long-lived branch, tag scheme or channel. Nobody pushes directly to `can
 
 ### One app per channel
 
-The product is called SharkO, but the build names, binaries and data folders keep their current
-names (`app-html-canary`, `app-html-rc`, `app-html`, `core.dll`, `engine.dll`, `assets.pak`,
-`app-x86_64-windows.exe`). Renaming them is a separate decision of the developer: never rename them
-on your own.
+Names are fixed by the developer; never change them on your own:
 
-Each channel has its own exe, its own data folder and its own updates: the canary app
-(`%LOCALAPPDATA%\app-html-canary`) updates only to canary releases, the rc app
-(`%LOCALAPPDATA%\app-html-rc`) only to rc releases, and the production app
-(`%LOCALAPPDATA%\app-html`) only to production releases. Task branches publish nothing and
+| Channel      | Build name (`-Dname`) | Data folder                     | Installed exe        |
+| ------------ | --------------------- | ------------------------------- | -------------------- |
+| `canary`     | `SharkO-canary`       | `%LOCALAPPDATA%\SharkO-canary`  | `SharkO Canary.exe`  |
+| `rc`         | `SharkO-rc`           | `%LOCALAPPDATA%\SharkO-rc`      | `SharkO RC.exe`      |
+| `production` | `SharkO`              | `%LOCALAPPDATA%\SharkO`         | `SharkO.exe`         |
+
+- **Release assets** a user downloads carry the product, the version, the system and the
+  architecture, in that order: `SharkO-<version>-<os>-<arch>.<ext>`. Today only
+  `SharkO-<version>-windows-x64.exe` exists (`SharkO-0.1.0-canary.18-windows-x64.exe`); future
+  packages keep the pattern (`SharkO-<version>-windows-x64.msi`,
+  `SharkO-<version>-linux-x64.AppImage`, `SharkO-<version>-macos-arm64.dmg`). The files the exe
+  downloads by itself keep fixed names: `core.dll`, `engine.dll`, `assets.pak`.
+- **The installed exe has a fixed name per channel** (table above), so shortcuts, taskbar pins and
+  the single-instance lock survive every update. On its first start the downloaded exe renames
+  itself to that name in its own folder; updates replace that file.
+- Up to 0.1.0-canary.17 the names were `app-html-canary`, `app-html-rc` and `app-html`. On its
+  first start the exe moves the old data folder into the new one and keeps one instance per
+  channel against a still running old app (`docs/APP_ARCHITECTURE.md`, "One app per channel").
+
+Each channel has its own exe, its own data folder and its own updates: the canary app updates only
+to canary releases, the rc app only to rc releases, and the production app only to production
+releases. Task branches publish nothing and
 produce no downloadable build: the developer sees an agent's work in the canary app once its pull
 request is merged. Details in [`docs/APP_ARCHITECTURE.md`](docs/APP_ARCHITECTURE.md).
 
@@ -126,7 +141,8 @@ request is merged. Details in [`docs/APP_ARCHITECTURE.md`](docs/APP_ARCHITECTURE
 
 - Formats: `0.1.0` (production), `0.1.0-canary.3`, `0.1.0-rc.2`. The prerelease number always
   follows a dot (`canary.3`, never `canary3` or `canary-3`). Git tags are `v<version>`; a GitHub
-  release title is the version itself; the channel never appears in file names.
+  release title is the version itself; release asset names follow the pattern above, so the
+  version, and with it the channel, is part of the downloaded exe's name.
 - Order (what the updater uses): `0.1.0-canary.9 < 0.1.0-rc.1 < 0.1.0 < 0.1.1-canary.1`.
 - **Nobody types a version.** The release workflow (`.github/scripts/next_version.py`) reads the
   Conventional Commit types merged since the last production release and applies the highest bump:
@@ -349,13 +365,13 @@ zig build test-d3d11                          :: hidden-window Direct3D 11 pixel
 zig build test-engine -Dlauncher=true         :: engine.dll tests (decks store, versions)
 
 zig build -Doptimize=ReleaseSmall -Dgui -Ddevtools=false -Dperflog=false
-zig build -Dname=app-html-canary -Dlauncher=true -Dupdate_env=canary -Doptimize=ReleaseSmall -Dgui -Ddevtools=true -Dperflog=true
+zig build -Dname=SharkO-canary -Dlauncher=true -Dupdate_env=canary -Doptimize=ReleaseSmall -Dgui -Ddevtools=true -Dperflog=true
 ```
 
 `-Dname` decides the data folder under `%LOCALAPPDATA%` and the names of the files a build loads
-next to the exe: `app-html-canary`, `app-html-rc` and `app-html` (production). `-Dupdate_env` is
+next to the exe: `SharkO-canary`, `SharkO-rc` and `SharkO` (production). `-Dupdate_env` is
 the channel the exe updates from (`canary`, `rc`, `production`), that is, the branch whose
-`version.json` it reads. `-Dupdate_repo` is the GitHub repository (`evairx/SharkO`). Keep those
+`version.json` it reads; it also picks the installed exe name and the old data folder to move. `-Dupdate_repo` is the GitHub repository (`evairx/SharkO`). Keep those
 names.
 `-Dapp_version` is the release's semver (`0.1.0-canary.3`); it defaults to `0.0.0`, which turns
 updates off.

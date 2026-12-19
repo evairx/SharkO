@@ -54,15 +54,19 @@ Each release has four files:
 
 | File | Role |
 |---|---|
-| `app-x86_64-windows.exe` | Launcher: opens the window, draws the first frame on the CPU, picks the version to run and hands the window to the app. |
+| `SharkO-<version>-windows-x64.exe` | Launcher: opens the window, draws the first frame on the CPU, picks the version to run and hands the window to the app. |
 | `core.dll` | The app itself, drawn with Direct3D 11. |
 | `engine.dll` | SQLite: version cache, updates and the user's presentations. |
 | `assets.pak` | 3D models, Lato fonts and logos. |
 
-The user only downloads the exe. The first time it downloads the other three files; after that the
-app updates itself, checking every file's size and SHA-256. Each channel installs into its own
-folder under `%LOCALAPPDATA%` (`app-html-canary`, `app-html-rc`, `app-html`), so the three can live
-side by side. Architecture details: [`docs/APP_ARCHITECTURE.md`](docs/APP_ARCHITECTURE.md).
+The user only downloads the exe of their system. Downloadable files are named
+`SharkO-<version>-<os>-<arch>.<ext>` (today `SharkO-0.1.0-canary.18-windows-x64.exe`; later also
+`.msi`, `-linux-x64.AppImage` and `-macos-arm64.dmg` with the same pattern). On its first start the
+exe renames itself to a fixed name per channel (`SharkO Canary.exe`, `SharkO RC.exe`,
+`SharkO.exe`), so shortcuts and taskbar pins keep working, then downloads the other three files;
+after that the app updates itself, checking every file's size and SHA-256. Each channel installs
+into its own folder under `%LOCALAPPDATA%` (`SharkO-canary`, `SharkO-rc`, `SharkO`), so the three
+can live side by side. Architecture details: [`docs/APP_ARCHITECTURE.md`](docs/APP_ARCHITECTURE.md).
 
 ## Branches, versions and releases
 
@@ -113,7 +117,7 @@ zig build test-ocean
 zig build test-d3d11
 zig build test-engine -Dlauncher=true
 
-zig build -Dname=app-html-canary -Dlauncher=true -Dupdate_env=canary -Dapp_version=<version> -Doptimize=ReleaseSmall -Dgui -Ddevtools=true -Dperflog=true
+zig build -Dname=SharkO-canary -Dlauncher=true -Dupdate_env=canary -Dapp_version=<version> -Doptimize=ReleaseSmall -Dgui -Ddevtools=true -Dperflog=true
 ```
 
 A build without `-Dapp_version` is version `0.0.0`, which turns updates off.

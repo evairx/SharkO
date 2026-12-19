@@ -62,7 +62,7 @@ pub const DevConsole = dev_console_impl.DevConsole;
 pub fn main() void {
     runMain() catch |err| {
         if (build_options.gui) {
-            _ = w.MessageBoxW(null, w.utf16z("Error fatal al iniciar la aplicacion."), w.utf16z("app-html"), w.MB_OK | w.MB_ICONERROR);
+            _ = w.MessageBoxW(null, w.utf16z("Error fatal al iniciar la aplicacion."), w.utf16z("SharkO"), w.MB_OK | w.MB_ICONERROR);
             w.ExitProcess(1);
         } else {
             std.debug.panic("error: {s}", .{@errorName(err)});

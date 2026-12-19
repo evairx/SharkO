@@ -4,6 +4,7 @@ const opts = @import("launcher_options");
 const api = @import("engine_api");
 const files = @import("files");
 const console = @import("console.zig");
+const migrate = @import("migrate.zig");
 
 const Path = files.Path;
 
@@ -26,6 +27,7 @@ pub fn init() !void {
     exe_path.len = n;
     const slash = std.mem.lastIndexOfScalar(u16, exe_path.buf[0..n], '\\') orelse return error.ExeFolderUnknown;
     try exe_dir.set(exe_path.buf[0..slash]);
+    if (opts.update_enabled) installName();
     try exe_old.set(exe_path.slice());
     try exe_old.append(".old");
 
@@ -33,6 +35,7 @@ pub fn init() !void {
     if (base != 0 and base < files.max_path) {
         root.len = base;
         try root.append("\\" ++ opts.app_name);
+        migrate.fromLegacy(root.buf[0..base], &root);
         if (!files.makeDir(root.z())) {
             console.print("[launcher] No pude crear {s}: uso la carpeta del exe.", .{root.show(&show_buf)});
             root.len = 0;
@@ -46,6 +49,20 @@ pub fn init() !void {
     try update.set(root.slice());
     try update.append("\\update");
     mutex = w.CreateMutexW(null, 0, std.unicode.utf8ToUtf16LeStringLiteral(api.mutexName(opts.app_name)));
+}
+
+fn installName() void {
+    const want = std.unicode.utf8ToUtf16LeStringLiteral(opts.exe_file);
+    const current = exe_path.slice()[exe_dir.len + 1 ..];
+    if (current.len == want.len and w.CompareStringOrdinal(current.ptr, @intCast(current.len), want.ptr, @intCast(want.len), 1) == 2) return;
+    scratch.set(exe_dir.slice()) catch return;
+    scratch.append("\\" ++ opts.exe_file) catch return;
+    if (!files.moveReplace(exe_path.z(), scratch.z())) {
+        console.print("[launcher] No pude renombrar el exe a \"" ++ opts.exe_file ++ "\" (código {d}): sigue con su nombre de descarga.", .{w.GetLastError()});
+        return;
+    }
+    exe_path.set(scratch.slice()) catch return;
+    console.print("[launcher] El exe ahora se llama \"" ++ opts.exe_file ++ "\" en {s}: las actualizaciones lo reemplazan con ese nombre.", .{exe_dir.show(&show_buf)});
 }
 
 pub fn showRoot() []const u8 {

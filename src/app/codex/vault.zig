@@ -34,7 +34,7 @@ fn transform(a: std.mem.Allocator, bytes: []const u8, encrypt: bool) Error![]u8 
     const input = Blob{ .size = @intCast(bytes.len), .data = @constCast(bytes.ptr) };
     var output = Blob{};
     const ok = if (encrypt)
-        crypt.protect(&input, w.utf16z("app-html codex"), null, null, null, ui_forbidden, &output)
+        crypt.protect(&input, w.utf16z("SharkO codex"), null, null, null, ui_forbidden, &output)
     else
         crypt.unprotect(&input, null, null, null, null, ui_forbidden, &output);
     if (ok == 0 or output.data == null) return if (encrypt) error.Unavailable else error.Corrupt;
