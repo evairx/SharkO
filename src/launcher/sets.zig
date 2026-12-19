@@ -184,17 +184,18 @@ pub fn relaunch() noreturn {
     console.exitNow(0, "reinicio");
 }
 
-pub fn waitForParent() void {
+pub fn waitForParent() u32 {
     const line = std.mem.span(w.GetCommandLineW());
     const key = std.unicode.utf8ToUtf16LeStringLiteral("--after ");
-    const at = std.mem.indexOf(u16, line, key) orelse return;
+    const at = std.mem.indexOf(u16, line, key) orelse return 0;
     var pid: u32 = 0;
     for (line[at + key.len ..]) |c| {
         if (c < '0' or c > '9') break;
         pid = pid *% 10 +% (c - '0');
     }
-    if (pid == 0) return;
-    const h = w.OpenProcess(w.SYNCHRONIZE, 0, pid) orelse return;
+    if (pid == 0) return 0;
+    const h = w.OpenProcess(w.SYNCHRONIZE, 0, pid) orelse return pid;
     _ = w.WaitForSingleObject(h, 10_000);
     _ = w.CloseHandle(h);
+    return pid;
 }

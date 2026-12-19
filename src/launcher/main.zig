@@ -9,6 +9,7 @@ const abi = @import("abi.zig");
 const console = @import("console.zig");
 const splash = @import("splash.zig");
 const sets = @import("sets.zig");
+const single = @import("single.zig");
 
 pub const panic = if (builtin.mode == .ReleaseSmall) std.debug.no_panic else std.debug.FullPanic(std.debug.defaultPanic);
 
@@ -53,11 +54,11 @@ var exe_replaced = false;
 var cache_says_load = false;
 
 pub fn main() void {
+    single.claimOrFocus(sets.waitForParent());
     console.open();
     sets.init() catch |err| fail(err);
     console.print("[launcher] {s} {d}.{d}.{d} (contrato de exe {d}): abro la ventana con el primer cuadro dibujado por CPU.", .{ opts.app_name, version.major, version.minor, version.patch, opts.exe_contract });
     console.print("[launcher] Los archivos de la app van en {s}", .{sets.showRoot()});
-    sets.waitForParent();
     sets.deleteOldExe();
     sets.deleteOldLogs();
     sets.migrateFlat();

@@ -35,7 +35,16 @@ CI's compile checks make such builds; nobody distributes them.
 
 Each exe asks the Worker only for its own channel (`env: <channel>` header) and updates only to
 that channel's releases, so the three can be installed side by side without touching each other's
-data. Before the switch the dev app (`app-html-dev`, channel `dev`) updated from `main`; its last
+data.
+
+Each channel runs one instance at a time (`src/launcher/single.zig`). The first thing the exe does,
+before the console, files or window, is create the named shared memory
+`Local\<build name>-instance` holding its process id. If it already exists, the new exe finds that
+process's visible app window (class `appLauncherWindow`, or `golayoutZigWindow` when the core opened
+its own), restores it if minimized, brings it (or its open dialog) to the front and exits with code
+0, without an error or a second window. The object dies with the process, so a crash leaves nothing
+behind. A restart (`--after <pid>`) waits for the old process to end before it claims the object,
+and the three channels never block each other. Before the switch the dev app (`app-html-dev`, channel `dev`) updated from `main`; its last
 version stays `0.8.7` and it gets no new releases.
 
 ## Contracts, not versions
@@ -219,6 +228,8 @@ src/                  The whole application: the Zig UI and rendering engine (im
                       own thread (smooth during drags); the app takes this window over (window.zig
                       `Launcher`), so there is only ever one window
     console.zig       Dev console the exe and then the app write to
+    single.zig        One instance per channel: a second exe brings the open window to the front
+                      and exits silently
     app_dll.zig       DLL root: wraps the app's own entry file, reads the pak, exports
                       app_semver/app_run; checks the host and pak contracts
     abi.zig           host_contract (Host layout, raise only with a new exe; DLLs accept from
