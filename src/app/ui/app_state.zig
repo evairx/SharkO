@@ -302,8 +302,10 @@ pub const AppState = struct {
         self.ocean.pointerLeft();
         self.ocean_mutex.unlock();
         self.top_bar.enterWorkspace();
-        // The chat starts closed in every mode; the chat button opens it.
-        self.top_bar.showChat(false);
+        // The chat is already open when the workspace arrives, in every mode
+        // (it closes the slide strip: the two are never open together); it
+        // arrives with the workspace instead of sliding in after it.
+        self.top_bar.showChat(true);
         self.top_bar.chat_panel.jump(self.top_bar.chat_shown.get());
         self.top_bar.strip_panel.jump(self.top_bar.strip_shown.get());
         self.view_workspace.set(true);

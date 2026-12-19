@@ -5,8 +5,11 @@ const fx = @import("fx.zig");
 const ui = motor.ui;
 
 pub const cover_color: u32 = 0x031528;
-pub const out_s: f32 = 0.15;
-pub const in_s: f32 = 0.24;
+/// Going back to the first screen: the cover rises over the workspace, the
+/// screens swap under it, then it clears. Slow enough to read as a fade
+/// (it was 0.15 s + 0.24 s, too quick to see).
+pub const out_s: f32 = 0.28;
+pub const in_s: f32 = 0.42;
 
 pub const Swap = struct {
     f: *const fn (?*anyopaque) void,
@@ -53,8 +56,8 @@ pub fn start() bool {
 }
 
 pub fn opacityAt(t: f32) f32 {
-    if (t <= out_s) return motion.ease(.power2_out, t / out_s);
-    return 1 - motion.ease(.power2_out, std.math.clamp((t - out_s) / in_s, 0, 1));
+    if (t <= out_s) return motion.ease(.power2_in_out, t / out_s);
+    return 1 - motion.ease(.smooth, std.math.clamp((t - out_s) / in_s, 0, 1));
 }
 
 fn stepFn(_: *anyopaque, dt: f32, _: i64) bool {
@@ -78,5 +81,7 @@ test "the cover rises to full, then clears" {
     try std.testing.expectEqual(@as(f32, 0), opacityAt(0));
     try std.testing.expectApproxEqAbs(@as(f32, 1), opacityAt(out_s), 0.001);
     try std.testing.expectApproxEqAbs(@as(f32, 0), opacityAt(out_s + in_s), 0.001);
-    try std.testing.expect(opacityAt(out_s * 0.5) > 0.5);
+    try std.testing.expect(opacityAt(out_s * 0.25) < opacityAt(out_s * 0.5));
+    try std.testing.expect(opacityAt(out_s * 0.75) > 0.5);
+    try std.testing.expect(out_s + in_s >= 0.6);
 }

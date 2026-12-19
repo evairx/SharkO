@@ -19,12 +19,14 @@ const baseName = attachments.baseName;
 const PickedAttachment = attachments.PickedAttachment;
 const attachment_count = ui_file.attachment_count;
 
-/// The text that goes to the assistant: what the user wrote, then the block
-/// with the slide elements they handed over (if any).
+/// The text that goes to the assistant: what the user wrote, in their own
+/// language, then the English block with the slide elements they handed
+/// over (if any). With a block, the user's words go in their own tags too,
+/// so the two never mix.
 pub fn promptAlloc(a: std.mem.Allocator, text: []const u8, payload: ?[]const u8) ?[]u8 {
     const p = payload orelse return a.dupe(u8, text) catch null;
     if (text.len == 0) return a.dupe(u8, p) catch null;
-    return std.mem.concat(a, u8, &.{ text, "\n\n", p }) catch null;
+    return std.mem.concat(a, u8, &.{ "<user_message>\n", text, "\n</user_message>\n\n", p }) catch null;
 }
 
 fn composerFiles(state: *AppState, out: *[attachment_count]codex.wire.FileRef) []const codex.wire.FileRef {
@@ -160,12 +162,15 @@ pub fn replaceLastChat(state: *AppState, text: []const u8) void {
     m.sent_ns = w.clockNow();
 }
 
-test "the prompt keeps the user's words first" {
+test "the prompt keeps the user's words first and apart from the context" {
     const a = std.testing.allocator;
-    const p = promptAlloc(a, "hola", "[Elementos]").?;
+    const p = promptAlloc(a, "hola", "<selected_elements>\nE\n</selected_elements>").?;
     defer a.free(p);
-    try std.testing.expectEqualStrings("hola\n\n[Elementos]", p);
+    try std.testing.expectEqualStrings("<user_message>\nhola\n</user_message>\n\n<selected_elements>\nE\n</selected_elements>", p);
     const q = promptAlloc(a, "", "[E]").?;
     defer a.free(q);
     try std.testing.expectEqualStrings("[E]", q);
+    const r = promptAlloc(a, "solo texto", null).?;
+    defer a.free(r);
+    try std.testing.expectEqualStrings("solo texto", r);
 }

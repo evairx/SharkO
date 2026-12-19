@@ -293,6 +293,9 @@ pub const chat_send_hover_bg: u32 = 0xFF1B9BD0;
 
 pub const chat_list_pad_top: f32 = 24 + topbar.height;
 pub const chat_list_pad_bottom: f32 = 14;
+/// The list draws nothing above this line (under the top bar's pill): the
+/// canvas clips there itself, so no band of its own covers the sidebar.
+pub const chat_list_mask_h: f32 = chat_list_pad_top - 6;
 pub const chat_list_gap: f32 = 8;
 
 pub const chat_attach_icon_svg =
@@ -315,12 +318,11 @@ pub fn buildWorkspaceView(a: std.mem.Allocator, state: *AppState) !*ui.Element {
     const chat_list_el = try chat_list.build(a, state);
     try chat_scroll.init(a, state);
 
-    const top_mask = try ui.div(a);
-    _ = top_mask.absolute().left(0).top(0).wFull().h(ui.px(chat_list_pad_top - 6)).bgColor(ui.rgba(chat_sidebar_bg))
-        .with(.{ .pointer = false });
-
+    // One background for the whole sidebar: the list clips itself under the
+    // top bar and above the message box, so nothing else paints the same
+    // color over it (two layers would fade in darker than the rest).
     const chat_area = try ui.div(a);
-    _ = chat_area.relative().wFull().flex1().on_wheel_fn(chat_scroll.onWheel, null).children(&.{ chat_list_el, top_mask });
+    _ = chat_area.relative().wFull().flex1().on_wheel_fn(chat_scroll.onWheel, null).children(&.{chat_list_el});
     state.chat_area = chat_area;
 
     var chips: [attachment_count]*ui.Element = undefined;
@@ -375,7 +377,7 @@ pub fn buildWorkspaceView(a: std.mem.Allocator, state: *AppState) !*ui.Element {
         .children(&.{ chips_row, sidebar_input, actions });
 
     const chat_footer = try ui.div(a);
-    _ = chat_footer.wFull().flexShrink(0).p4(8, 16, 16, 16).bgColor(ui.rgba(chat_sidebar_bg)).children(&.{chat_box});
+    _ = chat_footer.wFull().flexShrink(0).p4(8, 16, 16, 16).children(&.{chat_box});
 
     const body = try ui.div(a);
     const chat_handle = try chat_resize.build(a, &state.top_bar, body);
