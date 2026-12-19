@@ -5,6 +5,7 @@ const flatten = @import("font/flatten.zig");
 const cmap_impl = @import("font/cmap.zig");
 const outline = @import("font/outline.zig");
 const names = @import("font/names.zig");
+const fallback = @import("font/fallback.zig");
 
 pub const Names = names.Names;
 pub const readNames = names.readNames;
@@ -49,6 +50,8 @@ pub const Font = struct {
 
     cmap: []const u8 = &.{},
     cmap_format: u8 = 0,
+
+    pub const no_glyph: u16 = 0xFFFF;
 
     pub fn deinit(self: *Font) void {
         self.* = .{};
@@ -142,6 +145,7 @@ pub const Font = struct {
     pub const validCmap12 = cmap_impl.validCmap12;
     pub const validCmap4 = cmap_impl.validCmap4;
     pub const glyphIndex = cmap_impl.glyphIndex;
+    pub const rawGlyph = cmap_impl.rawGlyph;
     pub const lookup12 = cmap_impl.lookup12;
     pub const lookup4 = cmap_impl.lookup4;
 
@@ -326,4 +330,5 @@ pub const unpackWoff = woff.unpackWoff;
 
 test {
     _ = names;
+    _ = fallback;
 }

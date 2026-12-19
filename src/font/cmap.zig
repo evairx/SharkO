@@ -1,4 +1,5 @@
 const font = @import("../font.zig");
+const fallback = @import("fallback.zig");
 const be16 = Font.be16;
 const be32 = Font.be32;
 const Error = font.Error;
@@ -53,6 +54,19 @@ pub fn validCmap4(sub: []const u8) bool {
 }
 
 pub fn glyphIndex(self: *const Font, r: u21) u16 {
+    const g = self.rawGlyph(r);
+    if (g != 0) return g;
+    switch (fallback.substitute(r)) {
+        .none => return 0,
+        .hidden => return Font.no_glyph,
+        .map => |m| {
+            const mg = self.rawGlyph(m);
+            return if (mg != 0) mg else 0;
+        },
+    }
+}
+
+pub fn rawGlyph(self: *const Font, r: u21) u16 {
     var g: u32 = 0;
     switch (self.cmap_format) {
         12 => g = self.lookup12(r),

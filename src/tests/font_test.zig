@@ -150,3 +150,27 @@ test "a word wider than the line is split by letter, never drawn past it" {
     }
     try std.testing.expectEqualStrings("hola" ++ long ++ "xd", joined.items);
 }
+
+test "Lato draws Spanish punctuation and never returns a box for fallback characters" {
+    const a = std.testing.allocator;
+    const ttf = try loadLato(a);
+    defer a.free(ttf);
+    var f = try font.Font.parse(ttf);
+    defer f.deinit();
+
+    for ([_]u21{ 0x00BF, 0x00A1, 0x201C, 0x201D, 0x2018, 0x2019, 0x2026, 0x2013, 0x2014, 0x2022, 0x00A0, 0x202F, 0xFF1F, 0x1F600 }) |cp| {
+        try std.testing.expect(f.glyphIndex(cp) != 0);
+    }
+    try std.testing.expectEqual(f.glyphIndex(' '), f.glyphIndex(0x00A0));
+    try std.testing.expectEqual(f.glyphIndex(' '), f.glyphIndex(0x202F));
+    try std.testing.expectEqual(f.glyphIndex('?'), f.glyphIndex(0xFF1F));
+    for ([_]u21{ 0x200B, 0x200D, 0xFE0F, 0x2060 }) |cp| {
+        const g = f.glyphIndex(cp);
+        try std.testing.expectEqual(font.Font.no_glyph, g);
+        try std.testing.expectEqual(@as(f32, 0), f.advance(g, 16));
+        const gl = try f.rasterize(a, g, 16);
+        try std.testing.expectEqual(@as(u32, 0), gl.w);
+    }
+    try std.testing.expectEqual(@as(u16, 0), f.glyphIndex(0x4E2D));
+    try std.testing.expect(f.advance(f.glyphIndex(0x00BF), 16) > 0);
+}
