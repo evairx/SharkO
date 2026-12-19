@@ -8,6 +8,8 @@ const ui_file = @import("../ui.zig");
 const ui = motor.ui;
 const chat_fx = @import("chat_fx.zig");
 const chat_scroll = @import("chat_scroll.zig");
+const chat_media = @import("chat_media.zig");
+const codex = @import("../codex.zig");
 const codex_chat = @import("codex_chat.zig");
 const dev_console = build_options.devtools;
 const AppState = app_state.AppState;
@@ -101,26 +103,17 @@ pub fn sendChatMessage(state: *AppState, value: []const u8) void {
         }
         state.console.message(trimmed);
     }
-    if (trimmed.len > 0) {
-        appendChat(state, trimmed);
-    } else {
-        appendChatFileNames(state);
+    var files: [attachment_count]codex.wire.FileRef = undefined;
+    const sent = chat_media.chatFiles(state, &files);
+    appendChat(state, trimmed);
+    if (state.chat_count > 0) {
+        const row = state.chat_count - 1;
+        if (row == 0) state.first_text_shown.set(trimmed.len > 0);
+        chat_media.showSentChatFiles(state, row);
     }
+    codex_chat.afterUserMessage(state, trimmed, sent);
     for (0..attachment_count) |index| removeChatFile(state, index);
     if (state.sidebar_input) |input| _ = input.value("");
-    codex_chat.afterUserMessage(state, trimmed);
-}
-
-pub fn appendChatFileNames(state: *AppState) void {
-    var names = std.ArrayListUnmanaged(u8){};
-    defer names.deinit(state.a);
-    for (state.chat_file_paths, 0..) |path, index| {
-        if (!state.chat_file_visible[index].get()) continue;
-        const full = path orelse continue;
-        if (names.items.len > 0) names.appendSlice(state.a, ", ") catch return;
-        names.appendSlice(state.a, baseName(full)) catch return;
-    }
-    if (names.items.len > 0) appendChat(state, names.items);
 }
 
 pub fn showChatFile(state: *AppState, item: *PickedAttachment) !void {
@@ -180,6 +173,7 @@ fn shiftRowsUp(state: *AppState) ?[]u8 {
     state.chat_owned[chat_slots - 1] = null;
     state.chat_roles[chat_slots - 1] = false;
     state.chat_count -= 1;
+    chat_media.shiftUp(&state.chat_media, state.a);
     return dropped;
 }
 
@@ -222,6 +216,7 @@ pub fn clearChat(state: *AppState) void {
     for (&state.chat_agent) |*agent| agent.set(false);
     state.chat_count = 0;
     for (&state.chat_visible) |*visible| visible.set(false);
+    chat_media.clearAll(&state.chat_media, state.a);
     clearFirstMedia(state);
     chat_scroll.reset();
 }
@@ -234,6 +229,7 @@ pub fn syncChat(state: *AppState, dropped: ?[]u8) void {
         state.chat_agent[i].set(state.chat_roles[i]);
         state.chat_visible[i].set(i < state.chat_count);
     }
+    chat_media.syncBubbles(&state.chat_media, &state.chat_owned);
 }
 
 pub fn replaceLastChat(state: *AppState, text: []const u8) void {

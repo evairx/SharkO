@@ -3,6 +3,7 @@ pub const oauth = @import("codex/oauth.zig");
 pub const http = @import("codex/http.zig");
 pub const wire = @import("codex/wire.zig");
 pub const compact = @import("codex/compact.zig");
+pub const attach = @import("codex/attach.zig");
 pub const vault = @import("codex/vault.zig");
 const login = @import("codex/login.zig");
 const turn = @import("codex/turn.zig");
@@ -153,13 +154,17 @@ pub const Codex = struct {
         return self.busy.load(.acquire);
     }
 
-    pub fn send(self: *Codex, text: []const u8) bool {
+    pub fn send(self: *Codex, text: []const u8, files: []const wire.FileRef) bool {
         if (self.isBusy()) return false;
         if (self.turn_thread) |thread| {
             thread.join();
             self.turn_thread = null;
         }
         const owned = self.a.dupe(u8, text) catch return false;
+        const refs = attach.dupeRefs(self.a, files) catch {
+            self.a.free(owned);
+            return false;
+        };
         self.mutex.lock();
         self.reply.clearRetainingCapacity();
         self.failure_len = 0;
@@ -168,10 +173,11 @@ pub const Codex = struct {
         _ = self.reply_seq.fetchAdd(1, .acq_rel);
         self.turn_http.arm();
         self.busy.store(true, .release);
-        self.turn_thread = std.Thread.spawn(.{}, turn.run, .{ self, owned }) catch {
+        self.turn_thread = std.Thread.spawn(.{}, turn.run, .{ self, owned, refs }) catch {
             self.busy.store(false, .release);
             self.phase.store(.idle, .release);
             self.a.free(owned);
+            attach.freeRefs(self.a, refs);
             return false;
         };
         return true;
@@ -196,7 +202,7 @@ pub const Codex = struct {
     }
 
     fn clearHistory(self: *Codex) void {
-        for (self.history.items) |m| self.a.free(m.text);
+        for (self.history.items) |m| m.deinit(self.a);
         self.history.clearRetainingCapacity();
     }
 
@@ -278,6 +284,7 @@ test {
     _ = oauth;
     _ = wire;
     _ = compact;
+    _ = attach;
     _ = vault;
     _ = @import("codex/loopback.zig");
     _ = turn;

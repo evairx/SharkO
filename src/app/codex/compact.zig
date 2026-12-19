@@ -20,6 +20,9 @@ pub fn threshold(context_window: u64, max_output: u64) u64 {
     return effective - buffer;
 }
 
+pub const image_tokens: usize = 1500;
+pub const image_chars: usize = image_tokens * 4;
+
 pub fn estimateTokens(chars: usize) u64 {
     return (@as(u64, chars) + 2) / 4;
 }

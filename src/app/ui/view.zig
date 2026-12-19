@@ -4,6 +4,7 @@ const app_state = @import("app_state.zig");
 const effects = @import("effects.zig");
 const attachments = @import("attachments.zig");
 const chat = @import("chat.zig");
+const chat_media = @import("chat_media.zig");
 const scene = @import("scene.zig");
 const slides = @import("slides.zig");
 const board = @import("board.zig");
@@ -336,13 +337,16 @@ pub fn buildWorkspaceView(a: std.mem.Allocator, state: *AppState) !*ui.Element {
             .fontSize(15).lineHeightMul(1.55).colorHex(chat_bubble_text)
             .children(&.{message});
         const user_part = try ui.div(a);
+        const sent_media = try chat_media.build(a, &state.chat_media[i]);
         if (i == 0) {
             try ui.displayStore(a, bubble, &state.first_text_shown, .block, .none);
             const media = try buildFirstMessageMedia(a, state);
             _ = user_part.wFull().flexCol().with(.{ .align_items = .end }).gap(8)
-                .children(&.{ media, bubble });
+                .children(&.{ media, sent_media, bubble });
         } else {
-            _ = user_part.wFull().flex().with(.{ .justify = .end }).children(&.{bubble});
+            try ui.displayStore(a, bubble, &state.chat_media[i].bubble_shown, .block, .none);
+            _ = user_part.wFull().flexCol().with(.{ .align_items = .end }).gap(8)
+                .children(&.{ sent_media, bubble });
         }
         try ui.displayStore(a, user_part, &state.chat_agent[i], .none, .flex);
         const agent_part = try buildAgentText(a, state, i);

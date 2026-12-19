@@ -1,10 +1,37 @@
 const std = @import("std");
+const compact = @import("compact.zig");
 
 pub const Role = enum { user, assistant };
+
+pub const PartKind = enum { image, text };
+
+pub const Part = struct {
+    kind: PartKind,
+    mime: []const u8 = "",
+    data: []u8,
+};
+
+pub const FileRef = struct {
+    name: []const u8,
+    path: []const u8,
+};
 
 pub const Message = struct {
     role: Role,
     text: []u8,
+    parts: []Part = &.{},
+
+    pub fn deinit(self: Message, a: std.mem.Allocator) void {
+        for (self.parts) |part| a.free(part.data);
+        if (self.parts.len > 0) a.free(self.parts);
+        a.free(self.text);
+    }
+
+    pub fn estimateChars(self: Message) usize {
+        var total = self.text.len;
+        for (self.parts) |part| total += if (part.kind == .image) compact.image_chars else part.data.len;
+        return total;
+    }
 };
 
 pub const Usage = struct {
@@ -48,14 +75,43 @@ pub fn writeJsonString(out: *std.ArrayListUnmanaged(u8), a: std.mem.Allocator, s
     try out.append(a, '"');
 }
 
-fn writeMessage(out: *std.ArrayListUnmanaged(u8), a: std.mem.Allocator, role: Role, text: []const u8) !void {
-    try out.appendSlice(a, "{\"type\":\"message\",\"role\":");
-    try out.appendSlice(a, if (role == .user) "\"user\"" else "\"assistant\"");
-    try out.appendSlice(a, ",\"content\":[{\"type\":");
+fn writeTextPart(out: *std.ArrayListUnmanaged(u8), a: std.mem.Allocator, role: Role, text: []const u8) !void {
+    try out.appendSlice(a, "{\"type\":");
     try out.appendSlice(a, if (role == .user) "\"input_text\"" else "\"output_text\"");
     try out.appendSlice(a, ",\"text\":");
     try writeJsonString(out, a, text);
-    try out.appendSlice(a, "}]}");
+    try out.append(a, '}');
+}
+
+fn writeImagePart(out: *std.ArrayListUnmanaged(u8), a: std.mem.Allocator, part: Part) !void {
+    const encoder = std.base64.standard.Encoder;
+    try out.appendSlice(a, "{\"type\":\"input_image\",\"image_url\":\"data:");
+    try out.appendSlice(a, part.mime);
+    try out.appendSlice(a, ";base64,");
+    const size = encoder.calcSize(part.data.len);
+    try out.ensureUnusedCapacity(a, size + 2);
+    _ = encoder.encode(out.addManyAsSliceAssumeCapacity(size), part.data);
+    try out.appendSlice(a, "\"}");
+}
+
+fn writeMessage(out: *std.ArrayListUnmanaged(u8), a: std.mem.Allocator, role: Role, text: []const u8, parts: []const Part) !void {
+    try out.appendSlice(a, "{\"type\":\"message\",\"role\":");
+    try out.appendSlice(a, if (role == .user) "\"user\"" else "\"assistant\"");
+    try out.appendSlice(a, ",\"content\":[");
+    var wrote = false;
+    if (text.len > 0 or parts.len == 0) {
+        try writeTextPart(out, a, role, text);
+        wrote = true;
+    }
+    for (parts) |part| {
+        if (wrote) try out.append(a, ',');
+        wrote = true;
+        switch (part.kind) {
+            .image => try writeImagePart(out, a, part),
+            .text => try writeTextPart(out, a, role, part.data),
+        }
+    }
+    try out.appendSlice(a, "]}");
 }
 
 pub fn buildRequest(a: std.mem.Allocator, settings: Settings, messages: []const Message, extra_user: ?[]const u8) ![]u8 {
@@ -70,14 +126,14 @@ pub fn buildRequest(a: std.mem.Allocator, settings: Settings, messages: []const 
     for (messages) |m| {
         if (!first) try out.append(a, ',');
         first = false;
-        try writeMessage(&out, a, m.role, m.text);
+        try writeMessage(&out, a, m.role, m.text, m.parts);
     }
     if (extra_user) |text| {
         if (!first) try out.append(a, ',');
         first = false;
-        try writeMessage(&out, a, .user, text);
+        try writeMessage(&out, a, .user, text, &.{});
     }
-    if (first) try writeMessage(&out, a, .user, "");
+    if (first) try writeMessage(&out, a, .user, "", &.{});
     try out.appendSlice(a, "],\"tools\":[],\"tool_choice\":\"auto\",\"parallel_tool_calls\":false,\"store\":false,\"stream\":true}");
     return out.toOwnedSlice(a);
 }
@@ -226,6 +282,46 @@ test "request body carries model, instructions, history, store false and stream"
     try testing.expectEqualStrings(expected, body);
     const parsed = try std.json.parseFromSlice(std.json.Value, a, body, .{});
     parsed.deinit();
+}
+
+test "user images go out as input_image data urls after the text" {
+    const a = testing.allocator;
+    var user = "Mira".*;
+    var png = "\x89PNG".*;
+    var note = "Archivo notas.txt".*;
+    var parts = [_]Part{
+        .{ .kind = .image, .mime = "image/png", .data = &png },
+        .{ .kind = .text, .data = &note },
+    };
+    const messages = [_]Message{.{ .role = .user, .text = &user, .parts = &parts }};
+    const body = try buildRequest(a, .{ .model = "m", .instructions = "i" }, &messages, null);
+    defer a.free(body);
+    const expected =
+        \{"model":"m","instructions":"i","input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"Mira"},{"type":"input_image","image_url":"data:image/png;base64,iVBORw=="},{"type":"input_text","text":"Archivo notas.txt"}]}],"tools":[],"tool_choice":"auto","parallel_tool_calls":false,"store":false,"stream":true}
+    ;
+    try testing.expectEqualStrings(expected, body);
+    const parsed = try std.json.parseFromSlice(std.json.Value, a, body, .{});
+    parsed.deinit();
+}
+
+test "a message with only an image skips the empty text part" {
+    const a = testing.allocator;
+    var png = "ab".*;
+    var parts = [_]Part{.{ .kind = .image, .mime = "image/jpeg", .data = &png }};
+    const messages = [_]Message{.{ .role = .user, .text = @constCast(""), .parts = &parts }};
+    const body = try buildRequest(a, .{ .model = "m", .instructions = "i" }, &messages, null);
+    defer a.free(body);
+    try testing.expect(std.mem.indexOf(u8, body, "\"content\":[{\"type\":\"input_image\",\"image_url\":\"data:image/jpeg;base64,YWI=\"}]") != null);
+}
+
+test "message deinit frees parts and an image counts as a fixed size" {
+    const a = testing.allocator;
+    const parts = try a.alloc(Part, 2);
+    parts[0] = .{ .kind = .image, .mime = "image/png", .data = try a.alloc(u8, 5_000_000) };
+    parts[1] = .{ .kind = .text, .data = try a.dupe(u8, "hola") };
+    const message = Message{ .role = .user, .text = try a.dupe(u8, "x"), .parts = parts };
+    try testing.expectEqual(@as(usize, 1 + compact.image_chars + 4), message.estimateChars());
+    message.deinit(a);
 }
 
 test "control characters are escaped as unicode" {

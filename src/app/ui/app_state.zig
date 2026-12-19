@@ -10,6 +10,8 @@ const ui_file = @import("../ui.zig");
 const topbar = @import("topbar.zig");
 const back_fade = @import("back_fade.zig");
 const codex_chat = @import("codex_chat.zig");
+const chat_media_mod = @import("chat_media.zig");
+const codex = @import("../codex.zig");
 const w = motor.win32;
 const ui = motor.ui;
 const dev_console = build_options.devtools;
@@ -91,6 +93,7 @@ pub const AppState = struct {
     chat_agent: [chat_slots]ui.Store(bool) = undefined,
     chat_roles: [chat_slots]bool = .{false} ** chat_slots,
     chat_count: usize = 0,
+    chat_media: [chat_slots]chat_media_mod.Slot = undefined,
     chat_rows: [chat_slots]*ui.Element = undefined,
     chat_file_names: [attachment_count]ui.Store([]const u8) = undefined,
     chat_file_visible: [attachment_count]ui.Store(bool) = undefined,
@@ -176,6 +179,7 @@ pub const AppState = struct {
         for (&self.chat_file_paths) |*path| {
             if (path.*) |owned| self.a.free(owned);
         }
+        for (&self.chat_media) |*slot| slot.deinit(self.a);
         self.chat_files_any.deinit();
         for (&self.first_media_visible) |*visible| visible.deinit();
         for (&self.first_media_is_image) |*is_image| is_image.deinit();
@@ -310,7 +314,8 @@ pub const AppState = struct {
         const has_media = moveAttachmentsToChat(self);
         if (trimmed.len > 0 or has_media) appendChat(self, trimmed);
         self.first_text_shown.set(trimmed.len > 0);
-        codex_chat.afterUserMessage(self, trimmed);
+        var files: [attachment_count]codex.wire.FileRef = undefined;
+        codex_chat.afterUserMessage(self, trimmed, chat_media_mod.homeFiles(self, &files));
 
         self.menu_open.set(false);
         self.menu_visible.set(false);
