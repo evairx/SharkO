@@ -1,18 +1,14 @@
 const std = @import("std");
 const w = @import("win32");
 const opts = @import("launcher_options");
+const win = @import("single_window.zig");
+const legacy = @import("single_legacy.zig");
 
 const name = std.unicode.utf8ToUtf16LeStringLiteral("Local\\" ++ opts.app_name ++ "-instance");
-const classes = [_][]const u16{
-    std.unicode.utf8ToUtf16LeStringLiteral("appLauncherWindow"),
-    std.unicode.utf8ToUtf16LeStringLiteral("golayoutZigWindow"),
-};
 
 const error_already_exists: u32 = 183;
 const page_readwrite: u32 = 0x04;
 const file_map_write: u32 = 0x02;
-const gw_owner: u32 = 4;
-const sw_restore: i32 = 9;
 const step_ms: u32 = 50;
 const owner_wait_ms: u32 = 3000;
 const window_wait_ms: u32 = 5000;
@@ -27,8 +23,12 @@ const Claim = union(enum) {
 };
 
 pub fn claimOrFocus(after: u32) void {
-    switch (claim(after)) {
-        .mine => {},
+    if (after != 0) waitExit(after, parent_wait_ms);
+    switch (claim()) {
+        .mine => if (legacy.find()) |h| {
+            win.raise(h);
+            w.ExitProcess(0);
+        },
         .taken => |owner| {
             focus(owner);
             w.ExitProcess(0);
@@ -36,8 +36,7 @@ pub fn claimOrFocus(after: u32) void {
     }
 }
 
-fn claim(after: u32) Claim {
-    var waited_parent = false;
+fn claim() Claim {
     var tries: u32 = 0;
     while (tries < max_tries) : (tries += 1) {
         const anon: w.HANDLE = @ptrFromInt(@as(usize, @bitCast(w.INVALID_HANDLE_VALUE)));
@@ -61,11 +60,6 @@ fn claim(after: u32) Claim {
         const owner = readOwner(slot);
         _ = w.UnmapViewOfFile(view);
         _ = w.CloseHandle(h);
-        if (owner != 0 and owner == after and !waited_parent) {
-            waited_parent = true;
-            waitExit(owner, parent_wait_ms);
-            continue;
-        }
         if (owner != 0 and alive(owner)) return .{ .taken = owner };
         w.Sleep(step_ms);
     }
@@ -95,11 +89,11 @@ fn waitExit(pid: u32, ms: u32) void {
 
 fn focus(owner: u32) void {
     if (owner == 0) return;
-    _ = w.AllowSetForegroundWindow(owner);
+    var pid = owner;
     var waited: u32 = 0;
     while (waited < window_wait_ms) : (waited += step_ms) {
-        if (find(owner)) |main| {
-            raise(main);
+        if (win.first(u32, &pid, ownedBy)) |h| {
+            win.raise(h);
             return;
         }
         if (!alive(owner)) return;
@@ -107,39 +101,6 @@ fn focus(owner: u32) void {
     }
 }
 
-fn raise(main: w.HWND) void {
-    if (w.IsIconic(main) != 0) _ = w.ShowWindow(main, sw_restore);
-    const target = w.GetLastActivePopup(main) orelse main;
-    _ = w.SetForegroundWindow(target);
-}
-
-const Search = struct {
-    pid: u32,
-    found: ?w.HWND = null,
-};
-
-fn find(pid: u32) ?w.HWND {
-    var s: Search = .{ .pid = pid };
-    _ = w.EnumWindows(visit, @bitCast(@intFromPtr(&s)));
-    return s.found;
-}
-
-fn visit(h: w.HWND, lp: w.LPARAM) callconv(.winapi) i32 {
-    const s: *Search = @ptrFromInt(@as(usize, @bitCast(lp)));
-    var pid: u32 = 0;
-    _ = w.GetWindowThreadProcessId(h, &pid);
-    if (pid != s.pid or w.IsWindowVisible(h) == 0 or w.GetWindow(h, gw_owner) != null) return 1;
-    var buf: [64]u16 = undefined;
-    const n = w.GetClassNameW(h, &buf, buf.len);
-    if (n <= 0) return 1;
-    if (!isAppClass(buf[0..@intCast(n)])) return 1;
-    s.found = h;
-    return 0;
-}
-
-fn isAppClass(class: []const u16) bool {
-    for (classes) |c| {
-        if (std.mem.eql(u16, class, c)) return true;
-    }
-    return false;
+fn ownedBy(pid: *u32, h: w.HWND) bool {
+    return win.pidOf(h) == pid.*;
 }
