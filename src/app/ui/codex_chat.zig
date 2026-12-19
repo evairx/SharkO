@@ -140,8 +140,13 @@ pub fn pump(state: *AppState) void {
             c.live_row = false;
         },
         .failed => {
-            const failure = c.engine.failureText();
-            if (failure.len > 0) finishLive(state, failure) else c.live_row = false;
+            const failure = c.engine.copyFailure(state.a) orelse {
+                c.live_row = false;
+                return;
+            };
+            defer state.a.free(failure);
+            motor.devtrace.mark("codex: {s}", .{failure});
+            finishLive(state, failure);
         },
     }
 }

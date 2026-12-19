@@ -6,6 +6,7 @@ pub const client_id = "app_EMoamEEZ73f0CkXaXp7hrann";
 pub const callback_port: u16 = 1455;
 pub const callback_path = "/auth/callback";
 pub const redirect_uri = "http://localhost:1455/auth/callback";
+pub const originator = "codex_cli_rs";
 pub const scope = "openid profile email offline_access api.connectors.read api.connectors.invoke";
 const token_path = "/oauth/token";
 const form_headers = "Content-Type: application/x-www-form-urlencoded\r\nAccept: application/json";
@@ -70,7 +71,7 @@ pub fn authorizeUrl(a: std.mem.Allocator, pkce: *const Pkce) ![]u8 {
         .{ "id_token_add_organizations", "true" },
         .{ "codex_cli_simplified_flow", "true" },
         .{ "state", &pkce.state },
-        .{ "originator", "codex_cli_rs" },
+        .{ "originator", originator },
     });
     return out.toOwnedSlice(a);
 }

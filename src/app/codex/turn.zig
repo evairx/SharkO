@@ -31,8 +31,25 @@ fn message(err: Failure) ?[]const u8 {
     };
 }
 
+fn noteDetail(self: *codex.Codex, status: ?u32, detail: []const u8) void {
+    const out = &self.error_detail;
+    const short = detail[0..@min(detail.len, 300)];
+    const written = if (status) |code|
+        std.fmt.bufPrint(out, "HTTP {d}{s}{s}", .{ code, if (short.len > 0) ": " else "", short }) catch out[0..]
+    else
+        std.fmt.bufPrint(out, "{s}", .{short}) catch out[0..];
+    self.error_detail_len = written.len;
+}
+
+fn failureText(self: *codex.Codex, err: Failure, buf: []u8) []const u8 {
+    const base = message(err) orelse return "";
+    if (err != error.Rejected or self.error_detail_len == 0) return base;
+    return std.fmt.bufPrint(buf, "{s} ({s})", .{ base, self.error_detail[0..self.error_detail_len] }) catch base;
+}
+
 pub fn run(self: *codex.Codex, text: []u8) void {
     const a = self.a;
+    self.error_detail_len = 0;
     self.history.append(a, .{ .role = .user, .text = text }) catch {
         a.free(text);
         self.finishTurn(msg_failed);
@@ -43,7 +60,8 @@ pub fn run(self: *codex.Codex, text: []u8) void {
         const popped = self.history.pop();
         if (popped) |m| a.free(m.text);
         self.chars_since_usage -|= text.len;
-        self.finishTurn(message(err) orelse "");
+        var buf: [600]u8 = undefined;
+        self.finishTurn(failureText(self, err, &buf));
         return;
     };
     self.tracker.recordTurn();
@@ -72,6 +90,10 @@ fn converse(self: *codex.Codex) Failure!void {
             },
             else => return err,
         };
+        if (!collector.produced) {
+            noteDetail(self, null, "la respuesta llegó vacía");
+            return error.Rejected;
+        }
         const reply = self.copyReply(self.a) orelse return error.OutOfMemory;
         self.history.append(self.a, .{ .role = .assistant, .text = reply }) catch {
             self.a.free(reply);
@@ -191,6 +213,7 @@ const Collector = struct {
             .failed => |m| {
                 if (std.mem.eql(u8, m, "context_length_exceeded")) self.overflow = true;
                 self.failed = true;
+                noteDetail(self.codex, null, m);
             },
         }
     }
@@ -213,7 +236,7 @@ fn stream(self: *codex.Codex, extra_user: ?[]const u8, collector: *Collector) Fa
         self.mutex.unlock();
         return error.SignedOut;
     };
-    const headers = std.fmt.allocPrint(a, "Content-Type: application/json\r\nAccept: text/event-stream\r\nAuthorization: Bearer {s}\r\nchatgpt-account-id: {s}\r\noriginator: app_html", .{ tokens.access_token, tokens.account_id }) catch {
+    const headers = std.fmt.allocPrint(a, "Content-Type: application/json\r\nAccept: text/event-stream\r\nAuthorization: Bearer {s}\r\nchatgpt-account-id: {s}\r\noriginator: {s}\r\nOpenAI-Beta: responses=experimental\r\nsession_id: {s}", .{ tokens.access_token, tokens.account_id, oauth.originator, &self.session_id }) catch {
         self.mutex.unlock();
         return error.OutOfMemory;
     };
@@ -235,9 +258,26 @@ fn stream(self: *codex.Codex, extra_user: ?[]const u8, collector: *Collector) Fa
     if (status == 401 or status == 403) return error.SignedOut;
     if (status == 429) return error.RateLimited;
     const overflow_body = std.mem.indexOf(u8, error_body.items, "context_length_exceeded") != null;
-    if (status < 200 or status >= 300) return if (overflow_body) error.TooLong else error.Rejected;
+    if (status < 200 or status >= 300) {
+        if (overflow_body) return error.TooLong;
+        const detail = wire.errorDetail(a, error_body.items);
+        defer if (detail) |d| a.free(d);
+        noteDetail(self, status, detail orelse "");
+        return error.Rejected;
+    }
     if (collector.overflow) return error.TooLong;
     if (collector.failed) return error.Rejected;
+}
+
+test "a rejected turn shows the server's reason" {
+    var c = codex.Codex.init(std.testing.allocator);
+    defer c.deinit();
+    noteDetail(&c, 400, "Instructions are not valid");
+    var buf: [600]u8 = undefined;
+    try std.testing.expectEqualStrings(msg_failed ++ " (HTTP 400: Instructions are not valid)", failureText(&c, error.Rejected, &buf));
+    try std.testing.expectEqualStrings(msg_network, failureText(&c, error.Network, &buf));
+    noteDetail(&c, null, "boom");
+    try std.testing.expectEqualStrings(msg_failed ++ " (boom)", failureText(&c, error.Rejected, &buf));
 }
 
 test "turn failures map to spanish messages" {

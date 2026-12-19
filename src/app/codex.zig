@@ -39,7 +39,11 @@ pub const Codex = struct {
     phase: std.atomic.Value(Phase) = std.atomic.Value(Phase).init(.idle),
     reply: std.ArrayListUnmanaged(u8) = .{},
     reply_seq: std.atomic.Value(u32) = std.atomic.Value(u32).init(0),
-    failure: []const u8 = "",
+    failure_buf: [600]u8 = undefined,
+    failure_len: usize = 0,
+    error_detail: [400]u8 = undefined,
+    error_detail_len: usize = 0,
+    session_id: [36]u8 = undefined,
 
     history: std.ArrayListUnmanaged(wire.Message) = .{},
     tracker: compact.Tracker = .{},
@@ -47,7 +51,9 @@ pub const Codex = struct {
     chars_since_usage: usize = 0,
 
     pub fn init(a: std.mem.Allocator) Codex {
-        return .{ .a = a };
+        var self = Codex{ .a = a };
+        newSession(&self.session_id);
+        return self;
     }
 
     pub fn deinit(self: *Codex) void {
@@ -137,7 +143,7 @@ pub const Codex = struct {
         const owned = self.a.dupe(u8, text) catch return false;
         self.mutex.lock();
         self.reply.clearRetainingCapacity();
-        self.failure = "";
+        self.failure_len = 0;
         self.mutex.unlock();
         self.phase.store(.thinking, .release);
         _ = self.reply_seq.fetchAdd(1, .acq_rel);
@@ -164,6 +170,7 @@ pub const Codex = struct {
         self.stopTurn();
         self.clearHistory();
         self.tracker = .{};
+        newSession(&self.session_id);
         self.usage_tokens = 0;
         self.chars_since_usage = 0;
         self.phase.store(.idle, .release);
@@ -180,10 +187,11 @@ pub const Codex = struct {
         return a.dupe(u8, self.reply.items) catch null;
     }
 
-    pub fn failureText(self: *Codex) []const u8 {
+    pub fn copyFailure(self: *Codex, a: std.mem.Allocator) ?[]u8 {
         self.mutex.lock();
         defer self.mutex.unlock();
-        return self.failure;
+        if (self.failure_len == 0) return null;
+        return a.dupe(u8, self.failure_buf[0..self.failure_len]) catch null;
     }
 
     pub fn appendReply(self: *Codex, bytes: []const u8) void {
@@ -196,13 +204,41 @@ pub const Codex = struct {
 
     pub fn finishTurn(self: *Codex, failure: ?[]const u8) void {
         self.mutex.lock();
-        self.failure = failure orelse "";
+        const text = failure orelse "";
+        self.failure_len = @min(text.len, self.failure_buf.len);
+        @memcpy(self.failure_buf[0..self.failure_len], text[0..self.failure_len]);
         self.mutex.unlock();
         self.phase.store(if (failure == null) .done else .failed, .release);
         _ = self.reply_seq.fetchAdd(1, .acq_rel);
         self.busy.store(false, .release);
     }
 };
+
+pub fn newSession(out: *[36]u8) void {
+    var raw: [16]u8 = undefined;
+    std.crypto.random.bytes(&raw);
+    raw[6] = (raw[6] & 0x0F) | 0x40;
+    raw[8] = (raw[8] & 0x3F) | 0x80;
+    const hex = "0123456789abcdef";
+    var at: usize = 0;
+    for (raw, 0..) |byte, i| {
+        if (i == 4 or i == 6 or i == 8 or i == 10) {
+            out[at] = '-';
+            at += 1;
+        }
+        out[at] = hex[byte >> 4];
+        out[at + 1] = hex[byte & 0xF];
+        at += 2;
+    }
+}
+
+test "session ids are version 4 uuids" {
+    var id: [36]u8 = undefined;
+    newSession(&id);
+    try std.testing.expectEqual(@as(u8, '-'), id[8]);
+    try std.testing.expectEqual(@as(u8, '-'), id[23]);
+    try std.testing.expectEqual(@as(u8, '4'), id[14]);
+}
 
 test {
     _ = oauth;
