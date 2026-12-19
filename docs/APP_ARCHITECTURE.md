@@ -222,19 +222,38 @@ src/app/
     app_state.zig     AppState: the stores for modes (docx, ppt, board), menus, chat, motion
     view.zig, scene.zig, topbar.zig, panel_anim.zig, effects.zig, fx.zig
                       Screens, the top bar / window pill, panels and effects
-    chat.zig, chat_fx.zig, chat_scroll.zig, attachments.zig, picker.zig
-                      Chat sidebar, attachments and the native file picker. The message list keeps
-                      96 row slots (`chat_slots`) and scrolls with the wheel by moving the list
-                      (`chat_scroll.zig` computes the offset, `chat_fx.zig` applies it with moveTo, no
-                      relayout); it stays pinned to the bottom unless the user scrolled up. The framework
-                      has no container clipping, so an opaque band over the list top and the opaque
-                      footer hide what scrolls out
+    chat.zig, chat_log.zig, chat_list.zig, chat_actions.zig, chat_icons.zig, chat_refs.zig,
+    chat_fx.zig, chat_scroll.zig, attachments.zig, picker.zig
+                      Chat sidebar, attachments and the native file picker. The messages are plain
+                      data (`chat_log.zig`: text, files with a small decoded thumbnail, slide
+                      element chips, send time, work time; at most 96, the oldest leaves) painted
+                      on ONE canvas (`chat_list.zig`), so no element is built per message: the
+                      user's bubble on the right with its chips above and, on hover (fading in),
+                      the time, copy and undo under it; Codex's reply on the left under "Trabajó
+                      durante N s" (or the shimmering "Pensando" while it works) with copy,
+                      regenerate and the time always under it. Text is laid out by the canvas with
+                      the Typesetter (Lato from the pak) and cached per message until its text or
+                      the width changes. `chat_actions.zig` holds copy (clipboard), undo (drops the
+                      message and everything after it from the chat and from Codex's history and
+                      puts its text, files and chips back in the message box) and regenerate (drops
+                      the reply and asks the question before it again). `chat_icons.zig` holds the
+                      Tabler icons and rasterizes them once per size. `chat_scroll.zig` computes the
+                      scroll offset from the canvas's content height; `chat_fx.zig` runs the
+                      sidebar's opening cascade for the message box and tells the canvas each
+                      message's pose. The framework has no container clipping, so an opaque band
+                      over the list top and the opaque footer hide what scrolls out. In dev builds
+                      the dev console prints the RAM at each startup stage (`devtrace.ram`)
+    chat_refs.zig     "Asistente" on a slide element's bar: every selected element becomes a chip
+                      in the message box (Tabler icon by kind and its text or "Imagen 2"); on send
+                      the prompt gets the user's text, then an instruction to change only those
+                      elements and `{"selected_elements":[{"slide":N,"element":{...}}]}` with every
+                      property (`codex_deck_read.writeElement`). Codex receives it; for every
+                      other agent the dev console prints exactly what would be sent
     attachment_preview.zig
-                      Composer attachment tile for the chat sidebar: a rounded thumbnail (images and
-                      SVG decoded once when attached, adopted by the image element) or a page icon
-                      for other files, the name shortened in the middle by `shortenMiddle` (start,
-                      ellipsis, extension; UTF-8 safe) and a remove button. `build` returns the
-                      tile; reuse it for any other attachment strip
+                      Composer attachment chip for the chat sidebar: a 24 px thumbnail (images and
+                      SVG decoded once when attached, adopted by the image element) or the Tabler
+                      file icon for other files, the name beside it shortened in the middle by
+                      `shortenMiddle` (start, ellipsis, extension; UTF-8 safe) and a remove button
     agents.zig        Agent picker (Antigravity, Codex, Claude...; logos from the pak); every
                       card has a "Seleccionar" button
     codex_chat.zig    Codex glue on the render thread: sign-in spinner on the Codex card, sign-in
@@ -244,9 +263,6 @@ src/app/
                       system prompt, the tool list, every tool call with its result and every
                       error to the dev console. `pump` also answers the tool batches of the worker
                       thread (see "Codex tools on Presentaciones" below)
-    chat_media.zig    Thumbnails and file chips inside the sent user bubbles of the chat sidebar
-                      (one slot per chat row, shifted with the rows) and the file lists that
-                      home and sidebar submits hand to codex_chat.afterUserMessage
     codex_deck_host.zig, codex_deck_tools.zig, codex_deck_exec.zig, codex_deck_slides.zig,
     codex_deck_elements.zig, codex_deck_read.zig, codex_deck_args.zig
                       Codex's hands on the slide editor. host binds the tool executor to
@@ -259,7 +275,7 @@ src/app/
                       types the received text in smoothly (exponential catch-up with a minimum
                       speed, never splitting a UTF-8 character)
     codex_status.zig  The "Pensando" / "Resumiendo" status: a light band sweeps across the letters
-                      (per-letter opacity through motion stores, eased with motion.zig) next to
+                      (per-letter opacity eased with motion.zig, painted by chat_list.zig) next to
                       the seconds elapsed
   codex.zig, codex/   Codex over ChatGPT OAuth, like the Codex CLI and openclaude. oauth.zig (PKCE,
                       authorize URL, code exchange and refresh at auth.openai.com, client

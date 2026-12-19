@@ -1,4 +1,5 @@
 const std = @import("std");
+const chat_refs = @import("../chat_refs.zig");
 const motor = @import("motor");
 const ui = motor.ui;
 const state = @import("state.zig");
@@ -69,7 +70,7 @@ pub fn build(a: std.mem.Allocator, app: *AppState) !*ui.Element {
     const canvas = try ui.canvas(a);
     _ = canvas.absolute().inset(0).paintCanvasText(paint.paint, s, true).textSink(input.sink(s)).cursorAt(overlay.cursorAt, s);
     s.canvas = canvas;
-    s.bar.assistant = .{ .f = openChat, .ctx = &app.top_bar };
+    s.bar.assistant = .{ .f = chat_refs.onAssistant, .ctx = app };
     const area = try ui.div(a);
     _ = area.relative().wFull().flexGrow(0).flexShrink(1).minH(ui.px(0)).children(&.{
         canvas,
@@ -91,11 +92,6 @@ pub fn build(a: std.mem.Allocator, app: *AppState) !*ui.Element {
     _ = root.relative().flex1().hFull().minW(ui.px(0)).flex().children(&.{ slot, stage, try tip_mod.build(a, s) });
     s.frame.tips.root = root;
     return root;
-}
-
-fn openChat(ctx: ?*anyopaque) void {
-    const tb: *topbar.TopBar = @ptrCast(@alignCast(ctx.?));
-    tb.showChat(true);
 }
 
 pub fn onChange(s: *SlidesState) void {

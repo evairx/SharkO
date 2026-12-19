@@ -165,7 +165,48 @@ pub fn afterUserMessage(state: *AppState, text: []const u8, files: []const codex
         codex_live.showText(state, text_signing_in);
         return;
     }
-    if (!sendToCodex(state, text, files)) finishLive(state, codex.send_failed);
+    if (sendToCodex(state, text, files)) markSent(state) else finishLive(state, codex.send_failed);
+}
+
+/// The user's message before the reply now being written is in Codex's
+/// history (undo and regenerate count these).
+fn markSent(state: *AppState) void {
+    var i = state.chat_log.len();
+    while (i > 0) {
+        i -= 1;
+        const m = state.chat_log.at(i);
+        if (!m.agent) {
+            m.in_history = true;
+            return;
+        }
+    }
+}
+
+/// A failed turn may leave nothing of the user's message in the history.
+fn unmarkSent(state: *AppState) void {
+    if (!state.codex_ui.engine.turn_dropped_user) return;
+    var i = state.chat_log.len();
+    while (i > 0) {
+        i -= 1;
+        const m = state.chat_log.at(i);
+        if (!m.agent and m.in_history) {
+            m.in_history = false;
+            return;
+        }
+    }
+}
+
+/// Cuts Codex's conversation back by `turns` user messages and drops the
+/// reply being written (undo and regenerate).
+pub fn cutHistory(state: *AppState, turns: usize) void {
+    const c = &state.codex_ui;
+    if (c.pending != null) {
+        c.engine.cancelLogin();
+        c.dropPending();
+        c.login_busy.set(false);
+    }
+    if (turns == 0) c.engine.stopTurn() else c.engine.dropLastUserTurns(turns);
+    codex_live.drop(state);
 }
 
 fn finishLive(state: *AppState, text: []const u8) void {
@@ -200,6 +241,7 @@ pub fn pump(state: *AppState) void {
                 };
                 defer state.a.free(failure);
                 log(state, "error: ", failure);
+                unmarkSent(state);
                 finishLive(state, failure);
                 return;
             },
@@ -224,6 +266,7 @@ fn loginDone(state: *AppState, result: codex.LoginResult) void {
             finishLive(state, message);
         } else if (sendToCodex(state, text, c.pending_files)) {
             codex_live.start(state);
+            markSent(state);
             c.seen_seq = c.engine.reply_seq.load(.acquire);
         } else {
             finishLive(state, codex.send_failed);

@@ -26,6 +26,15 @@ pub fn mark(comptime fmt: []const u8, args: anytype) void {
     _ = w.WriteConsoleW(h, &wbuf, @intCast(n), null, null);
 }
 
+/// Dev console line with the app's RAM as Task Manager shows it (private
+/// working set), so each startup stage's cost can be read off.
+pub fn ram(comptime stage: []const u8) void {
+    if (!build_options.devtools) return;
+    const bytes = w.privateWorkingSetBytes() orelse return;
+    const tenths: u64 = (bytes * 10 + 512 * 1024) / (1024 * 1024);
+    mark("RAM " ++ stage ++ ": {d},{d} MB", .{ tenths / 10, tenths % 10 });
+}
+
 pub fn msSince(since_ns: i64) i64 {
     return @divTrunc(w.clockNow() - since_ns, std.time.ns_per_ms);
 }

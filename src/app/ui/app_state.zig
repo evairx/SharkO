@@ -10,14 +10,15 @@ const ui_file = @import("../ui.zig");
 const topbar = @import("topbar.zig");
 const back_fade = @import("back_fade.zig");
 const codex_chat = @import("codex_chat.zig");
-const chat_media_mod = @import("chat_media.zig");
+const chat_log = @import("chat_log.zig");
+const chat_list = @import("chat_list.zig");
+const chat_refs = @import("chat_refs.zig");
+const chat = @import("chat.zig");
 const codex = @import("../codex.zig");
 const w = motor.win32;
 const ui = motor.ui;
 const dev_console = build_options.devtools;
 const attachment_count = ui_file.attachment_count;
-const chat_slots = ui_file.chat_slots;
-const moveAttachmentsToChat = ui_file.moveAttachmentsToChat;
 const sendChatMessage = ui_file.sendChatMessage;
 const removeChatFile = ui_file.removeChatFile;
 const appendChat = ui_file.appendChat;
@@ -56,6 +57,8 @@ pub const AppState = struct {
     loader_motion: ui.Store(ui.Motion),
     version_motion: ui.Store(ui.Motion),
     first_frame_painted: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
+    ram_t0: i64 = 0,
+    ram_marks: u8 = 0,
     backend_ready: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
     shell_elem: ?*ui.Element = null,
     composer_elem: ?*ui.Element = null,
@@ -87,14 +90,11 @@ pub const AppState = struct {
     workspace_offset: ui.Store([2]f32),
     composer_layer_shown: ui.Store(bool),
     workspace_shown: ui.Store(bool),
-    chat_texts: [chat_slots]ui.Store([]const u8) = undefined,
-    chat_visible: [chat_slots]ui.Store(bool) = undefined,
-    chat_owned: [chat_slots]?[]u8 = .{null} ** chat_slots,
-    chat_agent: [chat_slots]ui.Store(bool) = undefined,
-    chat_roles: [chat_slots]bool = .{false} ** chat_slots,
-    chat_count: usize = 0,
-    chat_media: [chat_slots]chat_media_mod.Slot = undefined,
-    chat_rows: [chat_slots]*ui.Element = undefined,
+    chat_log: chat_log.Log,
+    chat_view: chat_list.View = .{},
+    chat_refs: chat_refs.Refs = .{},
+    /// Files or slide elements wait in the message box.
+    composer_chips_any: ui.Store(bool),
     chat_file_names: [attachment_count]ui.Store([]const u8) = undefined,
     chat_file_visible: [attachment_count]ui.Store(bool) = undefined,
     chat_file_is_image: [attachment_count]ui.Store(bool) = undefined,
@@ -104,13 +104,6 @@ pub const AppState = struct {
     chat_file_paths: [attachment_count]?[]u8 = .{null} ** attachment_count,
     chat_files_any: ui.Store(bool),
     chat_file_context: [attachment_count]AttachmentContext = undefined,
-    first_media_visible: [attachment_count]ui.Store(bool) = undefined,
-    first_media_is_image: [attachment_count]ui.Store(bool) = undefined,
-    first_media_names: [attachment_count]ui.Store([]const u8) = undefined,
-    first_media_owned_names: [attachment_count]?[]u8 = .{null} ** attachment_count,
-    first_media_images: [attachment_count]*ui.Element = undefined,
-    first_media_any: ui.Store(bool),
-    first_text_shown: ui.Store(bool),
     effects_wake: ?w.HANDLE = null,
     chat_area: ?*ui.Element = null,
     sidebar_input: ?*ui.Element = null,
@@ -164,12 +157,10 @@ pub const AppState = struct {
         for (&self.attachment_paths) |*path| {
             if (path.*) |owned| self.a.free(owned);
         }
-        for (&self.chat_texts) |*chat_text| chat_text.deinit();
-        for (&self.chat_visible) |*visible| visible.deinit();
-        for (&self.chat_agent) |*agent| agent.deinit();
-        for (&self.chat_owned) |*message| {
-            if (message.*) |owned| self.a.free(owned);
-        }
+        self.chat_log.deinit();
+        self.chat_view.deinit();
+        self.chat_refs.deinit();
+        self.composer_chips_any.deinit();
         for (&self.chat_file_names) |*name| name.deinit();
         for (&self.chat_file_visible) |*visible| visible.deinit();
         for (&self.chat_file_is_image) |*is_image| is_image.deinit();
@@ -179,16 +170,7 @@ pub const AppState = struct {
         for (&self.chat_file_paths) |*path| {
             if (path.*) |owned| self.a.free(owned);
         }
-        for (&self.chat_media) |*slot| slot.deinit(self.a);
         self.chat_files_any.deinit();
-        for (&self.first_media_visible) |*visible| visible.deinit();
-        for (&self.first_media_is_image) |*is_image| is_image.deinit();
-        for (&self.first_media_names) |*name| name.deinit();
-        for (&self.first_media_owned_names) |*name| {
-            if (name.*) |owned| self.a.free(owned);
-        }
-        self.first_media_any.deinit();
-        self.first_text_shown.deinit();
         self.workspace_shown.deinit();
         self.composer_layer_shown.deinit();
         self.workspace_offset.deinit();
@@ -302,20 +284,8 @@ pub const AppState = struct {
         if (self.transition_active.get() or self.view_workspace.get()) return;
 
         const trimmed = std.mem.trim(u8, value, " \t\r\n");
-        if (dev_console) {
-            for (self.attachment_paths, 0..) |path, index| {
-                if (!self.attachment_visible[index].get()) continue;
-                if (path) |full| self.console.attachment(baseName(full), full);
-            }
-            self.console.message(trimmed);
-        }
         codex_chat.restart(self);
-        clearChat(self);
-        const has_media = moveAttachmentsToChat(self);
-        if (trimmed.len > 0 or has_media) appendChat(self, trimmed);
-        self.first_text_shown.set(trimmed.len > 0);
-        var files: [attachment_count]codex.wire.FileRef = undefined;
-        codex_chat.afterUserMessage(self, trimmed, chat_media_mod.homeFiles(self, &files));
+        chat.sendFromHome(self, trimmed);
 
         self.menu_open.set(false);
         self.menu_visible.set(false);
@@ -355,6 +325,10 @@ pub const AppState = struct {
         self.view_workspace.set(false);
         self.composer_visible.set(true);
         wakeEffects(self);
+    }
+
+    pub fn syncComposerChips(self: *AppState) void {
+        self.composer_chips_any.set(self.chat_files_any.get() or self.chat_refs.any.get());
     }
 
     pub fn onChatSubmit(value: []const u8, ctx: ?*anyopaque) void {

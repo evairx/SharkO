@@ -1,7 +1,6 @@
 const std = @import("std");
 const motion = @import("../motion.zig");
 const app_state = @import("app_state.zig");
-const chat_fx = @import("chat_fx.zig");
 const fx = @import("fx.zig");
 const ui_file = @import("../ui.zig");
 const AppState = app_state.AppState;
@@ -47,10 +46,7 @@ fn measure(state: *AppState) ?f32 {
     const area = state.chat_area orelse return null;
     const ab = area.node.getRect();
     if (ab.h <= 0 or ab.w <= 0) return null;
-    var rows_sum: f32 = 0;
-    for (state.chat_rows[0..state.chat_count]) |row| rows_sum += row.node.getRect().h;
-    const content_h = stackHeight(rows_sum, state.chat_count, ui_file.chat_list_gap, ui_file.chat_list_pad_top, ui_file.chat_list_pad_bottom);
-    return maxScroll(content_h, ab.h);
+    return maxScroll(state.chat_view.content_h, ab.h);
 }
 
 fn stepFn(_: *anyopaque, dt: f32, _: i64) bool {
@@ -60,9 +56,7 @@ fn stepFn(_: *anyopaque, dt: f32, _: i64) bool {
     st.target = if (st.pinned) max else @min(st.target, max);
     if (!st.pinned and atBottom(st.target, max)) st.pinned = true;
     st.shown.to(st.target);
-    const moving = st.shown.step(dt);
-    chat_fx.setScroll(st.shown.value());
-    return moving;
+    return st.shown.step(dt);
 }
 
 pub fn onWheel(notches: f32, _: ?*anyopaque) void {
@@ -70,6 +64,11 @@ pub fn onWheel(notches: f32, _: ?*anyopaque) void {
     st.target = wheeled(st.target, notches, st.max);
     st.pinned = atBottom(st.target, st.max);
     st.shown.to(st.target);
+}
+
+/// How far the messages are scrolled up, in px (0 shows their top).
+pub fn offset() f32 {
+    return st.shown.value();
 }
 
 pub fn pin() void {

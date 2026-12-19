@@ -37,7 +37,7 @@ fn writeFill(out: *List, a: std.mem.Allocator, fill: model.Fill) !void {
     }
 }
 
-fn writeElement(out: *List, a: std.mem.Allocator, e: *const model.Element) !void {
+pub fn writeElement(out: *List, a: std.mem.Allocator, e: *const model.Element) !void {
     const w = out.writer(a);
     try w.print("{{\"id\":{d},\"type\":\"{s}\",\"x\":{d},\"y\":{d},\"w\":{d},\"h\":{d}", .{ e.id, @tagName(e.kind()), rounded(e.x), rounded(e.y), rounded(e.w), rounded(e.h) });
     if (e.rot != 0) try w.print(",\"rot\":{d}", .{rounded(e.rot)});

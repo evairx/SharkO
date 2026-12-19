@@ -58,6 +58,10 @@ pub const Codex = struct {
     session_id: [36]u8 = undefined,
 
     history: std.ArrayListUnmanaged(wire.Message) = .{},
+    /// History length when the running turn started.
+    turn_base: usize = 0,
+    /// The last turn failed before any reply and took its user message out.
+    turn_dropped_user: bool = false,
     tracker: compact.Tracker = .{},
     usage_tokens: u64 = 0,
     chars_since_usage: usize = 0,
@@ -176,6 +180,8 @@ pub const Codex = struct {
         self.mutex.unlock();
         self.phase.store(.thinking, .release);
         _ = self.reply_seq.fetchAdd(1, .acq_rel);
+        self.turn_base = self.history.items.len;
+        self.turn_dropped_user = false;
         self.turn_http.arm();
         self.bridge.reset();
         self.busy.store(true, .release);
@@ -209,6 +215,43 @@ pub const Codex = struct {
         newSession(&self.session_id);
         self.usage_tokens = 0;
         self.chars_since_usage = 0;
+        self.phase.store(.idle, .release);
+    }
+
+    /// Forgets the last `turns` user messages and everything after them
+    /// (undo and regenerate in the chat). Stops a turn that is running.
+    pub fn dropLastUserTurns(self: *Codex, turns: usize) void {
+        if (turns == 0) return;
+        const was_busy = self.isBusy();
+        self.stopTurn();
+        var left = turns;
+        if (was_busy) {
+            // The turn that was running counts as one: whatever it left in
+            // the history goes with it.
+            while (self.history.items.len > self.turn_base) {
+                if (self.history.pop()) |m| m.deinit(self.a);
+            }
+            left -= 1;
+        }
+        if (left == 0) {
+            self.phase.store(.idle, .release);
+            return;
+        }
+        const turns_left = left;
+        var seen: usize = 0;
+        var cut: ?usize = null;
+        var i = self.history.items.len;
+        while (i > 0) {
+            i -= 1;
+            if (self.history.items[i].role != .user) continue;
+            seen += 1;
+            cut = i;
+            if (seen == turns_left) break;
+        }
+        const from = cut orelse return;
+        while (self.history.items.len > from) {
+            if (self.history.pop()) |m| m.deinit(self.a);
+        }
         self.phase.store(.idle, .release);
     }
 

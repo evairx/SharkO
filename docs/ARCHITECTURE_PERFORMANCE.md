@@ -26,7 +26,11 @@ src/
     element.zig       Element tree, base/hover/active/collide styles, paint caches and z-order
     style.zig         `Style` union, units (`px`, `pct`, `vw`, `vh`) and how they apply to `Props`
     color.zig         Color parsing and premultiplication
-    text.zig          Typesetter: word splitting, wrapping and a per-element quad cache
+    text.zig          Typesetter: word splitting, wrapping and a per-element quad cache. Glyphs of UI
+                      text (`drawRun`, `drawLineClipped`, `drawRunClipped`) are placed with
+                      quarter-pixel positioning (`subpixel`, `cachedSmooth`), so letters keep Lato's
+                      own spacing; a word longer than the line is broken by character when drawn, so
+                      a definite available width never makes its box wider than the room
     interact.zig      Hit testing (reverse paint order with z-index), hover/active, drag and collisions
     store.zig         Thread-safe `Store(T)` and the dirty-bindings queue
     render_tree.zig   Inherited text resolution, `vis_bounds`, `paint` and `paintClipped`

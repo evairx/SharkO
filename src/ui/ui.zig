@@ -109,6 +109,8 @@ pub fn image(a: std.mem.Allocator, source: []const u8) !*Element {
 pub const PreparedImage = media_elem.Prepared;
 pub const newImageId = media_elem.allocImageId;
 pub const Typesetter = text.Typesetter;
+pub const TextSpan = text.Span;
+pub const TextWord = Element.Word;
 pub const TextSink = element.TextSink;
 pub const TextPointerKind = element.TextPointerKind;
 pub const requestFocus = @import("focus_request.zig").request;

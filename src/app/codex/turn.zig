@@ -67,6 +67,7 @@ pub fn run(self: *codex.Codex, text: []u8, files: []wire.FileRef) void {
         if (self.history.items.len == base + 1) {
             if (self.history.pop()) |m| m.deinit(a);
             self.chars_since_usage -|= chars;
+            self.turn_dropped_user = true;
         }
         var buf: [600]u8 = undefined;
         self.finishTurn(failureText(self, err, &buf));
