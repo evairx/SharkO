@@ -36,7 +36,7 @@ pub const attach_icon =
 
 pub const attachment_count = 4;
 
-pub const chat_slots = 32;
+pub const chat_slots = 96;
 
 const dev_console = build_options.devtools;
 
@@ -80,6 +80,7 @@ pub const chat_attach_bg = view_impl.chat_attach_bg;
 pub const chat_attach_border = view_impl.chat_attach_border;
 pub const chat_attach_icon = view_impl.chat_attach_icon;
 pub const chat_attach_hover_bg = view_impl.chat_attach_hover_bg;
+pub const chat_list_pad_top = view_impl.chat_list_pad_top;
 pub const chat_list_pad_bottom = view_impl.chat_list_pad_bottom;
 pub const chat_list_gap = view_impl.chat_list_gap;
 

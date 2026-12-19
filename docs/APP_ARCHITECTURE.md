@@ -150,8 +150,13 @@ src/app/
     app_state.zig     AppState: the stores for modes (docx, ppt, board), menus, chat, motion
     view.zig, scene.zig, topbar.zig, panel_anim.zig, effects.zig, fx.zig
                       Screens, the top bar / window pill, panels and effects
-    chat.zig, chat_fx.zig, attachments.zig, picker.zig
-                      Chat sidebar, attachments and the native file picker
+    chat.zig, chat_fx.zig, chat_scroll.zig, attachments.zig, picker.zig
+                      Chat sidebar, attachments and the native file picker. The message list keeps
+                      96 row slots (`chat_slots`) and scrolls with the wheel by moving the list
+                      (`chat_scroll.zig` computes the offset, `chat_fx.zig` applies it with moveTo, no
+                      relayout); it stays pinned to the bottom unless the user scrolled up. The framework
+                      has no container clipping, so an opaque band over the list top and the opaque
+                      footer hide what scrolls out
     attachment_preview.zig
                       Composer attachment tile for the chat sidebar: a rounded thumbnail (images and
                       SVG decoded once when attached, adopted by the image element) or a page icon

@@ -481,4 +481,5 @@ test {
     _ = @import("codex.zig");
     _ = @import("ui/codex_status.zig");
     _ = @import("ui/attachment_preview.zig");
+    _ = @import("ui/chat_scroll.zig");
 }

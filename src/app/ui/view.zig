@@ -13,6 +13,7 @@ const chat_fx = @import("chat_fx.zig");
 const attachment_preview = @import("attachment_preview.zig");
 const back_fade = @import("back_fade.zig");
 const chat_resize = @import("chat_resize.zig");
+const chat_scroll = @import("chat_scroll.zig");
 const codex_status = @import("codex_status.zig");
 const fx = @import("fx.zig");
 const motion = @import("../motion.zig");
@@ -291,6 +292,7 @@ pub const chat_send_bg: u32 = 0xFF1583B0;
 
 pub const chat_send_hover_bg: u32 = 0xFF1B9BD0;
 
+pub const chat_list_pad_top: f32 = 24 + topbar.height;
 pub const chat_list_pad_bottom: f32 = 14;
 pub const chat_list_gap: f32 = 8;
 
@@ -352,13 +354,18 @@ pub fn buildWorkspaceView(a: std.mem.Allocator, state: *AppState) !*ui.Element {
     state.chat_rows = rows;
 
     const chat_list = try ui.div(a);
-    // Placed by left/top so chat_fx can glide it with moveTo (no relayout).
-    _ = chat_list.absolute().left(0).top(0).wFull().hFull().p4(24 + topbar.height, 20, chat_list_pad_bottom, 20).flexCol().gap(chat_list_gap)
+    // Placed by left/top so chat_fx can scroll it with moveTo (no relayout).
+    _ = chat_list.absolute().left(0).top(0).wFull().hFull().p4(chat_list_pad_top, 20, chat_list_pad_bottom, 20).flexCol().gap(chat_list_gap)
         .children(&rows);
+    try chat_scroll.init(a, state);
     try chat_fx.init(a, chat_list, &rows);
 
+    const top_mask = try ui.div(a);
+    _ = top_mask.absolute().left(0).top(0).wFull().h(ui.px(chat_list_pad_top - 6)).bgColor(ui.rgba(chat_sidebar_bg))
+        .with(.{ .pointer = false });
+
     const chat_area = try ui.div(a);
-    _ = chat_area.relative().wFull().flex1().children(&.{chat_list});
+    _ = chat_area.relative().wFull().flex1().on_wheel_fn(chat_scroll.onWheel, null).children(&.{ chat_list, top_mask });
     state.chat_area = chat_area;
 
     var chips: [attachment_count]*ui.Element = undefined;
@@ -412,7 +419,7 @@ pub fn buildWorkspaceView(a: std.mem.Allocator, state: *AppState) !*ui.Element {
         .children(&.{ chips_row, sidebar_input, actions });
 
     const chat_footer = try ui.div(a);
-    _ = chat_footer.wFull().flexShrink(0).p4(8, 16, 16, 16).children(&.{chat_box});
+    _ = chat_footer.wFull().flexShrink(0).p4(8, 16, 16, 16).bgColor(ui.rgba(chat_sidebar_bg)).children(&.{chat_box});
 
     const body = try ui.div(a);
     const chat_handle = try chat_resize.build(a, &state.top_bar, body);
