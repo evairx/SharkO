@@ -297,7 +297,7 @@ test "user images go out as input_image data urls after the text" {
     const body = try buildRequest(a, .{ .model = "m", .instructions = "i" }, &messages, null);
     defer a.free(body);
     const expected =
-        \{"model":"m","instructions":"i","input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"Mira"},{"type":"input_image","image_url":"data:image/png;base64,iVBORw=="},{"type":"input_text","text":"Archivo notas.txt"}]}],"tools":[],"tool_choice":"auto","parallel_tool_calls":false,"store":false,"stream":true}
+        \\{"model":"m","instructions":"i","input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"Mira"},{"type":"input_image","image_url":"data:image/png;base64,iVBORw=="},{"type":"input_text","text":"Archivo notas.txt"}]}],"tools":[],"tool_choice":"auto","parallel_tool_calls":false,"store":false,"stream":true}
     ;
     try testing.expectEqualStrings(expected, body);
     const parsed = try std.json.parseFromSlice(std.json.Value, a, body, .{});
