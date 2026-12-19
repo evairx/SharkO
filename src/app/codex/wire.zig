@@ -305,7 +305,6 @@ const Collector = struct {
     usage: ?Usage = null,
     failed: ?[]const u8 = null,
     calls: usize = 0,
-    last_call: ?Call = null,
 
     fn on(raw: *anyopaque, event: Event) void {
         const self: *Collector = @ptrCast(@alignCast(raw));
@@ -315,7 +314,7 @@ const Collector = struct {
             .failed => |m| self.failed = if (std.mem.eql(u8, m, "context_length_exceeded")) "overflow" else "failed",
             .call => |c| {
                 self.calls += 1;
-                self.last_call = c;
+                for ([_][]const u8{ c.call_id, "|", c.name, "|", c.arguments }) |part| self.text.appendSlice(testing.allocator, part) catch {};
             },
         }
     }
@@ -459,7 +458,5 @@ test "a function call output item becomes a call event and other items are ignor
     var i: usize = 0;
     while (i < stream.len) : (i += 11) try parser.feed(a, stream[i..@min(i + 11, stream.len)], handler);
     try testing.expectEqual(@as(usize, 1), got.calls);
-    try testing.expectEqualStrings("call_9", got.last_call.?.call_id);
-    try testing.expectEqualStrings("add_slide", got.last_call.?.name);
-    try testing.expectEqualStrings("{\"after\":2}", got.last_call.?.arguments);
+    try testing.expectEqualStrings("call_9|add_slide|{\"after\":2}", got.text.items);
 }
