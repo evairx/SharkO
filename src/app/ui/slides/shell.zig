@@ -13,6 +13,7 @@ const files = @import("shell/files.zig");
 const strip = @import("shell/strip.zig");
 const insert = @import("shell/insert.zig");
 const bottom = @import("shell/bottom.zig");
+const group = @import("shell/group.zig");
 const tip_mod = @import("shell/tip.zig");
 const export_menu = @import("shell/export_menu.zig");
 const SlidesState = state.SlidesState;
@@ -24,6 +25,7 @@ pub const ShellState = struct {
     strip: strip.Strip = .{},
     insert: insert.Insert = .{},
     bottom: bottom.Bottom = .{},
+    group: group.Group = .{},
     tips: tip_mod.Tips = .{},
     export_menu: export_menu.ExportMenu = .{},
     seen_current: usize = std.math.maxInt(usize),
@@ -38,6 +40,7 @@ pub const ShellState = struct {
         self.strip.init(a);
         self.insert.init(a);
         self.bottom.init(a);
+        self.group.init(a);
         self.tips.init(a);
         self.export_menu.init(a);
     }
@@ -49,6 +52,7 @@ pub const ShellState = struct {
         self.files.deinit();
         self.export_menu.deinit();
         self.tips.deinit();
+        self.group.deinit();
         self.bottom.deinit();
         self.insert.deinit();
         self.strip.deinit();
@@ -67,18 +71,20 @@ pub fn build(a: std.mem.Allocator, app: *AppState) !*ui.Element {
     s.canvas = canvas;
     s.bar.assistant = .{ .f = openChat, .ctx = &app.top_bar };
     const area = try ui.div(a);
-    _ = area.relative().wFull().flex1().minH(ui.px(0)).children(&.{
+    _ = area.relative().wFull().flexGrow(0).flexShrink(1).minH(ui.px(0)).children(&.{
         canvas,
         try insert.buildShapes(a, s),
         try export_menu.build(a, s),
     });
+    try ui.heightStore(a, area, &s.frame.group.height);
     s.frame.insert.anchor.area = area;
     s.frame.export_menu.anchor.area = area;
     const stage = try ui.div(a);
-    _ = stage.relative().flex1().hFull().minW(ui.px(0)).flexCol().children(&.{
+    _ = stage.relative().flex1().hFull().minW(ui.px(0)).flexCol().justifyCenter().children(&.{
         area,
         try bottom.build(a, s),
     });
+    s.frame.group.stage = stage;
     const side = try strip.build(a, s, &app.top_bar.strip_panel);
     const slot = try panel_anim.slot(a, &app.top_bar.strip_panel, side, strip.strip_w, true, app.top_bar.strip_shown.get(), .{ .f = topbar.TopBar.closeStrip, .ctx = &app.top_bar });
     const root = try ui.div(a);
@@ -116,6 +122,7 @@ pub fn tick(app: *AppState, now_ns: i64) void {
     if (!s.inited or !s.frame.inited) return;
     const sh = &s.frame;
     tip_mod.tick(s, now_ns);
+    sh.group.tick(s);
     sh.insert.anchor.tick();
     sh.export_menu.anchor.tick();
     if (!sh.files.started) files.start(s);
@@ -134,4 +141,8 @@ pub fn tick(app: *AppState, now_ns: i64) void {
         bottom.sync(s);
         strip.sync(s);
     }
+}
+
+test {
+    _ = @import("shell/group.zig");
 }
