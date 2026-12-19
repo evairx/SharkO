@@ -8,7 +8,9 @@ from datetime import datetime, timezone
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ABI = os.path.join(HERE, "..", "..", "src", "launcher", "abi.zig")
-ASSETS = ["app-x86_64-windows.exe", "engine.dll", "core.dll", "assets.pak"]
+PRODUCT = "SharkO"
+EXE_PLATFORM = "windows-x64"
+SHARED = ["engine.dll", "core.dll", "assets.pak"]
 CONTRACTS = {"exe_contract": "host_contract", "min_exe": "min_host_contract",
              "engine_contract": "engine_contract", "min_engine": "min_engine_contract"}
 VERSION_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)(?:-(canary|rc)\.([1-9]\d*))?$")
@@ -32,6 +34,14 @@ def contracts():
     return {k: int(found[v]) for k, v in CONTRACTS.items()}
 
 
+def exe_asset(version):
+    return f"{PRODUCT}-{version}-{EXE_PLATFORM}.exe"
+
+
+def assets_of(version):
+    return [(exe_asset(version), "app.exe")] + [(name, name) for name in SHARED]
+
+
 def sha256(path):
     h = hashlib.sha256()
     with open(path, "rb") as f:
@@ -41,8 +51,13 @@ def sha256(path):
 
 
 def main():
+    if len(sys.argv) == 3 and sys.argv[1] == "--exe":
+        if not VERSION_RE.match(sys.argv[2]):
+            sys.exit(f"versión no válida: {sys.argv[2]}")
+        print(exe_asset(sys.argv[2]))
+        return
     if len(sys.argv) != 3:
-        sys.exit("uso: version_json.py <carpeta de archivos de la release> <version.json>")
+        sys.exit("uso: version_json.py <carpeta de archivos de la release> <version.json> | --exe <versión>")
     folder, out = sys.argv[1:]
     channel = os.environ["CHANNEL"]
     version = os.environ["VERSION"]
@@ -66,12 +81,13 @@ def main():
             return
 
     assets = []
-    for name in ASSETS:
+    for name, file in assets_of(version):
         path = os.path.join(folder, name)
         if not os.path.isfile(path):
             sys.exit(f"falta {name} en {folder}")
         assets.append({
             "name": name,
+            "file": file,
             "size": os.path.getsize(path),
             "sha256": sha256(path),
             "url": f"{server}/{repo}/releases/download/{tag}/{name}",

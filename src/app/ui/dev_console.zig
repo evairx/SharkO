@@ -25,7 +25,7 @@ pub const DevConsole = struct {
         const raw = w.CreateFileW(w.utf16z("CONOUT$"), w.GENERIC_READ | w.GENERIC_WRITE, w.FILE_SHARE_READ | w.FILE_SHARE_WRITE, null, w.OPEN_EXISTING, 0, null);
         if (raw != w.INVALID_HANDLE_VALUE) self.out = @ptrFromInt(@as(usize, @bitCast(raw)));
         if (!self.allocated) return;
-        _ = w.SetConsoleTitleW(w.utf16z("app-html · consola dev"));
+        _ = w.SetConsoleTitleW(w.utf16z("SharkO · consola dev"));
         _ = w.SetConsoleCtrlHandler(null, 1);
         const hwnd = w.GetConsoleWindow() orelse return;
         if (w.GetSystemMenu(hwnd, 0)) |menu| _ = w.DeleteMenu(menu, w.SC_CLOSE, w.MF_BYCOMMAND);
@@ -36,7 +36,7 @@ pub const DevConsole = struct {
         if (!dev_console) return;
         crash_console = self.*;
         _ = w.SetUnhandledExceptionFilter(onCrash);
-        self.write("Consola dev de app-html: aquí se ve lo que escribes, lo que envías y cualquier error.\n\n");
+        self.write("Consola dev de SharkO: aquí se ve lo que escribes, lo que envías y cualquier error.\n\n");
     }
 
     pub fn waitForEnter(self: *const DevConsole) void {

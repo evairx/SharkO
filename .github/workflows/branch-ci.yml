@@ -59,11 +59,11 @@ jobs:
 
       - name: Release build (no launcher)
         shell: bash
-        run: zig build -Dname=app-html -Doptimize=ReleaseSmall -Dgui -Ddevtools=false -Dperflog=false --prefix .zig-release
+        run: zig build -Dname=SharkO -Doptimize=ReleaseSmall -Dgui -Ddevtools=false -Dperflog=false --prefix .zig-release
 
       - name: Canary launcher build (exe + DLL + pak + engine)
         shell: bash
-        run: zig build -Dname=app-html-canary -Dlauncher=true -Dupdate_env=canary -Doptimize=ReleaseSmall -Dgui -Ddevtools=true -Dperflog=true --prefix .zig-out
+        run: zig build -Dname=SharkO-canary -Dlauncher=true -Dupdate_env=canary -Doptimize=ReleaseSmall -Dgui -Ddevtools=true -Dperflog=true --prefix .zig-out
 
       - name: Summary
         shell: bash

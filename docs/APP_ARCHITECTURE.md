@@ -8,30 +8,49 @@ invariants) are in [`ARCHITECTURE_PERFORMANCE.md`](ARCHITECTURE_PERFORMANCE.md).
 
 The repository builds one product. `src/` holds both the engine (our UI framework and renderer,
 imported as `@import("motor")`) and the app in `src/app/`. There is no separate app folder and no
-demo app. The build name is still `app-html`: it names the files in `bin/`, the data folder under
-`%LOCALAPPDATA%` and the files a local build loads, so do not rename it.
+demo app. The build name (`-Dname`: `SharkO`, `SharkO-canary`, `SharkO-rc`) names the files in
+`bin/`, the data folder under `%LOCALAPPDATA%` and the files a local build loads.
 
 ## What ships: four files
 
 | Release asset | Built as (`-Dname=<n>`) | Source | Role |
 |---|---|---|---|
-| `app-x86_64-windows.exe` | `<n>.exe` | `src/launcher/` | Launcher. Creates the window and draws the first frame on the CPU (sea, kelp, sharks), loads `engine.dll`, picks the versions to run, then hands its own window to the core. Carries no engine and no app code. |
+| `SharkO-<version>-windows-x64.exe` | `<n>.exe` | `src/launcher/` | Launcher. Creates the window and draws the first frame on the CPU (sea, kelp, sharks), loads `engine.dll`, picks the versions to run, then hands its own window to the core. Carries no engine and no app code. |
 | `core.dll` | `<n>.dll` | `src/launcher/app_dll.zig` + `src/app/` + engine | The app. Exports `app_semver` and `app_run`, adopts the exe's `HWND`, runs the UI with the DX11 renderer. |
 | `engine.dll` | `<n>.engine.dll` | `src/engine/` + `third_party/sqlite/` | The only code with SQLite. Version cache (`data\cache.db`), update checks (the channel branch's `version.json`) and downloads from GitHub Releases, staging of new versions, and the user's presentations (`data\decks.db`) through the `DeckStore` API. |
 | `assets.pak` | `<n>.pak` | `src/launcher/pak.zig`, packed by `src/tools/glbpack.zig` | The app's models (sharks, only the clips in `src/app/models/clips.txt`), Lato fonts as TTF, logos. Deflated. |
 
 Releases rename the built files to the asset names above. A local build (version `0.0.0`) has
 updates turned off and loads the files named after itself from next to the exe
-(`app-html-canary.dll` next to `app-html-canary.exe`), copying them into its own `latest\`. Only
+(`SharkO-canary.dll` next to `SharkO-canary.exe`), copying them into its own `latest\`. Only
 CI's compile checks make such builds; nobody distributes them.
 
 ## One app per channel
 
-| Channel      | Branch       | Built as (`-Dname`, `-Dupdate_env`) | Data folder                     | DevTools |
-|--------------|--------------|-------------------------------------|---------------------------------|----------|
-| `canary`     | `canary`     | `app-html-canary`, `canary`         | `%LOCALAPPDATA%\app-html-canary` | on       |
-| `rc`         | `rc`         | `app-html-rc`, `rc`                 | `%LOCALAPPDATA%\app-html-rc`     | on       |
-| `production` | `production` | `app-html`, `production`            | `%LOCALAPPDATA%\app-html`        | off      |
+| Channel      | Branch       | Built as (`-Dname`, `-Dupdate_env`) | Data folder                    | Installed exe       | Old data folder (moved) | DevTools |
+|--------------|--------------|-------------------------------------|--------------------------------|---------------------|-------------------------|----------|
+| `canary`     | `canary`     | `SharkO-canary`, `canary`           | `%LOCALAPPDATA%\SharkO-canary` | `SharkO Canary.exe` | `app-html-canary`       | on       |
+| `rc`         | `rc`         | `SharkO-rc`, `rc`                   | `%LOCALAPPDATA%\SharkO-rc`     | `SharkO RC.exe`     | `app-html-rc`           | on       |
+| `production` | `production` | `SharkO`, `production`              | `%LOCALAPPDATA%\SharkO`        | `SharkO.exe`        | `app-html`              | off      |
+
+The installed exe name and the old folder come from `-Dupdate_env` (`installedExe` and
+`legacyName` in `build.zig`, launcher options `exe_file` and `legacy_name`) and only act in builds
+with updates on (`-Dapp_version` other than `0.0.0`):
+
+- **Fixed exe name.** A user downloads `SharkO-<version>-windows-x64.exe`. On start, before
+  anything else in `sets.init` (`src/launcher/sets.zig`), the exe renames its own file to the
+  channel's installed name in the same folder (replacing an older copy there). From then on
+  `exe_path` is that name, so an exe update (`latest\app.exe` copied over it) keeps the name and
+  shortcuts, taskbar pins and `--after` restarts keep working. If the rename fails it keeps running
+  under its download name.
+- **Moving the old data folder** (`src/launcher/migrate.zig`), before the new root is created: if
+  `%LOCALAPPDATA%\<old name>` exists and the new root does not, the whole folder is renamed (five
+  tries, 200 ms apart), so `data\decks.db`, `data\boards\`, `data\codex_auth.bin`, the cache and
+  `latest\` move together. Otherwise it creates the new root and moves entry by entry: what the new
+  root lacks is moved; the old `latest\`, `old\` and `update\` are deleted when the new root has
+  its own; `data\cache.db*` is deleted when the new one exists; anything else that exists on both
+  sides is left in the old folder untouched and listed in the new root's `data\migration.log`. The
+  old folder is removed only once it is empty.
 
 Each exe reads only its own channel's `version.json` (from the branch of the same name) and updates
 only to that channel's releases, so the three can be installed side by side without touching each
@@ -47,12 +66,12 @@ its own), restores it if minimized, brings it (or its open dialog) to the front 
 behind. A restart (`--after <pid>`) waits for the old process to end before it claims the object,
 and the three channels never block each other.
 
-An exe update found while the app is open replaces the exe on disk, but the running process keeps
-the old exe's code, which may predate this object (0.1.0-canary.3 and older). So when the exe owns
-the object it still checks for such an instance (`src/launcher/single_legacy.zig`): if the
-channel's `Local\<build name>-update` mutex exists (every exe and engine of the channel holds it), it
-looks for a visible app window of another process that has a module loaded from
-`%LOCALAPPDATA%\<build name>\latest\`, brings that one to the front and exits the same way.
+The exe also claims the old name's object (`Local\app-html-canary-instance` for canary): an old exe
+that is already running gets focused and the new one exits before it moves any data, and an old exe
+started later finds the object taken and focuses the new app instead. An old exe older than that
+object is found by `single_legacy.find(<old name>)`, which works this way: if `Local\<old name>-update` exists (every exe and
+engine of that channel held it), it looks for a visible app window of another process that has a
+module loaded from `%LOCALAPPDATA%\<old name>\latest\`, brings that one to the front and exits.
 
 Before the switch the dev app (`app-html-dev`, channel `dev`) updated from `main`; its last
 version stays `0.8.7` and it gets no new releases.
@@ -85,13 +104,15 @@ no longer work.
 - The updater orders versions with `versionKey` (`src/engine/engine_versions.zig`):
   `0.1.0-canary.9 < 0.1.0-rc.1 < 0.1.0 < 0.1.1-canary.1`. It never goes back to an older one.
 - Tag `v<version>`, release title = the version. Canary and rc releases are prereleases; a
-  production release is GitHub's latest release. The channel never appears in file names.
+  production release is GitHub's latest release. Downloadable assets are named
+  `SharkO-<version>-<os>-<arch>.<ext>` (today only `-windows-x64.exe`).
 - `-Dapp_version` defaults to `0.0.0` = local build, updates off.
 
 ## Data on the user's machine
 
-Everything lives under `%LOCALAPPDATA%\<build name>` (`app-html-canary`, `app-html-rc`,
-`app-html`), never on the Desktop or next to the exe:
+Everything lives under `%LOCALAPPDATA%\<build name>` (`SharkO-canary`, `SharkO-rc`, `SharkO`),
+never on the Desktop or next to the exe (the installed exe is the one file outside it, wherever the
+user keeps it):
 
 ```
 latest\       The set in use: app.exe, core.dll, assets.pak, engine.dll, manifest
@@ -152,8 +173,8 @@ release. Example:
   "published_at": "2026-12-19T07:00:00Z",
   "contracts": { "exe_contract": 2, "min_exe": 1, "engine_contract": 2, "min_engine": 1 },
   "assets": [
-    { "name": "app-x86_64-windows.exe", "size": 191488, "sha256": "<64 hex>", "url": "https://github.com/evairx/SharkO/releases/download/v0.1.0-canary.17/app-x86_64-windows.exe" },
-    { "name": "engine.dll", "size": 809984, "sha256": "<64 hex>", "url": "..." },
+    { "name": "SharkO-0.1.0-canary.17-windows-x64.exe", "file": "app.exe", "size": 191488, "sha256": "<64 hex>", "url": "https://github.com/evairx/SharkO/releases/download/v0.1.0-canary.17/SharkO-0.1.0-canary.17-windows-x64.exe" },
+    { "name": "engine.dll", "file": "engine.dll", "size": 809984, "sha256": "<64 hex>", "url": "..." },
     { "name": "core.dll", "size": 1873408, "sha256": "<64 hex>", "url": "..." },
     { "name": "assets.pak", "size": 1769216, "sha256": "<64 hex>", "url": "..." }
   ]
@@ -178,7 +199,9 @@ How the exe and the engine use it (`src/engine/feed.zig`, `src/engine/net.zig`):
   a promotion merge that carries another branch's file never moves an app to another channel.
 - Each file is downloaded from
   `https://github.com/<repo>/releases/download/v<version>/<asset>` (the same address as the asset's
-  `url`; `app.exe` in `latest\` is the asset `app-x86_64-windows.exe`). GitHub answers with a
+  `url`; `app.exe` in `latest\` is the asset `SharkO-<version>-windows-x64.exe`, built by
+  `feed.exeAsset`, and `file` says which file of the set an asset is; an asset the updater does not
+  know, such as a future `.msi`, is ignored). GitHub answers with a
   redirect to its file host; WinHTTP follows HTTPS redirects (never to plain HTTP, at most 5) and
   the download is checked against `size` and `sha256` before it replaces anything. A 404 there
   (the release was pruned) makes the engine read `version.json` again once.
@@ -351,7 +374,8 @@ src/                  The whole application: the Zig UI and rendering engine (im
     console.zig       Dev console the exe and then the app write to
     single.zig        One instance per channel: a second exe brings the open window to the front
                       and exits silently
-    single_legacy.zig Finds an open instance of an older exe that has no instance object
+    single_legacy.zig Finds an open instance of an old app-html exe that has no instance object
+    migrate.zig       Moves the old app-html data folder into the SharkO one on first start
     single_window.zig Finding, restoring and raising the app's window
     app_dll.zig       DLL root: wraps the app's own entry file, reads the pak, exports
                       app_semver/app_run; checks the host and pak contracts

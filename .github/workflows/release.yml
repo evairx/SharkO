@@ -14,7 +14,6 @@ concurrency:
 
 env:
   ZIG_VERSION: 0.14.1
-  EXE_TARGET: x86_64-windows
 
 jobs:
   plan:
@@ -41,9 +40,9 @@ jobs:
           BEFORE: ${{ github.event.before }}
         run: |
           case "$CHANNEL" in
-            canary) APP=app-html-canary; DEV=true ;;
-            rc) APP=app-html-rc; DEV=true ;;
-            production) APP=app-html; DEV=false ;;
+            canary) APP=SharkO-canary; DEV=true ;;
+            rc) APP=SharkO-rc; DEV=true ;;
+            production) APP=SharkO; DEV=false ;;
             *) echo "::error::La rama $CHANNEL no publica versiones."; exit 1 ;;
           esac
           PUBLISH=true
@@ -100,7 +99,8 @@ jobs:
         shell: bash
         run: |
           mkdir release
-          cp ".zig-out/bin/$APP.exe" "release/app-${EXE_TARGET}.exe"
+          EXE="$(python .github/scripts/version_json.py --exe "$VERSION")"
+          cp ".zig-out/bin/$APP.exe" "release/$EXE"
           cp ".zig-out/bin/$APP.dll" release/core.dll
           cp ".zig-out/bin/$APP.engine.dll" release/engine.dll
           cp ".zig-out/bin/$APP.pak" release/assets.pak
@@ -141,8 +141,9 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          EXE="$(python3 .github/scripts/version_json.py --exe "$VERSION")"
           gh release download "$TAG" -R "$GITHUB_REPOSITORY" \
-            -p "app-${EXE_TARGET}.exe" -p 'core.dll' -p 'assets.pak' -p 'engine.dll' -D "$RUNNER_TEMP/release"
+            -p "$EXE" -p 'core.dll' -p 'assets.pak' -p 'engine.dll' -D "$RUNNER_TEMP/release"
           ls -l "$RUNNER_TEMP/release"
 
       - name: Commit version.json to the channel's branch

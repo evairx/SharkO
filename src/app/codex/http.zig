@@ -85,7 +85,7 @@ pub fn post(a: std.mem.Allocator, req: Request, cancel: *Cancel, sink: ?Sink, bo
     const headers_w = std.unicode.utf8ToUtf16LeAllocZ(a, req.headers) catch return error.OutOfMemory;
     defer a.free(headers_w);
 
-    const session = api.open(w.utf16z("app-html"), 0, null, null, 0) orelse return error.Network;
+    const session = api.open(w.utf16z("SharkO"), 0, null, null, 0) orelse return error.Network;
     defer _ = api.close_handle(session);
     _ = api.set_timeouts(session, 10_000, 15_000, 30_000, req.receive_timeout_ms);
     const connection = api.connect(session, host_w.ptr, 443, 0) orelse return failure(cancel);

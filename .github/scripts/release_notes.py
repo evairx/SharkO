@@ -7,7 +7,9 @@ import subprocess
 import sys
 
 SHARED = ["engine.dll", "core.dll", "assets.pak"]
-ARCH_NAMES = {"x86_64": "x86_64 (64 bits)", "aarch64": "ARM64"}
+ARCH_NAMES = {"x64": "x64 (64 bits)", "arm64": "ARM64"}
+KIND_NAMES = {"exe": "", "msi": "instalador", "AppImage": "AppImage", "dmg": "imagen de disco"}
+PACKAGE = re.compile(r"^SharkO-.+-(windows|linux|macos)-(x64|arm64)\.(exe|msi|AppImage|dmg)$")
 OS_NAMES = {"windows": "Windows", "linux": "Linux", "macos": "macOS"}
 CHANNEL_TAGS = {
     "canary": re.compile(r"^v\d+\.\d+\.\d+-canary\.\d+$"),
@@ -23,16 +25,16 @@ def run(*args):
 def scope(name):
     if name in SHARED:
         return "Todos los exe"
-    if name.startswith("app-") and name.endswith(".exe"):
-        parts = name[len("app-"):-len(".exe")].rsplit("-", 1)
-        if len(parts) == 2:
-            arch, osname = parts
-            return f"{OS_NAMES.get(osname, osname)} {ARCH_NAMES.get(arch, arch)}"
+    m = PACKAGE.match(name)
+    if m:
+        osname, arch, kind = m.groups()
+        text = f"{OS_NAMES[osname]} {ARCH_NAMES[arch]}"
+        return f"{text}, {KIND_NAMES[kind]}" if KIND_NAMES[kind] else text
     return ""
 
 
 def order(name):
-    return (0, name) if name.endswith(".exe") else (1 + SHARED.index(name), name) if name in SHARED else (9, name)
+    return (0, name) if PACKAGE.match(name) else (1 + SHARED.index(name), name) if name in SHARED else (9, name)
 
 
 def previous_tag(repo, channel, tag):

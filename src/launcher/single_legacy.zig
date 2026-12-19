@@ -1,11 +1,8 @@
 const std = @import("std");
 const w = @import("win32");
-const opts = @import("launcher_options");
 const api = @import("engine_api");
 const win = @import("single_window.zig");
 
-const update_mutex = std.unicode.utf8ToUtf16LeStringLiteral(api.mutexName(opts.app_name));
-const latest_tail = std.unicode.utf8ToUtf16LeStringLiteral("\\" ++ opts.app_name ++ "\\latest\\");
 const error_already_exists: u32 = 183;
 const error_bad_length: u32 = 24;
 const snap_module: u32 = 0x08;
@@ -18,28 +15,30 @@ const Ctx = struct {
     dir: []const u16,
 };
 
-pub fn find() ?w.HWND {
-    if (!updateMutexHeld()) return null;
+pub fn find(comptime app: []const u8) ?w.HWND {
+    const update_mutex = std.unicode.utf8ToUtf16LeStringLiteral(api.mutexName(app));
+    const latest_tail = std.unicode.utf8ToUtf16LeStringLiteral("\\" ++ app ++ "\\latest\\");
+    if (!updateMutexHeld(update_mutex)) return null;
     var buf: [600]u16 = undefined;
-    const dir = latestDir(&buf) orelse return null;
+    const dir = latestDir(&buf, latest_tail) orelse return null;
     var ctx: Ctx = .{ .self = w.GetCurrentProcessId(), .dir = dir };
     var waited: u32 = 0;
     while (waited < window_wait_ms) : (waited += step_ms) {
         if (win.first(Ctx, &ctx, accept)) |h| return h;
-        if (!updateMutexHeld()) return null;
+        if (!updateMutexHeld(update_mutex)) return null;
         w.Sleep(step_ms);
     }
     return null;
 }
 
-fn updateMutexHeld() bool {
+fn updateMutexHeld(update_mutex: [:0]const u16) bool {
     const h = w.CreateMutexW(null, 0, update_mutex) orelse return false;
     const existed = w.GetLastError() == error_already_exists;
     _ = w.CloseHandle(h);
     return existed;
 }
 
-fn latestDir(buf: []u16) ?[]const u16 {
+fn latestDir(buf: []u16, latest_tail: []const u16) ?[]const u16 {
     const n = w.GetEnvironmentVariableW(std.unicode.utf8ToUtf16LeStringLiteral("LOCALAPPDATA"), buf.ptr, @intCast(buf.len));
     if (n == 0 or n + latest_tail.len > buf.len) return null;
     @memcpy(buf[n..][0..latest_tail.len], latest_tail);
