@@ -1,0 +1,214 @@
+const std = @import("std");
+pub const oauth = @import("codex/oauth.zig");
+pub const http = @import("codex/http.zig");
+pub const wire = @import("codex/wire.zig");
+pub const compact = @import("codex/compact.zig");
+pub const vault = @import("codex/vault.zig");
+const login = @import("codex/login.zig");
+const turn = @import("codex/turn.zig");
+
+pub const model = "gpt-5.6-sol";
+pub const reasoning_effort = "high";
+pub const context_window: u64 = 272_000;
+pub const max_output_tokens: u64 = 128_000;
+pub const instructions =
+    "Eres Codex dentro de una app de presentaciones y documentos. Responde en el idioma del usuario, " ++
+    "con claridad y sin rodeos. Por ahora solo conversas: no puedes editar archivos ni usar herramientas.";
+
+pub const send_failed = "Codex no pudo responder. Vuelve a intentarlo.";
+
+pub const LoginResult = enum(u8) { none, ok, canceled, failed };
+
+pub const Phase = enum(u8) { idle, thinking, compacting, streaming, done, failed };
+
+pub const Codex = struct {
+    a: std.mem.Allocator,
+    mutex: std.Thread.Mutex = .{},
+    tokens: ?oauth.Tokens = null,
+    vault_checked: bool = false,
+
+    login_thread: ?std.Thread = null,
+    login_canceled: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
+    login_http: http.Cancel = .{},
+    login_result: std.atomic.Value(LoginResult) = std.atomic.Value(LoginResult).init(.none),
+    login_message: []const u8 = "",
+
+    turn_thread: ?std.Thread = null,
+    turn_http: http.Cancel = .{},
+    busy: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
+    phase: std.atomic.Value(Phase) = std.atomic.Value(Phase).init(.idle),
+    reply: std.ArrayListUnmanaged(u8) = .{},
+    reply_seq: std.atomic.Value(u32) = std.atomic.Value(u32).init(0),
+    failure: []const u8 = "",
+
+    history: std.ArrayListUnmanaged(wire.Message) = .{},
+    tracker: compact.Tracker = .{},
+    usage_tokens: u64 = 0,
+    chars_since_usage: usize = 0,
+
+    pub fn init(a: std.mem.Allocator) Codex {
+        return .{ .a = a };
+    }
+
+    pub fn deinit(self: *Codex) void {
+        self.cancelLogin();
+        self.joinLogin();
+        self.stopTurn();
+        self.clearHistory();
+        self.history.deinit(self.a);
+        self.reply.deinit(self.a);
+        if (self.tokens) |*t| t.deinit(self.a);
+        self.tokens = null;
+    }
+
+    pub fn hasCredentials(self: *Codex) bool {
+        self.mutex.lock();
+        defer self.mutex.unlock();
+        if (self.tokens == null and !self.vault_checked) {
+            self.vault_checked = true;
+            self.tokens = vault.load(self.a) catch null;
+        }
+        return self.tokens != null;
+    }
+
+    pub fn setTokens(self: *Codex, tokens: oauth.Tokens) void {
+        self.mutex.lock();
+        var old = self.tokens;
+        self.tokens = tokens;
+        self.vault_checked = true;
+        self.mutex.unlock();
+        if (old) |*t| t.deinit(self.a);
+    }
+
+    pub fn dropTokens(self: *Codex) void {
+        self.mutex.lock();
+        var old = self.tokens;
+        self.tokens = null;
+        self.mutex.unlock();
+        if (old) |*t| t.deinit(self.a);
+        vault.forget(self.a);
+    }
+
+    pub fn loginBusy(self: *Codex) bool {
+        return self.login_thread != null and self.login_result.load(.acquire) == .none;
+    }
+
+    pub fn startLogin(self: *Codex) bool {
+        if (self.login_thread != null) return false;
+        self.stopTurn();
+        self.login_canceled.store(false, .release);
+        self.login_http.arm();
+        self.login_result.store(.none, .release);
+        self.login_message = "";
+        self.login_thread = std.Thread.spawn(.{}, login.run, .{self}) catch return false;
+        return true;
+    }
+
+    pub fn cancelLogin(self: *Codex) void {
+        if (self.login_thread == null) return;
+        self.login_canceled.store(true, .release);
+        self.login_http.cancel();
+    }
+
+    pub fn takeLoginResult(self: *Codex) LoginResult {
+        if (self.login_thread == null) return .none;
+        const result = self.login_result.load(.acquire);
+        if (result == .none) return .none;
+        self.joinLogin();
+        return result;
+    }
+
+    fn joinLogin(self: *Codex) void {
+        const thread = self.login_thread orelse return;
+        thread.join();
+        self.login_thread = null;
+    }
+
+    pub fn isBusy(self: *Codex) bool {
+        return self.busy.load(.acquire);
+    }
+
+    pub fn send(self: *Codex, text: []const u8) bool {
+        if (self.isBusy()) return false;
+        if (self.turn_thread) |thread| {
+            thread.join();
+            self.turn_thread = null;
+        }
+        const owned = self.a.dupe(u8, text) catch return false;
+        self.mutex.lock();
+        self.reply.clearRetainingCapacity();
+        self.failure = "";
+        self.mutex.unlock();
+        self.phase.store(.thinking, .release);
+        _ = self.reply_seq.fetchAdd(1, .acq_rel);
+        self.turn_http.arm();
+        self.busy.store(true, .release);
+        self.turn_thread = std.Thread.spawn(.{}, turn.run, .{ self, owned }) catch {
+            self.busy.store(false, .release);
+            self.phase.store(.idle, .release);
+            self.a.free(owned);
+            return false;
+        };
+        return true;
+    }
+
+    pub fn stopTurn(self: *Codex) void {
+        self.turn_http.cancel();
+        if (self.turn_thread) |thread| {
+            thread.join();
+            self.turn_thread = null;
+        }
+    }
+
+    pub fn reset(self: *Codex) void {
+        self.stopTurn();
+        self.clearHistory();
+        self.tracker = .{};
+        self.usage_tokens = 0;
+        self.chars_since_usage = 0;
+        self.phase.store(.idle, .release);
+    }
+
+    fn clearHistory(self: *Codex) void {
+        for (self.history.items) |m| self.a.free(m.text);
+        self.history.clearRetainingCapacity();
+    }
+
+    pub fn copyReply(self: *Codex, a: std.mem.Allocator) ?[]u8 {
+        self.mutex.lock();
+        defer self.mutex.unlock();
+        return a.dupe(u8, self.reply.items) catch null;
+    }
+
+    pub fn failureText(self: *Codex) []const u8 {
+        self.mutex.lock();
+        defer self.mutex.unlock();
+        return self.failure;
+    }
+
+    pub fn appendReply(self: *Codex, bytes: []const u8) void {
+        self.mutex.lock();
+        self.reply.appendSlice(self.a, bytes) catch {};
+        self.mutex.unlock();
+        self.phase.store(.streaming, .release);
+        _ = self.reply_seq.fetchAdd(1, .acq_rel);
+    }
+
+    pub fn finishTurn(self: *Codex, failure: ?[]const u8) void {
+        self.mutex.lock();
+        self.failure = failure orelse "";
+        self.mutex.unlock();
+        self.phase.store(if (failure == null) .done else .failed, .release);
+        _ = self.reply_seq.fetchAdd(1, .acq_rel);
+        self.busy.store(false, .release);
+    }
+};
+
+test {
+    _ = oauth;
+    _ = wire;
+    _ = compact;
+    _ = vault;
+    _ = @import("codex/loopback.zig");
+    _ = turn;
+}

@@ -6,6 +6,7 @@ const attachments = @import("attachments.zig");
 const ui_file = @import("../ui.zig");
 const ui = motor.ui;
 const chat_fx = @import("chat_fx.zig");
+const codex_chat = @import("codex_chat.zig");
 const dev_console = build_options.devtools;
 const AppState = app_state.AppState;
 const baseName = attachments.baseName;
@@ -91,6 +92,7 @@ pub fn sendChatMessage(state: *AppState, value: []const u8) void {
     const trimmed = std.mem.trim(u8, value, " \t\r\n");
     const has_files = state.chat_files_any.get();
     if (trimmed.len == 0 and !has_files) return;
+    if (codex_chat.blocksSend(state)) return;
     if (dev_console) {
         for (state.chat_file_paths, 0..) |path, index| {
             if (!state.chat_file_visible[index].get()) continue;
@@ -105,6 +107,7 @@ pub fn sendChatMessage(state: *AppState, value: []const u8) void {
     }
     for (0..attachment_count) |index| removeChatFile(state, index);
     if (state.sidebar_input) |input| _ = input.value("");
+    codex_chat.afterUserMessage(state, trimmed);
 }
 
 pub fn appendChatFileNames(state: *AppState) void {
@@ -153,16 +156,33 @@ pub fn removeChatFile(state: *AppState, index: usize) void {
 }
 
 pub fn appendChat(state: *AppState, text: []const u8) void {
+    appendChatRow(state, text, false);
+}
+
+pub fn appendAgentChat(state: *AppState, text: []const u8) void {
+    appendChatRow(state, text, true);
+}
+
+fn shiftRowsUp(state: *AppState) ?[]u8 {
+    const dropped = state.chat_owned[0];
+    std.mem.copyForwards(?[]u8, state.chat_owned[0 .. chat_slots - 1], state.chat_owned[1..]);
+    std.mem.copyForwards(bool, state.chat_roles[0 .. chat_slots - 1], state.chat_roles[1..]);
+    state.chat_owned[chat_slots - 1] = null;
+    state.chat_roles[chat_slots - 1] = false;
+    state.chat_count -= 1;
+    return dropped;
+}
+
+fn appendChatRow(state: *AppState, text: []const u8, agent: bool) void {
     const copy = state.a.dupe(u8, text) catch return;
     var dropped: ?[]u8 = null;
     if (state.chat_count == chat_slots) {
         chat_fx.shiftUp(oldestRowSpan(state));
-        dropped = state.chat_owned[0];
-        std.mem.copyForwards(?[]u8, state.chat_owned[0 .. chat_slots - 1], state.chat_owned[1..]);
-        state.chat_count -= 1;
+        dropped = shiftRowsUp(state);
         clearFirstMedia(state);
     }
     state.chat_owned[state.chat_count] = copy;
+    state.chat_roles[state.chat_count] = agent;
     state.chat_count += 1;
     syncChat(state, dropped);
     chat_fx.popIn(state.chat_count - 1);
@@ -177,10 +197,7 @@ fn oldestRowSpan(state: *AppState) f32 {
 pub fn dropOldestChat(state: *AppState) void {
     if (state.chat_count == 0) return;
     chat_fx.shiftUp(oldestRowSpan(state));
-    const dropped = state.chat_owned[0];
-    std.mem.copyForwards(?[]u8, state.chat_owned[0 .. chat_slots - 1], state.chat_owned[1..]);
-    state.chat_owned[chat_slots - 1] = null;
-    state.chat_count -= 1;
+    const dropped = shiftRowsUp(state);
     clearFirstMedia(state);
     syncChat(state, dropped);
 }
@@ -191,6 +208,8 @@ pub fn clearChat(state: *AppState) void {
         if (message.*) |owned| state.a.free(owned);
         message.* = null;
     }
+    state.chat_roles = .{false} ** chat_slots;
+    for (&state.chat_agent) |*agent| agent.set(false);
     state.chat_count = 0;
     for (&state.chat_visible) |*visible| visible.set(false);
     clearFirstMedia(state);
@@ -201,8 +220,18 @@ pub fn syncChat(state: *AppState, dropped: ?[]u8) void {
     if (dropped) |owned| state.a.free(owned);
     for (0..chat_slots) |i| {
         state.chat_texts[i].set(state.chat_owned[i] orelse "");
+        state.chat_agent[i].set(state.chat_roles[i]);
         state.chat_visible[i].set(i < state.chat_count);
     }
+}
+
+pub fn replaceLastChat(state: *AppState, text: []const u8) void {
+    if (state.chat_count == 0) return;
+    const index = state.chat_count - 1;
+    const copy = state.a.dupe(u8, text) catch return;
+    state.chat_texts[index].set(copy);
+    if (state.chat_owned[index]) |old| state.a.free(old);
+    state.chat_owned[index] = copy;
 }
 
 pub fn fitChat(state: *AppState) void {

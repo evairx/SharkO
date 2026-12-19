@@ -2,6 +2,7 @@ const std = @import("std");
 const motor = @import("motor");
 const models = @import("models");
 const app_state = @import("app_state.zig");
+const codex_chat = @import("codex_chat.zig");
 const ui_file = @import("../ui.zig");
 const ui = motor.ui;
 const AppState = app_state.AppState;
@@ -69,7 +70,7 @@ pub const chevron_right_svg =
 ;
 
 /// Where the picker is: hidden until the backend is ready, shown while the intro waits, chosen once
-/// a "Usar" button was pressed (the cards fade out and the flight to the input starts).
+/// a "Seleccionar" button was pressed (the cards fade out and the flight to the input starts).
 pub const Phase = enum(u8) { hidden, shown, chosen };
 
 pub const hidden_pose: ui.Motion = .{ .opacity = 0, .scale = 0.96 };
@@ -210,13 +211,19 @@ fn onWheel(delta: f32, ctx: ?*anyopaque) void {
     if (delta < 0) goTo(self, .next) else if (delta > 0) goTo(self, .prev);
 }
 
-pub fn onUse(ctx: ?*anyopaque) void {
+pub fn onSelect(ctx: ?*anyopaque) void {
     const agent: *AgentContext = @ptrCast(@alignCast(ctx.?));
     const self = agent.state;
     if (agent.index / per_page != self.agents_page.load(.acquire)) return;
+    if (self.agents_phase.load(.acquire) != @intFromEnum(Phase.shown)) return;
+    if (!codex_chat.select(self, agent.index)) return;
+    choose(self, agent.index);
+}
+
+pub fn choose(self: *AppState, index: usize) void {
     if (self.agents_phase.cmpxchgStrong(@intFromEnum(Phase.shown), @intFromEnum(Phase.chosen), .acq_rel, .acquire) != null) return;
-    self.chosen_agent.store(@intCast(agent.index), .release);
-    motor.devtrace.mark("agente elegido: {s}.", .{agents[agent.index].name});
+    self.chosen_agent.store(@intCast(index), .release);
+    motor.devtrace.mark("agente elegido: {s}.", .{agents[index].name});
     self.ocean_mutex.lock();
     self.ocean.hold_intro = false;
     self.ocean_mutex.unlock();
@@ -282,13 +289,14 @@ fn buildCard(a: std.mem.Allocator, state: *AppState, index: usize) !*ui.Element 
     _ = top.flexCol().itemsCenter().gap(12).with(.{ .pointer = false }).children(&.{ logo, name });
 
     state.agent_contexts[index] = .{ .state = state, .index = index };
-    const use_button = try ui.button(a, "Usar");
-    _ = use_button.w(ui.px(124)).h(ui.px(34)).rounded(999)
+    const select_button = try ui.button(a, "");
+    _ = select_button.w(ui.px(124)).h(ui.px(34)).rounded(999)
         .bgColor(ui.rgba(control_bg)).border(1, control_border)
         .with(.{ .shadow = control_shadow })
         .colorHex(0xF4FAFF).fontSize(14).fontWeight(700)
         .hover_of(&.{ .{ .bg = ui.rgba(control_hover_bg) }, .{ .border = ui.border(1, control_hover_border) } })
-        .on_click_fn(onUse, &state.agent_contexts[index]);
+        .on_click_fn(onSelect, &state.agent_contexts[index]);
+    try codex_chat.buildSelectButtonContent(a, state, index, select_button);
 
     const card = try ui.div(a);
     _ = card.w(ui.px(card_w)).h(ui.px(card_h)).flexShrink(0).flexCol().itemsCenter()
@@ -297,7 +305,7 @@ fn buildCard(a: std.mem.Allocator, state: *AppState, index: usize) !*ui.Element 
         .with(.{ .glass = .{ .blur = 18, .specular = 0.36 } })
         .with(.{ .shadow = .{ .offset_x = 0, .offset_y = 8, .blur = 28, .spread = -8, .color = ui.rgba(0x30010914) } })
         .hover_of(&.{.{ .border = ui.border(1, 0x8A5094CC) }})
-        .children(&.{ top, use_button });
+        .children(&.{ top, select_button });
     _ = card.absolute().left(@as(f32, @floatFromInt(index)) * card_stride).top(0);
     try ui.motionStore(a, card, &state.agent_card_motion[index]);
     try ui.displayStore(a, card, &state.agent_card_visible[index], .flex, .none);
@@ -349,8 +357,9 @@ fn buildDots(a: std.mem.Allocator, state: *AppState) !*ui.Element {
 /// center and an arrow near each screen edge. The arrows, the dots and the mouse wheel slide the
 /// row of cards to the other two.
 pub fn buildAgentPicker(a: std.mem.Allocator, state: *AppState) !*ui.Element {
-    var cards: [agent_count]*ui.Element = undefined;
-    for (&cards, 0..) |*card, i| card.* = try buildCard(a, state, i);
+    var cards: [agent_count + 1]*ui.Element = undefined;
+    for (cards[0..agent_count], 0..) |*card, i| card.* = try buildCard(a, state, i);
+    cards[agent_count] = try codex_chat.buildLoginError(a, state);
     const viewport = try ui.div(a);
     _ = viewport.relative().w(ui.px(page_w)).h(ui.px(card_h)).flexShrink(0).children(&cards);
     const middle = try ui.div(a);

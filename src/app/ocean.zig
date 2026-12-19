@@ -81,7 +81,7 @@ pub const picker_mesh_from: usize = 5;
 /// How strong the far shadows and the near 3D sharks are behind the picker.
 pub const picker_shadow_alpha: f32 = 0.55;
 pub const picker_mesh_alpha: f32 = 0.8;
-/// After "Usar", the shadows turn into the 3D sharks over this long.
+/// After "Seleccionar", the shadows turn into the 3D sharks over this long.
 pub const picker_handoff_seconds: f32 = 0.7;
 const intro_particle_count = 96;
 pub const intro_particle_near: f32 = 0.8;
@@ -478,4 +478,5 @@ test {
     _ = @import("ocean/tests_intro.zig");
     _ = @import("ui/slides/state.zig");
     _ = @import("ui/board/paths.zig");
+    _ = @import("codex.zig");
 }
