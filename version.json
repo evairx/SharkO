@@ -1,0 +1,40 @@
+{
+  "schema": 1,
+  "channel": "canary",
+  "version": "0.1.0-canary.17",
+  "tag": "v0.1.0-canary.17",
+  "commit": "27bad9c22bd336c1ca81ecbc28b2939b6e4dbc14",
+  "published_at": "2026-12-19T06:38:55Z",
+  "contracts": {
+    "exe_contract": 2,
+    "min_exe": 1,
+    "engine_contract": 2,
+    "min_engine": 1
+  },
+  "assets": [
+    {
+      "name": "app-x86_64-windows.exe",
+      "size": 191488,
+      "sha256": "4aa48430cc00786b30acb93450b7cfcbd5d3ca3cdfec73c982c7dc925d5620e8",
+      "url": "https://github.com/evairx/SharkO/releases/download/v0.1.0-canary.17/app-x86_64-windows.exe"
+    },
+    {
+      "name": "engine.dll",
+      "size": 809984,
+      "sha256": "edb65286d55870e229f0e3da9df5a8f879c83d602c60b9767dd30c1ea2b9dbb0",
+      "url": "https://github.com/evairx/SharkO/releases/download/v0.1.0-canary.17/engine.dll"
+    },
+    {
+      "name": "core.dll",
+      "size": 1857536,
+      "sha256": "9334cc660a2a76772908f92459593a85eae4b13abff2aa95f189d4997d864eb7",
+      "url": "https://github.com/evairx/SharkO/releases/download/v0.1.0-canary.17/core.dll"
+    },
+    {
+      "name": "assets.pak",
+      "size": 1769216,
+      "sha256": "4a17a5fb48ff3c25e3c1cd02bd3b422001bd771f12e0982237323841306ffa79",
+      "url": "https://github.com/evairx/SharkO/releases/download/v0.1.0-canary.17/assets.pak"
+    }
+  ]
+}
