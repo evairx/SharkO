@@ -4,6 +4,7 @@ const HWND = types.HWND;
 const HANDLE = types.HANDLE;
 const FILETIME = types.FILETIME;
 const PROCESS_MEMORY_COUNTERS_EX2 = types.PROCESS_MEMORY_COUNTERS_EX2;
+const MODULEENTRY32W = types.MODULEENTRY32W;
 const LARGE_INTEGER = types.LARGE_INTEGER;
 const ThreadProc = types.ThreadProc;
 const WIN32_FILE_ATTRIBUTE_DATA = types.WIN32_FILE_ATTRIBUTE_DATA;
@@ -42,6 +43,10 @@ pub extern "kernel32" fn CreateProcessW(?[*:0]const u16, ?[*:0]u16, ?*anyopaque,
 pub extern "kernel32" fn GetLastError() callconv(.winapi) u32;
 pub extern "kernel32" fn GetCurrentProcess() callconv(.winapi) HANDLE;
 pub extern "kernel32" fn GetCurrentProcessId() callconv(.winapi) u32;
+pub extern "kernel32" fn CreateToolhelp32Snapshot(u32, u32) callconv(.winapi) isize;
+pub extern "kernel32" fn Module32FirstW(HANDLE, *MODULEENTRY32W) callconv(.winapi) i32;
+pub extern "kernel32" fn Module32NextW(HANDLE, *MODULEENTRY32W) callconv(.winapi) i32;
+pub extern "kernel32" fn CompareStringOrdinal([*]const u16, i32, [*]const u16, i32, i32) callconv(.winapi) i32;
 pub extern "kernel32" fn GetCurrentThreadId() callconv(.winapi) u32;
 pub extern "kernel32" fn GetProcessTimes(HANDLE, *FILETIME, *FILETIME, *FILETIME, *FILETIME) callconv(.winapi) i32;
 pub extern "kernel32" fn GetSystemTimePreciseAsFileTime(*FILETIME) callconv(.winapi) void;

@@ -116,6 +116,19 @@ pub const FILETIME = extern struct {
     dwHighDateTime: u32,
 };
 
+pub const MODULEENTRY32W = extern struct {
+    dwSize: u32 = @sizeOf(MODULEENTRY32W),
+    th32ModuleID: u32 = 0,
+    th32ProcessID: u32 = 0,
+    GlblcntUsage: u32 = 0,
+    ProccntUsage: u32 = 0,
+    modBaseAddr: ?*u8 = null,
+    modBaseSize: u32 = 0,
+    hModule: ?HINSTANCE = null,
+    szModule: [256]u16 = undefined,
+    szExePath: [260]u16 = undefined,
+};
+
 pub const PROCESS_MEMORY_COUNTERS_EX2 = extern struct {
     cb: u32,
     PageFaultCount: u32 = 0,

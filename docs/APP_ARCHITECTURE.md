@@ -44,7 +44,16 @@ process's visible app window (class `appLauncherWindow`, or `golayoutZigWindow` 
 its own), restores it if minimized, brings it (or its open dialog) to the front and exits with code
 0, without an error or a second window. The object dies with the process, so a crash leaves nothing
 behind. A restart (`--after <pid>`) waits for the old process to end before it claims the object,
-and the three channels never block each other. Before the switch the dev app (`app-html-dev`, channel `dev`) updated from `main`; its last
+and the three channels never block each other.
+
+An exe update found while the app is open replaces the exe on disk, but the running process keeps
+the old exe's code, which may predate this object (0.1.0-canary.3 and older). So when the exe owns
+the object it still checks for such an instance (`src/launcher/single_legacy.zig`): if the
+channel's `Local\<build name>-update` mutex exists (every exe and engine of the channel holds it), it
+looks for a visible app window of another process that has a module loaded from
+`%LOCALAPPDATA%\<build name>\latest\`, brings that one to the front and exits the same way.
+
+Before the switch the dev app (`app-html-dev`, channel `dev`) updated from `main`; its last
 version stays `0.8.7` and it gets no new releases.
 
 ## Contracts, not versions
@@ -230,6 +239,8 @@ src/                  The whole application: the Zig UI and rendering engine (im
     console.zig       Dev console the exe and then the app write to
     single.zig        One instance per channel: a second exe brings the open window to the front
                       and exits silently
+    single_legacy.zig Finds an open instance of an older exe that has no instance object
+    single_window.zig Finding, restoring and raising the app's window
     app_dll.zig       DLL root: wraps the app's own entry file, reads the pak, exports
                       app_semver/app_run; checks the host and pak contracts
     abi.zig           host_contract (Host layout, raise only with a new exe; DLLs accept from
