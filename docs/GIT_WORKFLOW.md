@@ -144,13 +144,13 @@ feedback, and only CI counts.
 Read the result:
 
 ```bash
-gh api "repos/evairx/app-mi-novia/actions/runs?branch=feat/slide-strip-left&per_page=1" \
+gh api "repos/evairx/SharkO/actions/runs?branch=feat/slide-strip-left&per_page=1" \
   --jq '.workflow_runs[0] | [.id, .head_sha, .status, .conclusion, .html_url] | @tsv'
 ```
 
 - `head_sha` must equal `git rev-parse HEAD`. A run for an older commit says nothing about yours.
-- Failed? `gh api repos/evairx/app-mi-novia/actions/runs/<run_id>/jobs --jq '.jobs[0].id'`, then
-  `gh api repos/evairx/app-mi-novia/actions/jobs/<job_id>/logs`. Fix, commit, push, repeat.
+- Failed? `gh api repos/evairx/SharkO/actions/runs/<run_id>/jobs --jq '.jobs[0].id'`, then
+  `gh api repos/evairx/SharkO/actions/jobs/<job_id>/logs`. Fix, commit, push, repeat.
 
 ## 5. Open the pull request
 
@@ -158,7 +158,7 @@ When the run is green, open the pull request against `canary` (or `rc` for a rel
 title is a Conventional Commit: it becomes the squash commit and decides the next version.
 
 ```bash
-gh api repos/evairx/app-mi-novia/pulls \
+gh api repos/evairx/SharkO/pulls \
   -f title="feat(slides): la tira de diapositivas se abre a la izquierda" \
   -f head=feat/slide-strip-left -f base=canary \
   -f body="Qué cambia y qué probar en la app canary, en español." \
@@ -167,7 +167,7 @@ gh api repos/evairx/app-mi-novia/pulls \
 
 A check refuses a title that is not `<type>(<scope>)!: <description>` (scope and `!` optional)
 with one of the listed types. Fix the title, never the check:
-`gh api -X PATCH repos/evairx/app-mi-novia/pulls/<n> -f title="fix(doc): ..."`.
+`gh api -X PATCH repos/evairx/SharkO/pulls/<n> -f title="fix(doc): ..."`.
 
 ## 6. Merge into canary (once CI is green)
 
@@ -196,7 +196,7 @@ git push --force-with-lease origin feat/slide-strip-left
 - Squash-merge the pull request at exactly that green commit:
 
 ```bash
-gh api -X PUT repos/evairx/app-mi-novia/pulls/<n>/merge \
+gh api -X PUT repos/evairx/SharkO/pulls/<n>/merge \
   -f merge_method=squash -f sha="$(git rev-parse HEAD)" \
   -f commit_title="feat(slides): la tira de diapositivas se abre a la izquierda (#<n>)"
 ```
@@ -209,7 +209,7 @@ The merge starts **Release** (`.github/workflows/release.yml`) on that branch.
 ## 7. Hand it to the developer
 
 Once the release exists
-(`gh api repos/evairx/app-mi-novia/releases?per_page=1 --jq '.[0].tag_name'`), tell the developer,
+(`gh api repos/evairx/SharkO/releases?per_page=1 --jq '.[0].tag_name'`), tell the developer,
 in Spanish, the version, the pull request link and what to try; their canary app updates to it by
 itself. If the build fails or is not what they want, keep working on your branch (or a new one
 from the latest `canary`), push until CI is green and open a new pull request to `canary`: its
@@ -230,8 +230,8 @@ Promotions are pull requests the developer approves and merges. Open one only wh
 asks, and never merge it yourself.
 
 ```bash
-gh api repos/evairx/app-mi-novia/pulls -f title="Pasar canary a rc" -f head=canary -f base=rc
-gh api repos/evairx/app-mi-novia/pulls -f title="Pasar rc a production" -f head=rc -f base=production
+gh api repos/evairx/SharkO/pulls -f title="Pasar canary a rc" -f head=canary -f base=rc
+gh api repos/evairx/SharkO/pulls -f title="Pasar rc a production" -f head=rc -f base=production
 ```
 
 They are merged with a **merge commit** (`merge_method=merge`), never squash: the version script

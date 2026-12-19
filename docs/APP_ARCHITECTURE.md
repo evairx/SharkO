@@ -17,7 +17,7 @@ demo app. The build name is still `app-html`: it names the files in `bin/`, the 
 |---|---|---|---|
 | `app-x86_64-windows.exe` | `<n>.exe` | `src/launcher/` | Launcher. Creates the window and draws the first frame on the CPU (sea, kelp, sharks), loads `engine.dll`, picks the versions to run, then hands its own window to the core. Carries no engine and no app code. |
 | `core.dll` | `<n>.dll` | `src/launcher/app_dll.zig` + `src/app/` + engine | The app. Exports `app_semver` and `app_run`, adopts the exe's `HWND`, runs the UI with the DX11 renderer. |
-| `engine.dll` | `<n>.engine.dll` | `src/engine/` + `third_party/sqlite/` | The only code with SQLite. Version cache (`data\cache.db`), update checks and downloads from the Worker, staging of new versions, and the user's presentations (`data\decks.db`) through the `DeckStore` API. |
+| `engine.dll` | `<n>.engine.dll` | `src/engine/` + `third_party/sqlite/` | The only code with SQLite. Version cache (`data\cache.db`), update checks (the channel branch's `version.json`) and downloads from GitHub Releases, staging of new versions, and the user's presentations (`data\decks.db`) through the `DeckStore` API. |
 | `assets.pak` | `<n>.pak` | `src/launcher/pak.zig`, packed by `src/tools/glbpack.zig` | The app's models (sharks, only the clips in `src/app/models/clips.txt`), Lato fonts as TTF, logos. Deflated. |
 
 Releases rename the built files to the asset names above. A local build (version `0.0.0`) has
@@ -33,9 +33,10 @@ CI's compile checks make such builds; nobody distributes them.
 | `rc`         | `rc`         | `app-html-rc`, `rc`                 | `%LOCALAPPDATA%\app-html-rc`     | on       |
 | `production` | `production` | `app-html`, `production`            | `%LOCALAPPDATA%\app-html`        | off      |
 
-Each exe asks the Worker only for its own channel (`env: <channel>` header) and updates only to
-that channel's releases, so the three can be installed side by side without touching each other's
-data.
+Each exe reads only its own channel's `version.json` (from the branch of the same name) and updates
+only to that channel's releases, so the three can be installed side by side without touching each
+other's data. How the updater finds and downloads a version is in "Updates: version.json and GitHub
+Releases" below.
 
 Each channel runs one instance at a time (`src/launcher/single.zig`). The first thing the exe does,
 before the console, files or window, is create the named shared memory
@@ -127,14 +128,62 @@ rasterized by our own CPU renderer at 1920 px wide on the UI thread
 
 | Trigger | Workflow | What it does |
 |---|---|---|
-| Push to a task branch (anything but `canary`, `rc`, `production`, `main`, `ci-smoke-*`) | `branch-ci.yml` | Windows runner: `zig fmt --check`, `test`, `test-ocean`, `test-d3d11`, `test-engine`, release build, canary launcher build. Publishes nothing, uploads no build, touches no secret, R2 or Turso. |
+| Push to a task branch (anything but `canary`, `rc`, `production`, `main`, `ci-smoke-*`) | `branch-ci.yml` | Windows runner: `zig fmt --check`, `test`, `test-ocean`, `test-d3d11`, `test-engine`, release build, canary launcher build. Publishes nothing, uploads no build, touches no secret. |
 | Pull request to `canary`, `rc` or `production` | `pr-title.yml` | Checks the title is a Conventional Commit; `rc` takes only `fix`; `production` takes only `rc`. |
-| Push to `canary`, `rc` or `production` | `release.yml` | `plan` (channel, version from `next_version.py`, skips docs-only pushes and the creation of `rc`/`production`), `build` (`-Dname=<channel app> -Dupdate_env=<channel> -Dapp_version=<v>`, GitHub release `v<v>`, notes from `release_notes.py`), `upload` (R2 `versions/<channel>/<v>/`), `record` (Turso environment `<channel>`, checks the Worker serves it), `prune` (canary and rc keep their newest release + 3 older; production keeps all), `backmerge` (after an rc release, merges `rc` into `canary`, or opens a PR on conflict). |
-| Manual | `turso-reset.yml` | Wipes the versions database after typing the confirmation. |
+| Push to `canary`, `rc` or `production` | `release.yml` | `plan` (channel, version from `next_version.py`, skips docs-only pushes and the creation of `rc`/`production`), `build` (`-Dname=<channel app> -Dupdate_env=<channel> -Dapp_version=<v>`, GitHub release `v<v>`, notes from `release_notes.py`), `version-json` (writes the release's `version.json` with `.github/scripts/version_json.py` and commits it to the same branch, then checks raw.githubusercontent.com serves it), `prune` (canary and rc keep their newest release + 3 older; production keeps all), `backmerge` (after an rc release, merges `rc` into `canary` and puts back canary's own `version.json`, or opens a PR on conflict). |
 
-The Worker `worker/versiones/` (Cloudflare) answers the launcher's version questions and serves files
-from R2, for the environments in its `ENVS` variable (`dev,canary,rc,production`). Never delete
-anything from the R2 bucket.
+`plan` publishes nothing when a push changes only `docs/`, Markdown files, `.github/` or `version.json`. The `version.json` commit is pushed with the workflow's `GITHUB_TOKEN`, which starts no
+new workflow run, and its message carries `[skip ci]`, so it never releases again. It is authored as
+the commit it describes (the developer) and `release_notes.py` leaves it out of the notes.
+
+## Updates: version.json and GitHub Releases
+
+There is no versions server. Each of `canary`, `rc` and `production` holds a `version.json` at its
+root that describes that channel's newest release; the release workflow rewrites it after every
+release. Example:
+
+```json
+{
+  "schema": 1,
+  "channel": "canary",
+  "version": "0.1.0-canary.17",
+  "tag": "v0.1.0-canary.17",
+  "commit": "<sha of the released commit>",
+  "published_at": "2026-12-19T07:00:00Z",
+  "contracts": { "exe_contract": 2, "min_exe": 1, "engine_contract": 2, "min_engine": 1 },
+  "assets": [
+    { "name": "app-x86_64-windows.exe", "size": 191488, "sha256": "<64 hex>", "url": "https://github.com/evairx/SharkO/releases/download/v0.1.0-canary.17/app-x86_64-windows.exe" },
+    { "name": "engine.dll", "size": 809984, "sha256": "<64 hex>", "url": "..." },
+    { "name": "core.dll", "size": 1873408, "sha256": "<64 hex>", "url": "..." },
+    { "name": "assets.pak", "size": 1769216, "sha256": "<64 hex>", "url": "..." }
+  ]
+}
+```
+
+`contracts` comes from `src/launcher/abi.zig` (`host_contract`, `min_host_contract`,
+`engine_contract`, `min_engine_contract`). A branch with no release yet has `"version": null` and no
+assets; the updater treats it as "no versions published".
+
+How the exe and the engine use it (`src/engine/feed.zig`, `src/engine/net.zig`):
+
+- The repository comes from `-Dupdate_repo` (default `evairx/SharkO`) and the channel from
+  `-Dupdate_env`. The exe passes the repository to the engine in `Config.host`; an engine that gets
+  something that is not `owner/name` (an old exe's server host) falls back to its own
+  `-Dupdate_repo`.
+- `version.json` is read from
+  `https://raw.githubusercontent.com/<repo>/<channel>/version.json`. GitHub's cache can serve the
+  previous file for up to 5 minutes after a release.
+- The updater refuses a `version.json` whose `channel` is not its own, or whose version is not of
+  its channel (canary takes only `-canary.N`, rc only `-rc.N`, production only final versions), so
+  a promotion merge that carries another branch's file never moves an app to another channel.
+- Each file is downloaded from
+  `https://github.com/<repo>/releases/download/v<version>/<asset>` (the same address as the asset's
+  `url`; `app.exe` in `latest\` is the asset `app-x86_64-windows.exe`). GitHub answers with a
+  redirect to its file host; WinHTTP follows HTTPS redirects (never to plain HTTP, at most 5) and
+  the download is checked against `size` and `sha256` before it replaces anything. A 404 there
+  (the release was pruned) makes the engine read `version.json` again once.
+- The engine converts `version.json` to the plain `name=size sha256` text it keeps in
+  `data\cache.db`, so the cache, its 1 hour TTL, hot update and `update\` staging work as before.
 
 ## Where each part lives in `src/`
 
@@ -238,8 +287,9 @@ src/engine/
   engine.zig          engine.dll root; exports the Api
   api.zig             Extern API shared with exe and core (Config, Plan, Api, DeckStore, file names)
   db.zig              Thin SQLite wrapper
-  engine_versions.zig, engine_update.zig, net.zig, files.zig
-                      Version cache, update plans and downloads (winhttp), file moves
+  engine_versions.zig, engine_update.zig, net.zig, feed.zig, files.zig
+                      Version cache, update plans, version.json parsing and URLs (feed.zig),
+                      downloads over WinHTTP with redirects (net.zig), file moves
   decks.zig           DeckStore over data\decks.db; decks_test.zig
 ```
 
@@ -307,7 +357,7 @@ src/                  The whole application: the Zig UI and rendering engine (im
                       app_semver/app_run; checks the host and pak contracts
     abi.zig           host_contract (Host layout, raise only with a new exe; DLLs accept from
                       min_host_contract up) and pak_contract (DLL <-> pak). DLL/pak version from
-                      Turso in CI; the exe carries the same (-Dlauncher_version, default app_version)
+                      CI's -Dapp_version; the exe carries the same (-Dlauncher_version, default app_version)
     pak.zig           <app>.pak format (models with their textures, and the app's fonts as plain TTF, deflated)
     pak_models.zig    @import("models") of launcher builds: models and fonts found in the pak
     loader_text.bin   "Actualizando" masks the exe embeds (zig build loader-text)

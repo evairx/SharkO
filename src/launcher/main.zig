@@ -5,6 +5,7 @@ const opts = @import("launcher_options");
 const api = @import("engine_api");
 const files = @import("files");
 const net = @import("engine_net");
+const feed = @import("engine_feed");
 const abi = @import("abi.zig");
 const console = @import("console.zig");
 const splash = @import("splash.zig");
@@ -177,7 +178,7 @@ fn loadEngine() bool {
 var offline = false;
 
 const TextSink = struct {
-    buf: [4096]u8 = undefined,
+    buf: [feed.max_json]u8 = undefined,
     len: usize = 0,
     pub const WriteError = error{TooLarge};
 
@@ -206,25 +207,27 @@ const FileSink = struct {
 const agent = std.unicode.utf8ToUtf16LeStringLiteral(opts.app_name ++ "-exe");
 
 fn downloadEngine() !void {
-    const target = net.Target.parse(opts.update_host) orelse return error.BadHost;
-    console.print("[launcher] Primera vez: pido engine.dll al servidor de versiones ({s})...", .{opts.update_env});
-    var text: TextSink = .{};
-    try net.get(&target, agent, "v: latest\r\nenv: " ++ opts.update_env ++ "\r\nAccept: text/plain\r\n", &text);
-    const answer = text.buf[0..text.len];
+    var ubuf: [256]u8 = undefined;
+    const url = try feed.versionUrl(&ubuf, opts.update_repo, opts.update_env);
+    console.print("[launcher] Primera vez: leo el version.json de la rama {s} para bajar engine.dll...", .{opts.update_env});
+    var json: TextSink = .{};
+    try net.get(url, agent, &json);
+    var tbuf: [1024]u8 = undefined;
+    const answer = try feed.toText(json.buf[0..json.len], opts.update_env, &tbuf);
     const m = files.Manifest.parse(answer) orelse return error.BadAnswer;
     const e = m.entries[0];
     if (!e.present) return error.NoEngine;
     if (contractIn(answer, "engine_contract")) |c| {
-        if (c < abi.engine_contract) return error.EngineTooOld;
+        if (c != 0 and c < abi.engine_contract) return error.EngineTooOld;
     }
     _ = files.makeDir(sets.latest.z());
     part.set(engine_path.slice()) catch return error.PathTooLong;
     part.append(".part") catch return error.PathTooLong;
-    var hbuf: [160]u8 = undefined;
-    const headers = std.fmt.bufPrint(&hbuf, "v: {s}\r\nenv: " ++ opts.update_env ++ "\r\nf: " ++ api.engine_file ++ "\r\n", .{m.ver()}) catch return error.BadAnswer;
+    var abuf: [256]u8 = undefined;
+    const asset_url = try feed.assetUrl(&abuf, opts.update_repo, m.ver(), api.engine_file);
     const h = files.createWrite(part.z()) orelse return error.WriteFailed;
     var sink: FileSink = .{ .h = h, .limit = e.size };
-    const got = net.get(&target, agent, headers, &sink);
+    const got = net.get(asset_url, agent, &sink);
     const flushed = w.FlushFileBuffers(h) != 0;
     _ = w.CloseHandle(h);
     errdefer _ = w.DeleteFileW(part.z());
@@ -256,7 +259,7 @@ fn openEngine() !void {
     if (e.size < api.Api.v2_size or e.contract < abi.engine_contract) return error.EngineTooOld;
     const cfg: api.Config = .{
         .root = sets.root.z(),
-        .host = std.fmt.comptimePrint("{s}", .{opts.update_host}),
+        .host = std.fmt.comptimePrint("{s}", .{opts.update_repo}),
         .env = std.fmt.comptimePrint("{s}", .{opts.update_env}),
         .app_name = std.fmt.comptimePrint("{s}", .{opts.app_name}),
         .exe_contract = opts.exe_contract,
@@ -442,12 +445,14 @@ fn describe(err: anyerror) []const u8 {
         error.ExeFolderUnknown => "no sé en qué carpeta está el exe",
         error.PathTooLong => "la ruta de la carpeta es demasiado larga",
         error.NoThread, error.NoEvent => "Windows no dejó crear el hilo que prepara los archivos",
-        error.Offline => "sin conexión con el servidor de versiones",
+        error.Offline => "sin conexión con GitHub",
         error.HttpUnavailable => "Windows no tiene WinHTTP",
-        error.NotFound, error.NoEngine => "el servidor no tiene engine.dll para esta versión",
+        error.NotFound, error.NoEngine => "la release no tiene engine.dll",
+        error.NoVersions => "el canal no tiene versiones publicadas",
+        error.WrongChannel => "el version.json de la rama es de otro canal",
         error.Gone => "se publicó otra versión mientras descargaba",
-        error.HttpStatus => "el servidor de versiones respondió con un error",
-        error.BadAnswer, error.TooLarge, error.BadHost => "la respuesta del servidor no es válida",
+        error.HttpStatus => "GitHub respondió con un error",
+        error.BadAnswer, error.TooLarge => "el version.json no es válido",
         error.SizeMismatch => "la descarga se cortó o llegó con otro tamaño",
         error.HashMismatch => "el archivo llegó dañado (SHA-256 distinto)",
         error.WriteFailed => "no pude escribir en latest",

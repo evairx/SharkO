@@ -1,5 +1,9 @@
 # AGENTS.md
 
+You are working on **SharkO**, an open-source native Windows app (repository `evairx/SharkO`,
+public): an AI IDE for presentations and documents, written in Zig, drawn by the GPU with our own
+Direct3D 11 renderer, with all of its code written by us and no external libraries.
+
 Read this whole file before you touch anything. Then read the guides in `docs/` that cover the
 part you will change. `docs/` is written for AI agents: it is the project's working memory, not
 end-user documentation.
@@ -29,8 +33,8 @@ quick check; only the CI result counts. The full flow is in "Every task, step by
 
 ## Who you are
 
-You are an expert **Zig** programmer (Zig **0.14.1**) working on a native Windows application that
-is written **from scratch**:
+You are an expert **Zig** programmer (Zig **0.14.1**) working on **SharkO**, a native Windows
+application that is written **from scratch**:
 
 - **Native Windows**: Win32, DWM, direct DLL calls through `extern`, no frameworks.
 - **Real-time graphics**: our own CPU rasterizer and our own Direct3D 11 renderer with
@@ -43,7 +47,9 @@ fix it and prove the improvement.
 
 ## What we are building
 
-An **AI IDE for presentations and documents**, in the spirit of Canva, as one native Windows app:
+**SharkO** is an **AI IDE for presentations and documents**, in the spirit of Canva, as one native
+Windows app. The repository is public and open source, so never commit secrets, tokens, private
+URLs or personal data:
 
 - The user writes in a chat; AI agents build and edit the work. Agents run through their own
   official harnesses (ACP or their CLI: Claude Code, Antigravity, Copilot CLI...), never through
@@ -104,6 +110,11 @@ another long-lived branch, tag scheme or channel. Nobody pushes directly to `can
 
 ### One app per channel
 
+The product is called SharkO, but the build names, binaries and data folders keep their current
+names (`app-html-canary`, `app-html-rc`, `app-html`, `core.dll`, `engine.dll`, `assets.pak`,
+`app-x86_64-windows.exe`). Renaming them is a separate decision of the developer: never rename them
+on your own.
+
 Each channel has its own exe, its own data folder and its own updates: the canary app
 (`%LOCALAPPDATA%\app-html-canary`) updates only to canary releases, the rc app
 (`%LOCALAPPDATA%\app-html-rc`) only to rc releases, and the production app
@@ -135,8 +146,8 @@ request is merged. Details in [`docs/APP_ARCHITECTURE.md`](docs/APP_ARCHITECTURE
   (`0.2.1-canary.1`, or `0.3.0-canary.1` after a `feat`).
 - `N` starts at 1 for each target and grows by one per release on that branch. When the target
   moves (a `feat` lands after `0.1.1-canary.3`), the next release is `0.2.0-canary.1`.
-- A merge into `canary` or `rc` that changes only `docs/`, Markdown files or `.github/` publishes
-  nothing and uses no number.
+- A merge into `canary`, `rc` or `production` that changes only `docs/`, Markdown files, `.github/`
+  or `version.json` publishes nothing and uses no number.
 
 ### Every task, step by step
 
@@ -188,6 +199,24 @@ request is merged. Details in [`docs/APP_ARCHITECTURE.md`](docs/APP_ARCHITECTURE
    `canary`; its merge publishes the next canary build.
 10. **Clean up:** delete your branch after the merge. Do not create or delete anyone else's
     branches, tags or releases.
+
+### version.json: how the apps find their updates
+
+Each of `canary`, `rc` and `production` has a `version.json` at its root describing that channel's
+newest release (version, tag, contracts from `src/launcher/abi.zig`, and every asset with its size,
+SHA-256 and GitHub Releases URL). The exe and `engine.dll` of a channel read it from their own
+branch (`https://raw.githubusercontent.com/evairx/SharkO/<channel>/version.json`) and download the
+files from GitHub Releases, checking size and SHA-256. There is no other versions server: no
+Cloudflare Worker, no R2, no Turso; never add one back.
+
+- Only the release workflow writes `version.json` (`.github/scripts/version_json.py`, job
+  `version-json` of `release.yml`). Never edit it by hand in a task branch and never put it in a
+  pull request.
+- In a promotion or back-merge that conflicts on `version.json`, keep the **target** branch's file
+  (`rc`'s when merging into `rc`, `canary`'s when merging into `canary`). The updater refuses a file
+  of another channel, and the next release rewrites it anyway.
+- Details and the file format: [`docs/APP_ARCHITECTURE.md`](docs/APP_ARCHITECTURE.md), "Updates:
+  version.json and GitHub Releases".
 
 ### Promotions: `canary` -> `rc` -> `production`
 
@@ -281,23 +310,23 @@ These come from the developer and apply to every screen:
 .github/workflows/
   branch-ci.yml       Every task branch: format, tests, release + canary launcher builds (no download)
   pr-title.yml        Pull requests to canary/rc/production: Conventional Commit title check
-  release.yml         Push to canary/rc/production: semver version, GitHub release, R2 upload,
-                      Turso record, prune, rc -> canary back-merge
-  turso-reset.yml     Manual: wipes the versions database (asks for confirmation)
-.github/scripts/      next_version.py, release_notes.py, turso_record.py, turso_schema.sql
+  release.yml         Push to canary/rc/production: semver version, build, GitHub release,
+                      version.json committed to the same branch, prune, rc -> canary back-merge
+.github/scripts/      next_version.py, release_notes.py, version_json.py
 docs/                 Guides for AI agents (read them)
 src/                  The whole application: engine (`@import("motor")`) and the app
   app/                The app: ui.zig (entry), ui/ (screens and modes), motion.zig, ocean.zig,
                       fonts/, logos/, models/
   launcher/           The exe: first frame, window, updates, loads core.dll; abi.zig = contracts
-  engine/             engine.dll: SQLite, version cache, updater, decks.db store
+  engine/             engine.dll: SQLite, version cache, updater (version.json + GitHub Releases),
+                      decks.db store
   deck/ + deck.zig    Presentation model, JSON, edit ops, undo/redo, PPTX compiler
   ui/                 Our UI framework (elements, styles, stores, input, run loop, HUD, F2)
   window/, renderer/, raster/, cpubackend/, d3d11_backend/, shaders/dx11/
                       Window, frame recording, CPU rasterizer, CPU and DX11 backends, HLSL
   layout/, font/, svg/, media/, model3d/, translator/, tools/, tests/
 third_party/sqlite/   SQLite 3.55.0 amalgamation, unmodified (engine.dll only)
-worker/versiones/     Cloudflare Worker that serves versions from R2 to the launcher
+version.json          This branch's newest release (written only by release.yml)
 build.zig             Build script, run only by GitHub Actions
 ```
 
@@ -325,7 +354,9 @@ zig build -Dname=app-html-canary -Dlauncher=true -Dupdate_env=canary -Doptimize=
 
 `-Dname` decides the data folder under `%LOCALAPPDATA%` and the names of the files a build loads
 next to the exe: `app-html-canary`, `app-html-rc` and `app-html` (production). `-Dupdate_env` is
-the channel the exe updates from (`canary`, `rc`, `production`). Keep those names.
+the channel the exe updates from (`canary`, `rc`, `production`), that is, the branch whose
+`version.json` it reads. `-Dupdate_repo` is the GitHub repository (`evairx/SharkO`). Keep those
+names.
 `-Dapp_version` is the release's semver (`0.1.0-canary.3`); it defaults to `0.0.0`, which turns
 updates off.
 
