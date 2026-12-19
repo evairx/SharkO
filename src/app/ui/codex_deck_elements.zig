@@ -1,0 +1,280 @@
+const std = @import("std");
+const motor = @import("motor");
+const model = motor.deck.model;
+const ops = motor.deck.ops;
+const exec = @import("codex_deck_exec.zig");
+const read = @import("codex_deck_read.zig");
+const args_mod = @import("codex_deck_args.zig");
+
+const Exec = exec.Exec;
+const Args = exec.Args;
+const Fail = exec.Fail;
+const Color = args_mod.Color;
+
+const default_fill: u32 = 0xFF1E88C8;
+const max_svg_bytes = 100_000;
+const max_image_bytes = 8 * 1024 * 1024;
+
+fn solid(c: ?Color) ?u32 {
+    const v = c orelse return null;
+    return switch (v) {
+        .argb => |argb| argb,
+        .none => null,
+    };
+}
+
+fn fillOf(c: Color) model.Fill {
+    return switch (c) {
+        .argb => |v| .{ .solid = v },
+        .none => .none,
+    };
+}
+
+fn report(ex: *Exec, e: *const model.Element) Fail!void {
+    try ex.out.writer(ex.a).print(",\"slide\":{d},\"id\":{d},\"x\":{d},\"y\":{d},\"w\":{d},\"h\":{d}", .{
+        ex.current.* + 1,
+        e.id,
+        read.rounded(e.x),
+        read.rounded(e.y),
+        read.rounded(e.w),
+        read.rounded(e.h),
+    });
+}
+
+fn applyStroke(e: *model.Element, color: ?Color, width: ?f32) void {
+    if (color == null and width == null) return;
+    var line = e.borders.uniform() orelse model.Line{};
+    if (color) |c| switch (c) {
+        .argb => |v| line.color = v,
+        .none => line.width = 0,
+    };
+    if (width) |wd| {
+        line.width = @max(wd, 0);
+    } else if (solid(color) != null and line.width == 0) line.width = 2;
+    e.borders = model.Borders.all(line);
+}
+
+fn checkSvg(ex: *Exec, source: []const u8) Fail!void {
+    if (source.len == 0 or source.len > max_svg_bytes) return ex.fail("svg must be between 1 and {d} bytes", .{max_svg_bytes});
+    var doc = motor.svg.parse(ex.a, source) catch return ex.fail("the SVG markup could not be parsed; send a complete <svg> with a viewBox", .{});
+    doc.deinit();
+}
+
+pub fn addText(ex: *Exec, args: *Args) Fail!void {
+    const text = (try args.str("text")) orelse return ex.fail("text is required", .{});
+    var style = model.RunStyle{ .color = ex.deck.theme.ink };
+    style.size = std.math.clamp((try args.num("size")) orelse 32, 1, 500);
+    if (try args.flag("bold")) |v| style.bold = v;
+    if (try args.flag("italic")) |v| style.italic = v;
+    if (try args.flag("underline")) |v| style.underline = v;
+    if (try args.str("font")) |v| style.font = model.FontName.of(v);
+    if (solid(try args.color("color"))) |v| style.color = v;
+    const alignment = try args.choice(model.Align, "align");
+    const anchor = try args.choice(model.Anchor, "anchor");
+    const fill = try args.color("fill");
+    const w = @max((try args.num("w")) orelse 1120, 20);
+    const x = (try args.num("x")) orelse (ex.deck.canvas_w - w) / 2;
+    const y = (try args.num("y")) orelse 80;
+    const sl = try ex.slideAt(args);
+    ex.touch();
+    const id = ops.addText(ex.a, sl, x, y, w, text, style) catch return error.OutOfMemory;
+    const e = sl.find(id).?;
+    switch (e.body) {
+        .text => |*t| {
+            if (alignment) |v| t.@"align" = v;
+            if (anchor) |v| t.anchor = v;
+        },
+        else => {},
+    }
+    if (fill) |f| e.fill = fillOf(f);
+    ex.hooks.fit(ex.hooks.ctx, e);
+    ex.hooks.select(ex.hooks.ctx, id);
+    try report(ex, e);
+}
+
+pub fn addShape(ex: *Exec, args: *Args) Fail!void {
+    const kind = (try args.choice(model.ShapeKind, "kind")) orelse return ex.fail("kind is required", .{});
+    const w = @max((try args.num("w")) orelse 240, 1);
+    const h = @max((try args.num("h")) orelse (if (kind == .line) @as(f32, 120) else 240), 1);
+    const x = (try args.num("x")) orelse (ex.deck.canvas_w - w) / 2;
+    const y = (try args.num("y")) orelse (ex.deck.canvas_h - h) / 2;
+    const fill: model.Fill = if (try args.color("fill")) |c| fillOf(c) else .{ .solid = default_fill };
+    const stroke_color = try args.color("stroke_color");
+    const stroke_width = try args.num("stroke_width");
+    const radius = try args.num("radius");
+    const sl = try ex.slideAt(args);
+    ex.touch();
+    const id = ops.addShape(ex.a, sl, kind, x, y, w, h, fill) catch return error.OutOfMemory;
+    const e = sl.find(id).?;
+    applyStroke(e, stroke_color, stroke_width);
+    if (radius) |r| e.radii = model.Radii.all(@max(r, 0));
+    ex.hooks.select(ex.hooks.ctx, id);
+    try report(ex, e);
+}
+
+pub fn addSvg(ex: *Exec, args: *Args) Fail!void {
+    const source = (try args.str("svg")) orelse return ex.fail("svg is required", .{});
+    try checkSvg(ex, source);
+    const w = @max((try args.num("w")) orelse 240, 1);
+    const h = @max((try args.num("h")) orelse 240, 1);
+    const x = (try args.num("x")) orelse (ex.deck.canvas_w - w) / 2;
+    const y = (try args.num("y")) orelse (ex.deck.canvas_h - h) / 2;
+    const color = solid(try args.color("color")) orelse ex.deck.theme.ink;
+    const sl = try ex.slideAt(args);
+    ex.touch();
+    const id = ops.addSvg(ex.a, sl, source, color, x, y, w, h) catch return error.OutOfMemory;
+    ex.hooks.select(ex.hooks.ctx, id);
+    try report(ex, sl.find(id).?);
+}
+
+pub fn decodeDataUrl(a: std.mem.Allocator, text: []const u8) ?[]u8 {
+    const marker = "base64,";
+    const at = std.mem.indexOf(u8, text, marker) orelse return null;
+    const payload = std.mem.trim(u8, text[at + marker.len ..], " \t\r\n");
+    const decoder = std.base64.standard.Decoder;
+    const size = decoder.calcSizeForSlice(payload) catch return null;
+    if (size == 0 or size > max_image_bytes) return null;
+    const buf = a.alloc(u8, size) catch return null;
+    decoder.decode(buf, payload) catch {
+        a.free(buf);
+        return null;
+    };
+    return buf;
+}
+
+pub fn addImage(ex: *Exec, args: *Args) Fail!void {
+    const path = try args.str("path");
+    const data_url = try args.str("data_url");
+    const want_w = try args.num("w");
+    const want_h = try args.num("h");
+    const want_x = try args.num("x");
+    const want_y = try args.num("y");
+    const bytes = blk: {
+        if (path) |p| break :blk ex.hooks.read_file(ex.hooks.ctx, ex.a, p) orelse return ex.fail("the file could not be read: {s}", .{p});
+        if (data_url) |d| break :blk decodeDataUrl(ex.a, d) orelse return ex.fail("data_url must look like data:image/png;base64,...", .{});
+        return ex.fail("path or data_url is required", .{});
+    };
+    defer ex.a.free(bytes);
+    const asset = ex.hooks.put_image(ex.hooks.ctx, bytes) orelse return ex.fail("the image was not added: use a PNG, JPEG, GIF or BMP file", .{});
+    const sl = try ex.slideAt(args);
+    ex.touch();
+    const id = ops.addImage(ex.a, sl, asset.name.slice(), asset.w, asset.h, ex.deck.canvas_w, ex.deck.canvas_h) catch return error.OutOfMemory;
+    const e = sl.find(id).?;
+    const ratio = if (e.w > 0) e.h / e.w else 1;
+    if (want_w) |v| {
+        e.w = @max(v, 1);
+        e.h = if (want_h) |hv| @max(hv, 1) else e.w * ratio;
+    } else if (want_h) |hv| {
+        e.h = @max(hv, 1);
+        e.w = if (ratio > 0) e.h / ratio else e.h;
+    }
+    e.x = want_x orelse (ex.deck.canvas_w - e.w) / 2;
+    e.y = want_y orelse (ex.deck.canvas_h - e.h) / 2;
+    ex.hooks.select(ex.hooks.ctx, id);
+    try report(ex, e);
+}
+
+pub fn updateElement(ex: *Exec, args: *Args) Fail!void {
+    const new_text = try args.str("text");
+    const x = try args.num("x");
+    const y = try args.num("y");
+    const w = try args.num("w");
+    const h = try args.num("h");
+    const rot = try args.num("rot");
+    const opacity = try args.num("opacity");
+    const fill = try args.color("fill");
+    const color = try args.color("color");
+    const stroke_color = try args.color("stroke_color");
+    const stroke_width = try args.num("stroke_width");
+    const radius = try args.num("radius");
+    const size = try args.num("size");
+    const bold = try args.flag("bold");
+    const italic = try args.flag("italic");
+    const underline = try args.flag("underline");
+    const font = try args.str("font");
+    const alignment = try args.choice(model.Align, "align");
+    const anchor = try args.choice(model.Anchor, "anchor");
+    const line_height = try args.num("line_height");
+    const new_svg = try args.str("svg");
+    const fit = try args.choice(model.Fit, "fit");
+    const sl = try ex.slideAt(args);
+    const e = try ex.element(sl, args);
+    try ex.editable(e);
+    const kind = e.kind();
+    const is_text = kind == .text or kind == .table;
+    const styles_text = size != null or bold != null or italic != null or underline != null or font != null or
+        alignment != null or anchor != null or line_height != null;
+    if (new_text != null and kind != .text) return ex.fail("only text boxes have text; element {d} is {s}", .{ e.id, @tagName(kind) });
+    if (styles_text and !is_text) return ex.fail("text styling does not apply to {s} elements", .{@tagName(kind)});
+    if (new_svg != null and kind != .svg) return ex.fail("svg markup only applies to svg elements", .{});
+    if (fit != null and kind != .image) return ex.fail("fit only applies to images", .{});
+    if (color != null and kind == .image) return ex.fail("color does not apply to images", .{});
+    if (new_svg) |source| try checkSvg(ex, source);
+    ex.touch();
+    const ids = [_]u32{e.id};
+    if (new_text) |t| {
+        const tx = &e.body.text;
+        const st = ops.styleAt(tx, 0);
+        ops.setPlain(ex.a, tx, t, st) catch return error.OutOfMemory;
+    }
+    if (x) |v| e.x = v;
+    if (y) |v| e.y = v;
+    if (w) |v| e.w = @max(v, 1);
+    if (h) |v| e.h = @max(v, 1);
+    if (rot) |v| ops.setRotation(sl, &ids, v);
+    if (opacity) |v| ops.setOpacity(sl, &ids, v);
+    if (fill) |c| e.fill = fillOf(c);
+    if (solid(color)) |v| switch (kind) {
+        .text, .table => ops.applyTextStyle(ex.a, sl, &ids, .{ .color = v }) catch return error.OutOfMemory,
+        .svg => ops.setSvgColor(sl, &ids, v),
+        .shape => e.fill = .{ .solid = v },
+        .image => {},
+    };
+    applyStroke(e, stroke_color, stroke_width);
+    if (radius) |r| e.radii = model.Radii.all(@max(r, 0));
+    if (size) |v| ops.applyTextStyle(ex.a, sl, &ids, .{ .size = std.math.clamp(v, 1, 500) }) catch return error.OutOfMemory;
+    if (bold) |v| ops.applyTextStyle(ex.a, sl, &ids, .{ .bold = v }) catch return error.OutOfMemory;
+    if (italic) |v| ops.applyTextStyle(ex.a, sl, &ids, .{ .italic = v }) catch return error.OutOfMemory;
+    if (underline) |v| ops.applyTextStyle(ex.a, sl, &ids, .{ .underline = v }) catch return error.OutOfMemory;
+    if (font) |v| ops.applyTextStyle(ex.a, sl, &ids, .{ .font = model.FontName.of(v) }) catch return error.OutOfMemory;
+    if (alignment) |v| ops.setAlign(sl, &ids, v);
+    if (anchor) |v| ops.setAnchor(sl, &ids, v);
+    if (line_height) |v| ops.setLineHeight(sl, &ids, std.math.clamp(v, 0.5, 4));
+    if (new_svg) |source| {
+        const sv = &e.body.svg;
+        sv.source.clearRetainingCapacity();
+        sv.source.appendSlice(ex.a, source) catch return error.OutOfMemory;
+    }
+    if (fit) |v| ops.setImageFit(sl, &ids, v);
+    switch (e.body) {
+        .text => |*t| {
+            if (h != null) t.auto_height = false;
+            if (t.auto_height) ex.hooks.fit(ex.hooks.ctx, e);
+        },
+        .table => ex.hooks.fit(ex.hooks.ctx, e),
+        else => {},
+    }
+    ex.hooks.select(ex.hooks.ctx, e.id);
+    try report(ex, e);
+}
+
+pub fn deleteElement(ex: *Exec, args: *Args) Fail!void {
+    const sl = try ex.slideAt(args);
+    const e = try ex.element(sl, args);
+    try ex.editable(e);
+    const ids = [_]u32{e.id};
+    ex.touch();
+    ops.removeIds(ex.a, sl, &ids);
+    try ex.out.writer(ex.a).print(",\"slide\":{d},\"deleted\":{d}", .{ ex.current.* + 1, ids[0] });
+}
+
+pub fn reorderElement(ex: *Exec, args: *Args) Fail!void {
+    const order = (try args.choice(ops.Order, "order")) orelse return ex.fail("order is required", .{});
+    const sl = try ex.slideAt(args);
+    const e = try ex.element(sl, args);
+    try ex.editable(e);
+    const ids = [_]u32{e.id};
+    ex.touch();
+    ops.reorder(sl, &ids, order);
+    try report(ex, e);
+}

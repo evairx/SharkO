@@ -8,6 +8,7 @@ const chat = @import("chat.zig");
 const scene = @import("scene.zig");
 const codex_live = @import("codex_live.zig");
 const codex_status = @import("codex_status.zig");
+const deck_host = @import("codex_deck_host.zig");
 const ui = motor.ui;
 const AppState = app_state.AppState;
 
@@ -69,7 +70,7 @@ fn log(state: *AppState, label: []const u8, text: []const u8) void {
     state.console.write("\n");
 }
 
-fn logConversationStart(state: *AppState) void {
+fn logConversationStart(state: *AppState, with_tools: bool) void {
     const c = &state.codex_ui;
     if (c.prompt_logged) return;
     c.prompt_logged = true;
@@ -77,12 +78,32 @@ fn logConversationStart(state: *AppState) void {
     defer if (plan) |p| state.a.free(p);
     log(state, "plan: ", plan orelse "desconocido");
     log(state, "modelo: ", codex.modelForPlan(plan));
-    log(state, "system prompt:\n", codex.instructions);
+    log(state, "system prompt:\n", if (with_tools) codex.instructions_deck else codex.instructions);
+    if (with_tools) log(state, "herramientas:\n", codex.tools.tools_json);
 }
 
 fn sendToCodex(state: *AppState, text: []const u8, files: []const codex.wire.FileRef) bool {
-    logConversationStart(state);
+    const with_tools = deck_host.available(state);
+    state.codex_ui.engine.setTools(with_tools);
+    logConversationStart(state, with_tools);
     return state.codex_ui.engine.send(text, files);
+}
+
+fn drainTools(state: *AppState) void {
+    const engine = &state.codex_ui.engine;
+    const calls = engine.bridge.take() orelse return;
+    const results = (if (deck_host.available(state)) deck_host.execute(state, calls) else deck_host.refuse(engine.a, calls.len)) catch {
+        engine.bridge.abort();
+        return;
+    };
+    if (build_options.devtools) {
+        for (calls, results) |call, result| {
+            log(state, "herramienta: ", call.name);
+            log(state, "  argumentos: ", call.arguments);
+            log(state, "  resultado: ", result[0..@min(result.len, 600)]);
+        }
+    }
+    if (!engine.bridge.complete(results)) codex.bridge.freeResults(engine.a, results);
 }
 
 pub fn codexChosen(state: *AppState) bool {
@@ -153,6 +174,7 @@ fn finishLive(state: *AppState, text: []const u8) void {
 
 pub fn pump(state: *AppState) void {
     const c = &state.codex_ui;
+    drainTools(state);
     switch (c.engine.takeLoginResult()) {
         .none => {},
         else => |result| loginDone(state, result),
@@ -165,6 +187,7 @@ pub fn pump(state: *AppState) void {
             .idle => {},
             .thinking => codex_live.setStatus(state, codex_status.label_thinking),
             .compacting => codex_live.setStatus(state, codex_status.label_compacting),
+            .editing => codex_live.setStatus(state, codex_status.label_editing),
             .streaming => codex_live.sync(state),
             .done => {
                 codex_live.sync(state);

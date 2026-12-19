@@ -6,6 +6,8 @@ const wire = @import("wire.zig");
 const compact = @import("compact.zig");
 const attach = @import("attach.zig");
 const vault = @import("vault.zig");
+const tools = @import("tools.zig");
+const bridge = @import("bridge.zig");
 
 const host = "chatgpt.com";
 const path = "/backend-api/codex/responses";
@@ -16,6 +18,8 @@ pub const msg_network = "No hay conexión con Codex. Revisa tu internet y vuelve
 pub const msg_rate_limit = "Codex llegó a su límite de uso por ahora. Inténtalo más tarde.";
 pub const msg_too_long = "La conversación es demasiado larga para Codex. Empieza un chat nuevo.";
 pub const msg_failed = "Codex no pudo responder. Vuelve a intentarlo.";
+pub const msg_round_limit = "Llegué al límite de ediciones para este mensaje. Escríbeme «continúa» para seguir.";
+pub const msg_edited = "Listo, hice los cambios.";
 
 const Failure = error{ SignedOut, Network, RateLimited, TooLong, Rejected, Canceled, OutOfMemory };
 
@@ -49,6 +53,7 @@ fn failureText(self: *codex.Codex, err: Failure, buf: []u8) []const u8 {
 pub fn run(self: *codex.Codex, text: []u8, files: []wire.FileRef) void {
     const a = self.a;
     self.error_detail_len = 0;
+    const base = self.history.items.len;
     const user_message = wire.Message{ .role = .user, .text = text, .parts = attach.prepare(a, files) };
     attach.freeRefs(a, files);
     self.history.append(a, user_message) catch {
@@ -59,9 +64,10 @@ pub fn run(self: *codex.Codex, text: []u8, files: []wire.FileRef) void {
     const chars = user_message.estimateChars();
     self.chars_since_usage += chars;
     converse(self) catch |err| {
-        const popped = self.history.pop();
-        if (popped) |m| m.deinit(a);
-        self.chars_since_usage -|= chars;
+        if (self.history.items.len == base + 1) {
+            if (self.history.pop()) |m| m.deinit(a);
+            self.chars_since_usage -|= chars;
+        }
         var buf: [600]u8 = undefined;
         self.finishTurn(failureText(self, err, &buf));
         return;
@@ -74,6 +80,7 @@ fn converse(self: *codex.Codex) Failure!void {
     try compactIfNeeded(self, false);
     var refreshed = false;
     var compacted = false;
+    var rounds: usize = 0;
     while (true) {
         var collector = Collector{ .codex = self, .forward = true };
         defer collector.deinit();
@@ -96,18 +103,80 @@ fn converse(self: *codex.Codex) Failure!void {
             noteDetail(self, null, "la respuesta llegó vacía");
             return error.Rejected;
         }
-        const reply = self.copyReply(self.a) orelse return error.OutOfMemory;
-        self.history.append(self.a, .{ .role = .assistant, .text = reply }) catch {
-            self.a.free(reply);
-            return error.OutOfMemory;
-        };
-        if (collector.usage.total() > 0) {
-            self.usage_tokens = collector.usage.total();
-            self.chars_since_usage = 0;
-        } else {
-            self.chars_since_usage += reply.len;
+        noteUsage(self, &collector);
+        if (collector.calls.items.len == 0) return finishReply(self, &collector, rounds);
+        if (rounds >= tools.max_rounds) {
+            try commitReply(self, collector.text.items);
+            self.appendReply(msg_round_limit);
+            return commitReply(self, msg_round_limit);
         }
+        try runTools(self, &collector);
+        rounds += 1;
+    }
+}
+
+fn noteUsage(self: *codex.Codex, collector: *Collector) void {
+    if (collector.usage.total() > 0) {
+        self.usage_tokens = collector.usage.total();
+        self.chars_since_usage = 0;
         return;
+    }
+    self.chars_since_usage += collector.text.items.len;
+    for (collector.calls.items) |c| self.chars_since_usage += c.arguments.len + c.name.len;
+}
+
+fn commitReply(self: *codex.Codex, text: []const u8) Failure!void {
+    if (text.len == 0) return;
+    const copy = self.a.dupe(u8, text) catch return error.OutOfMemory;
+    self.history.append(self.a, .{ .role = .assistant, .text = copy }) catch {
+        self.a.free(copy);
+        return error.OutOfMemory;
+    };
+}
+
+fn finishReply(self: *codex.Codex, collector: *Collector, rounds: usize) Failure!void {
+    if (collector.text.items.len == 0 and rounds > 0) {
+        self.appendReply(msg_edited);
+        return commitReply(self, msg_edited);
+    }
+    const copy = self.a.dupe(u8, collector.text.items) catch return error.OutOfMemory;
+    self.history.append(self.a, .{ .role = .assistant, .text = copy }) catch {
+        self.a.free(copy);
+        return error.OutOfMemory;
+    };
+}
+
+fn truncateHistory(self: *codex.Codex, len: usize) void {
+    while (self.history.items.len > len) {
+        if (self.history.pop()) |m| m.deinit(self.a);
+    }
+}
+
+fn appendTool(self: *codex.Codex, role: wire.Role, text: []const u8, call_id: []const u8, name: []const u8) Failure!void {
+    const a = self.a;
+    const text_copy = a.dupe(u8, text) catch return error.OutOfMemory;
+    errdefer a.free(text_copy);
+    const id_copy = a.dupe(u8, call_id) catch return error.OutOfMemory;
+    errdefer a.free(id_copy);
+    const name_copy = a.dupe(u8, name) catch return error.OutOfMemory;
+    errdefer a.free(name_copy);
+    self.history.append(a, .{ .role = role, .text = text_copy, .call_id = id_copy, .name = name_copy }) catch return error.OutOfMemory;
+    self.chars_since_usage += text.len + name.len;
+}
+
+fn runTools(self: *codex.Codex, collector: *Collector) Failure!void {
+    const calls = collector.calls.items;
+    self.setPhase(.editing);
+    const results = self.bridge.submit(calls) catch return error.Canceled;
+    defer bridge.freeResults(self.a, results);
+    self.setPhase(.thinking);
+    if (results.len != calls.len) return error.Rejected;
+    const base = self.history.items.len;
+    errdefer truncateHistory(self, base);
+    try commitReply(self, collector.text.items);
+    for (calls, results) |c, r| {
+        try appendTool(self, .tool_call, c.arguments, c.call_id, c.name);
+        try appendTool(self, .tool_output, r, c.call_id, "");
     }
 }
 
@@ -119,9 +188,24 @@ fn nowMs() u64 {
     return @intCast(@max(std.time.milliTimestamp(), 0));
 }
 
+fn lastUser(items: []const wire.Message) usize {
+    var i = items.len;
+    while (i > 0) {
+        i -= 1;
+        if (items[i].role == .user) return i;
+    }
+    return 0;
+}
+
+fn hasToolItems(items: []const wire.Message) bool {
+    for (items) |m| if (m.role == .tool_call or m.role == .tool_output) return true;
+    return false;
+}
+
 fn compactIfNeeded(self: *codex.Codex, forced: bool) Failure!void {
     const limit = compact.threshold(codex.context_window, codex.max_output_tokens);
-    const due = self.history.items.len >= 2 and self.tracker.shouldCompact(currentTokens(self), limit, nowMs(), forced);
+    const tail_start = lastUser(self.history.items);
+    const due = tail_start >= 1 and self.tracker.shouldCompact(currentTokens(self), limit, nowMs(), forced);
     if (!due) {
         if (forced) return error.TooLong;
         return;
@@ -132,8 +216,15 @@ fn compactIfNeeded(self: *codex.Codex, forced: bool) Failure!void {
         self.phase.store(.thinking, .release);
         _ = self.reply_seq.fetchAdd(1, .acq_rel);
     }
-    const latest = self.history.pop().?;
-    defer self.history.append(self.a, latest) catch latest.deinit(self.a);
+    const tail = self.a.dupe(wire.Message, self.history.items[tail_start..]) catch {
+        if (forced) return error.TooLong;
+        return;
+    };
+    self.history.shrinkRetainingCapacity(tail_start);
+    defer {
+        for (tail) |m| self.history.append(self.a, m) catch m.deinit(self.a);
+        self.a.free(tail);
+    }
     summarize(self) catch |err| {
         self.tracker.recordFailure(nowMs());
         if (err == error.Canceled) return error.Canceled;
@@ -196,10 +287,46 @@ const Collector = struct {
     overflow: bool = false,
     produced: bool = false,
     oom: bool = false,
+    started: bool = false,
+    calls: std.ArrayListUnmanaged(wire.Call) = .{},
 
     fn deinit(self: *Collector) void {
-        self.parser.deinit(self.codex.a);
-        self.text.deinit(self.codex.a);
+        const a = self.codex.a;
+        self.parser.deinit(a);
+        self.text.deinit(a);
+        for (self.calls.items) |c| {
+            a.free(c.call_id);
+            a.free(c.name);
+            a.free(c.arguments);
+        }
+        self.calls.deinit(a);
+    }
+
+    fn addCall(self: *Collector, c: wire.Call) void {
+        const a = self.codex.a;
+        const id = a.dupe(u8, c.call_id) catch {
+            self.oom = true;
+            return;
+        };
+        const name = a.dupe(u8, c.name) catch {
+            a.free(id);
+            self.oom = true;
+            return;
+        };
+        const args = a.dupe(u8, c.arguments) catch {
+            a.free(id);
+            a.free(name);
+            self.oom = true;
+            return;
+        };
+        self.calls.append(a, .{ .call_id = id, .name = name, .arguments = args }) catch {
+            a.free(id);
+            a.free(name);
+            a.free(args);
+            self.oom = true;
+            return;
+        };
+        self.produced = true;
     }
 
     fn onEvent(raw: *anyopaque, event: wire.Event) void {
@@ -207,10 +334,17 @@ const Collector = struct {
         switch (event) {
             .delta => |d| {
                 self.produced = true;
-                if (self.forward) self.codex.appendReply(d) else self.text.appendSlice(self.codex.a, d) catch {
+                self.text.appendSlice(self.codex.a, d) catch {
                     self.oom = true;
                 };
+                if (!self.forward) return;
+                if (!self.started) {
+                    self.started = true;
+                    if (self.codex.reply.items.len > 0) self.codex.appendReply("\n\n");
+                }
+                self.codex.appendReply(d);
             },
+            .call => |c| self.addCall(c),
             .completed => |u| self.usage = u,
             .failed => |m| {
                 if (std.mem.eql(u8, m, "context_length_exceeded")) self.overflow = true;
@@ -247,7 +381,14 @@ fn stream(self: *codex.Codex, extra_user: ?[]const u8, collector: *Collector) Fa
         std.crypto.secureZero(u8, headers);
         a.free(headers);
     }
-    const settings = wire.Settings{ .model = self.currentModel(), .instructions = codex.instructions };
+    const with_tools = self.tools_on.load(.acquire);
+    const keep_tools = with_tools or hasToolItems(self.history.items);
+    const settings = wire.Settings{
+        .model = self.currentModel(),
+        .instructions = if (with_tools) codex.instructions_deck else codex.instructions,
+        .tools = if (keep_tools) tools.tools_json else "[]",
+        .tool_choice = if (keep_tools and (!with_tools or extra_user != null)) "none" else "auto",
+    };
     const body = wire.buildRequest(a, settings, self.history.items, extra_user) catch return error.OutOfMemory;
     defer a.free(body);
     var error_body = std.ArrayListUnmanaged(u8){};

@@ -169,10 +169,20 @@ src/app/
                       errors under the cards, the agent's live reply in the chat as plain text
                       (only the user's messages sit in bubbles), pumped from scene.zig
                       `paintOcean` every frame; in dev builds it writes the plan, the model, the
-                      system prompt and every error to the dev console
+                      system prompt, the tool list, every tool call with its result and every
+                      error to the dev console. `pump` also answers the tool batches of the worker
+                      thread (see "Codex tools on Presentaciones" below)
     chat_media.zig    Thumbnails and file chips inside the sent user bubbles of the chat sidebar
                       (one slot per chat row, shifted with the rows) and the file lists that
                       home and sidebar submits hand to codex_chat.afterUserMessage
+    codex_deck_host.zig, codex_deck_tools.zig, codex_deck_exec.zig, codex_deck_slides.zig,
+    codex_deck_elements.zig, codex_deck_read.zig, codex_deck_args.zig
+                      Codex's hands on the slide editor. host binds the tool executor to
+                      `SlidesState` (undo record, repaint through `changed()`, text refit,
+                      selection, image store); tools is the dispatcher and the tests over an
+                      in-memory deck; exec holds `Exec` (one batch) and `Hooks`; slides and
+                      elements are the tool bodies; read writes `get_deck`; args types the JSON
+                      arguments and parses colors
     codex_live.zig    The reply being written: shows the status row until the first text, then
                       types the received text in smoothly (exponential catch-up with a minimum
                       speed, never splitting a UTF-8 character)
@@ -192,7 +202,10 @@ src/app/
                       window, 3-failure breaker with 5 min cooldown; the Codex CLI's compaction
                       prompt and summary prefix). Model by plan, from the JWT claim
                       chatgpt_plan_type: free and go (or no plan) use gpt-6-luna, plus and higher
-                      use gpt-6.1-terra. The system prompt is one short Codex persona line.
+                      use gpt-6.1-terra. The system prompt is one short Codex persona line, plus the
+                      deck instructions when the tools are on. bridge.zig is the mutex and
+                      condition queue between the worker thread and the UI thread, and tools.zig
+                      holds the tool schemas and the deck prompt (see below).
                       vault.zig keeps data\codex_auth.bin. attach.zig turns the attached files of
                       a message into wire.Part values on the worker thread: images go out as
                       input_image data URLs (PNG or JPEG up to 2048 px kept as is, otherwise
@@ -330,3 +343,46 @@ src/                  The whole application: the Zig UI and rendering engine (im
     mesh_vs.hlsl      Mesh vertex buffer, MeshFrame/MeshMaterial constants, vsMesh
     mesh_ps.hlsl      acesFilmic, psMesh
 ```
+
+## Codex tools on Presentaciones
+
+Codex edits the open presentation through Responses API function calling, like the Codex CLI. This
+is on only when the user is on the Presentaciones screen (`codex_deck_host.available`: `is_ppt` and
+the slide editor built); on Documento and Planificación Codex stays a plain chat and the request
+keeps `"tools":[]`.
+
+- **Request.** `wire.Settings.tools` is the raw JSON array from `codex/tools.zig` (`tools_json`,
+  built at compile time from `tools.defs`: `{"type":"function","name","description","strict":false,
+  "parameters"}`), `instructions` becomes `codex.instructions_deck` (persona + `tools.deck_prompt`),
+  and `parallel_tool_calls` stays false. Summaries (compaction) and chats that already hold tool
+  items but run with tools off send the list with `tool_choice:"none"`.
+- **Stream.** `response.output_item.done` with `item.type == "function_call"` becomes a
+  `wire.Event.call` (`call_id`, `name`, `arguments` as a JSON string). The turn collects the calls
+  of one response, and `turn.converse` loops: run the batch, append the round to the history, send
+  again, until a response has no calls (cap `tools.max_rounds` = 24 per user message; at the cap the
+  chat gets a notice and the unanswered calls are dropped). With `store:false` the whole item list is
+  sent every time.
+- **History.** `wire.Message.role` is `user`, `assistant`, `tool_call` or `tool_output`; the tool
+  kinds carry `call_id` (and `name` for calls) next to `text` (arguments / result). A round is
+  appended atomically after the UI answered, as assistant text, then every call, then every output,
+  so a call never lacks its output. Items are echoed as `{"type":"function_call","call_id","name",
+  "arguments"}` and `{"type":"function_call_output","call_id","output"}` (no item ids). Compaction
+  summarizes everything before the last user message and keeps the current turn's items untouched.
+  Token estimates add call arguments, names and outputs.
+- **Threads.** The worker never touches the deck. It calls `Bridge.submit(calls)` (phase
+  `.editing`, status "Editando") and sleeps on a condition variable; `codex_chat.pump` on the
+  render thread calls `Bridge.take()`, runs the batch through `codex_deck_host.execute` and answers
+  with `Bridge.complete(results)`. `stopTurn` (cancel, restart, sign-in, shutdown) calls
+  `Bridge.abort()` before joining, which wakes the worker with `error.Canceled`; `send` resets it.
+  `pump` drains the bridge even when no live reply is shown, so the worker cannot wait forever.
+- **Edits.** `codex_deck_exec.Exec` runs one batch on `SlidesState`: the first mutating call records
+  one undo snapshot (`SlidesState.record(0)`), edits go through `motor.deck.ops`, and the end of the
+  batch calls `SlidesState.changed()` once (dirty flag, autosave, toolbar and strip sync, repaint). So
+  Ctrl+Z undoes a whole batch. Text boxes are refit with `text_layout.fitHeight`; images go to
+  `data\decks.db` through `store.putAsset` like the file picker.
+- **Tools.** `get_deck`, `add_slide`, `delete_slide`, `duplicate_slide`, `move_slide`,
+  `select_slide`, `set_slide_background`, `add_text`, `add_shape`, `add_svg`, `add_image` (local
+  path or `data:` URL), `update_element`, `delete_element`, `reorder_element`. Slides are 1280 x 720
+  units (`Deck.canvas_w/h`), origin top-left, y down; slide numbers are 1-based; colors are
+  `#RRGGBB` or `#RRGGBBAA`. Every result is `{"ok":true,...}` or `{"ok":false,"error":"..."}`.
+  To add a tool: add a `tools.Def`, a handler in `codex_deck_tools.table` and a test.
