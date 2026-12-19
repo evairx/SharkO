@@ -136,8 +136,10 @@ Every push runs **Branch build** (`.github/workflows/branch-ci.yml`) on `windows
 6. release build (`ReleaseSmall`, no devtools)
 7. canary launcher build (a compile check: nothing is uploaded or published)
 
-A newer push to the same branch cancels the older run. Never build or run tests on the developer's
-PC; in your own cloud sandbox you may compile (Zig 0.14.1) for quick feedback, but only CI counts.
+A newer push to the same branch cancels the older run. On the developer's PC never download or
+install anything (Zig included, even just for `zig fmt`) and never build, format-check or test:
+this CI run is your test. Only in your own cloud container may you install Zig 0.14.1 for quick
+feedback, and only CI counts.
 
 Read the result:
 
@@ -167,13 +169,11 @@ A check refuses a title that is not `<type>(<scope>)!: <description>` (scope and
 with one of the listed types. Fix the title, never the check:
 `gh api -X PATCH repos/evairx/app-mi-novia/pulls/<n> -f title="fix(doc): ..."`.
 
-## 6. Hand it to the developer
+## 6. Merge into canary (once CI is green)
 
-Send the developer the pull request link and, in Spanish, what it changes and what to try once it
-reaches the canary app. There is no branch build to download: the developer tries the work in the
-canary app after the merge. Then wait for the go-ahead (for example "Unir a canary").
-
-## 7. Merge (after the developer's go-ahead)
+There is no branch build to download: the developer tries the work in the canary app, so a pull
+request to `canary` is merged as soon as CI is green on its exact commit. A release fix for `rc`
+waits for the developer's go-ahead (for example "Unir a rc") before this step.
 
 ```bash
 git fetch origin canary
@@ -204,10 +204,16 @@ gh api -X PUT repos/evairx/app-mi-novia/pulls/<n>/merge \
   If GitHub refuses because the base moved, repeat this step from the top. Never push directly to
   `canary`, `rc` or `production`, and never merge a branch whose current `HEAD` is not green.
 
-The merge starts **Release** (`.github/workflows/release.yml`) on that branch. Tell the developer the
-version once the release exists
-(`gh api repos/evairx/app-mi-novia/releases?per_page=1 --jq '.[0].tag_name'`); their canary app
-updates to it by itself.
+The merge starts **Release** (`.github/workflows/release.yml`) on that branch.
+
+## 7. Hand it to the developer
+
+Once the release exists
+(`gh api repos/evairx/app-mi-novia/releases?per_page=1 --jq '.[0].tag_name'`), tell the developer,
+in Spanish, the version, the pull request link and what to try; their canary app updates to it by
+itself. If the build fails or is not what they want, keep working on your branch (or a new one
+from the latest `canary`), push until CI is green and open a new pull request to `canary`: its
+merge publishes the next canary build.
 
 ## 8. Clean up
 
