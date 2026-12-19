@@ -224,16 +224,13 @@ pub fn pump(state: *AppState) void {
     const seq = c.engine.reply_seq.load(.acquire);
     if (seq != c.seen_seq) {
         c.seen_seq = seq;
+        codex_live.sync(state);
         switch (c.engine.phase.load(.acquire)) {
-            .idle => {},
-            .thinking => codex_live.setStatus(state, codex_status.label_thinking),
+            .idle, .streaming => {},
+            .thinking => codex_live.setStatus(state, codex_live.heading(state) orelse codex_status.label_thinking),
             .compacting => codex_live.setStatus(state, codex_status.label_compacting),
             .editing => codex_live.setStatus(state, codex_status.label_editing),
-            .streaming => codex_live.sync(state),
-            .done => {
-                codex_live.sync(state);
-                c.live.stream_done = true;
-            },
+            .done => c.live.stream_done = true,
             .failed => {
                 const failure = c.engine.copyFailure(state.a) orelse {
                     codex_live.finish(state, null);

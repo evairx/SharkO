@@ -1,7 +1,18 @@
 const std = @import("std");
 const compact = @import("compact.zig");
 
-pub const Role = enum { user, assistant, tool_call, tool_output };
+pub const Role = enum { user, assistant, tool_call, tool_output, reasoning };
+
+/// What an assistant message is for, as the Responses API marks it: a note
+/// before or between tool calls (a preamble), or the turn's answer. Older
+/// models leave it out.
+pub const Phase = enum { none, commentary, final_answer };
+
+pub fn phaseOf(s: []const u8) Phase {
+    if (std.mem.eql(u8, s, "commentary")) return .commentary;
+    if (std.mem.eql(u8, s, "final_answer")) return .final_answer;
+    return .none;
+}
 
 pub const PartKind = enum { image, text };
 
@@ -22,6 +33,8 @@ pub const Message = struct {
     parts: []Part = &.{},
     call_id: []const u8 = "",
     name: []const u8 = "",
+    /// Assistant messages: commentary or final answer.
+    phase: Phase = .none,
 
     pub fn deinit(self: Message, a: std.mem.Allocator) void {
         for (self.parts) |part| a.free(part.data);
@@ -58,6 +71,17 @@ pub const Event = union(enum) {
     completed: Usage,
     failed: []const u8,
     call: Call,
+    /// An assistant message starts (output_item.added).
+    message_added,
+    /// The assistant message whose deltas came before is complete.
+    message_done: Phase,
+    /// Reasoning summary text, streamed.
+    reasoning_delta: []const u8,
+    /// A new part of the reasoning summary starts.
+    reasoning_part,
+    /// A finished reasoning item, as the JSON input item to send back
+    /// (summary + encrypted content), valid only during the call.
+    reasoning_item: []const u8,
 };
 
 pub const Settings = struct {
@@ -65,6 +89,9 @@ pub const Settings = struct {
     instructions: []const u8,
     tools: []const u8 = "[]",
     tool_choice: []const u8 = "auto",
+    /// Ask for reasoning summaries and the encrypted reasoning items, and
+    /// send those items back (as the Codex CLI does with store:false).
+    reasoning: bool = false,
 };
 
 pub fn writeJsonString(out: *std.ArrayListUnmanaged(u8), a: std.mem.Allocator, s: []const u8) !void {
@@ -108,6 +135,10 @@ fn writeImagePart(out: *std.ArrayListUnmanaged(u8), a: std.mem.Allocator, part: 
 }
 
 fn writeMessage(out: *std.ArrayListUnmanaged(u8), a: std.mem.Allocator, role: Role, text: []const u8, parts: []const Part) !void {
+    return writeMessagePhase(out, a, role, text, parts, .none);
+}
+
+fn writeMessagePhase(out: *std.ArrayListUnmanaged(u8), a: std.mem.Allocator, role: Role, text: []const u8, parts: []const Part, phase: Phase) !void {
     try out.appendSlice(a, "{\"type\":\"message\",\"role\":");
     try out.appendSlice(a, if (role == .user) "\"user\"" else "\"assistant\"");
     try out.appendSlice(a, ",\"content\":[");
@@ -124,12 +155,20 @@ fn writeMessage(out: *std.ArrayListUnmanaged(u8), a: std.mem.Allocator, role: Ro
             .text => try writeTextPart(out, a, role, part.data),
         }
     }
-    try out.appendSlice(a, "]}");
+    try out.append(a, ']');
+    switch (phase) {
+        .none => {},
+        .commentary => try out.appendSlice(a, ",\"phase\":\"commentary\""),
+        .final_answer => try out.appendSlice(a, ",\"phase\":\"final_answer\""),
+    }
+    try out.append(a, '}');
 }
 
 fn writeItem(out: *std.ArrayListUnmanaged(u8), a: std.mem.Allocator, m: Message) !void {
     switch (m.role) {
-        .user, .assistant => try writeMessage(out, a, m.role, m.text, m.parts),
+        .user => try writeMessage(out, a, m.role, m.text, m.parts),
+        .assistant => try writeMessagePhase(out, a, m.role, m.text, m.parts, m.phase),
+        .reasoning => try out.appendSlice(a, m.text),
         .tool_call => {
             try out.appendSlice(a, "{\"type\":\"function_call\",\"call_id\":");
             try writeJsonString(out, a, m.call_id);
@@ -159,6 +198,7 @@ pub fn buildRequest(a: std.mem.Allocator, settings: Settings, messages: []const 
     try out.appendSlice(a, ",\"input\":[");
     var first = true;
     for (messages) |m| {
+        if (m.role == .reasoning and !settings.reasoning) continue;
         if (!first) try out.append(a, ',');
         first = false;
         try writeItem(&out, a, m);
@@ -173,7 +213,9 @@ pub fn buildRequest(a: std.mem.Allocator, settings: Settings, messages: []const 
     try out.appendSlice(a, settings.tools);
     try out.appendSlice(a, ",\"tool_choice\":");
     try writeJsonString(&out, a, settings.tool_choice);
-    try out.appendSlice(a, ",\"parallel_tool_calls\":false,\"store\":false,\"stream\":true}");
+    try out.appendSlice(a, ",\"parallel_tool_calls\":false");
+    if (settings.reasoning) try out.appendSlice(a, ",\"reasoning\":{\"summary\":\"auto\"},\"include\":[\"reasoning.encrypted_content\"]");
+    try out.appendSlice(a, ",\"store\":false,\"stream\":true}");
     return out.toOwnedSlice(a);
 }
 
@@ -277,14 +319,62 @@ pub fn interpret(a: std.mem.Allocator, payload: []const u8, handler: Handler) !v
         handler.on_event(handler.ctx, .{ .completed = usage });
     } else if (std.mem.eql(u8, kind, "response.failed") or std.mem.eql(u8, kind, "error")) {
         handler.on_event(handler.ctx, .{ .failed = if (std.mem.indexOf(u8, payload, "context_length_exceeded") != null) "context_length_exceeded" else errorMessage(root) });
+    } else if (std.mem.eql(u8, kind, "response.reasoning_summary_text.delta")) {
+        const delta = stringField(root, "delta") orelse return;
+        handler.on_event(handler.ctx, .{ .reasoning_delta = delta });
+    } else if (std.mem.eql(u8, kind, "response.reasoning_summary_part.added")) {
+        handler.on_event(handler.ctx, .reasoning_part);
+    } else if (std.mem.eql(u8, kind, "response.output_item.added")) {
+        const item = field(root, "item") orelse return;
+        const item_type = stringField(item, "type") orelse return;
+        if (std.mem.eql(u8, item_type, "message")) handler.on_event(handler.ctx, .message_added);
     } else if (std.mem.eql(u8, kind, "response.output_item.done")) {
         const item = field(root, "item") orelse return;
         const item_type = stringField(item, "type") orelse return;
+        if (std.mem.eql(u8, item_type, "message")) {
+            handler.on_event(handler.ctx, .{ .message_done = phaseOf(stringField(item, "phase") orelse "") });
+            return;
+        }
+        if (std.mem.eql(u8, item_type, "reasoning")) {
+            const json = try reasoningItem(a, item) orelse return;
+            defer a.free(json);
+            handler.on_event(handler.ctx, .{ .reasoning_item = json });
+            return;
+        }
         if (!std.mem.eql(u8, item_type, "function_call")) return;
         const name = stringField(item, "name") orelse return;
         const call_id = stringField(item, "call_id") orelse return;
         handler.on_event(handler.ctx, .{ .call = .{ .call_id = call_id, .name = name, .arguments = stringField(item, "arguments") orelse "" } });
     }
+}
+
+/// The input item that sends a reasoning item back: its summary and its
+/// encrypted content (null when it has none, as there is nothing to keep).
+fn reasoningItem(a: std.mem.Allocator, item: std.json.Value) !?[]u8 {
+    const enc = stringField(item, "encrypted_content") orelse return null;
+    if (enc.len == 0) return null;
+    var out = std.ArrayListUnmanaged(u8){};
+    errdefer out.deinit(a);
+    try out.appendSlice(a, "{\"type\":\"reasoning\",\"summary\":");
+    if (field(item, "summary")) |summary| switch (summary) {
+        .array => try std.json.stringify(summary, .{}, out.writer(a)),
+        else => try out.appendSlice(a, "[]"),
+    } else try out.appendSlice(a, "[]");
+    try out.appendSlice(a, ",\"encrypted_content\":");
+    try writeJsonString(&out, a, enc);
+    try out.append(a, '}');
+    return try out.toOwnedSlice(a);
+}
+
+/// The first **bold** heading of a reasoning summary, as the Codex CLI
+/// shows it while the model thinks ("**Planning the slides**" ->
+/// "Planning the slides"). Null until a closed one arrived.
+pub fn firstBold(s: []const u8) ?[]const u8 {
+    const open = std.mem.indexOf(u8, s, "**") orelse return null;
+    const rest = s[open + 2 ..];
+    const close = std.mem.indexOf(u8, rest, "**") orelse return null;
+    const inner = std.mem.trim(u8, rest[0..close], " \t\r\n");
+    return if (inner.len > 0) inner else null;
 }
 
 pub fn errorDetail(a: std.mem.Allocator, body: []const u8) ?[]u8 {
@@ -305,6 +395,12 @@ const Collector = struct {
     usage: ?Usage = null,
     failed: ?[]const u8 = null,
     calls: usize = 0,
+    messages: usize = 0,
+    added: usize = 0,
+    parts: usize = 0,
+    items: usize = 0,
+    last_phase: Phase = .none,
+    reasoning: std.ArrayListUnmanaged(u8) = .{},
 
     fn on(raw: *anyopaque, event: Event) void {
         const self: *Collector = @ptrCast(@alignCast(raw));
@@ -315,6 +411,17 @@ const Collector = struct {
             .call => |c| {
                 self.calls += 1;
                 for ([_][]const u8{ c.call_id, "|", c.name, "|", c.arguments }) |part| self.text.appendSlice(testing.allocator, part) catch {};
+            },
+            .message_done => |ph| {
+                self.messages += 1;
+                self.last_phase = ph;
+            },
+            .message_added => self.added += 1,
+            .reasoning_delta => |d| self.reasoning.appendSlice(testing.allocator, d) catch {},
+            .reasoning_part => self.parts += 1,
+            .reasoning_item => |j| {
+                self.items += 1;
+                self.reasoning.appendSlice(testing.allocator, j) catch {};
             },
         }
     }
@@ -459,4 +566,61 @@ test "a function call output item becomes a call event and other items are ignor
     while (i < stream.len) : (i += 11) try parser.feed(a, stream[i..@min(i + 11, stream.len)], handler);
     try testing.expectEqual(@as(usize, 1), got.calls);
     try testing.expectEqualStrings("call_9|add_slide|{\"after\":2}", got.text.items);
+}
+
+test "messages, their phase and reasoning summaries become events; reasoning items go back without ids" {
+    const a = testing.allocator;
+    var parser = SseParser{};
+    defer parser.deinit(a);
+    var got = Collector{};
+    defer got.text.deinit(a);
+    defer got.reasoning.deinit(a);
+    const handler = Handler{ .ctx = &got, .on_event = Collector.on };
+    const stream =
+        "data: {\"type\":\"response.reasoning_summary_part.added\",\"summary_index\":0}\n\n" ++
+        "data: {\"type\":\"response.reasoning_summary_text.delta\",\"delta\":\"**Plan\",\"summary_index\":0}\n\n" ++
+        "data: {\"type\":\"response.reasoning_summary_text.delta\",\"delta\":\"ning**\",\"summary_index\":0}\n\n" ++
+        "data: {\"type\":\"response.output_item.done\",\"item\":{\"type\":\"reasoning\",\"id\":\"rs_1\",\"summary\":[{\"type\":\"summary_text\",\"text\":\"**Planning**\"}],\"encrypted_content\":\"gAAA\"}}\n\n" ++
+        "data: {\"type\":\"response.output_item.added\",\"item\":{\"type\":\"message\",\"role\":\"assistant\"}}\n\n" ++
+        "data: {\"type\":\"response.output_text.delta\",\"delta\":\"Voy a editar.\"}\n\n" ++
+        "data: {\"type\":\"response.output_item.done\",\"item\":{\"type\":\"message\",\"role\":\"assistant\",\"phase\":\"commentary\"}}\n\n";
+    try parser.feed(a, stream, handler);
+    try testing.expectEqual(@as(usize, 1), got.parts);
+    try testing.expectEqual(@as(usize, 1), got.added);
+    try testing.expectEqual(@as(usize, 1), got.messages);
+    try testing.expectEqual(Phase.commentary, got.last_phase);
+    try testing.expectEqualStrings("Voy a editar.", got.text.items);
+    try testing.expectEqualStrings("**Planning**{\"type\":\"reasoning\",\"summary\":[{\"type\":\"summary_text\",\"text\":\"**Planning**\"}],\"encrypted_content\":\"gAAA\"}", got.reasoning.items);
+}
+
+test "with reasoning on, the request asks for summaries and sends reasoning items and phases back" {
+    const a = testing.allocator;
+    var user = "Hola".*;
+    var item = "{\"type\":\"reasoning\",\"summary\":[],\"encrypted_content\":\"x\"}".*;
+    var note = "Voy.".*;
+    const messages = [_]Message{
+        .{ .role = .user, .text = &user },
+        .{ .role = .reasoning, .text = &item },
+        .{ .role = .assistant, .text = &note, .phase = .commentary },
+    };
+    const on = try buildRequest(a, .{ .model = "m", .instructions = "i", .reasoning = true }, &messages, null);
+    defer a.free(on);
+    try testing.expect(std.mem.indexOf(u8, on, "\"reasoning\":{\"summary\":\"auto\"},\"include\":[\"reasoning.encrypted_content\"]") != null);
+    try testing.expect(std.mem.indexOf(u8, on, "{\"type\":\"reasoning\",\"summary\":[],\"encrypted_content\":\"x\"}") != null);
+    try testing.expect(std.mem.indexOf(u8, on, "\"phase\":\"commentary\"") != null);
+    const parsed = try std.json.parseFromSlice(std.json.Value, a, on, .{});
+    parsed.deinit();
+    const off = try buildRequest(a, .{ .model = "m", .instructions = "i" }, &messages, null);
+    defer a.free(off);
+    try testing.expect(std.mem.indexOf(u8, off, "encrypted_content") == null);
+    try testing.expect(std.mem.indexOf(u8, off, "\"reasoning\"") == null);
+    const parsed_off = try std.json.parseFromSlice(std.json.Value, a, off, .{});
+    parsed_off.deinit();
+}
+
+test "the reasoning heading is the first closed bold text" {
+    try testing.expectEqualStrings("Planning the slides", firstBold("**Planning the slides**\n\nI will...").?);
+    try testing.expect(firstBold("**Planning") == null);
+    try testing.expect(firstBold("no heading") == null);
+    try testing.expect(firstBold("**  **") == null);
 }

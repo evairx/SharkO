@@ -1,0 +1,231 @@
+//! What an agent's tool call did, said in Spanish for the chat ("Agregó el
+//! texto «Hola» en la diapositiva 2"), with the icon its row shows. It reads
+//! the tool's name and its JSON arguments only, so every agent that drives
+//! the slide editor with these tools gets the same rows.
+
+const std = @import("std");
+const chat_log = @import("chat_log.zig");
+const ActionIcon = chat_log.ActionIcon;
+
+pub const Described = struct { label: []const u8, icon: ActionIcon };
+
+const max_quote = 40;
+
+fn num(obj: std.json.ObjectMap, name: []const u8) ?i64 {
+    const v = obj.get(name) orelse return null;
+    return switch (v) {
+        .integer => |i| i,
+        .float => |f| if (std.math.isFinite(f)) @intFromFloat(@round(f)) else null,
+        else => null,
+    };
+}
+
+fn str(obj: std.json.ObjectMap, name: []const u8) ?[]const u8 {
+    const v = obj.get(name) orelse return null;
+    return switch (v) {
+        .string => |s| s,
+        else => null,
+    };
+}
+
+/// The first line of `s`, at most `max_quote` characters, with "…" when cut.
+fn quote(buf: []u8, s: []const u8) []const u8 {
+    const line_end = std.mem.indexOfAny(u8, s, "\r\n") orelse s.len;
+    const line = std.mem.trim(u8, s[0..line_end], " \t");
+    var end: usize = 0;
+    var chars: usize = 0;
+    while (end < line.len and chars < max_quote) : (chars += 1) {
+        end += @min(std.unicode.utf8ByteSequenceLength(line[end]) catch 1, line.len - end);
+    }
+    const cut = end < line.len or line_end < s.len;
+    return std.fmt.bufPrint(buf, "{s}{s}", .{ line[0..end], if (cut) "…" else "" }) catch line[0..@min(line.len, buf.len)];
+}
+
+fn onSlide(buf: []u8, obj: ?std.json.ObjectMap) []const u8 {
+    const o = obj orelse return "";
+    const n = num(o, "slide") orelse return "";
+    return std.fmt.bufPrint(buf, " en la diapositiva {d}", .{n}) catch "";
+}
+
+fn shapeName(kind: []const u8) []const u8 {
+    const names = [_][2][]const u8{
+        .{ "rect", "un rectángulo" },          .{ "ellipse", "una elipse" },   .{ "triangle", "un triángulo" },
+        .{ "right_triangle", "un triángulo" }, .{ "diamond", "un rombo" },     .{ "pentagon", "un pentágono" },
+        .{ "hexagon", "un hexágono" },         .{ "octagon", "un octágono" }, .{ "star", "una estrella" },
+        .{ "arrow_right", "una flecha" },       .{ "chevron", "un chevrón" },  .{ "heart", "un corazón" },
+        .{ "line", "una línea" },
+    };
+    for (names) |n| if (std.mem.eql(u8, n[0], kind)) return n[1];
+    return "una forma";
+}
+
+/// The fields update_element changes, in words ("el texto", "el color").
+fn changes(buf: []u8, o: std.json.ObjectMap) []const u8 {
+    const words = [_][2][]const u8{
+        .{ "x", "la posición" },        .{ "y", "la posición" },        .{ "w", "el tamaño" },                .{ "h", "el tamaño" },
+        .{ "rot", "el giro" },           .{ "opacity", "la opacidad" },   .{ "fill", "el fondo" },               .{ "color", "el color" },
+        .{ "stroke_color", "el borde" }, .{ "stroke_width", "el borde" }, .{ "radius", "las esquinas" },         .{ "size", "el tamaño de letra" },
+        .{ "bold", "el estilo" },        .{ "italic", "el estilo" },      .{ "underline", "el estilo" },         .{ "font", "la fuente" },
+        .{ "align", "la alineación" },  .{ "anchor", "la alineación" }, .{ "line_height", "el interlineado" }, .{ "svg", "el dibujo" },
+        .{ "fit", "el ajuste" },
+    };
+    var picked: [3][]const u8 = undefined;
+    var n: usize = 0;
+    for (words) |wd| {
+        if (o.get(wd[0]) == null) continue;
+        var seen = false;
+        for (picked[0..n]) |p| seen = seen or std.mem.eql(u8, p, wd[1]);
+        if (seen) continue;
+        if (n == picked.len) break;
+        picked[n] = wd[1];
+        n += 1;
+    }
+    return switch (n) {
+        0 => "",
+        1 => std.fmt.bufPrint(buf, "{s}", .{picked[0]}) catch "",
+        2 => std.fmt.bufPrint(buf, "{s} y {s}", .{ picked[0], picked[1] }) catch "",
+        else => std.fmt.bufPrint(buf, "{s}, {s} y {s}", .{ picked[0], picked[1], picked[2] }) catch "",
+    };
+}
+
+/// The chat's row for a tool call. `buf` holds the label.
+pub fn describe(a: std.mem.Allocator, buf: []u8, name: []const u8, args: []const u8) Described {
+    const parsed = std.json.parseFromSlice(std.json.Value, a, args, .{}) catch null;
+    defer if (parsed) |p| p.deinit();
+    const obj: ?std.json.ObjectMap = if (parsed) |p| switch (p.value) {
+        .object => |o| o,
+        else => null,
+    } else null;
+    var sb: [40]u8 = undefined;
+    var qb: [max_quote * 4 + 8]u8 = undefined;
+    const slide = onSlide(&sb, obj);
+    const eq = std.mem.eql;
+    const fmt = std.fmt.bufPrint;
+    if (eq(u8, name, "get_deck")) {
+        const n = if (obj) |o| num(o, "slide") else null;
+        if (n) |k| return .{ .label = fmt(buf, "Revisó la diapositiva {d}", .{k}) catch "Revisó la diapositiva", .icon = .read };
+        return .{ .label = "Revisó la presentación", .icon = .read };
+    }
+    if (eq(u8, name, "add_slide")) return .{ .label = "Agregó una diapositiva", .icon = .slide };
+    if (eq(u8, name, "delete_slide")) return .{ .label = fmt(buf, "Eliminó{s}", .{if (slide.len > 0) slide[3..] else " una diapositiva"}) catch "Eliminó una diapositiva", .icon = .delete };
+    if (eq(u8, name, "duplicate_slide")) return .{ .label = fmt(buf, "Duplicó{s}", .{if (slide.len > 0) slide[3..] else " una diapositiva"}) catch "Duplicó una diapositiva", .icon = .duplicate };
+    if (eq(u8, name, "move_slide")) {
+        const o = obj orelse return .{ .label = "Movió una diapositiva", .icon = .move };
+        const from = num(o, "from") orelse return .{ .label = "Movió una diapositiva", .icon = .move };
+        const to = num(o, "to") orelse return .{ .label = "Movió una diapositiva", .icon = .move };
+        return .{ .label = fmt(buf, "Movió la diapositiva {d} a la posición {d}", .{ from, to }) catch "Movió una diapositiva", .icon = .move };
+    }
+    if (eq(u8, name, "select_slide")) return .{ .label = fmt(buf, "Abrió{s}", .{if (slide.len > 0) slide[3..] else " una diapositiva"}) catch "Abrió una diapositiva", .icon = .slide };
+    if (eq(u8, name, "set_slide_background")) {
+        const color = if (obj) |o| str(o, "color") orelse "" else "";
+        if (eq(u8, color, "theme")) return .{ .label = fmt(buf, "Puso el fondo del tema{s}", .{slide}) catch "Cambió el fondo", .icon = .background };
+        if (color.len > 0 and color.len <= 9) return .{ .label = fmt(buf, "Cambió el fondo{s} a {s}", .{ slide, color }) catch "Cambió el fondo", .icon = .background };
+        return .{ .label = fmt(buf, "Cambió el fondo{s}", .{slide}) catch "Cambió el fondo", .icon = .background };
+    }
+    if (eq(u8, name, "add_text")) {
+        const text = if (obj) |o| str(o, "text") orelse "" else "";
+        if (text.len > 0) return .{ .label = fmt(buf, "Agregó el texto «{s}»{s}", .{ quote(&qb, text), slide }) catch "Agregó un texto", .icon = .text };
+        return .{ .label = fmt(buf, "Agregó un texto{s}", .{slide}) catch "Agregó un texto", .icon = .text };
+    }
+    if (eq(u8, name, "add_shape")) {
+        const kind = if (obj) |o| str(o, "kind") orelse "" else "";
+        return .{ .label = fmt(buf, "Agregó {s}{s}", .{ shapeName(kind), slide }) catch "Agregó una forma", .icon = .shape };
+    }
+    if (eq(u8, name, "add_svg")) return .{ .label = fmt(buf, "Agregó un ícono{s}", .{slide}) catch "Agregó un ícono", .icon = .vector };
+    if (eq(u8, name, "add_image")) return .{ .label = fmt(buf, "Agregó una imagen{s}", .{slide}) catch "Agregó una imagen", .icon = .photo };
+    if (eq(u8, name, "update_element")) {
+        const o = obj orelse return .{ .label = "Editó un elemento", .icon = .edit };
+        if (str(o, "text")) |text| return .{ .label = fmt(buf, "Cambió el texto a «{s}»{s}", .{ quote(&qb, text), slide }) catch "Cambió un texto", .icon = .text };
+        var cb: [96]u8 = undefined;
+        const what = changes(&cb, o);
+        if (what.len > 0) return .{ .label = fmt(buf, "Ajustó {s} de un elemento{s}", .{ what, slide }) catch "Editó un elemento", .icon = .edit };
+        return .{ .label = fmt(buf, "Editó un elemento{s}", .{slide}) catch "Editó un elemento", .icon = .edit };
+    }
+    if (eq(u8, name, "delete_element")) return .{ .label = fmt(buf, "Eliminó un elemento{s}", .{slide}) catch "Eliminó un elemento", .icon = .delete };
+    if (eq(u8, name, "reorder_element")) {
+        const order = if (obj) |o| str(o, "order") orelse "" else "";
+        const where = if (eq(u8, order, "front")) "al frente" else if (eq(u8, order, "back")) "al fondo" else if (eq(u8, order, "forward")) "una capa adelante" else if (eq(u8, order, "backward")) "una capa atrás" else "de capa";
+        return .{ .label = fmt(buf, "Movió un elemento {s}{s}", .{ where, slide }) catch "Cambió el orden", .icon = .order };
+    }
+    return .{ .label = fmt(buf, "Usó {s}", .{name[0..@min(name.len, 48)]}) catch "Usó una herramienta", .icon = .other };
+}
+
+pub const ParsedPlan = struct {
+    entries: [chat_log.max_plan_items]chat_log.PlanEntry = undefined,
+    len: usize = 0,
+    parsed: ?std.json.Parsed(std.json.Value) = null,
+
+    pub fn deinit(self: *ParsedPlan) void {
+        if (self.parsed) |p| p.deinit();
+    }
+
+    pub fn items(self: *const ParsedPlan) []const chat_log.PlanEntry {
+        return self.entries[0..self.len];
+    }
+};
+
+/// update_plan's arguments ({"plan":[{"step","status"}]}) as plan items;
+/// the texts point into the parsed JSON, kept until `deinit`.
+pub fn parsePlan(a: std.mem.Allocator, args: []const u8) ParsedPlan {
+    var out = ParsedPlan{};
+    out.parsed = std.json.parseFromSlice(std.json.Value, a, args, .{}) catch return out;
+    const root = switch (out.parsed.?.value) {
+        .object => |o| o,
+        else => return out,
+    };
+    const list = switch (root.get("plan") orelse return out) {
+        .array => |l| l.items,
+        else => return out,
+    };
+    for (list) |item| {
+        if (out.len == out.entries.len) break;
+        const o = switch (item) {
+            .object => |o| o,
+            else => continue,
+        };
+        const step = str(o, "step") orelse continue;
+        const st = str(o, "status") orelse "pending";
+        const status: chat_log.PlanStatus = if (std.mem.eql(u8, st, "completed")) .completed else if (std.mem.eql(u8, st, "in_progress")) .in_progress else .pending;
+        out.entries[out.len] = .{ .status = status, .text = step };
+        out.len += 1;
+    }
+    return out;
+}
+
+const testing = std.testing;
+
+fn label(name: []const u8, args: []const u8) ![]const u8 {
+    const S = struct {
+        var buf: [200]u8 = undefined;
+    };
+    return describe(testing.allocator, &S.buf, name, args).label;
+}
+
+test "tool calls read like what a person did on the slide" {
+    try testing.expectEqualStrings("Revisó la presentación", try label("get_deck", "{}"));
+    try testing.expectEqualStrings("Revisó la diapositiva 2", try label("get_deck", "{\"slide\":2}"));
+    try testing.expectEqualStrings("Agregó el texto «Informe escolar» en la diapositiva 1", try label("add_text", "{\"text\":\"Informe escolar\",\"slide\":1}"));
+    try testing.expectEqualStrings("Agregó una estrella en la diapositiva 3", try label("add_shape", "{\"kind\":\"star\",\"slide\":3}"));
+    try testing.expectEqualStrings("Cambió el fondo en la diapositiva 2 a #0B2E49", try label("set_slide_background", "{\"slide\":2,\"color\":\"#0B2E49\"}"));
+    try testing.expectEqualStrings("Ajustó la posición y el color de un elemento", try label("update_element", "{\"id\":4,\"x\":10,\"y\":20,\"color\":\"#fff\"}"));
+    try testing.expectEqualStrings("Eliminó la diapositiva 4", try label("delete_slide", "{\"slide\":4}"));
+    try testing.expectEqualStrings("Movió la diapositiva 1 a la posición 3", try label("move_slide", "{\"from\":1,\"to\":3}"));
+    try testing.expectEqualStrings("Usó magic", try label("magic", "not json"));
+}
+
+test "long texts are cut to their first line" {
+    const t = try label("add_text", "{\"text\":\"Una línea muy larga que sigue y sigue sin parar nunca jamás\\nsegunda\"}");
+    try testing.expect(std.mem.endsWith(u8, t, "…»"));
+    try testing.expect(std.mem.indexOf(u8, t, "segunda") == null);
+}
+
+test "the plan's items keep their order and status" {
+    var p = parsePlan(testing.allocator, "{\"explanation\":\"x\",\"plan\":[{\"step\":\"Leer\",\"status\":\"completed\"},{\"step\":\"Editar\",\"status\":\"in_progress\"},{\"step\":\"Revisar\",\"status\":\"pending\"}]}");
+    defer p.deinit();
+    try testing.expectEqual(@as(usize, 3), p.items().len);
+    try testing.expectEqual(chat_log.PlanStatus.in_progress, p.items()[1].status);
+    try testing.expectEqualStrings("Revisar", p.items()[2].text);
+    var bad = parsePlan(testing.allocator, "nope");
+    defer bad.deinit();
+    try testing.expectEqual(@as(usize, 0), bad.items().len);
+}

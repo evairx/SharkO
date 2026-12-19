@@ -342,6 +342,9 @@ src/                  The whole application: engine (`@import("motor")`) and the
                       Window, frame recording, CPU rasterizer, CPU and DX11 backends, HLSL
   layout/, font/, svg/, media/, model3d/, translator/, tools/, tests/
 third_party/sqlite/   SQLite 3.55.0 amalgamation, unmodified (engine.dll only)
+third_party/openai-codex/
+                      License and notice of the Codex CLI text that SharkO's Codex system prompt
+                      adapts (src/app/codex/prompt.zig); no code
 version.json          This branch's newest release (written only by release.yml)
 build.zig             Build script, run only by GitHub Actions
 ```

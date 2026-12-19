@@ -207,7 +207,7 @@ pub fn place(s: *SlidesState, b: *BarState, w: f32) void {
     areas(s, b);
     const tl = v.toLocal(box.x0, box.y0);
     const br = v.toLocal(box.x1, box.y1);
-    const at = fit.bar(b.area, w, theme.bar_h, 10, tl[0], tl[1], br[1]);
+    const at = fit.bar(b.area, w, theme.bar_h, 10, (tl[0] + br[0]) / 2, tl[1], br[1]);
     b.x = @round(at.x);
     b.y = @round(at.y);
     b.w = w;

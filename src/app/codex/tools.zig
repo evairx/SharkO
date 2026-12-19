@@ -2,18 +2,6 @@ const std = @import("std");
 
 pub const max_rounds: usize = 24;
 
-pub const deck_prompt =
-    \\You are connected to the user's slide editor (Presentaciones mode). With the tools you read and edit the open presentation exactly like a human editor; the user sees every change live and can undo it.
-    \\- Call get_deck before the first edit and again whenever you are unsure what the deck contains. Element ids come from it.
-    \\- Every slide is 1280 x 720 units. The origin is the top-left corner, x grows to the right and y grows down. Slide numbers are 1-based. Keep elements inside the slide with a margin of at least 40 units and do not overlap them unless that is intended.
-    \\- Colors are hex strings such as #1E88C8.
-    \\- Prefer several small, precise edits over one big change. A text box keeps its width and grows in height to fit its text, so choose w and size so the lines fit: titles 44 to 60, body 24 to 32, never below 18.
-    \\- Keep text readable: strong contrast against the background (change it with set_slide_background).
-    \\- For icons and illustrations use add_svg with simple inline SVG markup that has a viewBox and uses currentColor for fill or stroke, so the color field recolors it.
-    \\- When a tool answers with ok:false, read the error, fix the arguments and try again.
-    \\- When you finish, reply briefly in the user's language saying what you changed. Do not paste JSON or ids.
-;
-
 pub const Def = struct {
     name: []const u8,
     description: []const u8,
@@ -144,15 +132,26 @@ pub const defs = [_]Def{
     },
 };
 
+pub const plan_tool = "update_plan";
+
+/// The Codex CLI's plan tool (same name, description and schema): the chat
+/// shows the plan and ticks its steps as the work goes.
+const plan_json = "{\"type\":\"function\",\"name\":\"" ++ plan_tool ++ "\",\"description\":\"Updates the task plan.\\nProvide an optional explanation and a list of plan items, each with a step and status.\\nAt most one step can be in_progress at a time.\\n\"," ++
+    "\"strict\":false,\"parameters\":{\"type\":\"object\",\"properties\":{\"explanation\":{\"type\":\"string\",\"description\":\"Optional explanation for this plan update.\"}," ++
+    "\"plan\":{\"type\":\"array\",\"description\":\"The list of steps\",\"items\":{\"type\":\"object\",\"properties\":{\"step\":{\"type\":\"string\",\"description\":\"Task step text.\"}," ++
+    "\"status\":{\"type\":\"string\",\"enum\":[\"pending\",\"in_progress\",\"completed\"],\"description\":\"Step status.\"}},\"required\":[\"step\",\"status\"],\"additionalProperties\":false}}}," ++
+    "\"required\":[\"plan\"],\"additionalProperties\":false}}";
+
+pub const plan_reply = "Plan updated";
+
 pub const tools_json: []const u8 = blk: {
     @setEvalBranchQuota(200_000);
     var out: []const u8 = "[";
-    for (defs, 0..) |d, i| {
-        if (i > 0) out = out ++ ",";
+    for (defs) |d| {
         out = out ++ "{\"type\":\"function\",\"name\":\"" ++ d.name ++ "\",\"description\":\"" ++ d.description ++
-            "\",\"strict\":false,\"parameters\":{\"type\":\"object\",\"properties\":{" ++ d.props ++ "},\"required\":[" ++ d.required ++ "],\"additionalProperties\":false}}";
+            "\",\"strict\":false,\"parameters\":{\"type\":\"object\",\"properties\":{" ++ d.props ++ "},\"required\":[" ++ d.required ++ "],\"additionalProperties\":false}},";
     }
-    break :blk out ++ "]";
+    break :blk out ++ plan_json ++ "]";
 };
 
 pub fn isDeckTool(name: []const u8) bool {
@@ -165,8 +164,9 @@ test "the tool list is valid json and every tool is a function with an object sc
     const parsed = try std.json.parseFromSlice(std.json.Value, a, tools_json, .{});
     defer parsed.deinit();
     const list = parsed.value.array.items;
-    try std.testing.expectEqual(defs.len, list.len);
-    for (list, 0..) |item, i| {
+    try std.testing.expectEqual(defs.len + 1, list.len);
+    try std.testing.expectEqualStrings(plan_tool, list[defs.len].object.get("name").?.string);
+    for (list[0..defs.len], 0..) |item, i| {
         const obj = item.object;
         try std.testing.expectEqualStrings("function", obj.get("type").?.string);
         try std.testing.expectEqualStrings(defs[i].name, obj.get("name").?.string);

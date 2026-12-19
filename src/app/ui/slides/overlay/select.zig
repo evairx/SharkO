@@ -72,6 +72,15 @@ pub fn handles(f: *const Frame, t: pick.Target) void {
     }
 }
 
+/// The box of the text being edited stays drawn (no handles: the element
+/// does not move or resize while its text is edited).
+pub fn editing(f: *const Frame) void {
+    const ed = f.s.editing orelse return;
+    const sl = f.s.slide() orelse return;
+    const e = sl.find(ed.id) orelse return;
+    outline(f, pick.rectOf(e), 2 * f.k, theme.select);
+}
+
 pub fn marquee(f: *const Frame, b: ops.Box) void {
     const x0 = f.px(b.x0);
     const y0 = f.py(b.y0);
