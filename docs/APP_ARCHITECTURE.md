@@ -329,10 +329,13 @@ src/app/
                       property (`codex_deck_read.writeElement`). Copy gives "[label]"; undo puts
                       text and chips back. Everything the agent reads besides the user's own
                       words is English; the dev console prints exactly what is sent
-    chat_resize.zig   The chat sidebar's left edge: drag to resize from 300 px up to half the
-                      window; pulled 56 px past half it glides (spring) to the whole window and
-                      follows the window's width, pulled back under that it returns to half;
-                      pulled far right it closes. At the whole window the chat turns to frosted
+    chat_resize.zig   The chat sidebar's left edge: it follows the hand from the first pixel,
+                      from 300 px to the whole window, and past half the glass and the slide's
+                      fade follow how far it is toward the whole window, live (`glassAt`). Let go
+                      past half, it springs to the whole window or back to half, whichever is
+                      nearer once the flick's speed is counted (`settlesFull`), the spring
+                      starting at the hand's speed; at the whole window it follows the window's
+                      width; pulled far right it closes. At the whole window the chat turns to frosted
                       glass over its column only (the message box's width, centered; its sides
                       fade over 120 px, tint and blur together, to the clear ocean,
                       `Glass.feather_x`; `glass_tint` at 55% over a smooth 44 px blur; the solid
@@ -341,7 +344,10 @@ src/app/
                       sharks show (`attachModes`, eased on the glass as the chat reaches the
                       whole window), the user's bubble takes the
                       top bar's navy (`topbar.pill_bg`) and opening or closing the chat there
-                      is a fade, not a slide (`panel_anim.Panel.fade_only`). Frosted glass (`style.Glass.frost`) is a gaussian of 5x5
+                      is a fade, not a slide (`panel_anim.Panel.fade_only`): the room it takes from
+                      the layout is given up the moment it starts to fade out and taken only once
+                      it has faded in, while the slide is hidden, so the slide never jumps (also
+                      when the slide strip's button closes it). Frosted glass (`style.Glass.frost`) is a gaussian of 5x5
                       taps on a mip of the backdrop (the DX11 backdrop copy has a mip chain,
                       rebuilt with GenerateMips for frosted quads), and every repaint that meets
                       it repaints all it samples (`damage.growForFrost`), so last frame's glass

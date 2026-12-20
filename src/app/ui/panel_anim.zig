@@ -106,6 +106,7 @@ pub const Panel = struct {
     /// Opens and closes with a fade alone, in place (the chat at the whole
     /// window: developer, 2026-12-20), not sliding in from the edge.
     fade_only: bool = false,
+    applied_room: f32 = -1,
     panel_width: ?*ui.Store(f32) = null,
     content: ?*ui.Store(ui.Motion) = null,
     dim: ?*ui.Store(ui.Motion) = null,
@@ -214,12 +215,23 @@ pub const Panel = struct {
             @as(f32, if (self.goal == 1 or self.alpha.value > 0) 1 else 0)
         else
             std.math.clamp(self.slide.value, 0, 1);
+        // Fading in place, the room it takes from the layout changes only
+        // while what is under it is hidden: given up the moment it starts
+        // to fade out (the slide is still faded then), taken once it has
+        // fully faded in (the slide has faded away by then). So the slide
+        // never jumps in size while it can be seen.
+        const room_open = if (self.fade_only)
+            @as(f32, if (self.goal == 1 and self.alpha.value >= 0.98) 1 else 0)
+        else
+            open;
         if (self.width) |st| {
             const reach = self.full_w + if (look == .card) 2 * card_inset else 0;
             const width = @round(open * reach * 2) / 2;
-            if (width != self.applied) {
+            const room = layoutWidth(@round(room_open * reach * 2) / 2, self.layout_cap);
+            if (width != self.applied or room != self.applied_room) {
                 self.applied = width;
-                st.set(layoutWidth(width, self.layout_cap));
+                self.applied_room = room;
+                st.set(room);
                 if (self.reach_width) |rw| rw.set(width);
             }
         }
