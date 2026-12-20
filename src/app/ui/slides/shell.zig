@@ -173,6 +173,7 @@ pub fn tick(app: *AppState, now_ns: i64) void {
     sh.group.tick(s);
     sh.insert.anchor.tick();
     sh.qr.anchor.tick();
+    qr.tick(s);
     qr_color.tick(s);
     sh.export_menu.anchor.tick();
     layers.tick(s);

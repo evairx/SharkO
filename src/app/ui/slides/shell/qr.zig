@@ -25,7 +25,8 @@ const state = @import("../state.zig");
 const SlidesState = state.SlidesState;
 const Target = tb_state.Target;
 
-pub const svg_qr = kit.icon("<path d=\"M4 5a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v4a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1l0 -4\" /><path d=\"M7 17l0 .01\" /><path d=\"M14 5a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v4a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1l0 -4\" /><path d=\"M7 7l0 .01\" /><path d=\"M4 15a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v4a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1l0 -4\" /><path d=\"M17 7l0 .01\" /><path d=\"M14 14l3 0\" /><path d=\"M20 14l0 .01\" /><path d=\"M14 14l0 3\" /><path d=\"M14 20l3 0\" /><path d=\"M17 17l3 0\" /><path d=\"M20 17l0 3\" />");
+/// The developer's Tabler qrcode icon, exactly as given, stroke 1.5.
+pub const svg_qr = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"icon icon-tabler icons-tabler-outline icon-tabler-qrcode\"><path stroke=\"none\" d=\"M0 0h24v24H0z\" fill=\"none\" /><path d=\"M4 5a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v4a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1l0 -4\" /><path d=\"M7 17l0 .01\" /><path d=\"M14 5a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v4a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1l0 -4\" /><path d=\"M7 7l0 .01\" /><path d=\"M4 15a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v4a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1l0 -4\" /><path d=\"M17 7l0 .01\" /><path d=\"M14 14l3 0\" /><path d=\"M20 14l0 .01\" /><path d=\"M14 14l0 3\" /><path d=\"M14 20l3 0\" /><path d=\"M17 17l3 0\" /><path d=\"M20 17l0 3\" /></svg>";
 pub const svg_flip_h = kit.icon("<path d=\"M12 3l0 18\" /><path d=\"M16 7l0 10l5 0l-5 -10\" /><path d=\"M8 7l0 10l-5 0l5 -10\" />");
 pub const svg_flip_v = kit.icon("<path d=\"M3 12l18 0\" /><path d=\"M7 16l10 0l-10 5l0 -5\" /><path d=\"M7 8l10 0l-10 -5l0 5\" />");
 pub const svg_link = kit.icon("<path d=\"M9 15l6 -6\" /><path d=\"M11 6l.463 -.536a5 5 0 0 1 7.071 7.072l-.534 .464\" /><path d=\"M13 18l-.397 .534a5.068 5.068 0 0 1 -7.127 0a4.972 4.972 0 0 1 0 -7.071l.524 -.463\" />");
@@ -73,6 +74,9 @@ pub const Qr = struct {
     swatch: [4]ui.Store(ui.Motion) = undefined,
     picks: [bodies + frames + balls + 6]Pick = undefined,
     swatches: [4]Swatch = undefined,
+    /// The menu was open last frame: its closing hands the keys back to the
+    /// slide, so typing no longer goes into the hidden field.
+    was_open: bool = false,
     inited: bool = false,
 
     pub fn init(self: *Qr, a: std.mem.Allocator) void {
@@ -183,6 +187,52 @@ pub fn toggle(s: *SlidesState) void {
     if (q.input) |inp| ui.requestFocus(inp);
 }
 
+/// Whether an SVG's markup is one of our QR codes (the settings comment
+/// sits right after the opening tag).
+pub fn isQr(source: []const u8) bool {
+    return std.mem.indexOf(u8, source[0..@min(source.len, 400)], "<!--" ++ style.meta_tag) != null;
+}
+
+fn selectedQr(s: *SlidesState) ?*model.Element {
+    if (s.selected().len != 1) return null;
+    const e = s.first() orelse return null;
+    return switch (e.body) {
+        .svg => |*v| if (isQr(v.source.items)) e else null,
+        else => null,
+    };
+}
+
+/// The element bar's swatches: the selected QR's body or background.
+pub fn selectedFill(s: *SlidesState, t: Target) model.Fill {
+    const q = &s.frame.qr;
+    const e = selectedQr(s) orelse return .none;
+    if (q.target != null and q.target.? == e.id and q.target_slide == s.current) return fillOf(s, t);
+    var cfg: style.Config = .{};
+    var buf: [8]u8 = undefined;
+    _ = style.readMeta(e.body.svg.source.items, &cfg, &buf);
+    return fillWith(&cfg, t);
+}
+
+/// Before the element bar's picker edits the selected QR, the menu's
+/// settings become that QR's.
+pub fn adoptSelected(s: *SlidesState) void {
+    const q = &s.frame.qr;
+    const e = selectedQr(s) orelse return;
+    if (q.target != null and q.target.? == e.id and q.target_slide == s.current) return;
+    loadSelected(s);
+}
+
+/// Every frame: when the menu closes, the keys go back to the slide.
+pub fn tick(s: *SlidesState) void {
+    const q = &s.frame.qr;
+    if (!q.inited) return;
+    const open = q.open.get();
+    if (q.was_open and !open) {
+        if (s.canvas) |c| ui.requestFocus(c);
+    }
+    q.was_open = open;
+}
+
 /// Takes the selected QR's settings and text, so the menu edits it; with
 /// no QR selected the menu starts empty with the last settings.
 fn loadSelected(s: *SlidesState) void {
@@ -218,6 +268,9 @@ fn showKind(s: *SlidesState) void {
 pub fn onText(text: []const u8, ctx: ?*anyopaque) void {
     const s = of(ctx);
     const q = &s.frame.qr;
+    // The field keeps its text while hidden; with the menu closed it no
+    // longer changes the QR.
+    if (!q.open.get()) return;
     q.text.clearRetainingCapacity();
     q.text.appendSlice(s.a, text[0..@min(text.len, qr.encode.max_bytes)]) catch return;
     showKind(s);
@@ -336,7 +389,10 @@ fn fromModel(f: model.Fill, keep: style.Paint) style.Paint {
 }
 
 pub fn fillOf(s: *SlidesState, t: Target) model.Fill {
-    const c = &s.frame.qr.cfg;
+    return fillWith(&s.frame.qr.cfg, t);
+}
+
+fn fillWith(c: *const style.Config, t: Target) model.Fill {
     return switch (t) {
         .qr_body => toModel(&c.paint),
         .qr_bg => if ((c.bg >> 24) == 0) .none else .{ .solid = c.bg },

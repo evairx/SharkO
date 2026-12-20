@@ -475,7 +475,11 @@ src/app/
                           element on the slide and every change after that redraws it (typing
                           merges into one undo step). The SVG keeps settings and text in a
                           `<!--sharko-qr:1;...-->` comment, so the menu opened on a selected QR
-                          edits it.
+                          edits it. A selected QR is its own kind in the element bar
+                          (`Kind.qr`, `qr.isQr`): size, Editar QR (opens the menu on it), the
+                          modules' color or gradient and the background, through the same
+                          picker. Closing the menu gives the keys back to the slide, and the
+                          hidden field no longer changes the QR.
                           Background: only from the Fondo button (a click on the empty slide
                           shows no bar; `bg_open` stays false).
                           Lock: the bar's lock button or Ctrl+Shift+L; a locked element can be

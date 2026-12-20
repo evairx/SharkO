@@ -10,6 +10,7 @@ const actions = @import("actions.zig");
 const wd = @import("widgets.zig");
 const bar = @import("bar.zig");
 const state = @import("../state.zig");
+const qr_menu = @import("../shell/qr.zig");
 
 const G = gfx.G;
 const Id = ids.Id;
@@ -195,6 +196,9 @@ fn draw(g: *G, s: *SlidesState, b: *BarState, it: bar.Item, x: f32, y: f32) void
         },
         .table_bg => wd.swatch(g, b, hid(.table_bg, 0), x + 4, y + theme.btn / 2, theme.swatch, .{ .solid = actions.cellFill(s) }),
         .slide_bg => bgGroup(g, b, .slide_bg, x, y, actions.slideFill(s)),
+        .qr_edit => btn(g, b, .qr_edit, .qrcode, x, y, s.frame.qr.open.get()),
+        .qr_body => wd.swatch(g, b, hid(.qr_body, 0), x + 4, y + theme.btn / 2, theme.swatch, qr_menu.selectedFill(s, .qr_body)),
+        .qr_bg => bgGroup(g, b, .qr_bg, x, y, qr_menu.selectedFill(s, .qr_bg)),
         .slide_image => btn(g, b, .slide_image, .photo, x, y, actions.slideImage(s)),
         .slide_all => btn(g, b, .slide_all, .stack, x, y, false),
         .lock => btn(g, b, .lock, if (actions.lockedNow(s)) .lock else .lock_open, x, y, actions.lockedNow(s)),
