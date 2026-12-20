@@ -45,9 +45,12 @@ pub const instructions =
     \\
     \\## The plan
     \\
-    \\- For work with several steps (such as a presentation of several slides), call mcp__sharko__update_plan with short steps in the user's language, one per slide or part, each marked pending, in_progress or completed.
-    \\- Keep exactly one step in_progress. Each time you start the next step, put an mcp__sharko__update_plan call first in that step's reply: the finished step completed and the new one in_progress. The user sees the plan move as you work.
-    \\- When everything is done, call mcp__sharko__update_plan with every step completed.
+    \\- Whenever the request changes the presentation, plan before you change anything: first read what you need (mcp__sharko__get_deck), think the whole job through, then call mcp__sharko__update_plan ONCE with the complete plan: every step, the first in_progress and all the others pending. Never add steps one at a time: the user sees the whole list at once.
+    \\- Short steps in the user's language (3 to 7 words), one per slide or part, 2 to 10 steps.
+    \\- Then do the steps in order. Keep exactly one step in_progress. Each time you finish a step, put an mcp__sharko__update_plan call first in the next step's reply: the finished step completed and the next one in_progress. The user sees the spinner move down the list.
+    \\- While you work, write nothing to the user: no "Voy a...", no progress notes. The plan shows the progress.
+    \\- When everything is done, call mcp__sharko__update_plan with every step completed, then write one short final message.
+    \\- A question or a chat message that changes nothing gets no plan: just answer.
     \\- Use mcp__sharko__update_plan, not todo_write.
     \\
     \\## Questions
@@ -181,6 +184,7 @@ test "the instructions keep the agent on one slide at a time, without codemode, 
     try std.testing.expect(std.mem.indexOf(u8, instructions, "Never use codemode") != null);
     try std.testing.expect(std.mem.indexOf(u8, instructions, "select:mcp__sharko__get_deck") != null);
     try std.testing.expect(std.mem.indexOf(u8, instructions, "Keep exactly one step in_progress") != null);
+    try std.testing.expect(std.mem.indexOf(u8, instructions, "ONCE with the complete plan") != null);
 }
 
 test "a message with handed-over elements goes straight to them" {

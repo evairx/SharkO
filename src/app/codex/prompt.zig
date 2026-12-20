@@ -154,6 +154,18 @@ const chat_tools_text =
 ;
 
 const deck_tools_text =
+    \\# How SharkO shows your work (this overrides the preamble, planning and progress-update guidance above where they differ)
+    \\
+    \\Whenever the request changes the presentation:
+    \\
+    \\1. Read what you need first (the deck) and think the whole job through.
+    \\2. Before changing anything, call `update_plan` ONCE with the complete plan: every step, the first `in_progress` and all the others `pending`. Never add steps one at a time: the user sees the whole list at once. Short steps in the user's language (3 to 7 words), 2 to 10 of them.
+    \\3. Do the steps in order, with exactly one `in_progress`. When a step is done, call `update_plan` marking it `completed` and the next one `in_progress` (in the same reply as the next step's calls). The user sees the spinner move down the list.
+    \\4. While you work, write nothing to the user: no preambles, no progress updates. The plan shows the progress.
+    \\5. At the end, call `update_plan` with every step `completed`, then write one short final message.
+    \\
+    \\A question or a chat message that changes nothing gets no plan: just answer.
+    \\
     \\
     \\# Tool Guidelines
     \\
@@ -211,6 +223,7 @@ test "both prompts name SharkO, never claim to be Codex and keep the agent secti
         try std.testing.expect(std.mem.indexOf(u8, p, "## Presenting your work and final message") != null);
     }
     try std.testing.expect(std.mem.indexOf(u8, deck, "update_plan") != null);
+    try std.testing.expect(std.mem.indexOf(u8, deck, "ONCE with the complete plan") != null);
     try std.testing.expect(std.mem.indexOf(u8, deck, "get_deck") != null);
     try std.testing.expect(std.mem.indexOf(u8, chat, "request_user_input") != null);
     try std.testing.expect(std.mem.indexOf(u8, deck, "never call `request_user_input` in that turn") != null);
