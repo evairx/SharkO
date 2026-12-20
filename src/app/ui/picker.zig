@@ -2,6 +2,7 @@ const std = @import("std");
 const motor = @import("motor");
 const app_state = @import("app_state.zig");
 const attachments = @import("attachments.zig");
+const chat_icons = @import("chat_icons.zig");
 const ui_file = @import("../ui.zig");
 const w = motor.win32;
 const ui = motor.ui;
@@ -139,7 +140,7 @@ pub fn showAttachment(state: *AppState, index: usize, item: *PickedAttachment) !
         try image.setImagePrepared(prepared);
     } else {
         try image.setImageThumbnail("", attachment_thumb_px);
-        try state.attachment_doc_icons[index].setImageSource(item.kind.page_svg);
+        try state.attachment_doc_icons[index].setImageSource(chat_icons.file_svg);
     }
 
     if (state.attachment_owned_names[index]) |old| state.a.free(old);

@@ -6,7 +6,7 @@ const fx = @import("fx.zig");
 const chat_icons = @import("chat_icons.zig");
 const ui = motor.ui;
 
-pub const chip_thumb_px: f32 = 24;
+pub const chip_thumb_px: f32 = 52;
 pub const name_max_chars: usize = 18;
 
 const ellipsis = "…";
@@ -67,8 +67,15 @@ pub const Tile = struct {
     doc_icon: *ui.Element,
 };
 
-/// A file waiting in the chat's message box: a small picture (or the file
-/// icon) with its name beside it and a button that takes it out.
+/// The square's side: a small tile above the message box, on the right, as
+/// the first screen's (developer, 2026-12-20).
+pub const tile_px: f32 = 52;
+const tile_bg: u32 = 0xFF0B2C4A;
+const tile_border: u32 = 0xFF2A5F8F;
+
+/// A file waiting to go with the message: a small square showing the
+/// picture, or the Tabler file icon for any other file, with a round button
+/// on its corner that takes it out. The name stays out of the way.
 pub fn build(
     a: std.mem.Allocator,
     name_store: *ui.Store([]const u8),
@@ -76,32 +83,32 @@ pub fn build(
     remove_context: *app_state.AttachmentContext,
     on_remove: *const fn (?*anyopaque) void,
 ) !Tile {
+    _ = name_store;
     const picture = try ui.image(a, "");
-    _ = picture.w(ui.px(chip_thumb_px)).h(ui.px(chip_thumb_px)).flexShrink(0).rounded(6);
+    _ = picture.absolute().inset(0).wFull().hFull().rounded(11).with(.{ .pointer = false });
     try ui.displayStore(a, picture, is_image, .block, .none);
 
     const doc_icon = try ui.svg(a, chat_icons.file_svg);
-    _ = doc_icon.w(ui.px(16)).h(ui.px(16)).flexShrink(0);
+    _ = doc_icon.w(ui.px(22)).h(ui.px(22)).flexShrink(0).with(.{ .pointer = false });
     const doc_tile = try ui.div(a);
-    _ = doc_tile.w(ui.px(chip_thumb_px)).h(ui.px(chip_thumb_px)).flexShrink(0).flex().itemsCenter().justifyCenter()
-        .rounded(7).bgColor(ui.rgba(0xFF1B5684)).children(&.{doc_icon});
+    _ = doc_tile.absolute().inset(0).flex().itemsCenter().justifyCenter().colorHex(ui_file.chat_attach_icon)
+        .with(.{ .pointer = false }).children(&.{doc_icon});
     try ui.displayStore(a, doc_tile, is_image, .none, .flex);
 
-    const name = try ui.textStore([]const u8, a, name_store, "", "");
-    _ = name.fontSize(12.5).colorHex(ui_file.chat_attach_icon);
-
     const remove_label = try ui.textNode(a, "×");
-    _ = remove_label.fontSize(13).colorHex(0xFFFFFF);
+    _ = remove_label.fontSize(12).colorHex(0xFFFFFF);
     const remove = try ui.button(a, "");
-    _ = remove.w(ui.px(18)).h(ui.px(18)).flexShrink(0).rounded(999).bgColor(ui.rgba(0x00000000))
+    _ = remove.absolute().top(3).right(3).z(2).w(ui.px(18)).h(ui.px(18)).rounded(999)
+        .bgColor(ui.rgba(0xE6061829)).border(1, 0xFF4B7FB2)
         .children(&.{remove_label})
         .on_click_fn(on_remove, remove_context);
-    _ = try fx.hover(a, remove, .{ .bg = 0x00000000, .hover_bg = ui_file.chat_attach_hover_bg, .hover_scale = 1.12, .press_scale = 0.82 });
+    _ = try fx.hover(a, remove, .{ .bg = 0xE6061829, .hover_bg = 0xFF1D5A8C, .hover_scale = 1.12, .press_scale = 0.82 });
 
     const item = try ui.div(a);
-    _ = item.h(ui.px(32)).p4(0, 6, 0, 4).gap(7).flexShrink(0).flex().itemsCenter().rounded(10)
-        .bgColor(ui.rgba(ui_file.chat_attach_bg)).border(1, ui_file.chat_attach_border).colorHex(ui_file.chat_attach_icon)
-        .children(&.{ picture, doc_tile, name, remove });
+    _ = item.relative().w(ui.px(tile_px)).h(ui.px(tile_px)).flexShrink(0).rounded(12)
+        .bgColor(ui.rgba(tile_bg)).border(1, tile_border)
+        .with(.{ .shadow = .{ .offset_x = 0, .offset_y = 6, .blur = 14, .spread = -4, .color = ui.rgba(0x80010810) } })
+        .children(&.{ picture, doc_tile, remove });
     return .{ .item = item, .picture = picture, .doc_icon = doc_icon };
 }
 

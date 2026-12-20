@@ -300,7 +300,11 @@ src/app/
                       sidebar keeps ONE solid background (its first child): an extra layer of the
                       same color fades in darker while the panel fades, which looked like a
                       delayed background. `chat_composer.zig` is the message box true to the
-                      Codex desktop app's, with no agent or model shown: text on top, then "+"
+                      Codex desktop app's, the same in the sidebar and at the whole window (tall,
+                      sea blue in place of its grey; the openai/codex repository has only the
+                      terminal client, so it follows a picture of the desktop app), with no agent
+                      or model shown and nothing above it but the files waiting to go, as small
+                      squares on the right: text on top, then "+"
                       (attach) and one round button that sends (a light disc, faint and inert
                       with nothing to send) and turns into stop while the agent works (a white
                       square on a see-through dark blue disc with a light arc running round its
@@ -325,10 +329,13 @@ src/app/
                       property (`codex_deck_read.writeElement`). Copy gives "[label]"; undo puts
                       text and chips back. Everything the agent reads besides the user's own
                       words is English; the dev console prints exactly what is sent
-    chat_resize.zig   The chat sidebar's left edge: drag to resize from 300 px up to half the
-                      window; pulled 56 px past half it glides (spring) to the whole window and
-                      follows the window's width, pulled back under that it returns to half;
-                      pulled far right it closes. At the whole window the chat turns to frosted
+    chat_resize.zig   The chat sidebar's left edge: it follows the hand from the first pixel,
+                      from 300 px to the whole window, and past half the glass and the slide's
+                      fade follow how far it is toward the whole window, live (`glassAt`). Let go
+                      past half, it springs to the whole window or back to half, whichever is
+                      nearer once the flick's speed is counted (`settlesFull`), the spring
+                      starting at the hand's speed; at the whole window it follows the window's
+                      width; pulled far right it closes. At the whole window the chat turns to frosted
                       glass over its column only (the message box's width, centered; its sides
                       fade over 120 px, tint and blur together, to the clear ocean,
                       `Glass.feather_x`; `glass_tint` at 55% over a smooth 44 px blur; the solid
@@ -336,11 +343,11 @@ src/app/
                       (slide, document, board) fades out behind it so only the ocean and its
                       sharks show (`attachModes`, eased on the glass as the chat reaches the
                       whole window), the user's bubble takes the
-                      top bar's navy (`topbar.pill_bg`) and the message box turns into the Codex
-                      desktop app's (taller, sea blue, with the strip naming the mode tucked
-                      behind its top edge; the openai/codex repository has only the terminal
-                      client, so it follows a picture of the desktop app), and opening or closing the chat there
-                      is a fade, not a slide (`panel_anim.Panel.fade_only`). Frosted glass (`style.Glass.frost`) is a gaussian of 5x5
+                      top bar's navy (`topbar.pill_bg`) and opening or closing the chat there
+                      is a fade, not a slide (`panel_anim.Panel.fade_only`): the room it takes from
+                      the layout is given up the moment it starts to fade out and taken only once
+                      it has faded in, while the slide is hidden, so the slide never jumps (also
+                      when the slide strip's button closes it). Frosted glass (`style.Glass.frost`) is a gaussian of 5x5
                       taps on a mip of the backdrop (the DX11 backdrop copy has a mip chain,
                       rebuilt with GenerateMips for frosted quads), and every repaint that meets
                       it repaints all it samples (`damage.growForFrost`), so last frame's glass
@@ -350,10 +357,11 @@ src/app/
                       wider (`chat_list.column`), like the Codex app; the deck pill fades out
                       when the chat pushes it into the bar's left (`topbar.deckOpacity`)
     attachment_preview.zig
-                      Composer attachment chip for the chat sidebar: a 24 px thumbnail (images and
-                      SVG decoded once when attached, adopted by the image element) or the Tabler
-                      file icon for other files, the name beside it shortened in the middle by
-                      `shortenMiddle` (start, ellipsis, extension; UTF-8 safe) and a remove button
+                      A file waiting in the chat: a 52 px square above the message box, on the
+                      right, like the first screen's 56 px cards: the picture (decoded once when
+                      attached, adopted by the image element) or the Tabler file icon alone, and
+                      a round remove button on its corner. `shortenMiddle` (start, ellipsis,
+                      extension; UTF-8 safe) still names the file where a name is shown
     agents.zig        Agent picker (Antigravity, Codex, Claude...; logos from the pak); every
                       card has a "Seleccionar" button
     codex_chat.zig    Codex glue on the render thread: sign-in spinner on the Codex card, sign-in

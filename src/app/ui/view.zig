@@ -355,7 +355,7 @@ pub fn buildWorkspaceView(a: std.mem.Allocator, state: *AppState) !*ui.Element {
         chips[i] = tile.item;
     }
     const chips_row = try ui.div(a);
-    _ = chips_row.wFull().mb(4).flex().with(.{ .wrap = true }).gap(8).children(&chips);
+    _ = chips_row.wFull().flex().with(.{ .wrap = true }).with(.{ .justify = .end }).gap(8).children(&chips);
     try ui.displayStore(a, chips_row, &state.composer_chips_any, .flex, .none);
 
     const sidebar_input = try ui.inputText(a);
