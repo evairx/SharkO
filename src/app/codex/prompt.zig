@@ -158,10 +158,10 @@ const deck_tools_text =
     \\
     \\Whenever the request changes the presentation:
     \\
-    \\1. Read what you need first (the deck) and think the whole job through.
+    \\1. Read what you need first (the deck) and think the whole job through. Write nothing to the user before the plan: no "Voy a...", no summary of what you will do.
     \\2. Before changing anything, call `update_plan` ONCE with the complete plan: every step, the first `in_progress` and all the others `pending`. Never add steps one at a time: the user sees the whole list at once. Short steps in the user's language (3 to 7 words), 2 to 10 of them.
-    \\3. Do the steps in order, with exactly one `in_progress`. When a step is done, call `update_plan` marking it `completed` and the next one `in_progress` (in the same reply as the next step's calls). The user sees the spinner move down the list.
-    \\4. While you work, write nothing to the user: no preambles, no progress updates. The plan shows the progress.
+    \\3. Do the steps in order, with exactly one `in_progress`. The moment a step's changes are in, call `update_plan` marking it `completed` and the next one `in_progress`, before anything else (checks and retries belong to the step you are on). The user sees the spinner move down the list, so a step left at work after it is done looks stuck.
+    \\4. While you work, write nothing to the user: no preambles, no progress updates, no notes about a retry or a failed call. The plan shows the progress, and what you write while a step is at work is not shown.
     \\5. At the end, call `update_plan` with every step `completed`, then write one short final message.
     \\
     \\A question or a chat message that changes nothing gets no plan: just answer.

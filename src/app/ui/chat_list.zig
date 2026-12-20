@@ -872,6 +872,26 @@ fn planOf(m: *Message) ?*chat_log.Step {
     return null;
 }
 
+/// How many of the turn's first steps are its opening words: the notes it
+/// writes before its plan or its first change (reading the deck aside).
+/// They stay as plain text at the top of the turn, never a step that comes
+/// and goes (developer, 2026-12-20: texts must not vanish).
+fn introCount(m: *const Message, groups: []const chat_steps.Group) usize {
+    const steps = m.steps.items;
+    var n: usize = 0;
+    for (groups) |g| {
+        const head = &steps[g.head.?];
+        if (head.kind != .note) break;
+        // An action before this note that changed something ends the
+        // opening.
+        for (steps[0..g.head.?]) |st| {
+            if (st.kind == .plan or (st.kind == .action and st.icon != .read)) return n;
+        }
+        n += 1;
+    }
+    return n;
+}
+
 fn planAtWork(plan: *const chat_log.Step) bool {
     for (plan.items.items) |it| {
         if (it.status == .in_progress) return true;
@@ -935,14 +955,31 @@ fn agentBlock(p: *P, v: *View, c: Ctx, i: usize, m: *Message, cw: f32, y: f32, d
         n += 1;
     }
     all = gbuf[0..n];
-    const groups = all;
+    // The opening words lead the turn as plain text; the rest are steps.
+    const intro = all[0..introCount(m, all)];
+    const groups = all[intro.len..];
     const worked = !m.live and m.worked_s >= 1;
     // The work time leads the whole turn (its steps and its answer), and
     // comes in on a spring when the turn ends.
     if (worked) {
         const g = motion.ease(.power2_out, std.math.clamp(m.worked_in.value(), 0, 1));
         h += workedLine(p, m, cw, y, draw, g);
-        if (groups.len > 0 or m.str().len > 0) h += (if (groups.len > 0) step_gap else 4) * g;
+        if (groups.len > 0 or intro.len > 0 or m.str().len > 0) h += (if (groups.len > 0) step_gap else 4) * g;
+    }
+    for (intro) |g| {
+        if (any) h += answer_gap;
+        const head = &m.steps.items[g.head.?];
+        head.para.layoutWeight(c.a, p.ts, cw, text_size, 400);
+        if (draw) {
+            const base_alpha = p.alpha;
+            p.alpha = base_alpha * stepAlpha(head);
+            const prev = p.ts.useWeight(400);
+            p.para(&head.para, pad_x, y + h, text_size, line_h, 0xFF000000 | view.chat_bubble_text, 1);
+            p.ts.restoreFace(prev);
+            p.alpha = base_alpha;
+        }
+        h += @as(f32, @floatFromInt(head.para.lineCount())) * line_h;
+        any = true;
     }
     // While the turn runs, what the agent writes is one more step of the
     // timeline (it never reads as the end while the agent still works), and
@@ -956,10 +993,16 @@ fn agentBlock(p: *P, v: *View, c: Ctx, i: usize, m: *Message, cw: f32, y: f32, d
     // words it writes are the answer, and the status shows only while no
     // step of the plan is at work.
     const plan = planOf(m);
+    // With a plan at work, what the agent writes between its changes stays
+    // out: it would type in under the list and then vanish once the next
+    // change seals it as a note (developer, 2026-12-20). Its words show once
+    // every step is done (the final message), or when the turn ends.
+    const hold_text = live and if (plan) |ps| planAtWork(ps) else false;
     const live_text = plan == null and live and m.str().len > 0 and groups.len > 0;
     const status_row = live and (if (plan) |ps| l.status_on and !planAtWork(ps) else if (groups.len == 0) m.str().len == 0 else l.status_on);
     var prev_cy: ?f32 = null;
     if (plan) |ps| {
+        if (any) h += answer_gap;
         const base_alpha = p.alpha;
         if (draw) p.alpha = base_alpha * stepAlpha(ps);
         defer p.alpha = base_alpha;
@@ -995,6 +1038,7 @@ fn agentBlock(p: *P, v: *View, c: Ctx, i: usize, m: *Message, cw: f32, y: f32, d
     // time; a long running one folds its older steps.
     const older = if (plan != null) groups.len else if (m.live) chat_steps.olderCount(groups.len) else groups.len;
     if (plan == null and older > 0) {
+        if (any) h += answer_gap;
         var ob: [40]u8 = undefined;
         const label = if (m.live) chat_steps.olderLabel(&ob, older) else chat_steps.stepsLabel(&ob, older);
         prev_cy = y + h + fold_h / 2;
@@ -1067,7 +1111,7 @@ fn agentBlock(p: *P, v: *View, c: Ctx, i: usize, m: *Message, cw: f32, y: f32, d
     }
     // The answer is plain text on the chat's background, never in a bubble
     // or a card (developer, 2026-12-20).
-    if (m.str().len > 0 and !live_text) {
+    if (m.str().len > 0 and !live_text and !hold_text) {
         if (any) h += answer_gap + 2;
         m.layout(c.a, p.ts, cw, text_size);
         const th = @as(f32, @floatFromInt(m.lines.items.len)) * line_h;
@@ -1084,7 +1128,7 @@ fn agentBlock(p: *P, v: *View, c: Ctx, i: usize, m: *Message, cw: f32, y: f32, d
         h += status_h;
         any = true;
     }
-    if (!m.live and (m.str().len > 0 or groups.len > 0)) {
+    if (!m.live and (m.str().len > 0 or groups.len > 0 or intro.len > 0)) {
         h += agent_actions_mt;
         if (draw) {
             const copied = now - m.copied_ns < copied_ms * std.time.ns_per_ms;

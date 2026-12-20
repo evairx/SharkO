@@ -270,8 +270,14 @@ src/app/
                       end), the plan's steps are the timeline: the whole list at once, the step
                       at work with the spinner and bold text, done ones with a check, waiting
                       ones with a faint ring; the notes stay out and the status shows only
-                      while no step is at work ("Pensando", then "Armando el plan" once it has
-                      read the deck). While the turn runs, what the agent is writing is one more
+                      while no step is at work ("Pensando" until it has its plan or changes
+                      something; "Armando el plan" was dropped, developer felt it odd). What the
+                      agent writes while a plan step is at work is never drawn (it would type in
+                      under the list and vanish once the next change seals it as a note); its
+                      words show once every step is done or the turn ends. The notes it writes
+                      before its plan or its first change (reading aside) are the turn's opening
+                      words: plain text at the top of the turn, kept when it ends, never a step
+                      that comes and goes (`introCount`). While the turn runs, what the agent is writing is one more
                       step (so it never reads as the end while the agent still works), and past
                       4 steps the older ones fold into "N pasos anteriores" (`Message.older`,
                       opens on a click; the line's only mark is its arrow, on the rail). When

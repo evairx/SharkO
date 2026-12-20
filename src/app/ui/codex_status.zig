@@ -7,7 +7,6 @@ pub const label_thinking = "Pensando";
 pub const label_working = "Trabajando";
 /// After thinking, while the agent reads what it needs and lays out its
 /// plan (developer, 2026-12-20).
-pub const label_planning = "Armando el plan";
 pub const label_compacting = "Resumiendo";
 pub const label_editing = "Editando";
 pub const label_asking = "Esperando tu respuesta";

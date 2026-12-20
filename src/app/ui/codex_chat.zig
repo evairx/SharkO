@@ -339,12 +339,11 @@ pub fn pump(state: *AppState) void {
     codex_live.frame(state);
 }
 
-/// "Pensando" while it only thinks, "Armando el plan" once it has read the
-/// presentation to plan, "Trabajando" once it has its plan or changes the
-/// presentation (developer, 2026-12-20).
+/// "Pensando" while it reads and lays out its plan, "Trabajando" once it has
+/// its plan or changes the presentation (developer, 2026-12-20: "Armando el
+/// plan" felt odd).
 fn workingLabel(state: *AppState) []const u8 {
     if (codex_live.hasActed(state) or codex_live.hasPlan(state)) return codex_status.label_working;
-    if (codex_live.hasRead(state)) return codex_status.label_planning;
     return codex_status.label_thinking;
 }
 
