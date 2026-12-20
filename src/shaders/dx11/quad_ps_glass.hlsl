@@ -9,6 +9,39 @@
         float2 invVp = 1.0 / max(viewport, float2(1.0, 1.0));
         float2 baseUv = i.position.xy * invVp;
 
+        // Frosted (extra.z): a smooth gaussian of what is behind, like CSS
+        // backdrop-filter: blur(). 5x5 taps at the mip where one texel is a
+        // third of the radius, so even a large radius stays soft and never
+        // grainy. The tint lies over it; the border is drawn as usual.
+        if (i.extra.z > 0.5) {
+            float rF = max(i.extra.x, 1.0);
+            float lod = max(log2(rF / 3.0), 0.0);
+            float stepPx = exp2(lod);
+            float sigma = rF * 0.5;
+            float3 acc = float3(0, 0, 0);
+            float wsum = 0.0;
+            [unroll]
+            for (int fy = -2; fy <= 2; fy++) {
+                [unroll]
+                for (int fx = -2; fx <= 2; fx++) {
+                    float2 o = float2(fx, fy) * stepPx;
+                    float wgt = exp(-dot(o, o) / (2.0 * sigma * sigma));
+                    float2 suv = clamp(baseUv + o * invVp, invVp * 0.5, 1.0 - invVp * 0.5);
+                    acc += imageTexture.SampleLevel(imageSampler, suv, lod).rgb * wgt;
+                    wsum += wgt;
+                }
+            }
+            float3 frosted = acc / max(wsum, 0.0001);
+            float fA = saturate(i.fill.a);
+            float3 fTint = fA > 0.001 ? (i.fill.rgb / fA) : float3(0.03, 0.12, 0.22);
+            float3 fBody = lerp(frosted, fTint, fA);
+            float fBordA = saturate(i.border.a);
+            float3 fBord = fBordA > 0.001 ? (i.border.rgb / fBordA) : fBody;
+            float fMask = saturate(outerCov - innerCov);
+            float3 fRgb = lerp(fBody, lerp(fBody, fBord, fBordA), fMask / max(outerCov, 0.0001));
+            return float4(fRgb * outerCov, outerCov);
+        }
+
         float edgeBend = smoothstep(-16.0, 0.0, dist);
         float2 dirN = i.local * rsqrt(max(dot(i.local, i.local), 1.0));
         float2 refrUv = clamp(baseUv + dirN * (edgeBend * 2.6) * invVp, invVp * 0.5, 1.0 - invVp * 0.5);

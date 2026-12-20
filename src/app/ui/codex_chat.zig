@@ -313,9 +313,12 @@ pub fn pump(state: *AppState) void {
         c.seen_seq = seq;
         codex_live.sync(state);
         switch (c.engine.phase.load(.acquire)) {
-            .idle, .streaming => codex_live.quietLabel(state, codex_status.label_working),
+            // Until the agent shows anything (its first words or step), it is
+            // thinking (developer, 2026-12-20: the first message said
+            // "Trabajando").
+            .idle, .streaming => codex_live.quietLabel(state, workingLabel(state)),
             .thinking => codex_live.pauseStatus(state, codex_live.heading(state) orelse codex_status.label_thinking),
-            .working => codex_live.pauseStatus(state, codex_status.label_working),
+            .working => codex_live.pauseStatus(state, workingLabel(state)),
             .compacting => codex_live.setStatus(state, codex_status.label_compacting),
             .editing => codex_live.pauseStatus(state, codex_status.label_editing),
             .asking => codex_live.setStatus(state, codex_status.label_asking),
@@ -334,6 +337,10 @@ pub fn pump(state: *AppState) void {
         }
     }
     codex_live.frame(state);
+}
+
+fn workingLabel(state: *AppState) []const u8 {
+    return if (codex_live.shownNothing(state)) codex_status.label_thinking else codex_status.label_working;
 }
 
 fn loginDone(state: *AppState, result: codex.LoginResult) void {

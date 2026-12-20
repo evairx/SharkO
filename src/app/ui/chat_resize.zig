@@ -21,8 +21,12 @@ const snap_cfg = motion.SpringConfig.of(0.42, 0.08);
 /// slide (developer, 2026-12-20): its color at 20% over a blur of what is
 /// behind it. The slide keeps the room it had at half, behind the glass.
 pub const glass_tint: u32 = 0x33041524;
-pub const glass_blur: f32 = 22;
-pub const glass_specular: f32 = 0.18;
+/// Frosted like the web's backdrop blur (developer, 2026-12-20: the ring
+/// blur looked like pixelated glass and the slide still read through it):
+/// a wide, smooth gaussian, no sheen.
+pub const glass_blur: f32 = 44;
+pub const glass_specular: f32 = 0;
+pub const glass_frost: f32 = 1;
 const glass_cfg = motion.SpringConfig.of(0.38, 0);
 
 const State = struct {

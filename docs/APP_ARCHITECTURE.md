@@ -258,25 +258,20 @@ src/app/
                       copy and undo under it: that row takes room only while it shows (its height
                       follows `Message.reveal`, a critically damped spring), so the reply below
                       glides down when it opens and back up when it hides. The agent's turn on
-                      the left is a short timeline (`chat_steps.zig` groups, `chat_list.zig`
-                      draws): "Trabajó durante N s" with a thin line on top of the turn (it rises
-                      in on `Message.worked_in` when the turn ends), then its steps on a rail:
-                      each note the agent wrote to the user heads a step (a check on the rail, a
-                      spinner while it is the step at work) and the actions after it fold into
-                      one line, "12 acciones · 6 formas, 4 textos y 2 ajustes" (`summary`), that
-                      opens on a click (chevron, `Step.expanded`/`Step.open`, rows revealed by
-                      clipping; one action shows as its own row; actions with no note before
-                      them are a step; the plan is a step with its items). While a folded step
-                      works, its latest action shows under the line, shimmering. Past 4 steps
-                      the older ones fold into "N pasos anteriores" (`Message.older`). Action
-                      rows carry a Tabler icon and a Spanish label from `agent_actions.zig` (red
-                      with an X when they failed); question steps are kept but not drawn, the
-                      question card shows them. After the steps the answer sits in a soft card
-                      (plain text when the turn had no steps), with copy and the time under it.
-                      While it works with nothing new on its last step, the status is one more
-                      step on the rail ("Pensando", "Trabajando", "Editando" or the heading of
-                      the model's reasoning summary) with the seconds since the turn started; a
-                      turn stopped with the stop button ends with "Detuviste la respuesta". Steps
+                      the left is a short timeline, like the step list in the reference picture the
+                      developer sent (`chat_steps.zig` groups, `chat_list.zig` draws): "Trabajó
+                      durante N s" with a thin line on top of the turn (it rises in on
+                      `Message.worked_in` when the turn ends), then its steps on a rail: each note
+                      the agent wrote to the user is a step with a check (muted text) or, while it
+                      is the step at work, a spinner and bold white text. Actions are never drawn
+                      (developer, 2026-12-20: "solo el círculo cargando"); the plan is a step with
+                      its items. Past 4 steps the older ones fold into "N pasos anteriores"
+                      (`Message.older`, opens on a click). The answer is plain text on the
+                      background, never in a bubble or card, with copy and the time under it.
+                      While the agent thinks, or works before writing a step, the status is the
+                      step at work ("Pensando" until it shows anything, then "Trabajando",
+                      "Editando" or its reasoning heading), with no seconds beside it; a turn
+                      stopped with the stop button ends with "Detuviste la respuesta". Steps
                       are agent-agnostic data in `chat_log.zig`, so other agents fill the same
                       rows. Relative times are short: "hace 5 s", "hace 14 m", "hace 2 h",
                       "hace 3 d"; the work time "12 s", "2 m 5 s", "1 h 3 m". Over empty space
@@ -301,10 +296,11 @@ src/app/
                       bottom (`clipBox` cuts boxes; text, icons and images are drawn clipped). The
                       sidebar keeps ONE solid background (its first child): an extra layer of the
                       same color fades in darker while the panel fades, which looked like a
-                      delayed background. `chat_composer.zig` is the message box after the
-                      Codex desktop app's: text on top, then "+" (attach), the agent at work
-                      (logo and name) and one round button that sends (dimmed and inert with
-                      nothing to send) and turns into stop (a square) while the agent works;
+                      delayed background. `chat_composer.zig` is the message box true to the
+                      Codex desktop app's, with no agent or model shown: text on top, then "+"
+                      (attach) and one round button that sends (a light disc, faint and inert
+                      with nothing to send) and turns into stop while the agent works (a white
+                      square on a dark blue disc with a light arc running round its border);
                       stop ends the turn where it is (`chat.stopReply`, Codex and CommandCode). The
                       sidebar opens with the workspace (closing the slide strip). In dev builds
                       the dev console prints the RAM at each startup stage (`devtrace.ram`)
@@ -329,9 +325,13 @@ src/app/
                       window; pulled 56 px past half it glides (spring) to the whole window and
                       follows the window's width, pulled back under that it returns to half;
                       pulled far right it closes. At the whole window the chat turns to frosted
-                      glass (its color at 20% over a blur, `glass_tint`, the solid backing fades
-                      out) and lies over the slide, which keeps the room it had at half
-                      (`panel_anim.Panel.setLayoutCap`). The messages and the message box keep
+                      glass (its color at 20% over a smooth 44 px blur, `glass_tint`, the solid
+                      backing fades out). Frosted glass (`style.Glass.frost`) is a gaussian of 5x5
+                      taps on a mip of the backdrop (the DX11 backdrop copy has a mip chain,
+                      rebuilt with GenerateMips for frosted quads), and every repaint that meets
+                      it repaints all it samples (`damage.growForFrost`), so last frame's glass
+                      never gets blurred again. The glass chat lies over the slide, which keeps
+                      the room it had at half (`panel_anim.Panel.setLayoutCap`). The messages and the message box keep
                       to one column `chat_content_max` (640 px) wide, centered when the chat is
                       wider (`chat_list.column`), like the Codex app; the deck pill fades out
                       when the chat pushes it into the bar's left (`topbar.deckOpacity`)

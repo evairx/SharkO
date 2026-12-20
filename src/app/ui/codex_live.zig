@@ -177,6 +177,13 @@ pub fn drop(state: *AppState) void {
     setLive(state, false);
 }
 
+/// The turn has shown nothing yet: no words and no step.
+pub fn shownNothing(state: *AppState) bool {
+    if (live(state).received.items.len > 0) return false;
+    const m = turnMessage(state) orelse return true;
+    return m.steps.items.len == 0;
+}
+
 fn turnMessage(state: *AppState) ?*chat_log.Message {
     const m = state.chat_log.last() orelse return null;
     return if (m.agent and m.live) m else null;

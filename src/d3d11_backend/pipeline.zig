@@ -271,17 +271,19 @@ pub fn createPipelineResources(self: *Backend) !void {
 
 pub fn ensureBackdropSurface(self: *Backend) !void {
     if (self.backdrop_texture != null and self.backdrop_view != null) return;
+    // A full mip chain, so frosted glass can blur smoothly at any radius
+    // (`GenerateMips` after the copy, only for frosted glass).
     const desc = Texture2DDesc{
         .width = @intCast(self.width),
         .height = @intCast(self.height),
-        .mip_levels = 1,
+        .mip_levels = 0,
         .array_size = 1,
         .format = dxgi_format_b8g8r8a8_unorm,
         .sample_desc = .{ .count = 1, .quality = 0 },
         .usage = d3d11_usage_default,
-        .bind_flags = d3d11_bind_shader_resource,
+        .bind_flags = d3d11_bind_shader_resource | d3d11_backend.d3d11_bind_render_target,
         .cpu_access_flags = 0,
-        .misc_flags = 0,
+        .misc_flags = d3d11_backend.d3d11_resource_misc_generate_mips,
     };
     const create_texture = method(self.device.?, 5, *const fn (*anyopaque, *const Texture2DDesc, ?*const SubresourceData, *?*anyopaque) callconv(.winapi) i32);
     var texture: ?*anyopaque = null;
@@ -323,6 +325,14 @@ pub fn backdropBox(self: *const Backend, verts: []const f32, quad_index: u32) ?B
     };
 }
 
+/// The glass quad asks for the frosted blur (its `extra.z`).
+pub fn isFrost(verts: []const f32, quad_index: u32) bool {
+    const at = @as(usize, quad_index) * r.floats_per_quad;
+    if (at + r.floats_per_quad > verts.len) return false;
+    const q = verts[at .. at + r.floats_per_quad];
+    return q[11] == r.mode_glass and q[30] > 0.5;
+}
+
 pub fn drawGlassOp(self: *Backend, quad_index: u32, verts: []const f32) !void {
     const box = backdropBox(self, verts, quad_index) orelse return;
     try self.ensureBackdropSurface();
@@ -343,6 +353,11 @@ pub fn drawGlassOp(self: *Backend, quad_index: u32, verts: []const f32) !void {
 
     const copy = method(self.context.?, 46, *const fn (*anyopaque, *anyopaque, u32, u32, u32, u32, *anyopaque, u32, *const Box) callconv(.winapi) void);
     copy(self.context.?, self.backdrop_texture.?, 0, box.left, box.top, 0, back_buffer.?, 0, &box);
+    // Frosted glass samples the smaller mips: rebuild them from the copy.
+    if (isFrost(verts, quad_index)) {
+        const generate_mips = method(self.context.?, 54, *const fn (*anyopaque, *anyopaque) callconv(.winapi) void);
+        generate_mips(self.context.?, self.backdrop_view.?);
+    }
 
     const views = [1]?*anyopaque{self.backdrop_view.?};
     set_ps_views(self.context.?, 2, 1, &views[0]);

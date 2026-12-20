@@ -601,7 +601,7 @@ const rail_text: f32 = 26;
 const rail_icon: f32 = 16;
 const rail_color: u32 = 0x4A5B8DB5;
 const done_color: u32 = 0xFF63B2DC;
-const group_gap: f32 = 14;
+const group_gap: f32 = 18;
 const fold_h: f32 = 24;
 const fold_size: f32 = 13;
 const fold_icon: f32 = 14;
@@ -780,13 +780,18 @@ fn planItems(p: *const P, c: Ctx, st: *chat_log.Step, x: f32, room: f32, y: f32,
     return h;
 }
 
-/// One step of the timeline. `cy` gets the center line of its rail mark.
-fn groupBlock(p: *P, v: *View, c: Ctx, msg: usize, m: *Message, g: chat_steps.Group, running: bool, cw: f32, y: f32, draw: bool, now: i64, cy: *f32) f32 {
+/// Text of a step that is done (the one at work is white and bold).
+const step_done_text: u32 = 0xFFAFC6D8;
+
+/// One step of the timeline (a note the agent wrote to the user, or its
+/// plan): a check on the rail when done, a spinner and bold text while it is
+/// the step at work. Its actions are never shown (developer, 2026-12-20:
+/// "solo el círculo cargando"). `cy` gets the center line of its mark.
+fn groupBlock(p: *P, c: Ctx, m: *Message, g: chat_steps.Group, running: bool, cw: f32, y: f32, draw: bool, now: i64, cy: *f32) f32 {
     const steps = m.steps.items;
+    const head = &steps[g.head.?];
     const tx = pad_x + rail_text;
     const room = cw - rail_text;
-    const key = g.key();
-    const keep = &steps[key];
     const base_alpha = p.alpha;
     const base_dy = p.dy;
     defer {
@@ -794,66 +799,26 @@ fn groupBlock(p: *P, v: *View, c: Ctx, msg: usize, m: *Message, g: chat_steps.Gr
         p.dy = base_dy;
     }
     if (draw) {
-        p.alpha = base_alpha * stepAlpha(keep);
-        p.dy = base_dy + (1 - std.math.clamp(keep.pop.value(), 0, 1)) * 6;
+        p.alpha = base_alpha * stepAlpha(head);
+        p.dy = base_dy + (1 - std.math.clamp(head.pop.value(), 0, 1)) * 6;
     }
-    var h: f32 = 0;
-    var sb: [160]u8 = undefined;
-    const open = keep.open.value();
-    if (g.head) |hi| {
-        const head = &steps[hi];
-        switch (head.kind) {
-            .plan => {
-                if (draw) {
-                    cy.* = railMark(p, .plan, y, small_line_h, now);
-                    _ = p.text("Plan", tx, y, small_line_h, small_size, 700, action_text, 1);
-                } else cy.* = y + small_line_h / 2;
-                h = small_line_h + planItems(p, c, head, tx, room, y + small_line_h, draw);
-                return h;
-            },
-            else => {
-                head.para.layout(c.a, p.ts, room, text_size);
-                if (draw) {
-                    cy.* = railMark(p, if (running) .running else .done, y, line_h, now);
-                    p.para(&head.para, tx, y, text_size, line_h, 0xFF000000 | view.chat_bubble_text, 1);
-                } else cy.* = y + line_h / 2;
-                h = @as(f32, @floatFromInt(head.para.lineCount())) * line_h;
-            },
-        }
-        if (g.actions == 1) {
-            h += row_gap_small + 2;
-            h += actionRow(p, c, &steps[g.last_action.?], tx, room, y + h, draw, now);
-        } else if (g.folds()) {
-            h += 2;
-            h += foldRow(p, v, msg, key, chat_steps.summary(&sb, steps, g), open, tx, y + h, draw);
-            h += actionRows(p, c, m, g, tx + 2, room - 2, y + h, open, draw, now);
-        }
-    } else if (g.actions == 1) {
-        // A lone action with no note: the action is the step.
+    if (head.kind == .plan) {
         if (draw) {
-            cy.* = railMark(p, if (running) .running else .done, y, small_line_h, now);
+            cy.* = railMark(p, .plan, y, small_line_h, now);
+            _ = p.text("Plan", tx, y, small_line_h, small_size, 700, action_text, 1);
         } else cy.* = y + small_line_h / 2;
-        h = actionRow(p, c, &steps[g.last_action.?], tx, room, y, draw, now);
-    } else {
-        if (draw) {
-            cy.* = railMark(p, if (running) .running else .done, y, fold_h, now);
-        } else cy.* = y + fold_h / 2;
-        h = foldRow(p, v, msg, key, chat_steps.summary(&sb, steps, g), open, tx, y, draw);
-        h += actionRows(p, c, m, g, tx + 2, room - 2, y + h, open, draw, now);
+        return small_line_h + planItems(p, c, head, tx, room, y + small_line_h, draw);
     }
-    // The step at work, folded: its latest action shows under the line, so
-    // the turn never looks still.
-    if (running and g.folds() and !keep.expanded) {
-        if (g.last_action) |la| {
-            const fade = 1 - std.math.clamp(open, 0, 1);
-            const base = p.alpha;
-            p.alpha = base * fade;
-            h += row_gap_small;
-            h += actionRow(p, c, &steps[la], tx + 2, room - 2, y + h, draw and fade > 0.01, now);
-            p.alpha = base;
-        }
-    }
-    return h;
+    const weight: u16 = if (running) 700 else 400;
+    head.para.layoutWeight(c.a, p.ts, room, text_size, weight);
+    if (draw) {
+        cy.* = railMark(p, if (running) .running else .done, y, line_h, now);
+        const color: u32 = if (running) 0xFF000000 | view.chat_bubble_text else step_done_text;
+        const prev = p.ts.useWeight(weight);
+        defer p.ts.restoreFace(prev);
+        p.para(&head.para, tx, y, text_size, line_h, color, 1);
+    } else cy.* = y + line_h / 2;
+    return @as(f32, @floatFromInt(head.para.lineCount())) * line_h;
 }
 
 fn agentBlock(p: *P, v: *View, c: Ctx, i: usize, m: *Message, cw: f32, y: f32, draw: bool, now: i64) f32 {
@@ -861,9 +826,18 @@ fn agentBlock(p: *P, v: *View, c: Ctx, i: usize, m: *Message, cw: f32, y: f32, d
     // Something above needs a gap before the next piece.
     var any = false;
     const l = c.live;
-    const thinking = m.live and l.status_on and i + 1 == c.log.len();
+    const last = i + 1 == c.log.len();
+    // Only the notes and the plan are steps; actions stay out of the chat.
     var gbuf: [chat_log.max_steps]chat_steps.Group = undefined;
-    const groups = chat_steps.group(m.steps.items, &gbuf);
+    var all = chat_steps.group(m.steps.items, &gbuf);
+    var n: usize = 0;
+    for (all) |g| {
+        if (g.head == null) continue;
+        gbuf[n] = g;
+        n += 1;
+    }
+    all = gbuf[0..n];
+    const groups = all;
     const worked = !m.live and m.worked_s >= 1;
     // The work time leads the whole turn (its steps and its answer), and
     // comes in on a spring when the turn ends.
@@ -872,14 +846,15 @@ fn agentBlock(p: *P, v: *View, c: Ctx, i: usize, m: *Message, cw: f32, y: f32, d
         h += workedLine(p, m, cw, y, draw, g);
         if (groups.len > 0 or m.str().len > 0) h += (if (groups.len > 0) step_gap else 4) * g;
     }
-    const last_running = m.live and groups.len > 0 and groups[groups.len - 1].running;
+    // While the agent thinks (or works with no step written yet), the status
+    // is the step at work; otherwise its last note is.
+    const status_row = m.live and last and (l.status_on or groups.len == 0);
     var prev_cy: ?f32 = null;
     const older = chat_steps.olderCount(groups.len);
     if (older > 0) {
         var ob: [40]u8 = undefined;
         if (draw) {
-            const cy = railMark(p, .older, y + h, fold_h, now);
-            prev_cy = cy;
+            prev_cy = railMark(p, .older, y + h, fold_h, now);
         } else prev_cy = y + h + fold_h / 2;
         h += foldRow(p, v, i, older_key, chat_steps.olderLabel(&ob, older), m.older.value(), pad_x + rail_text, y + h, draw);
         any = true;
@@ -888,7 +863,7 @@ fn agentBlock(p: *P, v: *View, c: Ctx, i: usize, m: *Message, cw: f32, y: f32, d
         if (open > 0.001) {
             var full: f32 = 0;
             var tmp: f32 = 0;
-            for (groups[0..older]) |g| full += group_gap + groupBlock(p, v, c, i, m, g, false, cw, y + h + full + group_gap, false, now, &tmp);
+            for (groups[0..older]) |g| full += group_gap + groupBlock(p, c, m, g, false, cw, y + h + full + group_gap, false, now, &tmp);
             const shown = full * motion.ease(.power3_out, open);
             if (draw) {
                 const base_alpha = p.alpha;
@@ -900,7 +875,7 @@ fn agentBlock(p: *P, v: *View, c: Ctx, i: usize, m: *Message, cw: f32, y: f32, d
                     if (at > shown) break;
                     at += group_gap;
                     var cy: f32 = 0;
-                    const gh = groupBlock(p, v, c, i, m, g, false, cw, y + h + at, true, now, &cy);
+                    const gh = groupBlock(p, c, m, g, false, cw, y + h + at, true, now, &cy);
                     if (prev_cy) |pc| railLine(p, pc, cy);
                     prev_cy = cy;
                     at += gh;
@@ -915,9 +890,9 @@ fn agentBlock(p: *P, v: *View, c: Ctx, i: usize, m: *Message, cw: f32, y: f32, d
     }
     for (groups[older..], older..) |g, gi| {
         if (any) h += group_gap;
-        const at_work = m.live and gi + 1 == groups.len and (g.running or !thinking);
+        const at_work = m.live and last and gi + 1 == groups.len and !status_row;
         var cy: f32 = 0;
-        const gh = groupBlock(p, v, c, i, m, g, at_work, cw, y + h, draw, now, &cy);
+        const gh = groupBlock(p, c, m, g, at_work, cw, y + h, draw, now, &cy);
         if (draw) {
             if (prev_cy) |pc| railLine(p, pc, cy);
         }
@@ -925,44 +900,25 @@ fn agentBlock(p: *P, v: *View, c: Ctx, i: usize, m: *Message, cw: f32, y: f32, d
         h += gh;
         any = true;
     }
-    // The agent at work with nothing new on its last step: the status as
-    // one more step of the timeline.
-    if (thinking and !last_running) {
+    if (status_row) {
         if (any) h += group_gap;
         if (draw) {
             const cy = railMark(p, .running, y + h, status_h, now);
             if (prev_cy) |pc| railLine(p, pc, cy);
-            const t = l.statusSeconds(now);
-            const x = p.shimmer(l.status.text(), pad_x + rail_text, y + h, status_h, text_size, 700, status_mod.status_color, t);
-            const secs: i64 = @intFromFloat(@floor(l.workSeconds(now)));
-            if (secs >= 1) {
-                var buf: [24]u8 = undefined;
-                const s = std.fmt.bufPrint(&buf, "  {d} s", .{secs}) catch "";
-                _ = p.text(s, x, y + h, status_h, 13, 400, status_mod.elapsed_color, 1);
-            }
+            // The status alone, no seconds beside it (developer, 2026-12-20).
+            _ = p.shimmer(l.status.text(), pad_x + rail_text, y + h, status_h, text_size, 700, status_mod.status_color, l.statusSeconds(now));
         }
         h += status_h;
         any = true;
     }
+    // The answer is plain text on the chat's background, never in a bubble
+    // or a card (developer, 2026-12-20).
     if (m.str().len > 0) {
-        if (any) {
-            // The answer to the user, in its card under the steps.
-            h += answer_gap + 2;
-            m.layout(c.a, p.ts, cw - 2 * answer_px, text_size);
-            const th = @as(f32, @floatFromInt(m.lines.items.len)) * line_h;
-            const bh = th + 2 * answer_py;
-            if (draw) {
-                const r = answer_radius;
-                p.box(pad_x, y + h, cw, bh, .{ .tl = r, .tr = r, .br = r, .bl = r }, answer_bg, answer_border, 1);
-                p.lines(m, pad_x + answer_px, y + h + answer_py, 0xFF000000 | view.chat_bubble_text);
-            }
-            h += bh;
-        } else {
-            m.layout(c.a, p.ts, cw, text_size);
-            const th = @as(f32, @floatFromInt(m.lines.items.len)) * line_h;
-            if (draw) p.lines(m, pad_x, y + h, 0xFF000000 | view.chat_bubble_text);
-            h += th;
-        }
+        if (any) h += answer_gap + 2;
+        m.layout(c.a, p.ts, cw, text_size);
+        const th = @as(f32, @floatFromInt(m.lines.items.len)) * line_h;
+        if (draw) p.lines(m, pad_x, y + h, 0xFF000000 | view.chat_bubble_text);
+        h += th;
         any = true;
     }
     if (m.stopped and !m.live) {

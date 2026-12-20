@@ -188,6 +188,10 @@ fn appendStyleValue(a: std.mem.Allocator, out: *std.ArrayListUnmanaged(u8), valu
             try appendFloat(a, out, v.blur);
             try out.appendSlice(a, ", .specular = ");
             try appendFloat(a, out, v.specular);
+            if (v.frost != 0) {
+                try out.appendSlice(a, ", .frost = ");
+                try appendFloat(a, out, v.frost);
+            }
             try out.appendSlice(a, " }");
         },
         .outline => |v| {
