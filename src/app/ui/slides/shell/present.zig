@@ -86,6 +86,7 @@ pub fn start(s: *SlidesState) void {
     s.frame.export_menu.open.set(false);
     s.frame.layers.open.set(false);
     s.frame.insert.shapes_open.set(false);
+    s.frame.qr.open.set(false);
     if (s.editing != null) s.stopEditing();
     s.bg_open = false;
     p.index = @min(s.current, s.doc.slides.items.len - 1);

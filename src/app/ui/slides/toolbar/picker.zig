@@ -11,6 +11,7 @@ const color = @import("color.zig");
 const grad = @import("picker_grad.zig");
 const fit = @import("fit.zig");
 const state = @import("../state.zig");
+const qr_menu = @import("../shell/qr.zig");
 
 const G = gfx.G;
 const Id = ids.Id;
@@ -38,6 +39,10 @@ pub fn targetOf(id: Id) st.Target {
         .table_bg => .table_cell,
         .slide_bg => .slide_bg,
         .border_color => .shape_border,
+        .qr_body => .qr_body,
+        .qr_bg => .qr_bg,
+        .qr_frame => .qr_frame,
+        .qr_ball => .qr_ball,
         else => .text,
     };
 }
@@ -61,16 +66,25 @@ pub fn colorOf(s: *SlidesState, b: *const BarState, t: st.Target) u32 {
             .solid => |c| c,
             .gradient => |g| if (g.count > 0) g.stops[0].color else 0xFFFFFFFF,
         },
+        .qr_body, .qr_bg, .qr_frame, .qr_ball => qr_menu.colorOf(s, t),
     };
 }
 
 /// The fill the picker edits: the slide's background or the element's.
 pub fn fillOf(s: *SlidesState, t: st.Target) model.Fill {
-    return if (t == .slide_bg) actions.slideFill(s) else actions.fillNow(s);
+    return switch (t) {
+        .slide_bg => actions.slideFill(s),
+        .qr_body, .qr_bg, .qr_frame, .qr_ball => qr_menu.fillOf(s, t),
+        else => actions.fillNow(s),
+    };
 }
 
 pub fn setFillOf(s: *SlidesState, t: st.Target, fill: model.Fill) void {
-    if (t == .slide_bg) actions.setSlideFill(s, fill) else actions.setFill(s, fill);
+    switch (t) {
+        .slide_bg => actions.setSlideFill(s, fill),
+        .qr_body, .qr_bg, .qr_frame, .qr_ball => qr_menu.setFill(s, t, fill),
+        else => actions.setFill(s, fill),
+    }
 }
 
 pub fn open(s: *SlidesState, b: *BarState, trigger: u32) void {
@@ -87,7 +101,7 @@ pub fn open(s: *SlidesState, b: *BarState, trigger: u32) void {
     b.closeAll(b.now, keep);
     p.target = t;
     p.trigger = trigger;
-    p.allow_grad = t == .shape_bg or t == .svg_bg or t == .slide_bg;
+    p.allow_grad = t == .shape_bg or t == .svg_bg or t == .slide_bg or t == .qr_body;
     p.editing_stop = null;
     p.active_stop = 0;
     const c = colorOf(s, b, t);
@@ -137,6 +151,7 @@ pub fn apply(s: *SlidesState, b: *BarState) void {
         },
         .table_cell => actions.setCellFill(s, c),
         .slide_bg => actions.setSlideFill(s, .{ .solid = c }),
+        .qr_body, .qr_bg, .qr_frame, .qr_ball => setFillOf(s, p.target, if ((c >> 24) == 0) .none else .{ .solid = c }),
     }
 }
 

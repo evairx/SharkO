@@ -83,6 +83,8 @@ pub const SlidesState = struct {
     /// The slide background's color picker, which drops down from the Fondo
     /// button in the top bar (its own hits, fields and picker).
     bgbar: toolbar.BarState = .{},
+    /// The QR menu's color picker (its own hits, fields and picker).
+    qrbar: toolbar.BarState = .{},
     frame: shell.ShellState = .{},
     /// Elements the assistant just added, fading in.
     appear: appear_mod.Appear = .{},
@@ -96,6 +98,7 @@ pub const SlidesState = struct {
         try self.pointer.init(a);
         try self.bar.init(a);
         try self.bgbar.init(a);
+        try self.qrbar.init(a);
         try self.frame.init(a);
         self.inited = true;
     }
@@ -103,6 +106,7 @@ pub const SlidesState = struct {
     pub fn deinit(self: *SlidesState) void {
         if (!self.inited) return;
         self.frame.deinit();
+        self.qrbar.deinit();
         self.bgbar.deinit();
         self.bar.deinit();
         self.pointer.deinit();

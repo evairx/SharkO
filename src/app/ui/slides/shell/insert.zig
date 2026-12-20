@@ -12,6 +12,7 @@ const anchor = @import("anchor.zig");
 const toolbar = @import("../toolbar.zig");
 const picker = @import("../toolbar/picker.zig");
 const bar_ids = @import("../toolbar/ids.zig");
+const qr = @import("qr.zig");
 const SlidesState = state.SlidesState;
 
 const shape_fill: u32 = 0xFF1E88C8;
@@ -80,6 +81,7 @@ pub fn group(a: std.mem.Allocator, s: *SlidesState) !*ui.Element {
         try button(a, s, kit.svg_text, "Cuadro de texto", onText, null),
         try buttonAt(a, s, kit.svg_shapes, "Formas", onShapes, &ins.shapes_open, &ins.anchor.button),
         try button(a, s, kit.svg_image, "Imagen desde tu PC", onImage, null),
+        try qr.button(a, s),
     });
     return row;
 }
@@ -113,6 +115,7 @@ fn center(s: *SlidesState, w: f32, h: f32) [2]f32 {
 fn onText(ctx: ?*anyopaque) void {
     const s = of(ctx);
     s.frame.insert.shapes_open.set(false);
+    s.frame.qr.open.set(false);
     const sl = s.slide() orelse return;
     s.record(0);
     const p = center(s, 640, 60);
@@ -137,6 +140,7 @@ fn onShapes(ctx: ?*anyopaque) void {
     s.frame.insert.keep = true;
     s.frame.export_menu.open.set(false);
     s.frame.layers.open.set(false);
+    s.frame.qr.open.set(false);
     open.set(!open.get());
 }
 
@@ -144,6 +148,7 @@ fn onShape(ctx: ?*anyopaque) void {
     const p: *Pick = @ptrCast(@alignCast(ctx.?));
     const s = p.s;
     s.frame.insert.shapes_open.set(false);
+    s.frame.qr.open.set(false);
     const sl = s.slide() orelse return;
     const kind = shapes[p.i].kind;
     const wide: f32 = if (kind == .arrow_right or kind == .chevron or kind == .line) 320 else 240;
@@ -158,6 +163,7 @@ fn onShape(ctx: ?*anyopaque) void {
 fn onImage(ctx: ?*anyopaque) void {
     const s = of(ctx);
     s.frame.insert.shapes_open.set(false);
+    s.frame.qr.open.set(false);
     files.pickImage(s);
 }
 
