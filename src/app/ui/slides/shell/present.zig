@@ -1,9 +1,9 @@
 //! Presenting ("Play"): the deck fills the window, one slide at a time, from
 //! the current slide. Each slide comes in with a short fade and a slight
 //! settle. Right, Down, Space, Enter, Page Down or a click go forward; Left,
-//! Up, Backspace or Page Up go back; Home and End jump; Esc leaves (and so
-//! does going past the last slide). A small bar with the same buttons shows
-//! while the mouse moves.
+//! Up, Backspace or Page Up go back; Home and End jump. It never closes on a
+//! click: only the X in the small bar (or Esc) leaves. The bar, with back,
+//! the count, forward and X, shows while the mouse moves.
 
 const std = @import("std");
 const motor = @import("motor");
@@ -118,9 +118,10 @@ fn go(s: *SlidesState, index: usize) void {
     s.touch();
 }
 
+/// Past the last slide it stays on the last one.
 fn next(s: *SlidesState) void {
     const p = &s.frame.present;
-    if (p.index + 1 >= s.doc.slides.items.len) return stop(s);
+    if (p.index + 1 >= s.doc.slides.items.len) return;
     go(s, p.index + 1);
 }
 

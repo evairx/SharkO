@@ -10,6 +10,9 @@ pub const Anchor = struct {
     /// menu lives in this layer (above every screen), not in `area`, and
     /// `area` only bounds it sideways.
     below_in: ?*ui.Element = null,
+    /// Empty space at the menu's top (room for a shadow drawn inside it),
+    /// pulled up so its visible part keeps the usual gap to the button.
+    inset: f32 = 0,
     motion: ui.Store(ui.Motion) = undefined,
     x: f32 = -1,
     y: f32 = -1,
@@ -48,7 +51,7 @@ pub const Anchor = struct {
         if (self.below_in) |layer| {
             const lr = layer.node.getRect();
             x = @round((ar.x + x - lr.x) * 2) / 2;
-            y = @round((b.y + b.h + gap - lr.y) * 2) / 2;
+            y = @round((b.y + b.h + gap - self.inset - lr.y) * 2) / 2;
         }
         if (x == self.x and y == self.y) return;
         self.x = x;

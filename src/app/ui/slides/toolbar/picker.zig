@@ -207,6 +207,10 @@ pub fn height(s: *SlidesState, b: *const BarState) f32 {
 
 fn place(b: *BarState, h: f32) [2]f32 {
     const p = &b.picker;
+    if (p.origin) |o| {
+        p.up = false;
+        return o;
+    }
     if (p.target == .shape_border or p.target == .svg_border) {
         if (b.pop(.border).open) {
             const bm = b.menu_box[@intFromEnum(st.Menu.border)];

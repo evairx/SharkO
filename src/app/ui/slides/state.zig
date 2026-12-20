@@ -79,6 +79,9 @@ pub const SlidesState = struct {
     painter: paint.PaintState = .{},
     pointer: input.InputState = .{},
     bar: toolbar.BarState = .{},
+    /// The slide background's color picker, which drops down from the Fondo
+    /// button in the top bar (its own hits, fields and picker).
+    bgbar: toolbar.BarState = .{},
     frame: shell.ShellState = .{},
 
     pub fn init(self: *SlidesState, a: std.mem.Allocator) !void {
@@ -89,6 +92,7 @@ pub const SlidesState = struct {
         try self.painter.init(a);
         try self.pointer.init(a);
         try self.bar.init(a);
+        try self.bgbar.init(a);
         try self.frame.init(a);
         self.inited = true;
     }
@@ -96,6 +100,7 @@ pub const SlidesState = struct {
     pub fn deinit(self: *SlidesState) void {
         if (!self.inited) return;
         self.frame.deinit();
+        self.bgbar.deinit();
         self.bar.deinit();
         self.pointer.deinit();
         self.painter.deinit();

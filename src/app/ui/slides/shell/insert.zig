@@ -161,21 +161,6 @@ fn onImage(ctx: ?*anyopaque) void {
     files.pickImage(s);
 }
 
-/// Opens the slide's background controls (color, gradient, picture) with
-/// the color picker already open, as a click on the empty slide does.
-pub fn openBackground(ctx: ?*anyopaque) void {
-    const s = of(ctx);
-    s.frame.insert.shapes_open.set(false);
-    s.frame.export_menu.open.set(false);
-    s.frame.layers.open.set(false);
-    if (s.slide() == null) return;
-    s.clearSelection();
-    s.bg_open = true;
-    toolbar.sync(s);
-    if (s.bar.inited) picker.open(s, &s.bar, bar_ids.hid(.slide_bg, 0));
-    s.touch();
-}
-
 /// The shape's name as the shapes menu shows it.
 pub fn shapeName(kind: model.ShapeKind) []const u8 {
     for (shapes) |sh| if (sh.kind == kind) return sh.name;

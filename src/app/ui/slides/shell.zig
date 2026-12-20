@@ -20,6 +20,7 @@ const export_menu = @import("shell/export_menu.zig");
 const layers = @import("shell/layers.zig");
 const present = @import("shell/present.zig");
 const top = @import("shell/top.zig");
+const background = @import("shell/background.zig");
 const SlidesState = state.SlidesState;
 const AppState = app_state.AppState;
 
@@ -32,6 +33,7 @@ pub const ShellState = struct {
     tips: tip_mod.Tips = .{},
     export_menu: export_menu.ExportMenu = .{},
     layers: layers.Layers = .{},
+    background: background.Background = .{},
     present: present.Present = .{},
     seen_current: usize = std.math.maxInt(usize),
     seen_len: usize = std.math.maxInt(usize),
@@ -48,6 +50,7 @@ pub const ShellState = struct {
         self.tips.init(a);
         self.export_menu.init(a);
         self.layers.init(a);
+        self.background.init(a);
         self.present.init(a);
     }
 
@@ -57,6 +60,7 @@ pub const ShellState = struct {
         if (self.files.started) files.flush(s);
         self.files.deinit();
         self.present.deinit();
+        self.background.deinit();
         self.layers.deinit();
         self.export_menu.deinit();
         self.tips.deinit();
@@ -111,12 +115,15 @@ pub fn buildTopMenus(a: std.mem.Allocator, s: *SlidesState) !*ui.Element {
     _ = layer.absolute().inset(0).passThrough().children(&.{
         try export_menu.build(a, s),
         try layers.build(a, s),
+        try background.build(a, s),
     });
     const editor = s.frame.tips.root;
     s.frame.export_menu.anchor.area = editor;
     s.frame.export_menu.anchor.below_in = layer;
     s.frame.layers.anchor.area = editor;
     s.frame.layers.anchor.below_in = layer;
+    s.frame.background.anchor.area = editor;
+    s.frame.background.anchor.below_in = layer;
     return layer;
 }
 
@@ -141,6 +148,7 @@ pub fn closeMenus(s: *SlidesState) bool {
     }
     if (s.frame.export_menu.close()) any = true;
     if (s.frame.layers.close()) any = true;
+    if (background.close(s)) any = true;
     return any;
 }
 
@@ -153,6 +161,7 @@ pub fn tick(app: *AppState, now_ns: i64) void {
     sh.insert.anchor.tick();
     sh.export_menu.anchor.tick();
     layers.tick(s);
+    background.tick(s);
     if (!sh.files.started) files.start(s);
     if (files.takePicked(s)) s.touch();
     _ = files.autosave(s, now_ns);
@@ -174,5 +183,6 @@ test {
     _ = @import("shell/group.zig");
     _ = @import("shell/layers.zig");
     _ = @import("shell/present.zig");
+    _ = @import("shell/background.zig");
     _ = @import("shell/anchor.zig");
 }

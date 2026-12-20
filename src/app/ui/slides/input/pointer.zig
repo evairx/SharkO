@@ -51,10 +51,9 @@ fn down(s: *SlidesState, x: f32, y: f32, shift: bool, clicks: u8) void {
     } else {
         s.clearSelection();
     }
-    // A click on the empty slide picks its background (as in Canva): the
-    // floating bar shows the background controls until something else is
-    // selected or a marquee starts.
-    s.bg_open = !shift and pick.onSlide(d.start, s.doc.canvas_w, s.doc.canvas_h);
+    // The background is changed from the Fondo button in the top bar only:
+    // a click on the empty slide shows no bar.
+    s.bg_open = false;
     beginMarquee(s, shift);
 }
 
