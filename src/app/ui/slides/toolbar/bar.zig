@@ -64,7 +64,6 @@ pub const Layout = struct {
 };
 
 pub fn kindOf(s: *SlidesState) st.Kind {
-    if (s.sel.items.len == 0 and s.bg_open and s.editing == null and s.slide() != null) return .slide;
     if (s.sel.items.len != 1) return .none;
     const e = actions.single(s) orelse return .none;
     if (s.editing) |f| if (f.cell != null and e.body == .table) return .text;

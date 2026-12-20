@@ -128,6 +128,14 @@ const press_window_ns: i64 = 250 * std.time.ns_per_ms;
 pub fn pointer(s: *SlidesState, kind: ui.TextPointerKind, x: f32, y: f32, shift: bool) bool {
     if (!s.bar.inited) return false;
     s.bar.now = w.clockNow();
+    // The background picker's eyedropper samples a color from the slide.
+    if (kind == .down and s.bgbar.inited and s.bgbar.picker.eyedrop) {
+        if (input.sample(s, x, y)) |c| picker.pick(s, &s.bgbar, c);
+        s.bgbar.picker.eyedrop = false;
+        s.frame.background.keep = true;
+        s.touch();
+        return true;
+    }
     if (kind == .down) s.bar.own_press_ns = s.bar.now;
     if (!s.bar.shown) return false;
     const used = input.pointer(s, &s.bar, kind, x, y, shift);
@@ -140,6 +148,18 @@ pub fn key(s: *SlidesState, k: motor.window.KeyEvent) bool {
     const b = &s.bar;
     b.now = w.clockNow();
     tip.hide(b);
+    const bg = &s.bgbar;
+    if (bg.inited and bg.field.active()) {
+        bg.now = b.now;
+        if (fields.key(s, bg, k)) {
+            s.touch();
+            return true;
+        }
+    }
+    if (k.vk == w.VK_ESCAPE and bg.inited and input.escape(bg)) {
+        s.touch();
+        return true;
+    }
     if (fields.key(s, b, k)) {
         s.touch();
         return true;
@@ -154,6 +174,13 @@ pub fn key(s: *SlidesState, k: motor.window.KeyEvent) bool {
 pub fn char(s: *SlidesState, cp: u21) bool {
     if (!s.bar.inited) return false;
     s.bar.now = w.clockNow();
+    if (s.bgbar.inited and s.bgbar.field.active()) {
+        s.bgbar.now = s.bar.now;
+        if (fields.char(s, &s.bgbar, cp)) {
+            s.touch();
+            return true;
+        }
+    }
     if (!fields.char(s, &s.bar, cp)) return false;
     s.touch();
     return true;
@@ -170,6 +197,7 @@ pub fn blur(s: *SlidesState) void {
     if (!s.bar.inited) return;
     input.release(s, &s.bar);
     fields.commit(s, &s.bar);
+    if (s.bgbar.inited) fields.commit(s, &s.bgbar);
     tip.hide(&s.bar);
 }
 

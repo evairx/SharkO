@@ -65,6 +65,9 @@ pub const Picker = struct {
     x: f32 = 0,
     y: f32 = 0,
     tab_t0: i64 = 0,
+    /// Set when the picker lives in a canvas of its own (the slide
+    /// background's, under the top bar): it is drawn there, not by a bar button.
+    origin: ?[2]f32 = null,
 
     pub fn current(self: *const Picker) u32 {
         return color.hsvColor(self.hsv, self.alpha);

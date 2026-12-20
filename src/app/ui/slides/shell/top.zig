@@ -2,10 +2,10 @@ const std = @import("std");
 const motor = @import("motor");
 const ui = motor.ui;
 const kit = @import("../kit.zig");
-const insert = @import("insert.zig");
 const layers = @import("layers.zig");
 const export_menu = @import("export_menu.zig");
 const present = @import("present.zig");
+const background = @import("background.zig");
 const state = @import("../state.zig");
 const SlidesState = state.SlidesState;
 
@@ -32,7 +32,7 @@ pub fn build(a: std.mem.Allocator, s: *SlidesState) !*ui.Element {
     const p = try kit.pill(a);
     _ = p.children(&.{
         try layers.button(a, s),
-        try button(a, s, kit.svg_background, "Fondo de la diapositiva", insert.openBackground),
+        try background.button(a, s),
         try button(a, s, svg_play, "Presentar desde esta diapositiva (F5)", onPlay),
         try kit.pillSep(a),
         try button(a, s, kit.svg_undo, "Deshacer (Ctrl+Z)", onUndo),
