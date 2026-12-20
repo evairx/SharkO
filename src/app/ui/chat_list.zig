@@ -272,14 +272,20 @@ const P = struct {
     top_h: f32 = 1,
     bot_s: f32 = 0,
     bot_h: f32 = 1,
+    /// The list's own top and bottom (device px) the fades measure from:
+    /// never `clip`, which a reveal narrows for a moment (developer,
+    /// 2026-12-20: opened steps of an older turn vanished, faded by the
+    /// reveal's own bottom).
+    edge_top: f32 = 0,
+    edge_bottom: f32 = 0,
 
     /// How much of something whose visible part spans `sy`..`sy + sh`
     /// (device px) shows at the list's faded edges.
     fn edge(p: *const P, sy: f32, sh: f32) f32 {
         if (p.top_s <= 0.001 and p.bot_s <= 0.001) return 1;
         const c = sy + sh / 2;
-        const t = motion.ease(.sine_in_out, std.math.clamp((c - p.clip[1]) / p.top_h, 0, 1));
-        const b = motion.ease(.sine_in_out, std.math.clamp((p.clip[3] - c) / p.bot_h, 0, 1));
+        const t = motion.ease(.sine_in_out, std.math.clamp((c - p.edge_top) / p.top_h, 0, 1));
+        const b = motion.ease(.sine_in_out, std.math.clamp((p.edge_bottom - c) / p.bot_h, 0, 1));
         return (1 - p.top_s * (1 - t)) * (1 - p.bot_s * (1 - b));
     }
 
@@ -1047,6 +1053,8 @@ pub fn paintWith(rr: *gpu.Renderer, ts: *ui.Typesetter, x: f32, y: f32, wpx: f32
         p.bot_s = glass * fadeIn(below_was);
         p.top_h = @max(ui_file.chat_list_fade_top * k, 1);
         p.bot_h = @max(ui_file.chat_list_fade_bottom * k, 1);
+        p.edge_top = p.clip[1];
+        p.edge_bottom = p.clip[3];
     }
     v.hit_count = 0;
     v.toggle_count = 0;
