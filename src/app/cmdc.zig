@@ -4,7 +4,6 @@ const codex = @import("codex.zig");
 const proc = @import("cmdc/proc.zig");
 const locate = @import("cmdc/locate.zig");
 const auth = @import("cmdc/auth.zig");
-const lock = @import("cmdc/lock.zig");
 const turn = @import("cmdc/turn.zig");
 const state = @import("cmdc/state.zig");
 const workspace = @import("cmdc/workspace.zig");
@@ -283,5 +282,4 @@ test {
     _ = workspace;
     _ = auth;
     _ = turn;
-    _ = lock;
 }

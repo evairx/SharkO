@@ -9,7 +9,6 @@ const prompt = @import("prompt.zig");
 const workspace = @import("workspace.zig");
 const state = @import("state.zig");
 const auth = @import("auth.zig");
-const lock = @import("lock.zig");
 
 const w = motor.win32;
 const HANDLE = w.HANDLE;
@@ -23,10 +22,10 @@ pub const model_fallback = "deepseek/deepseek-v4.1-flash";
 /// Low reasoning effort: the first words come quickly, as with Codex.
 pub const effort = "low";
 const max_turns = "100";
-/// Headless and locked: no --yolo (print mode then refuses writes, edits
-/// and shell on its own), "dont-ask" denies whatever the settings do not
-/// allow, and no skills or installed plugins are loaded. The guard mod is
-/// added in argv(). See workspace.zig for the rules.
+/// Headless and locked, only with what Command Code documents: no --yolo
+/// (print mode then refuses writes, edits and shell on its own), "dont-ask"
+/// denies whatever the settings do not allow, and no skills or installed
+/// plugins are loaded. The guard mod is added in argv(). See workspace.zig.
 const base_args = [_][]const u8{ "-p", "--output-format", "json", "--permission-mode", "dont-ask", "--no-skills", "--no-plugins", "--trust", "--skip-onboarding", "--no-auto-update", "--max-turns", max_turns };
 const stderr_chunk = 4096;
 /// Quiet this long after text means the model is writing a tool call.
@@ -116,24 +115,8 @@ pub fn run(job: Job) void {
             finishEarly(owned.engine, outcome.msg_open);
             return;
         };
-        // The OS half of the lock: no program the CLI starts may live.
-        // Fails closed: without it the CLI never starts.
-        var killed = std.atomic.Value(u32).init(0);
-        const job_handle = child.job orelse {
-            owned.a.free(input);
-            abandon(&owned, &child, outcome.msg_failed);
-            return;
-        };
-        var console = Console{ .a = owned.a, .capture = owned.capture };
-        const report: lock.Report = if (owned.capture != null) .{ .context = &console, .stopped = reportStopped } else .{};
-        var sentry = lock.Sentry.watch(job_handle, child.process, &killed, report) catch {
-            owned.a.free(input);
-            abandon(&owned, &child, outcome.msg_failed);
-            return;
-        };
-        const retry = supervise(&owned, &child, input, launch_with, attempt < max_retries);
-        sentry.stop();
-        launch_with = retry orelse return;
+        const retry = supervise(&owned, &child, input, launch_with, attempt < max_retries) orelse return;
+        launch_with = retry;
     }
 }
 
@@ -172,18 +155,6 @@ pub fn retryWith(with: Launch, said: []const []const u8) ?Launch {
         if (about_effort and with.effort != null) return .{ .model = with.model, .effort = null };
     }
     return null;
-}
-
-/// Where the lock reports a program it stopped: the dev console.
-const Console = struct {
-    a: std.mem.Allocator,
-    capture: ?*state.Capture,
-};
-
-fn reportStopped(context: ?*anyopaque, image: []const u8) void {
-    const console: *Console = @ptrCast(@alignCast(context orelse return));
-    const c = console.capture orelse return;
-    c.line(console.a, label_run ++ "programa bloqueado: ", image);
 }
 
 fn capture(job: *Job, label: []const u8, text: []const u8) void {

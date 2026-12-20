@@ -81,7 +81,7 @@ pub const defs = [_]Def{
         .props = slide_p ++ "," ++ prop("color", "string", "#RRGGBB, or 'theme' to use the theme background.") ++ "," ++
             prop("color2", "string", "Second color as #RRGGBB: the background becomes a gradient from color to color2.") ++ "," ++
             prop("angle", "number", "Gradient angle in degrees (90 = left to right, 180 = top to bottom). Default 90.") ++ "," ++
-            prop("image_path", "string", "Absolute path of a local picture (PNG, JPEG, GIF or BMP) to use as the background, covering the slide.") ++ "," ++
+            prop("image_path", "string", "Path of a picture (PNG, JPEG, GIF or BMP) the user attached in this chat, to use as the background, covering the slide. Other files are refused.") ++ "," ++
             prop("image_data_url", "string", "data:image/png;base64,... picture to use as the background (used when image_path is missing).") ++ "," ++
             prop("all_slides", "boolean", "Apply the same background to every slide (slide is then ignored)."),
     },
@@ -109,8 +109,8 @@ pub const defs = [_]Def{
     },
     .{
         .name = "add_image",
-        .description = "Add a picture (PNG, JPEG, GIF or BMP) from a local file path or a base64 data URL. It is centered unless x and y are given; give w or h to resize keeping the aspect ratio.",
-        .props = slide_p ++ "," ++ prop("path", "string", "Absolute path of a local image file.") ++ "," ++
+        .description = "Add a picture (PNG, JPEG, GIF or BMP) the user attached in this chat (by its path) or from a base64 data URL. It is centered unless x and y are given; give w or h to resize keeping the aspect ratio.",
+        .props = slide_p ++ "," ++ prop("path", "string", "Path of a picture the user attached in this chat. Other files are refused.") ++ "," ++
             prop("data_url", "string", "data:image/png;base64,... URL (used when path is missing).") ++ "," ++ x_p ++ "," ++ y_p ++ "," ++ w_p ++ "," ++ h_p ++ "," ++ locked_p,
     },
     .{

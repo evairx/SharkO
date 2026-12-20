@@ -6,6 +6,7 @@ const pptx = motor.deck.pptx;
 const wire = @import("../codex/wire.zig");
 const app_state = @import("app_state.zig");
 const picker = @import("picker.zig");
+const chat_refs = @import("chat_refs.zig");
 const tools = @import("codex_deck_tools.zig");
 const text_layout = @import("slides/text_layout.zig");
 const files = @import("slides/shell/files.zig");
@@ -99,11 +100,14 @@ pub fn available(state: *AppState) bool {
 pub fn execute(state: *AppState, calls: []const wire.Call, scope: []const tools.Scoped) std.mem.Allocator.Error![][]u8 {
     const s = &state.slides;
     if (!s.frame.files.started) files.start(s);
+    const attached = try chat_refs.attachedPaths(state, state.a);
+    defer state.a.free(attached);
     var ex = tools.Exec{
         .a = state.a,
         .deck = &s.doc,
         .current = &s.current,
         .scope = scope,
+        .attached = attached,
         .hooks = hooks(s),
     };
     defer ex.deinit();
@@ -114,11 +118,14 @@ pub fn execute(state: *AppState, calls: []const wire.Call, scope: []const tools.
 pub fn executeOne(state: *AppState, call: wire.Call, scope: []const tools.Scoped) std.mem.Allocator.Error![]u8 {
     const s = &state.slides;
     if (!s.frame.files.started) files.start(s);
+    const attached = try chat_refs.attachedPaths(state, state.a);
+    defer state.a.free(attached);
     var ex = tools.Exec{
         .a = state.a,
         .deck = &s.doc,
         .current = &s.current,
         .scope = scope,
+        .attached = attached,
         .hooks = hooks(s),
     };
     defer ex.deinit();

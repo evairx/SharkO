@@ -165,7 +165,10 @@ pub fn addImage(ex: *Exec, args: *Args) Fail!void {
     const want_y = try args.num("y");
     const locked = (try args.flag("locked")) orelse false;
     const bytes = blk: {
-        if (path) |p| break :blk ex.hooks.read_file(ex.hooks.ctx, ex.a, p) orelse return ex.fail("the file could not be read: {s}", .{p});
+        if (path) |p| {
+            if (!ex.isAttached(p)) return ex.fail("only a picture the user attached in this chat can be used, and {s} was not attached: ask the user to attach it", .{p});
+            break :blk ex.hooks.read_file(ex.hooks.ctx, ex.a, p) orelse return ex.fail("the file could not be read: {s}", .{p});
+        }
         if (data_url) |d| break :blk decodeDataUrl(ex.a, d) orelse return ex.fail("data_url must look like data:image/png;base64,...", .{});
         return ex.fail("path or data_url is required", .{});
     };

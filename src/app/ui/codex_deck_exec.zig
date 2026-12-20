@@ -56,9 +56,21 @@ pub const Exec = struct {
     /// The elements the user handed over with the message (Asistente): when
     /// any, the turn may change only these existing elements.
     scope: []const Scoped = &.{},
+    /// The files the user attached in this chat: the only files a tool may
+    /// read by path (a picture for a slide). Agents reach no other file.
+    attached: []const []const u8 = &.{},
 
     pub fn deinit(self: *Exec) void {
         self.out.deinit(self.a);
+    }
+
+    /// True when the user attached this file in the chat (same path, case
+    /// and slash direction ignored, as Windows does).
+    pub fn isAttached(self: *const Exec, path: []const u8) bool {
+        for (self.attached) |file| {
+            if (samePath(file, path)) return true;
+        }
+        return false;
     }
 
     pub fn fail(self: *Exec, comptime fmt: []const u8, args: anytype) error{Tool} {
@@ -139,3 +151,23 @@ pub const Exec = struct {
         if (e.locked) return self.fail("element {d} is locked; leave it as it is, or pass locked:false to update_element only if the user asked to unlock or change it", .{e.id});
     }
 };
+
+fn samePath(a: []const u8, b: []const u8) bool {
+    if (a.len != b.len or a.len == 0) return false;
+    for (a, b) |x, y| {
+        const xs: u8 = if (x == '/') '\\' else std.ascii.toLower(x);
+        const ys: u8 = if (y == '/') '\\' else std.ascii.toLower(y);
+        if (xs != ys) return false;
+    }
+    return true;
+}
+
+test "only a file the user attached counts, whatever its case or slashes" {
+    const files = [_][]const u8{"C:\\Users\\x\\Logo.png"};
+    var ex = Exec{ .a = std.testing.allocator, .deck = undefined, .current = undefined, .hooks = undefined, .attached = &files };
+    try std.testing.expect(ex.isAttached("c:/users/x/logo.PNG"));
+    try std.testing.expect(!ex.isAttached("C:\\Users\\x\\secret.png"));
+    try std.testing.expect(!ex.isAttached(""));
+    ex.attached = &.{};
+    try std.testing.expect(!ex.isAttached("C:\\Users\\x\\Logo.png"));
+}

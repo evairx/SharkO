@@ -344,14 +344,20 @@ test "slides can be added, duplicated, moved, selected and deleted" {
     try std.testing.expectEqual(@as(usize, 0), ex.current.*);
 }
 
-test "images come from a path or a data url and svg markup is validated" {
+test "images come from an attached path or a data url and svg markup is validated" {
     const a = std.testing.allocator;
     var deck = model.Deck.init(a);
     defer deck.deinit();
     _ = try ops.addSlide(a, &deck, null);
     var fake = Fake{};
-    var ex = Exec{ .a = a, .deck = &deck, .current = &fake.current, .hooks = hooksFor(&fake) };
+    const attached = [_][]const u8{ "C:\\fotos\\logo.png", "C:\\nada.png" };
+    var ex = Exec{ .a = a, .deck = &deck, .current = &fake.current, .hooks = hooksFor(&fake), .attached = &attached };
     defer ex.deinit();
+
+    var foreign = try callTool(&ex, "add_image", "{\"path\":\"C:\\\\Users\\\\x\\\\otra.png\"}");
+    defer foreign.deinit();
+    try std.testing.expect(!foreign.value.object.get("ok").?.bool);
+    try std.testing.expectEqual(@as(usize, 0), deck.slides.items[0].elements.items.len);
 
     var img = try callTool(&ex, "add_image", "{\"path\":\"C:\\\\fotos\\\\logo.png\",\"w\":200,\"x\":50,\"y\":60}");
     defer img.deinit();
@@ -440,6 +446,11 @@ test "set_slide_background sets a gradient on every slide and a picture on one, 
         try std.testing.expectEqual(@as(u32, 0xFF445566), sl.bg.gradient.stops[1].color);
         try std.testing.expectEqual(@as(usize, 0), sl.elements.items.len);
     }
+    var stranger = try callTool(&ex, "set_slide_background", "{\"slide\":2,\"image_path\":\"C:\\\\fotos\\\\logo.png\"}");
+    defer stranger.deinit();
+    try std.testing.expect(!stranger.value.object.get("ok").?.bool);
+    const attached = [_][]const u8{"C:\\fotos\\logo.png"};
+    ex.attached = &attached;
     var pic = try callTool(&ex, "set_slide_background", "{\"slide\":2,\"image_path\":\"C:\\\\fotos\\\\logo.png\"}");
     defer pic.deinit();
     _ = try expectOk(pic);
