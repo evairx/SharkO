@@ -191,6 +191,10 @@ pub fn element(w: W, e: *const model.Element, z: usize) E!void {
             try emit.str(w, s.source.items);
             try so.key("color");
             try emit.color(w, s.color);
+            if (s.strokeSet()) {
+                try so.key("strokeWidth");
+                try emit.num(w, s.stroke_width);
+            }
             try so.end();
         },
         .table => |*t| {

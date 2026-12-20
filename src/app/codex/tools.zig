@@ -35,6 +35,8 @@ const font_p = prop("font", "string", "Font family name. Default: Lato.");
 const align_p = choice("align", "\"left\",\"center\",\"right\",\"justify\"", "Horizontal text alignment.");
 const anchor_p = choice("anchor", "\"top\",\"middle\",\"bottom\"", "Vertical text alignment inside the box.");
 const locked_p = prop("locked", "boolean", "Lock the element so the user cannot move, resize or edit it by accident (a locked element cannot be changed until it is unlocked).");
+const svg_stroke_p = prop("svg_stroke_width", "number", "Line thickness of the SVG drawing itself, in its viewBox units (for a 24-unit icon 2 is regular, 1 thin, 3 bold), any value from 0 to 64; -1 goes back to the markup's own. A drawing with no lines gets an outline that thickens it. Not the box outline (that is stroke_width).");
+const steps_p = prop("steps", "integer", "How many steps, 1 to 50. Default 1.");
 const shapes_list = "\"rect\",\"ellipse\",\"triangle\",\"right_triangle\",\"diamond\",\"pentagon\",\"hexagon\",\"octagon\",\"star\",\"arrow_right\",\"chevron\",\"heart\",\"line\"";
 
 pub const defs = [_]Def{
@@ -102,7 +104,7 @@ pub const defs = [_]Def{
         .name = "add_svg",
         .description = "Add an SVG icon or illustration from inline markup. Use currentColor for fill or stroke where the color field should apply.",
         .props = slide_p ++ "," ++ prop("svg", "string", "Complete <svg ...> markup with a viewBox.") ++ "," ++ x_p ++ "," ++ y_p ++ "," ++ w_p ++ "," ++ h_p ++ "," ++
-            prop("color", "string", "Color used for currentColor, as #RRGGBB.") ++ "," ++ locked_p,
+            prop("color", "string", "Color used for currentColor, as #RRGGBB.") ++ "," ++ svg_stroke_p ++ "," ++ locked_p,
         .required = "\"svg\"",
     },
     .{
@@ -119,7 +121,7 @@ pub const defs = [_]Def{
             prop("opacity", "number", "0 to 1.") ++ "," ++ fill_p ++ "," ++ prop("color", "string", "#RRGGBB.") ++ "," ++ stroke_color_p ++ "," ++ stroke_width_p ++ "," ++
             radius_p ++ "," ++ size_p ++ "," ++ bold_p ++ "," ++ italic_p ++ "," ++ underline_p ++ "," ++ font_p ++ "," ++ align_p ++ "," ++ anchor_p ++ "," ++
             prop("line_height", "number", "Line height multiplier, for example 1.25.") ++ "," ++
-            prop("svg", "string", "New <svg ...> markup for an svg element.") ++ "," ++
+            prop("svg", "string", "New <svg ...> markup for an svg element.") ++ "," ++ svg_stroke_p ++ "," ++
             choice("fit", "\"cover\",\"contain\",\"stretch\"", "How an image fills its box.") ++ "," ++
             prop("locked", "boolean", "true locks the element (it cannot be moved, resized or edited until unlocked); false unlocks it. Unlock only when the user asks to unlock or change it."),
         .required = "\"id\"",
@@ -135,6 +137,16 @@ pub const defs = [_]Def{
         .description = "Change the stacking order of an element.",
         .props = slide_p ++ "," ++ id_p ++ "," ++ choice("order", "\"front\",\"forward\",\"backward\",\"back\"", "Where to move it in the stack."),
         .required = "\"id\",\"order\"",
+    },
+    .{
+        .name = "undo",
+        .description = "Undo the last change in the presentation, exactly like the editor's undo button (Ctrl+Z): one step per edit, yours or the user's. Give steps to go back several edits one by one. Use it when the user asks to undo or go back, or to revert your own mistake.",
+        .props = steps_p,
+    },
+    .{
+        .name = "redo",
+        .description = "Redo the last undone change, exactly like the editor's redo button (Ctrl+Y): one step per edit. Give steps to go forward several edits.",
+        .props = steps_p,
     },
 };
 

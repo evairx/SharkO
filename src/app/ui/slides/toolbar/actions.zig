@@ -9,6 +9,7 @@ const keys = @import("../input/keys.zig");
 const files = @import("../shell/files.zig");
 
 const SlidesState = state.SlidesState;
+const BarState = @import("state.zig").BarState;
 
 pub fn of(ctx: ?*anyopaque) *SlidesState {
     return @ptrCast(@alignCast(ctx.?));
@@ -442,4 +443,35 @@ pub fn backgroundToAll(s: *SlidesState) void {
 
 pub fn pickBackgroundImage(s: *SlidesState) void {
     files.pickBackground(s);
+}
+
+/// The selected SVG's line thickness (its viewBox units): the one set in
+/// the editor, else the markup's own (0 when it has no lines). The markup is
+/// parsed only when its source changed.
+pub fn svgStrokeNow(s: *SlidesState, b: *BarState) f32 {
+    const e = single(s) orelse return 0;
+    const sv = switch (e.body) {
+        .svg => |*v| v,
+        else => return 0,
+    };
+    if (sv.strokeSet()) return sv.stroke_width;
+    const key = std.hash.Wyhash.hash(0x57e0, sv.source.items) | 1;
+    if (b.svg_stroke_key != key) {
+        b.svg_stroke_key = key;
+        b.svg_stroke_markup = 0;
+        if (motor.svg.parse(s.a, sv.source.items)) |parsed| {
+            var doc = parsed;
+            defer doc.deinit();
+            b.svg_stroke_markup = motor.svg.strokeWidthOf(&doc) orelse 0;
+        } else |_| {}
+    }
+    return b.svg_stroke_markup;
+}
+
+/// Sets the selected SVGs' line thickness (viewBox units).
+pub fn setSvgStroke(s: *SlidesState, v: f32) void {
+    const sl = s.slide() orelse return;
+    s.record(state.editKey("bar-svg-stroke", 0));
+    ops.setSvgStrokeWidth(sl, s.sel.items, std.math.clamp(v, 0, ops.max_svg_stroke));
+    s.changed();
 }

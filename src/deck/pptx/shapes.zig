@@ -230,7 +230,7 @@ fn clampPx(v: f32) u32 {
 
 fn svg(s: *Builder, el: *const model.Element, sv: *const model.Svg) Err!void {
     if (sv.source.items.len == 0 or !(el.w > 0 and el.h > 0)) return;
-    const png = raster.svgToPng(s.ctx.a, sv.source.items, sv.color, clampPx(el.w), clampPx(el.h)) catch return;
+    const png = raster.svgToPngStroke(s.ctx.a, sv.source.items, sv.color, sv.stroke_width, clampPx(el.w), clampPx(el.h)) catch return;
     const mi = (try s.ctx.media.add(png)) orelse return;
     try picture(s, el, mi, .{ .x = el.x, .y = el.y, .w = el.w, .h = el.h }, .{ 0, 0, 0, 0 });
 }

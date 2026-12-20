@@ -69,6 +69,8 @@ pub const setAnchor = setters.setAnchor;
 pub const setLineHeight = setters.setLineHeight;
 pub const setList = setters.setList;
 pub const setSvgColor = setters.setSvgColor;
+pub const setSvgStrokeWidth = setters.setSvgStrokeWidth;
+pub const max_svg_stroke = setters.max_svg_stroke;
 pub const setImageFit = setters.setImageFit;
 
 pub const tableInsertRows = table.tableInsertRows;

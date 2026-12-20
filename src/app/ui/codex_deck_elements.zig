@@ -94,6 +94,7 @@ pub fn addText(ex: *Exec, args: *Args) Fail!void {
     if (ex.hooks.fit_within(ex.hooks.ctx, e, w)) t.auto_width = false;
     e.locked = locked;
     ex.hooks.select(ex.hooks.ctx, id);
+    ex.hooks.appeared(ex.hooks.ctx, id);
     try report(ex, e);
 }
 
@@ -116,6 +117,7 @@ pub fn addShape(ex: *Exec, args: *Args) Fail!void {
     if (radius) |r| e.radii = model.Radii.all(@max(r, 0));
     e.locked = locked;
     ex.hooks.select(ex.hooks.ctx, id);
+    ex.hooks.appeared(ex.hooks.ctx, id);
     try report(ex, e);
 }
 
@@ -127,12 +129,15 @@ pub fn addSvg(ex: *Exec, args: *Args) Fail!void {
     const x = (try args.num("x")) orelse (ex.deck.canvas_w - w) / 2;
     const y = (try args.num("y")) orelse (ex.deck.canvas_h - h) / 2;
     const color = solid(try args.color("color")) orelse ex.deck.theme.ink;
+    const svg_stroke = try args.num("svg_stroke_width");
     const locked = (try args.flag("locked")) orelse false;
     const sl = try ex.slideAt(args);
     ex.touch();
     const id = ops.addSvg(ex.a, sl, source, color, x, y, w, h) catch return error.OutOfMemory;
     sl.find(id).?.locked = locked;
+    if (svg_stroke) |v| ops.setSvgStrokeWidth(sl, &[_]u32{id}, v);
     ex.hooks.select(ex.hooks.ctx, id);
+    ex.hooks.appeared(ex.hooks.ctx, id);
     try report(ex, sl.find(id).?);
 }
 
@@ -182,6 +187,7 @@ pub fn addImage(ex: *Exec, args: *Args) Fail!void {
     e.y = want_y orelse (ex.deck.canvas_h - e.h) / 2;
     e.locked = locked;
     ex.hooks.select(ex.hooks.ctx, id);
+    ex.hooks.appeared(ex.hooks.ctx, id);
     try report(ex, e);
 }
 
@@ -207,6 +213,7 @@ pub fn updateElement(ex: *Exec, args: *Args) Fail!void {
     const anchor = try args.choice(model.Anchor, "anchor");
     const line_height = try args.num("line_height");
     const new_svg = try args.str("svg");
+    const svg_stroke = try args.num("svg_stroke_width");
     const fit = try args.choice(model.Fit, "fit");
     const locked = try args.flag("locked");
     const sl = try ex.slideAt(args);
@@ -220,6 +227,7 @@ pub fn updateElement(ex: *Exec, args: *Args) Fail!void {
     if (new_text != null and kind != .text) return ex.fail("only text boxes have text; element {d} is {s}", .{ e.id, @tagName(kind) });
     if (styles_text and !is_text) return ex.fail("text styling does not apply to {s} elements", .{@tagName(kind)});
     if (new_svg != null and kind != .svg) return ex.fail("svg markup only applies to svg elements", .{});
+    if (svg_stroke != null and kind != .svg) return ex.fail("svg_stroke_width only applies to svg elements; use stroke_width for the outline of a {s}", .{@tagName(kind)});
     if (fit != null and kind != .image) return ex.fail("fit only applies to images", .{});
     if (color != null and kind == .image) return ex.fail("color does not apply to images", .{});
     if (new_svg) |source| try checkSvg(ex, source);
@@ -258,6 +266,7 @@ pub fn updateElement(ex: *Exec, args: *Args) Fail!void {
         sv.source.clearRetainingCapacity();
         sv.source.appendSlice(ex.a, source) catch return error.OutOfMemory;
     }
+    if (svg_stroke) |v| ops.setSvgStrokeWidth(sl, &ids, v);
     if (fit) |v| ops.setImageFit(sl, &ids, v);
     if (locked) |v| e.locked = v;
     switch (e.body) {

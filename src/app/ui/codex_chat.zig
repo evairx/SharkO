@@ -11,6 +11,7 @@ const scene = @import("scene.zig");
 const codex_live = @import("codex_live.zig");
 const codex_status = @import("codex_status.zig");
 const deck_host = @import("codex_deck_host.zig");
+const codex_pace = @import("codex_pace.zig");
 const ui = motor.ui;
 const AppState = app_state.AppState;
 
@@ -31,6 +32,8 @@ pub const CodexUi = struct {
     prompt_logged: bool = false,
     pending: ?[]u8 = null,
     pending_files: []codex.wire.FileRef = &.{},
+    /// The assistant's batch of edits playing out one by one in the editor.
+    pace: codex_pace.Pace = .{},
 
     pub fn init(a: std.mem.Allocator) CodexUi {
         return .{
@@ -43,6 +46,7 @@ pub const CodexUi = struct {
     }
 
     pub fn deinit(self: *CodexUi) void {
+        self.pace.drop();
         self.engine.deinit();
         self.dropPending();
         self.login_busy.deinit();
@@ -91,23 +95,56 @@ fn sendToCodex(state: *AppState, text: []const u8, files: []const codex.wire.Fil
     return state.codex_ui.engine.send(text, files);
 }
 
+fn logCall(state: *AppState, call: codex.wire.Call, result: []const u8) void {
+    if (!build_options.devtools) return;
+    log(state, "herramienta: ", call.name);
+    log(state, "  argumentos: ", call.arguments);
+    log(state, "  resultado: ", result[0..@min(result.len, 600)]);
+}
+
+/// The model's tool calls: with the editor open they play out one by one
+/// (see codex_pace.zig), so the user watches every edit land; without it
+/// every call is refused at once.
 fn drainTools(state: *AppState) void {
     const engine = &state.codex_ui.engine;
-    const calls = engine.bridge.take() orelse return;
-    var scope_buf: [chat_refs.max_refs]@import("codex_deck_tools.zig").Scoped = undefined;
-    const scope = chat_refs.turnScope(state, &scope_buf);
-    const results = (if (deck_host.available(state)) deck_host.execute(state, calls, scope) else deck_host.refuse(engine.a, calls.len)) catch {
-        engine.bridge.abort();
-        return;
-    };
-    if (build_options.devtools) {
-        for (calls, results) |call, result| {
-            log(state, "herramienta: ", call.name);
-            log(state, "  argumentos: ", call.arguments);
-            log(state, "  resultado: ", result[0..@min(result.len, 600)]);
+    const pace = &state.codex_ui.pace;
+    if (!pace.active) {
+        const calls = engine.bridge.take() orelse return;
+        if (!deck_host.available(state)) {
+            const results = deck_host.refuse(engine.a, calls.len) catch {
+                engine.bridge.abort();
+                return;
+            };
+            for (calls, results) |call, result| logCall(state, call, result);
+            if (!engine.bridge.complete(results)) codex.bridge.freeResults(engine.a, results);
+            return;
         }
+        pace.start(state.a, calls) catch {
+            engine.bridge.abort();
+            return;
+        };
     }
-    if (!engine.bridge.complete(results)) codex.bridge.freeResults(engine.a, results);
+    // The turn was stopped while the edits played: drop the rest.
+    if (!engine.bridge.waiting()) {
+        pace.drop();
+        return;
+    }
+    const now = motor.win32.clockNow();
+    while (pace.due(now)) |call| {
+        var scope_buf: [chat_refs.max_refs]@import("codex_deck_tools.zig").Scoped = undefined;
+        const scope = chat_refs.turnScope(state, &scope_buf);
+        const result = (if (deck_host.available(state)) deck_host.executeOne(state, call, scope) else state.a.dupe(u8, deck_host.unavailable_reply)) catch {
+            pace.drop();
+            engine.bridge.abort();
+            return;
+        };
+        logCall(state, call, result);
+        pace.ran(result, now);
+    }
+    if (pace.finished()) {
+        const results = pace.takeResults();
+        if (!engine.bridge.complete(results)) codex.bridge.freeResults(engine.a, results);
+    }
 }
 
 pub fn codexChosen(state: *AppState) bool {

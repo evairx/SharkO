@@ -130,3 +130,34 @@ pub fn setBackground(ex: *Exec, args: *Args) Fail!void {
     sl.bg = bg;
     try reportSlide(ex, ex.current.*);
 }
+
+fn historyStep(ex: *Exec, args: *Args, forward: bool) Fail!void {
+    if (ex.scope.len > 0) return ex.fail("the user selected elements to edit with this message; undo and redo change the whole presentation, so edit those elements directly instead", .{});
+    const want = (try args.int("steps")) orelse 1;
+    if (want < 1 or want > max_history_steps) return ex.fail("steps must be between 1 and {d}", .{max_history_steps});
+    // Changes made earlier in this batch reach the editor first, so the
+    // step goes back from what the user sees now.
+    ex.finish();
+    var done: i64 = 0;
+    while (done < want) : (done += 1) {
+        const moved = if (forward) ex.hooks.redo(ex.hooks.ctx) else ex.hooks.undo(ex.hooks.ctx);
+        if (!moved) break;
+    }
+    ex.nextCall();
+    const left = if (forward) "nothing left to redo" else "nothing left to undo";
+    try ex.out.writer(ex.a).print(",\"{s}\":{d},\"slide\":{d},\"slide_count\":{d}", .{ if (forward) "redone" else "undone", done, ex.current.* + 1, ex.deck.slides.items.len });
+    if (done < want) try ex.out.writer(ex.a).print(",\"note\":\"{s}\"", .{left});
+}
+
+pub const max_history_steps = 50;
+
+/// One step back in the editor's history (the top bar's undo, Ctrl+Z), or
+/// `steps` of them; each of the assistant's edits is one step.
+pub fn undo(ex: *Exec, args: *Args) Fail!void {
+    try historyStep(ex, args, false);
+}
+
+/// One step forward again (the top bar's redo, Ctrl+Y), or `steps` of them.
+pub fn redo(ex: *Exec, args: *Args) Fail!void {
+    try historyStep(ex, args, true);
+}

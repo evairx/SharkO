@@ -106,6 +106,35 @@ pub fn parse(a: std.mem.Allocator, xml: []const u8) SvgError!SvgDoc {
     return doc;
 }
 
+/// The stroke width the drawing uses, in its own (viewBox) units: the first
+/// stroked shape's, or null when nothing in it is stroked.
+pub fn strokeWidthOf(doc: *const SvgDoc) ?f32 {
+    for (doc.shapes.items) |*sh| {
+        if (sh.stroke != .none and sh.stroke_width > 0) return sh.stroke_width;
+    }
+    return null;
+}
+
+/// Draws every line of the drawing `width` thick (viewBox units). A drawing
+/// with no stroke at all gets an outline in each shape's fill paint, so a
+/// filled icon grows bolder too; 0 takes every stroke away.
+pub fn overrideStroke(doc: *SvgDoc, width: f32) void {
+    const wd = @max(width, 0);
+    const outline = !doc.has_stroke and wd > 0;
+    for (doc.shapes.items) |*sh| {
+        if (sh.stroke != .none) {
+            sh.stroke_width = wd;
+        } else if (outline and sh.fill != .none) {
+            sh.stroke = sh.fill;
+            sh.stroke_opacity = sh.fill_opacity;
+            sh.stroke_width = wd;
+            sh.line_join = .round;
+            sh.line_cap = .round;
+        }
+    }
+    if (outline) doc.has_stroke = true;
+}
+
 pub fn fitScale(doc: *const SvgDoc, w: i32, h: i32) f32 {
     if (doc.vb_w <= 0 or doc.vb_h <= 0 or w <= 0 or h <= 0) return 0;
     return @min(@as(f32, @floatFromInt(w)) / doc.vb_w, @as(f32, @floatFromInt(h)) / doc.vb_h);
@@ -149,3 +178,18 @@ const rasterizeFill = raster.rasterizeFill;
 const rasterizeStroke = raster.rasterizeStroke;
 
 const XmlParser = xml_impl.XmlParser;
+
+test "a stroke width override thickens every stroked line and outlines a filled drawing" {
+    const a = std.testing.allocator;
+    var lines = try parse(a, "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"><path d=\"M6 9l6 6l6 -6\"/></svg>");
+    defer lines.deinit();
+    try std.testing.expectEqual(@as(?f32, 2), strokeWidthOf(&lines));
+    overrideStroke(&lines, 3.5);
+    try std.testing.expectEqual(@as(?f32, 3.5), strokeWidthOf(&lines));
+    var filled = try parse(a, "<svg viewBox=\"0 0 24 24\"><rect x=\"4\" y=\"4\" width=\"16\" height=\"16\"/></svg>");
+    defer filled.deinit();
+    try std.testing.expectEqual(@as(?f32, null), strokeWidthOf(&filled));
+    overrideStroke(&filled, 2);
+    try std.testing.expect(filled.has_stroke);
+    try std.testing.expectEqual(@as(?f32, 2), strokeWidthOf(&filled));
+}
