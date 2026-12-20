@@ -103,6 +103,9 @@ pub const Panel = struct {
     /// than this lies over what is beside it (the chat pulled to the whole
     /// window floats over the slide, which keeps its place behind it).
     layout_cap: ?f32 = null,
+    /// Opens and closes with a fade alone, in place (the chat at the whole
+    /// window: developer, 2026-12-20), not sliding in from the edge.
+    fade_only: bool = false,
     panel_width: ?*ui.Store(f32) = null,
     content: ?*ui.Store(ui.Motion) = null,
     dim: ?*ui.Store(ui.Motion) = null,
@@ -168,7 +171,8 @@ pub const Panel = struct {
         dt = @min(dt, 0.05);
         if (goal != self.goal) {
             self.goal = goal;
-            self.slide.go(goal, slide_s, 0);
+            // Fading only: the slide is already where it ends.
+            if (self.fade_only) self.slide.set(goal) else self.slide.go(goal, slide_s, 0);
             self.alpha.go(goal, fade_s, if (shown) 0 else fade_close_delay_s);
             self.shade.go(goal, dim_s, 0);
             self.since = 0;
@@ -205,7 +209,11 @@ pub const Panel = struct {
     }
 
     fn apply(self: *Panel) void {
-        const open = std.math.clamp(self.slide.value, 0, 1);
+        // Fading in place, the panel keeps its whole width while it shows.
+        const open = if (self.fade_only)
+            @as(f32, if (self.goal == 1 or self.alpha.value > 0) 1 else 0)
+        else
+            std.math.clamp(self.slide.value, 0, 1);
         if (self.width) |st| {
             const reach = self.full_w + if (look == .card) 2 * card_inset else 0;
             const width = @round(open * reach * 2) / 2;

@@ -19,6 +19,7 @@ const chat_resize = @import("chat_resize.zig");
 const status_mod = @import("codex_status.zig");
 const codex_live = @import("codex_live.zig");
 const view = @import("view.zig");
+const topbar = @import("topbar.zig");
 const ui_file = @import("../ui.zig");
 const ui = motor.ui;
 const gpu = motor.renderer;
@@ -536,7 +537,10 @@ fn userBlock(p: *const P, v: *View, c: Ctx, i: usize, m: *Message, cw: f32, y: f
         const bw = m.text_w + 2 * bubble_px;
         const bh = @as(f32, @floatFromInt(@max(m.lines.items.len, 1))) * line_h + 2 * bubble_py;
         if (draw) {
-            p.box(right - bw, y + h, bw, bh, .{ .tl = 18, .tr = 7, .br = 18, .bl = 18 }, view.chat_bubble_bg, 0, 1);
+            // Over the glass (the chat at the whole window) the bubble takes
+            // the top bar's dark blue (developer, 2026-12-20).
+            const bubble = mixArgb(view.chat_bubble_bg, topbar.pill_bg, chat_resize.glassAmount());
+            p.box(right - bw, y + h, bw, bh, .{ .tl = 18, .tr = 7, .br = 18, .bl = 18 }, bubble, 0, 1);
             p.lines(m, right - bw + bubble_px, y + h + bubble_py, 0xFF000000 | view.chat_bubble_text);
         }
         h += bh;
@@ -846,17 +850,24 @@ fn agentBlock(p: *P, v: *View, c: Ctx, i: usize, m: *Message, cw: f32, y: f32, d
         h += workedLine(p, m, cw, y, draw, g);
         if (groups.len > 0 or m.str().len > 0) h += (if (groups.len > 0) step_gap else 4) * g;
     }
-    // While the agent thinks (or works with no step written yet), the status
-    // is the step at work; otherwise its last note is.
-    const status_row = m.live and last and (l.status_on or groups.len == 0);
+    // While the turn runs, what the agent writes is one more step of the
+    // timeline (it never reads as the end while the agent still works), and
+    // the status follows it as the step at work while the agent thinks or
+    // works quietly (developer, 2026-12-20).
+    const live = m.live and last;
+    const live_text = live and m.str().len > 0;
+    const status_row = live and (l.status_on or (groups.len == 0 and !live_text));
     var prev_cy: ?f32 = null;
-    const older = chat_steps.olderCount(groups.len);
+    // A finished turn folds all its steps behind one line, under the work
+    // time; a long running one folds its older steps.
+    const older = if (m.live) chat_steps.olderCount(groups.len) else groups.len;
     if (older > 0) {
         var ob: [40]u8 = undefined;
+        const label = if (m.live) chat_steps.olderLabel(&ob, older) else chat_steps.stepsLabel(&ob, older);
         if (draw) {
             prev_cy = railMark(p, .older, y + h, fold_h, now);
         } else prev_cy = y + h + fold_h / 2;
-        h += foldRow(p, v, i, older_key, chat_steps.olderLabel(&ob, older), m.older.value(), pad_x + rail_text, y + h, draw);
+        h += foldRow(p, v, i, older_key, label, m.older.value(), pad_x + rail_text, y + h, draw);
         any = true;
         // The older steps, revealed under their line as it opens.
         const open = std.math.clamp(m.older.value(), 0, 1);
@@ -890,7 +901,7 @@ fn agentBlock(p: *P, v: *View, c: Ctx, i: usize, m: *Message, cw: f32, y: f32, d
     }
     for (groups[older..], older..) |g, gi| {
         if (any) h += group_gap;
-        const at_work = m.live and last and gi + 1 == groups.len and !status_row;
+        const at_work = live and gi + 1 == groups.len and !status_row and !live_text;
         var cy: f32 = 0;
         const gh = groupBlock(p, c, m, g, at_work, cw, y + h, draw, now, &cy);
         if (draw) {
@@ -898,6 +909,18 @@ fn agentBlock(p: *P, v: *View, c: Ctx, i: usize, m: *Message, cw: f32, y: f32, d
         }
         prev_cy = cy;
         h += gh;
+        any = true;
+    }
+    if (live_text) {
+        if (any) h += group_gap;
+        m.layout(c.a, p.ts, cw - rail_text, text_size);
+        if (draw) {
+            const cy = railMark(p, if (status_row) .done else .running, y + h, line_h, now);
+            if (prev_cy) |pc| railLine(p, pc, cy);
+            prev_cy = cy;
+            p.lines(m, pad_x + rail_text, y + h, 0xFF000000 | view.chat_bubble_text);
+        } else prev_cy = y + h + line_h / 2;
+        h += @as(f32, @floatFromInt(@max(m.lines.items.len, 1))) * line_h;
         any = true;
     }
     if (status_row) {
@@ -913,7 +936,7 @@ fn agentBlock(p: *P, v: *View, c: Ctx, i: usize, m: *Message, cw: f32, y: f32, d
     }
     // The answer is plain text on the chat's background, never in a bubble
     // or a card (developer, 2026-12-20).
-    if (m.str().len > 0) {
+    if (m.str().len > 0 and !live_text) {
         if (any) h += answer_gap + 2;
         m.layout(c.a, p.ts, cw, text_size);
         const th = @as(f32, @floatFromInt(m.lines.items.len)) * line_h;
@@ -1040,7 +1063,7 @@ pub fn paintWith(rr: *gpu.Renderer, ts: *ui.Typesetter, x: f32, y: f32, wpx: f32
     const below = chat_scroll.maxScroll(v.content_h, v.view_h) - scroll;
     // Over the glass (the chat pulled to the whole window) a solid fade
     // would paint a band: they thin out with the sidebar's own color.
-    const solid = 1 - 0.8 * chat_resize.glassAmount();
+    const solid = 1 - chat_resize.glassAmount();
     edgeFades(rr, x, y, wpx, hpx, k, mask, fadeIn(scroll) * solid, fadeIn(below) * solid);
     p.x0 = x;
     p.ox = 0;

@@ -18,9 +18,11 @@ pub const handle_w: f32 = 8;
 /// The width glides to full and back on a spring, never jumps.
 const snap_cfg = motion.SpringConfig.of(0.42, 0.08);
 /// Pulled to the whole window, the chat turns to frosted glass over the
-/// slide (developer, 2026-12-20): its color at 20% over a blur of what is
+/// slide (developer, 2026-12-20): its color over a blur of what is
 /// behind it. The slide keeps the room it had at half, behind the glass.
-pub const glass_tint: u32 = 0x33041524;
+/// Darker than the first 20% so the agent's text reads well over it
+/// (developer, 2026-12-20).
+pub const glass_tint: u32 = 0x8C041524;
 /// Frosted like the web's backdrop blur (developer, 2026-12-20: the ring
 /// blur looked like pixelated glass and the slide still read through it):
 /// a wide, smooth gaussian, no sheen.
@@ -45,6 +47,10 @@ const State = struct {
     glass: motion.Spring = motion.Spring.init(0, glass_cfg),
     solid_store: ?*ui.Store(ui.Motion) = null,
     glass_on: ?*ui.Store(bool) = null,
+    /// The modes (slide, document, board): gone while the glass chat shows,
+    /// so only the ocean and its sharks are behind it.
+    modes_store: ?*ui.Store(ui.Motion) = null,
+    modes_alpha: f32 = 1,
 };
 
 var st: State = .{};
@@ -84,10 +90,30 @@ pub fn attachBackings(a: std.mem.Allocator, solid: *ui.Element, glass: *ui.Eleme
     st.glass_on = glass_on;
 }
 
-/// Full: the slide keeps the room it had at half the window.
+/// The modes' layer, faded out under the glass chat.
+pub fn attachModes(a: std.mem.Allocator, modes: *ui.Element) !void {
+    const store = try a.create(ui.Store(ui.Motion));
+    store.* = ui.Store(ui.Motion).init(a, .{});
+    try ui.motionStore(a, modes, store);
+    st.modes_store = store;
+}
+
+/// Full: the slide keeps the room it had at half the window (hidden behind
+/// the glass), and the chat fades in and out in place.
 fn setFull(bar: *topbar.TopBar, full: bool) void {
     st.full = full;
+    bar.chat_panel.fade_only = full;
     bar.chat_panel.setLayoutCap(if (full) @round(roomWidth() * max_share) else null);
+}
+
+/// How far the modes show: hidden while the glass chat is open over them.
+fn stepModes(bar: *topbar.TopBar) bool {
+    const shown = glassAmount() * bar.chat_panel.contentAlpha();
+    const alpha = @round((1 - motion.ease(.power2_out, shown)) * 255) / 255;
+    if (alpha == st.modes_alpha) return false;
+    st.modes_alpha = alpha;
+    if (st.modes_store) |s| s.set(.{ .opacity = alpha });
+    return true;
 }
 
 fn stepGlass(dt: f32) bool {
@@ -132,7 +158,7 @@ pub fn build(a: std.mem.Allocator, bar: *topbar.TopBar, body: *ui.Element) !*ui.
 
 fn stepFn(_: *anyopaque, dt: f32, _: i64) bool {
     const bar = st.bar orelse return false;
-    const glass_moving = stepGlass(dt);
+    const glass_moving = stepGlass(dt) or stepModes(bar);
     // Full: the chat follows the window's width.
     if (st.full and !st.dragging) {
         const r = @round(roomWidth());

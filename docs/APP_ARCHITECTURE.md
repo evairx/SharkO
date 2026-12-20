@@ -265,9 +265,12 @@ src/app/
                       the agent wrote to the user is a step with a check (muted text) or, while it
                       is the step at work, a spinner and bold white text. Actions are never drawn
                       (developer, 2026-12-20: "solo el círculo cargando"); the plan is a step with
-                      its items. Past 4 steps the older ones fold into "N pasos anteriores"
-                      (`Message.older`, opens on a click). The answer is plain text on the
-                      background, never in a bubble or card, with copy and the time under it.
+                      its items. While the turn runs, what the agent is writing is one more
+                      step (so it never reads as the end while the agent still works), and past
+                      4 steps the older ones fold into "N pasos anteriores" (`Message.older`,
+                      opens on a click). When the turn ends every step folds into "N pasos"
+                      and only the answer shows: plain text on the background, never in a
+                      bubble or card, with copy and the time under it.
                       While the agent thinks, or works before writing a step, the status is the
                       step at work ("Pensando" until it shows anything, then "Trabajando",
                       "Editando" or its reasoning heading), with no seconds beside it; a turn
@@ -300,7 +303,8 @@ src/app/
                       Codex desktop app's, with no agent or model shown: text on top, then "+"
                       (attach) and one round button that sends (a light disc, faint and inert
                       with nothing to send) and turns into stop while the agent works (a white
-                      square on a dark blue disc with a light arc running round its border);
+                      square on a see-through dark blue disc with a light arc running round its
+                      border; the arc lets the pointer through, so the hand shows on it);
                       stop ends the turn where it is (`chat.stopReply`, Codex and CommandCode). The
                       sidebar opens with the workspace (closing the slide strip). In dev builds
                       the dev console prints the RAM at each startup stage (`devtrace.ram`)
@@ -325,13 +329,17 @@ src/app/
                       window; pulled 56 px past half it glides (spring) to the whole window and
                       follows the window's width, pulled back under that it returns to half;
                       pulled far right it closes. At the whole window the chat turns to frosted
-                      glass (its color at 20% over a smooth 44 px blur, `glass_tint`, the solid
-                      backing fades out). Frosted glass (`style.Glass.frost`) is a gaussian of 5x5
+                      glass over its column only (the message box's width, `glass_tint` at 55%
+                      over a smooth 44 px blur; the solid backing fades out), the modes' layer
+                      (slide, document, board) fades out behind it so only the ocean and its
+                      sharks show (`attachModes`), the user's bubble and the message box take the
+                      top bar's navy (`topbar.pill_bg`), and opening or closing the chat there
+                      is a fade, not a slide (`panel_anim.Panel.fade_only`). Frosted glass (`style.Glass.frost`) is a gaussian of 5x5
                       taps on a mip of the backdrop (the DX11 backdrop copy has a mip chain,
                       rebuilt with GenerateMips for frosted quads), and every repaint that meets
                       it repaints all it samples (`damage.growForFrost`), so last frame's glass
                       never gets blurred again. The glass chat lies over the slide, which keeps
-                      the room it had at half (`panel_anim.Panel.setLayoutCap`). The messages and the message box keep
+                      the room it had at half, hidden (`panel_anim.Panel.setLayoutCap`). The messages and the message box keep
                       to one column `chat_content_max` (640 px) wide, centered when the chat is
                       wider (`chat_list.column`), like the Codex app; the deck pill fades out
                       when the chat pushes it into the bar's left (`topbar.deckOpacity`)
