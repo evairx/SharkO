@@ -40,6 +40,8 @@ pub const Cmdc = struct {
     tail: state.Tail = .{},
     /// Every raw line of the CLI, for the dev console (dev builds only).
     capture: state.Capture = .{},
+    /// The installed CLI does not know the pinned model (see turn.model).
+    model_missing: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
 
     pub fn init(a: std.mem.Allocator) Cmdc {
         return .{ .a = a, .sessions = state.Sessions.init(a) };
@@ -136,6 +138,7 @@ pub const Cmdc = struct {
         var job = self.makeJob(engine, text, files, mcp, with_slides) catch return false;
         self.turn_guard.reset();
         self.tail.clear();
+        self.capture.begin();
         engine.beginTurn();
         self.turn_running.store(true, .release);
         self.turn_thread = std.Thread.spawn(.{}, turn.run, .{job}) catch {
@@ -203,6 +206,7 @@ pub const Cmdc = struct {
             .port = mcp.port,
             .with_slides = with_slides,
             .capture = if (build_options.devtools) &self.capture else null,
+            .model_missing = &self.model_missing,
         };
     }
 

@@ -27,7 +27,9 @@ pub fn copy(state: *AppState, index: usize) void {
     if (index >= state.chat_log.len()) return;
     const m = state.chat_log.at(index);
     if (m.str().len == 0) return;
-    if (w.setClipboardUtf8(state.a, m.str())) m.copied_ns = w.clockNow();
+    const text = chat_refs.readableAlloc(state.a, m) orelse return;
+    defer state.a.free(text);
+    if (w.setClipboardUtf8(state.a, text)) m.copied_ns = w.clockNow();
 }
 
 fn takePaths(state: *AppState, m: *const chat_log.Message, out: *[chat_log.max_files]?[]u8) void {
@@ -44,13 +46,12 @@ pub fn undo(state: *AppState, index: usize) void {
     if (index >= log.len()) return;
     const m = log.at(index);
     if (m.agent) return;
-    const text = state.a.dupe(u8, m.str()) catch return;
-    defer state.a.free(text);
     var paths: [chat_log.max_files]?[]u8 = undefined;
     takePaths(state, m, &paths);
     defer for (paths) |p| if (p) |owned| state.a.free(owned);
     chat_refs.clear(state);
-    chat_refs.restore(state, m);
+    const text = chat_refs.restore(state, m) orelse (state.a.dupe(u8, m.str()) catch return);
+    defer state.a.free(text);
     cutHistory(state, log.historyTurnsFrom(index));
     log.truncate(index);
     for (0..chat_log.max_files) |i| chat.removeChatFile(state, i);
@@ -81,7 +82,9 @@ pub fn regenerate(state: *AppState, index: usize) void {
     }
     const q = ask orelse return;
     const m = log.at(q);
-    const prompt = chat.promptAlloc(state.a, m.str(), m.payload) orelse return;
+    const said = chat_refs.aiTextAlloc(state.a, m) orelse return;
+    defer state.a.free(said);
+    const prompt = chat.promptAlloc(state.a, said, m.payload) orelse return;
     defer state.a.free(prompt);
     var files: [chat_log.max_files]codex.wire.FileRef = undefined;
     var n: usize = 0;

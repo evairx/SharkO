@@ -15,7 +15,7 @@ pub fn buildLines(self: *InputState, ts: *text_mod.Typesetter, s: []const u8, fo
         const nl = std.mem.indexOfScalarPos(u8, s, pos, '\n') orelse s.len;
         const para = s[pos..nl];
         if (!self.multiline or para.len == 0) {
-            self.lines.append(self.a, .{ .start = pos, .end = nl, .width = ts.width(para, font_sz) }) catch {};
+            self.lines.append(self.a, .{ .start = pos, .end = nl, .width = self.textWidth(ts, para, font_sz) }) catch {};
         } else {
             var ls = pos;
             var i = pos;
@@ -26,7 +26,7 @@ pub fn buildLines(self: *InputState, ts: *text_mod.Typesetter, s: []const u8, fo
             while (i < nl) {
                 const next = nextCharBoundary(s, i);
                 const cp = decodeCodepoint(s, i, next);
-                const adv = ts.charAdvance(cp, font_sz);
+                const adv = self.advance(ts, cp, font_sz);
                 const is_sp = isSpaceByte(s[i]);
                 if (is_sp) {
                     w_line += adv;
@@ -42,7 +42,7 @@ pub fn buildLines(self: *InputState, ts: *text_mod.Typesetter, s: []const u8, fo
                         if (sp_end > ls) {
                             self.lines.append(self.a, .{ .start = ls, .end = sp_end, .width = w_at_break }) catch {};
                             ls = sp_end;
-                            w_line = if (i > ls) ts.width(s[ls..i], font_sz) else 0;
+                            w_line = if (i > ls) self.textWidth(ts, s[ls..i], font_sz) else 0;
                             seen_non_space = i > ls;
                             break_after_space = null;
                             w_at_break = 0;
@@ -81,13 +81,12 @@ pub fn caretToLine(self: *const InputState, offset: usize) struct { line: usize 
 }
 
 pub fn offsetFromX(self: *const InputState, ts: *text_mod.Typesetter, s: []const u8, ln: LineSpan, font_sz: f32, target_x: f32) usize {
-    _ = self;
     if (target_x <= 0 or ln.start >= ln.end) return ln.start;
     var prev_w: f32 = 0;
     var i = ln.start;
     while (i < ln.end) {
         const next = nextCharBoundary(s, i);
-        const w_next = prev_w + ts.charAdvance(decodeCodepoint(s, i, next), font_sz);
+        const w_next = prev_w + self.advance(ts, decodeCodepoint(s, i, next), font_sz);
         const mid = (prev_w + w_next) * 0.5;
         if (target_x < mid) return i;
         prev_w = w_next;
@@ -96,7 +95,7 @@ pub fn offsetFromX(self: *const InputState, ts: *text_mod.Typesetter, s: []const
     return ln.end;
 }
 
-pub fn countWrappedLines(ts: *text_mod.Typesetter, s: []const u8, font_sz: f32, max_w: f32, multiline: bool) usize {
+pub fn countWrappedLines(self: *const InputState, ts: *text_mod.Typesetter, s: []const u8, font_sz: f32, max_w: f32, multiline: bool) usize {
     if (s.len == 0) return 1;
     if (!multiline) return 1;
     var count: usize = 0;
@@ -115,7 +114,7 @@ pub fn countWrappedLines(ts: *text_mod.Typesetter, s: []const u8, font_sz: f32, 
             while (i < nl) {
                 const next = nextCharBoundary(s, i);
                 const cp = decodeCodepoint(s, i, next);
-                const adv = ts.charAdvance(cp, font_sz);
+                const adv = self.advance(ts, cp, font_sz);
                 if (isSpaceByte(s[i])) {
                     w_line += adv;
                     if (seen_non_space or w_line > max_w) {
@@ -129,7 +128,7 @@ pub fn countWrappedLines(ts: *text_mod.Typesetter, s: []const u8, font_sz: f32, 
                     if (break_after_space) |sp_end| {
                         if (sp_end > ls) {
                             ls = sp_end;
-                            w_line = if (i > ls) ts.width(s[ls..i], font_sz) else 0;
+                            w_line = if (i > ls) self.textWidth(ts, s[ls..i], font_sz) else 0;
                             seen_non_space = i > ls;
                             break_after_space = null;
                             continue;

@@ -356,7 +356,7 @@ pub fn moveVertical(self: *InputState, down: bool, shift: bool, ts: *text_mod.Ty
     if (down and loc.line + 1 >= self.lines.items.len) return false;
 
     const cur_span = self.lines.items[loc.line];
-    const x_off = ts.width(self.buf.items[cur_span.start..@min(self.caret, cur_span.end)], font_sz);
+    const x_off = self.textWidth(ts, self.buf.items[cur_span.start..@min(self.caret, cur_span.end)], font_sz);
     const target_line = if (down) loc.line + 1 else loc.line - 1;
     const target_span = self.lines.items[target_line];
     const new_caret = self.offsetFromX(ts, self.buf.items, target_span, font_sz, x_off);

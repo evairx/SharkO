@@ -5,6 +5,7 @@
 const std = @import("std");
 const motor = @import("motor");
 const motion = @import("../motion.zig");
+const chat_chip = @import("chat_chip.zig");
 const ui = motor.ui;
 const gpu = motor.renderer;
 const svg = motor.svg;
@@ -35,6 +36,10 @@ pub const Ref = struct {
     label: []u8 = &.{},
     slide: u32 = 0,
     id: u32 = 0,
+    /// The element's own SVG markup, for an SVG element (its chip shows it).
+    svg: []u8 = &.{},
+    /// The chip sits among the words (else it shows above the bubble).
+    in_text: bool = false,
 };
 
 const pop_cfg = motion.SpringConfig.of(0.42, 0.28);
@@ -89,7 +94,10 @@ pub const Message = struct {
         self.words.deinit(a);
         self.lines.deinit(a);
         for (self.files[0..self.file_count]) |*f| freeFile(a, f);
-        for (self.refs[0..self.ref_count]) |*r| a.free(r.label);
+        for (self.refs[0..self.ref_count]) |*r| {
+            a.free(r.label);
+            a.free(r.svg);
+        }
         if (self.payload) |p| a.free(p);
         self.deinitSteps(a);
         self.* = undefined;
@@ -133,7 +141,17 @@ pub const Message = struct {
         if (self.laid_rev == self.rev and self.laid_w == max_w) return;
         self.laid_rev = self.rev;
         self.laid_w = max_w;
-        self.text_w = wrap(a, ts, self.text.items, &self.words, &self.lines, max_w, size);
+        if (self.agent or self.ref_count == 0) {
+            self.text_w = wrap(a, ts, self.text.items, &self.words, &self.lines, max_w, size);
+            return;
+        }
+        // A chip is a word of its own, as wide as the chip.
+        splitWords(a, ts, self.text.items, &self.words, size);
+        for (self.words.items) |*wd| {
+            const k = chat_chip.atomOf(wd.s) orelse continue;
+            wd.w = if (k < self.ref_count) chat_chip.width(ts, self.refs[k].label, size) else 0;
+        }
+        self.text_w = breakWords(ts, &self.words, &self.lines, max_w, size);
     }
 
     pub fn deinitSteps(self: *Message, a: std.mem.Allocator) void {
@@ -159,10 +177,17 @@ pub fn wrap(a: std.mem.Allocator, ts: *ui.Typesetter, text: []const u8, words: *
 }
 
 /// `wrap` measured in another weight of the font (700 for bold text).
-pub fn wrapWeight(a: std.mem.Allocator, ts: *ui.Typesetter, text: []const u8, words: *std.ArrayListUnmanaged(ui.TextWord), lines: *std.ArrayListUnmanaged(ui.TextSpan), max_w: f32, size: f32, weight: u16) f32 {
+pub fn wrapWeight(a: std.mem.Allocator, ts: *ui.Typesetter, text: []const u8, list: *std.ArrayListUnmanaged(ui.TextWord), lines: *std.ArrayListUnmanaged(ui.TextSpan), max_w: f32, size: f32, weight: u16) f32 {
     const prev = ts.useWeight(weight);
     defer ts.restoreFace(prev);
-    words.clearRetainingCapacity();
+    splitWords(a, ts, text, list, size);
+    return breakWords(ts, list, lines, max_w, size);
+}
+
+/// Splits `text` into words measured at `size` (a paragraph's first word
+/// marks the break).
+fn splitWords(a: std.mem.Allocator, ts: *ui.Typesetter, text: []const u8, list: *std.ArrayListUnmanaged(ui.TextWord), size: f32) void {
+    list.clearRetainingCapacity();
     var para: usize = 0;
     var start: usize = 0;
     var i: usize = 0;
@@ -171,14 +196,17 @@ pub fn wrapWeight(a: std.mem.Allocator, ts: *ui.Typesetter, text: []const u8, wo
         var fields = std.mem.tokenizeAny(u8, text[start..i], " \t\r");
         var first = true;
         while (fields.next()) |f| {
-            words.append(a, .{ .s = f, .w = ts.width(f, size), .para = para > 0 and first }) catch {};
+            list.append(a, .{ .s = f, .w = ts.width(f, size), .para = para > 0 and first }) catch {};
             first = false;
         }
-        if (first and para > 0) words.append(a, .{ .s = "", .w = 0, .para = true }) catch {};
+        if (first and para > 0) list.append(a, .{ .s = "", .w = 0, .para = true }) catch {};
         para += 1;
         start = i + 1;
     }
-    ts.wrapInto(lines, words.items, ts.width(" ", size), max_w + 1, size);
+}
+
+fn breakWords(ts: *ui.Typesetter, list: *std.ArrayListUnmanaged(ui.TextWord), lines: *std.ArrayListUnmanaged(ui.TextSpan), max_w: f32, size: f32) f32 {
+    ts.wrapInto(lines, list.items, ts.width(" ", size), max_w + 1, size);
     var widest: f32 = 0;
     for (lines.items) |l| widest = @max(widest, l.w);
     return @min(widest, max_w);

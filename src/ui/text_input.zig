@@ -6,8 +6,31 @@ const lines_impl = @import("text_input/lines.zig");
 const paint = @import("text_input/paint.zig");
 const pointer = @import("text_input/pointer.zig");
 const editing = @import("text_input/editing.zig");
+const gpu = @import("../renderer.zig");
 
 pub const TextCallback = *const fn ([]const u8, ?*anyopaque) void;
+
+/// Inline atoms: a character of the Private Use Area from U+E000 to U+E0FF
+/// stands for something the app draws in the text, such as a chip. The
+/// input lays it out as one character `width` wide (caret, selection,
+/// Backspace and arrows treat it as one letter) and `paint` draws it.
+pub const atom_first: u21 = 0xE000;
+pub const atom_last: u21 = 0xE0FF;
+
+pub fn atomIndex(cp: u21) ?u8 {
+    if (cp < atom_first or cp > atom_last) return null;
+    return @intCast(cp - atom_first);
+}
+
+pub const Atoms = struct {
+    ctx: ?*anyopaque = null,
+    /// The atom's width in logical px at `font_sz`.
+    width: *const fn (ctx: ?*anyopaque, ts: *text_mod.Typesetter, index: u8, font_sz: f32) f32,
+    /// Draws the atom: its box in device px (x, top of the line, width,
+    /// line height), the text size (logical px), the scale and the clip
+    /// rectangle.
+    paint: *const fn (ctx: ?*anyopaque, rr: *gpu.Renderer, ts: *text_mod.Typesetter, index: u8, x: f32, y: f32, w: f32, h: f32, font_sz: f32, k: f32, clip: [4]f32) void,
+};
 
 pub const LineSpan = struct {
     start: usize,
@@ -39,6 +62,7 @@ pub const InputState = struct {
     placeholder: []const u8 = "",
     multiline: bool = true,
     min_rows: u16 = 1,
+    atoms: ?Atoms = null,
     submit_on_enter: bool = true,
     focused: bool = false,
     underwater_effect: bool = false,
@@ -102,6 +126,34 @@ pub const InputState = struct {
     pub const handleEvent = editing.handleEvent;
     pub const moveVertical = editing.moveVertical;
 
+    /// The advance of one character, an atom's width for an atom.
+    pub fn advance(self: *const InputState, ts: *text_mod.Typesetter, cp: u21, font_sz: f32) f32 {
+        if (self.atoms) |at| {
+            if (atomIndex(cp)) |i| return at.width(at.ctx, ts, i, font_sz);
+        }
+        return ts.charAdvance(cp, font_sz);
+    }
+
+    /// The width of a piece of the text, atoms included.
+    pub fn textWidth(self: *const InputState, ts: *text_mod.Typesetter, s: []const u8, font_sz: f32) f32 {
+        const at = self.atoms orelse return ts.width(s, font_sz);
+        var total: f32 = 0;
+        var run: usize = 0;
+        var i: usize = 0;
+        while (i < s.len) {
+            const len = @min(std.unicode.utf8ByteSequenceLength(s[i]) catch 1, s.len - i);
+            const cp = std.unicode.utf8Decode(s[i .. i + len]) catch 0xFFFD;
+            if (atomIndex(cp)) |idx| {
+                if (i > run) total += ts.width(s[run..i], font_sz);
+                total += at.width(at.ctx, ts, idx, font_sz);
+                run = i + len;
+            }
+            i += len;
+        }
+        if (run < s.len) total += ts.width(s[run..], font_sz);
+        return total;
+    }
+
     pub fn wrapWidth(self: *const InputState, inner_w: f32) f32 {
         return if (self.multiline) @max(1, inner_w - scrollbar_gutter) else @max(1, inner_w);
     }
@@ -140,7 +192,7 @@ pub const InputState = struct {
     pub fn autoGrowHeight(self: *const InputState, ts: *text_mod.Typesetter, e: *const element.Element, wrap_w: f32) f32 {
         const font_sz = if (e.used_size > 0) e.used_size else 16;
         const lh = lineHeightFor(ts, e);
-        const lines = @max(@as(usize, self.min_rows), countWrappedLines(ts, self.buf.items, font_sz, wrap_w, true));
+        const lines = @max(@as(usize, self.min_rows), countWrappedLines(self, ts, self.buf.items, font_sz, wrap_w, true));
         const st = &e.node.style;
         var h = @as(f32, @floatFromInt(lines)) * lh + st.padding.sum(1) + st.border.sum(1);
         if (st.min_height.unit == .px) h = @max(h, st.min_height.v);

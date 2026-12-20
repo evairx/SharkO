@@ -18,8 +18,68 @@ const unknown = "{\"ok\":false,\"error\":\"Unknown tool. Use a tool listed by to
 const not_run = "{\"ok\":false,\"error\":\"The editor did not answer the tool call.\"}";
 const ask_invalid = "{\"ok\":false,\"error\":\"request_user_input requires one to three questions, each with a question and non-empty options\"}";
 
+/// The calls of one model reply reach the server at the same time, on
+/// several connections (the CLI sends them together). They run one at a
+/// time, in the order of their JSON-RPC ids, which is the order the model
+/// wrote them: a shape meant to sit behind a text is drawn first. A call
+/// waits a moment after it arrives so the ones written before it can come in.
+pub const Order = struct {
+    mutex: std.Thread.Mutex = .{},
+    cond: std.Thread.Condition = .{},
+    waiting: [max_waiting]i64 = undefined,
+    n: usize = 0,
+    busy: bool = false,
+    settle_ns: u64 = 20 * std.time.ns_per_ms,
+
+    const max_waiting = 64;
+    const step_ns: u64 = 4 * std.time.ns_per_ms;
+
+    pub fn enter(self: *Order, id: i64) void {
+        self.mutex.lock();
+        defer self.mutex.unlock();
+        if (self.n < max_waiting) {
+            self.waiting[self.n] = id;
+            self.n += 1;
+        }
+        var timer = std.time.Timer.start() catch null;
+        while (true) {
+            const settled = if (timer) |*t| t.read() >= self.settle_ns else true;
+            if (!self.busy and settled and self.first(id)) break;
+            self.cond.timedWait(&self.mutex, step_ns) catch {};
+        }
+        self.remove(id);
+        self.busy = true;
+    }
+
+    pub fn leave(self: *Order) void {
+        self.mutex.lock();
+        self.busy = false;
+        self.mutex.unlock();
+        self.cond.broadcast();
+    }
+
+    fn first(self: *const Order, id: i64) bool {
+        for (self.waiting[0..self.n]) |other| {
+            if (other < id) return false;
+        }
+        return true;
+    }
+
+    fn remove(self: *Order, id: i64) void {
+        for (self.waiting[0..self.n], 0..) |other, i| {
+            if (other != id) continue;
+            self.waiting[i] = self.waiting[self.n - 1];
+            self.n -= 1;
+            return;
+        }
+    }
+};
+
+/// A call without a numeric id waits behind every numbered one.
+pub const no_order: i64 = std.math.maxInt(i64);
+
 pub const Gate = struct {
-    serial: std.Thread.Mutex = .{},
+    order: Order = .{},
     lock: std.Thread.Mutex = .{},
     target: ?*codex.Codex = null,
 
@@ -45,9 +105,14 @@ pub const Gate = struct {
     }
 
     pub fn run(self: *Gate, a: std.mem.Allocator, name: []const u8, arguments: []const u8) std.mem.Allocator.Error!Result {
+        return self.runOrdered(a, no_order, name, arguments);
+    }
+
+    /// Runs one call after the calls with a lower `order` (the JSON-RPC id).
+    pub fn runOrdered(self: *Gate, a: std.mem.Allocator, order: i64, name: []const u8, arguments: []const u8) std.mem.Allocator.Error!Result {
         const kind = kindOf(name) orelse return fail(a, unknown);
-        self.serial.lock();
-        defer self.serial.unlock();
+        self.order.enter(order);
+        defer self.order.leave();
         const engine = self.current() orelse return fail(a, refused);
         if (!engine.isBusy()) return fail(a, refused);
         return switch (kind) {
@@ -185,4 +250,31 @@ test "request_user_input refuses a question without options and an unknown tool 
     defer missing.deinit(a);
     try std.testing.expect(missing.is_error);
     try std.testing.expectEqualStrings(unknown, missing.text);
+}
+
+const Probe = struct {
+    order: *Order,
+    seen: *[3]i64,
+    count: *std.atomic.Value(usize),
+
+    fn go(self: Probe, id: i64) void {
+        self.order.enter(id);
+        const at = self.count.fetchAdd(1, .acq_rel);
+        self.seen[at] = id;
+        self.order.leave();
+    }
+};
+
+test "calls sent together run in the order the model wrote them" {
+    var order = Order{ .settle_ns = 200 * std.time.ns_per_ms };
+    var seen: [3]i64 = undefined;
+    var count = std.atomic.Value(usize).init(0);
+    const probe = Probe{ .order = &order, .seen = &seen, .count = &count };
+    const t3 = try std.Thread.spawn(.{}, Probe.go, .{ probe, 13 });
+    const t2 = try std.Thread.spawn(.{}, Probe.go, .{ probe, 12 });
+    const t1 = try std.Thread.spawn(.{}, Probe.go, .{ probe, 11 });
+    t1.join();
+    t2.join();
+    t3.join();
+    try std.testing.expectEqualSlices(i64, &.{ 11, 12, 13 }, &seen);
 }

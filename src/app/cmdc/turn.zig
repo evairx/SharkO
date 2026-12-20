@@ -59,6 +59,9 @@ pub const Job = struct {
     /// The dev console's copy of everything the CLI writes (null when the
     /// build has no dev tools).
     capture: ?*state.Capture,
+    /// The installed CLI refused the pinned model once: later turns of this
+    /// run start with the fallback instead of failing first.
+    model_missing: *std.atomic.Value(bool),
 
     pub fn deinit(self: *Job) void {
         self.install.deinit(self.a);
@@ -78,7 +81,7 @@ pub fn run(job: Job) void {
         finishEarly(owned.engine, outcome.msg_failed);
         return;
     };
-    var launch_with = Launch{};
+    var launch_with = Launch{ .model = if (owned.model_missing.load(.acquire)) model_fallback else model };
     var attempt: usize = 0;
     while (true) : (attempt += 1) {
         if (owned.guard.isCanceled()) {
@@ -230,7 +233,9 @@ fn supervise(job: *Job, child: *proc.Child, input: []u8, with: Launch, may_retry
     if (may_retry and failed and !events.hasOutput(job.engine)) {
         const said = [_][]const u8{ parsed.result.error_text orelse "", parsed.result.run_error orelse "", stderr };
         if (retryWith(with, &said)) |next| {
-            capture(job, label_run, if (!std.mem.eql(u8, next.model, with.model)) "el CLI no conoce el modelo 1214; uso DeepSeek V4.1 Flash (latest)" else "el modelo no acepta el esfuerzo de razonamiento; lo dejo por defecto");
+            const model_changed = !std.mem.eql(u8, next.model, with.model);
+            if (model_changed) job.model_missing.store(true, .release);
+            capture(job, label_run, if (model_changed) "el CLI no conoce el modelo 1214; uso DeepSeek V4.1 Flash (latest) en lo que queda de esta sesión" else "el modelo no acepta el esfuerzo de razonamiento; lo dejo por defecto");
             job.tail.clear();
             return next;
         }

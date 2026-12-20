@@ -247,7 +247,7 @@ src/app/
     app_state.zig     AppState: the stores for modes (docx, ppt, board), menus, chat, motion
     view.zig, scene.zig, topbar.zig, panel_anim.zig, effects.zig, fx.zig
                       Screens, the top bar / window pill, panels and effects
-    chat.zig, chat_log.zig, chat_list.zig, chat_actions.zig, chat_icons.zig, chat_refs.zig,
+    chat.zig, chat_log.zig, chat_list.zig, chat_actions.zig, chat_icons.zig, chat_refs.zig, chat_chip.zig,
     chat_fx.zig, chat_scroll.zig, attachments.zig, picker.zig
                       Chat sidebar, attachments and the native file picker. The messages are plain
                       data (`chat_log.zig`: text, files with a small decoded thumbnail, slide
@@ -295,13 +295,22 @@ src/app/
                       sidebar opens with the workspace (closing the slide strip). In dev builds
                       the dev console prints the RAM at each startup stage (`devtrace.ram`)
     chat_refs.zig     "Asistente" on a slide element's bar: every selected element becomes a chip
-                      in the message box (Tabler icon by kind and its text or "Imagen 2"); on send
-                      the prompt gets the user's text in `<user_message>` tags (their language),
-                      then a `<selected_elements>` block in English: an instruction to change only
-                      those elements and `{"selected_elements":[{"slide":N,"element":{...}}]}` with
-                      every property (`codex_deck_read.writeElement`). Everything the agent reads
-                      besides the user's own words is English. Codex receives it; for every
-                      other agent the dev console prints exactly what would be sent
+                      INSIDE the message text, at the caret ("hazlo como [Título] con la
+                      [Imagen 1]"). A chip is one Private Use character (U+E000 + slot): the
+                      text input lays it out as one letter as wide as the chip (`ui.InputAtoms`,
+                      set with `Element.atoms`), so arrows step over it and Backspace removes it;
+                      a slot whose character is gone leaves the message. The chip shows the
+                      element's own SVG drawing for an SVG element, the Tabler text icon for
+                      text, the Tabler photo icon for images (chat_chip.zig, shared with the
+                      bubble). On send (`compose`) the chips are numbered in the order the text
+                      names them: the bubble keeps them inline (atom k = the message's ref k,
+                      drawn by chat_list), the prompt gets "[element N]" in their place inside
+                      `<user_message>` tags (user's language), then a `<selected_elements>` block
+                      in English: an instruction to change only those elements and
+                      `{"selected_elements":[{"ref":N,"slide":N,"element":{...}}]}` with every
+                      property (`codex_deck_read.writeElement`). Copy gives "[label]"; undo puts
+                      text and chips back. Everything the agent reads besides the user's own
+                      words is English; the dev console prints exactly what is sent
     attachment_preview.zig
                       Composer attachment chip for the chat sidebar: a 24 px thumbnail (images and
                       SVG decoded once when attached, adopted by the image element) or the Tabler
@@ -653,15 +662,22 @@ the glue on the render thread.
   - The CLI's own tools (`codemode`, `search_tools`, reading files...) get no row in the chat; only
     the slide tools (rows added by the MCP server) and the plan show. `todo_write` and
     `update_plan` both set the plan; a turn that ends well shows every plan step completed.
-  - Slide edits keep Codex's beat (`codex_pace.zig`) also between MCP calls, which arrive one per
-    batch, and an edit for another slide first takes the editor there (`follow_ms`), so every
-    change lands in view.
-  - `AGENTS.md` (`cmdc/prompt.zig`) asks for one slide at a time, no codemode for the slides, a
-    short sentence before each group of edits, the plan updated after every step and no emoji.
+  - Slide edits keep Codex's beat (`codex_pace.zig`: 160 ms after an element edit, 320 ms after a
+    slide change) also between MCP calls, which arrive one per batch, and an edit for another
+    slide first takes the editor there (`follow_ms`, 260 ms), so every change lands in view.
+  - `AGENTS.md` (`cmdc/prompt.zig`) asks for one reply per slide with all of that slide's calls
+    together (each model round trip resends the whole conversation, so 80 single calls took most
+    of a turn), no codemode for the slides, a short sentence before each group of edits, the
+    plan updated at the start of every step and no emoji. The CLI runs a reply's calls at once;
+    the MCP server (`mcp/calls.zig` `Order`) runs them one at a time in JSON-RPC id order, which
+    is the order the model wrote them, so what sits behind is drawn first.
+  - If the installed CLI does not know `deepseek/deepseek-v4.1-flash-1214`, the first turn falls
+    back and the rest of the app run starts with the fallback (`Cmdc.model_missing`), without a
+    failed launch per turn.
 - **Dev console.** In dev builds every raw line the CLI writes during a turn (each stdout event
   line and its stderr), the command line and the message sent are printed under `[commandcode]`
-  (`state.Capture`, drained on the render thread by `cmdc_chat.pump`); a line over 6000 bytes is
-  cut with the count of bytes left out. Each turn keeps its CLI session id:
+  (`state.Capture`, drained on the render thread by `cmdc_chat.pump`), each with `[+N ms]` since
+  the turn started; a line over 6000 bytes is cut with the count of bytes left out. Each turn keeps its CLI session id:
   undo and regenerate resume it with `--resume` and `--fork-session` to cut the conversation back.
 - **Workspace.** `data\commandcode\` (under the build's data folder) holds the `AGENTS.md` the CLI
   reads and the `.mcp.json` that names the MCP server. The MCP token goes in the CLI's environment

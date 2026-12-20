@@ -347,9 +347,8 @@ pub fn buildWorkspaceView(a: std.mem.Allocator, state: *AppState) !*ui.Element {
         _ = try fx.presence(a, tile.item, &state.chat_file_visible[i], .flex, .{ .from_scale = 0.8, .enter = motion.springs.bouncy, .exit = motion.SpringConfig.of(0.18, 0) });
         chips[i] = tile.item;
     }
-    const ref_chips = try chat_refs.buildChips(a, state);
     const chips_row = try ui.div(a);
-    _ = chips_row.wFull().mb(4).flex().with(.{ .wrap = true }).gap(8).children(&(chips ++ ref_chips));
+    _ = chips_row.wFull().mb(4).flex().with(.{ .wrap = true }).gap(8).children(&chips);
     try ui.displayStore(a, chips_row, &state.composer_chips_any, .flex, .none);
 
     const sidebar_input = try ui.inputText(a);
@@ -360,6 +359,9 @@ pub fn buildWorkspaceView(a: std.mem.Allocator, state: *AppState) !*ui.Element {
         .on_change_fn(AppState.onChatInputChange, state)
         .on_submit_fn(AppState.onChatSubmit, state);
     state.sidebar_input = sidebar_input;
+    // Slide elements handed over with "Asistente" show as chips among the
+    // words, where the caret was.
+    chat_refs.attach(state, sidebar_input);
 
     const attach_icon_el = try ui.svg(a, chat_attach_icon_svg);
     _ = attach_icon_el.w(ui.px(17)).h(ui.px(17));

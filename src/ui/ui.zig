@@ -114,6 +114,9 @@ pub const TextWord = Element.Word;
 pub const TextSink = element.TextSink;
 pub const TextPointerKind = element.TextPointerKind;
 pub const requestFocus = @import("focus_request.zig").request;
+pub const InputAtoms = @import("text_input.zig").Atoms;
+pub const inputAtomIndex = @import("text_input.zig").atomIndex;
+pub const input_atom_first = @import("text_input.zig").atom_first;
 
 pub fn prepareImageThumbnail(a: std.mem.Allocator, source: []const u8, side: u32) !PreparedImage {
     return media_elem.Prepared.load(a, source, false, @max(side, 1), .square);

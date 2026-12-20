@@ -38,7 +38,7 @@ pub fn measure(self: *const InputState, ts: *text_mod.Typesetter, e: *const elem
             else => blk: {
                 if (!self.multiline) break :blk lh;
                 const wrap_w = self.wrapWidth(mw);
-                const lines = @max(@as(usize, self.min_rows), countWrappedLines(ts, self.buf.items, font_sz, wrap_w, true));
+                const lines = @max(@as(usize, self.min_rows), countWrappedLines(self, ts, self.buf.items, font_sz, wrap_w, true));
                 break :blk @as(f32, @floatFromInt(lines)) * lh;
             },
         };
@@ -103,8 +103,8 @@ pub fn draw(self: *InputState, rr: *gpu.Renderer, ts: *text_mod.Typesetter, e: *
             if (s0 >= ln.end and !(ln.start == ln.end and is_hard_nl and s0 == ln.start and s1 > ln.end)) continue;
             const a0 = @max(s0, ln.start);
             const a1 = @min(s1, ln.end);
-            const x0 = @min(ts.width(display_str[ln.start..a0], font_sz), wrap_w);
-            var x1 = @min(ts.width(display_str[ln.start..a1], font_sz), wrap_w);
+            const x0 = @min(self.textWidth(ts, display_str[ln.start..a0], font_sz), wrap_w);
+            var x1 = @min(self.textWidth(ts, display_str[ln.start..a1], font_sz), wrap_w);
             if (a1 == ln.end and is_hard_nl and s1 > ln.end) x1 = @min(x1 + 5, wrap_w);
             if (x1 > x0) {
                 const rx = @max(clip_x0, (xf.k * (origin_x + x0) + xf.tx) * s);
@@ -142,8 +142,8 @@ pub fn draw(self: *InputState, rr: *gpu.Renderer, ts: *text_mod.Typesetter, e: *
             const ln = self.lines.items[loc.line];
             const end_b = @min(byte_pos, ln.end);
             const prev_b = if (end_b > ln.start) prevCharBoundary(self.buf.items, end_b) else ln.start;
-            const x_prev = if (prev_b > ln.start) ts.width(self.buf.items[ln.start..prev_b], font_sz) else 0;
-            const x_end = if (end_b > ln.start) ts.width(self.buf.items[ln.start..end_b], font_sz) else x_prev;
+            const x_prev = if (prev_b > ln.start) self.textWidth(ts, self.buf.items[ln.start..prev_b], font_sz) else 0;
+            const x_end = if (end_b > ln.start) self.textWidth(ts, self.buf.items[ln.start..end_b], font_sz) else x_prev;
             const mid_x = @min((x_prev + x_end) * 0.5, wrap_w);
             const px = (xf.k * (origin_x + mid_x) + xf.tx) * s;
             const py = (xf.k * (origin_y + ly + lh * 0.5) + xf.ty) * s;
@@ -169,7 +169,7 @@ pub fn draw(self: *InputState, rr: *gpu.Renderer, ts: *text_mod.Typesetter, e: *
             if (ln.end > ln.start) {
                 const gx = (xf.k * origin_x + xf.tx) * s;
                 const gy = (xf.k * (origin_y + ly) + xf.ty) * s;
-                ts.drawLineClipped(rr, display_str[ln.start..ln.end], font_sz, lh, gx, gy, k, premul, clip_x0, clip_y0, clip_text_x1, clip_y1);
+                drawLine(self, rr, ts, display_str[ln.start..ln.end], font_sz, lh, gx, gy, k, premul, .{ clip_x0, clip_y0, clip_text_x1, clip_y1 }, is_empty);
             }
         }
     }
@@ -182,7 +182,7 @@ pub fn draw(self: *InputState, rr: *gpu.Renderer, ts: *text_mod.Typesetter, e: *
             if (!is_empty and line_idx < self.lines.items.len) {
                 const ln = self.lines.items[line_idx];
                 const end = @min(self.caret, ln.end);
-                if (end > ln.start) cx = ts.width(self.buf.items[ln.start..end], font_sz);
+                if (end > ln.start) cx = self.textWidth(ts, self.buf.items[ln.start..end], font_sz);
             }
             const nat_lh = safeLineHeight(ts, font_sz);
             const half_lead = @max(0, (lh - nat_lh) * 0.5);
@@ -208,4 +208,30 @@ pub fn draw(self: *InputState, rr: *gpu.Renderer, ts: *text_mod.Typesetter, e: *
         const ry = (xf.k * thumb_y + xf.ty) * s;
         rr.rect(rx, ry, scrollbar_width * k, thumb_h * k, (scrollbar_width * 0.5) * k, 0, sb_col, .{});
     }
+}
+
+/// One line of text, with the atoms drawn by the app between the runs of
+/// letters (device px).
+fn drawLine(self: *const InputState, rr: *gpu.Renderer, ts: *text_mod.Typesetter, str: []const u8, font_sz: f32, lh: f32, gx: f32, gy: f32, k: f32, col: gpu.Color, clip: [4]f32, placeholder: bool) void {
+    const at = self.atoms orelse return ts.drawLineClipped(rr, str, font_sz, lh, gx, gy, k, col, clip[0], clip[1], clip[2], clip[3]);
+    if (placeholder) return ts.drawLineClipped(rr, str, font_sz, lh, gx, gy, k, col, clip[0], clip[1], clip[2], clip[3]);
+    var x = gx;
+    var run: usize = 0;
+    var i: usize = 0;
+    while (i < str.len) {
+        const next = text_nav.nextCharBoundary(str, i);
+        const cp = text_nav.decodeCodepoint(str, i, next);
+        if (text_input.atomIndex(cp)) |idx| {
+            if (i > run) {
+                ts.drawLineClipped(rr, str[run..i], font_sz, lh, x, gy, k, col, clip[0], clip[1], clip[2], clip[3]);
+                x += ts.width(str[run..i], font_sz * k);
+            }
+            const aw = at.width(at.ctx, ts, idx, font_sz) * k;
+            if (x < clip[2] and x + aw > clip[0]) at.paint(at.ctx, rr, ts, idx, x, gy, aw, lh * k, font_sz, k, clip);
+            x += aw;
+            run = next;
+        }
+        i = next;
+    }
+    if (run < str.len) ts.drawLineClipped(rr, str[run..], font_sz, lh, x, gy, k, col, clip[0], clip[1], clip[2], clip[3]);
 }
