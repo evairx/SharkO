@@ -36,6 +36,10 @@ pub const Live = struct {
     /// The status shows under text already written (the agent went quiet
     /// to work): how much text there was then. New text takes it away.
     pause_at: ?usize = null,
+    /// When the text last grew: once it has been quiet a moment with the
+    /// turn still running, the status comes back under it on its own (the
+    /// agent may be writing its next edits, which arrive all at once).
+    grew_ns: i64 = 0,
 
     pub fn init(a: std.mem.Allocator) Live {
         return .{ .a = a };
@@ -68,6 +72,10 @@ fn setLive(state: *AppState, on: bool) void {
     }
 }
 
+/// How long the text may stay still, typed out, before the status shows
+/// under it while the turn runs.
+const quiet_ns: i64 = 900 * std.time.ns_per_ms;
+
 pub fn start(state: *AppState) void {
     const l = live(state);
     l.received.clearRetainingCapacity();
@@ -81,6 +89,7 @@ pub fn start(state: *AppState) void {
     l.gen = state.codex_ui.engine.reply_gen;
     l.clock.reset();
     l.turn_started_ns = w.clockNow();
+    l.grew_ns = l.turn_started_ns;
     chat.replaceLastChat(state, "");
     setLive(state, true);
     setStatus(state, status_mod.label_thinking);
@@ -104,6 +113,14 @@ pub fn pauseStatus(state: *AppState, label: []const u8) void {
     l.status.setLabel(label);
     l.status_on = true;
     l.pause_at = l.received.items.len;
+}
+
+/// The label the status takes if it comes back on its own (the agent went
+/// quiet while writing): says nothing new while the status shows.
+pub fn quietLabel(state: *AppState, label: []const u8) void {
+    const l = live(state);
+    if (l.status_on) return;
+    l.status.setLabel(label);
 }
 
 pub fn showText(state: *AppState, text: []const u8) void {
@@ -213,7 +230,10 @@ pub fn sync(state: *AppState) void {
         l.pause_at = null;
         m.setText(state.a, "");
     }
-    if (e.reply.items.len > l.received.items.len) l.received.appendSlice(l.a, e.reply.items[l.received.items.len..]) catch {};
+    if (e.reply.items.len > l.received.items.len) {
+        l.received.appendSlice(l.a, e.reply.items[l.received.items.len..]) catch {};
+        l.grew_ns = w.clockNow();
+    }
     l.heading_len = e.heading_len;
     @memcpy(l.heading[0..e.heading_len], e.heading[0..e.heading_len]);
 }
@@ -240,6 +260,13 @@ pub fn frame(state: *AppState) void {
     }
     if (l.status_on and l.pause_at == null) return;
     const total = l.received.items.len;
+    // Nothing new for a moment and everything typed out, with the turn
+    // still running: the status shows under the text, never a still chat.
+    if (!l.status_on and !l.stream_done and total > 0 and l.shown_bytes == total and now - l.grew_ns > quiet_ns) {
+        l.started_ns = now;
+        l.status_on = true;
+        l.pause_at = total;
+    }
     if (l.shown_bytes < total) {
         l.shown = status_mod.revealStep(l.shown, @floatFromInt(total), dt);
         const end = status_mod.utf8Floor(l.received.items, @intFromFloat(l.shown));

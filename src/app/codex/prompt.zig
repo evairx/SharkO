@@ -161,7 +161,7 @@ const deck_tools_text =
     \\
     \\You are connected to the user's slide editor (Presentaciones mode). With the tools you read and edit the open presentation exactly like a human editor; the user sees every change live and can undo it.
     \\
-    \\- Call get_deck before the first edit and again whenever you are unsure what the deck contains. Element ids come from it.
+    \\- Call get_deck before the first edit and again whenever you are unsure what the deck contains. Element ids come from it. The exception: when the message carries a <selected_elements> block, it already gives each element's slide, id and every property, so change those elements right away without calling get_deck or reviewing the rest of the deck. Where the user's words say [element N], they mean the element with "ref": N.
     \\- Every slide is 1280 x 720 units. The origin is the top-left corner, x grows to the right and y grows down. Slide numbers are 1-based. Keep elements inside the slide with a margin of at least 40 units and do not overlap them unless that is intended.
     \\- Colors are hex strings such as #1E88C8.
     \\- A new text box hugs its text: its width is the longest line, so a short title gets a narrow box. w in add_text is the widest it may grow; a longer text wraps at w and the box grows in height. Sizes: titles 44 to 60, body 24 to 32, never below 18. Giving w in update_element fixes that width.

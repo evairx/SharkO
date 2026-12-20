@@ -83,6 +83,18 @@ const deck_fast: f32 = 2400;
 const deck_squeeze: f32 = 0.05;
 const deck_lift: f32 = 3;
 
+/// Room at the bar's left kept for the back arrow and the slides chip: a
+/// chat wide enough to push the deck pill into it (the chat pulled to the
+/// whole window) fades the pill out over `deck_fade`, since the slides it
+/// works on are behind the chat then.
+const deck_left_room: f32 = 140;
+const deck_fade: f32 = 60;
+
+pub fn deckOpacity(x: f32, bar_left: f32) f32 {
+    const t = std.math.clamp((x - (bar_left + deck_left_room)) / deck_fade, 0, 1);
+    return @round(motion.ease(.power2_out, t) * 255) / 255;
+}
+
 /// Where the deck pill rests (left edge, window px): next to the window pill,
 /// or left of the chat when that is further left.
 pub fn deckLeft(pill_left: f32, deck_w: f32, win_right: f32, chat_w: f32) f32 {
@@ -205,8 +217,9 @@ pub const TopBar = struct {
             .x = @round((x - br.x) * 2) / 2,
             .y = @round(-deck_lift * pace * 4) / 4,
             .scale = 1 - deck_squeeze * pace,
+            .opacity = deckOpacity(x, br.x),
         };
-        if (m.x == self.deck_applied.x and m.y == self.deck_applied.y and m.scale == self.deck_applied.scale and self.deck_applied.move) return;
+        if (m.x == self.deck_applied.x and m.y == self.deck_applied.y and m.scale == self.deck_applied.scale and m.opacity == self.deck_applied.opacity and self.deck_applied.move) return;
         self.deck_applied = m;
         self.deck_motion.set(m);
     }

@@ -266,7 +266,7 @@ src/app/
                       with a circle, a dot or a check per item; question steps are kept but not
                       drawn, the question card shows them), then the answer, with copy,
                       regenerate and the time under it. While it works the
-                      shimmering status sits last ("Pensando", "Editando" or the heading of the
+                      shimmering status sits last ("Pensando", "Trabajando", "Editando" or the heading of the
                       model's reasoning summary) with the seconds since the turn started. Steps
                       are agent-agnostic data in `chat_log.zig`, so other agents fill the same
                       rows. Relative times are short: "hace 5 s", "hace 14 m", "hace 2 h",
@@ -311,6 +311,13 @@ src/app/
                       property (`codex_deck_read.writeElement`). Copy gives "[label]"; undo puts
                       text and chips back. Everything the agent reads besides the user's own
                       words is English; the dev console prints exactly what is sent
+    chat_resize.zig   The chat sidebar's left edge: drag to resize from 300 px up to half the
+                      window; pulled 56 px past half it glides (spring) to the whole window and
+                      follows the window's width, pulled back under that it returns to half;
+                      pulled far right it closes. The messages and the message box keep to one
+                      column `chat_content_max` (760 px) wide, centered when the chat is wider
+                      (`chat_list.column`), like the Codex app; the deck pill fades out when the
+                      chat pushes it into the bar's left (`topbar.deckOpacity`)
     attachment_preview.zig
                       Composer attachment chip for the chat sidebar: a 24 px thumbnail (images and
                       SVG decoded once when attached, adopted by the image element) or the Tabler
@@ -655,10 +662,14 @@ the glue on the render thread.
   turn like a Codex turn, questions and failures included. To feel like Codex:
   - Text before a tool call, and text of an earlier round with the model (`message_start`,
     `model_request_start`, `thinking_start`), becomes a note, so two rounds never glue together.
-  - The CLI does not stream a tool call while the model writes it: after 1.2 s with nothing on
-    stdout following text (`proc.Lines.poll`), the status ("Pensando" and its seconds) shows under
-    that text (`codex_live.pauseStatus`) until new text arrives. The text stays open, so a final
-    answer still ends the turn as the answer.
+  - The status says what the model really does: "Pensando" (or its reasoning's heading) only
+    between `thinking_start` and `thinking_end`, "Trabajando" (`Phase.working`) while it is busy
+    without reasoning (the turn starting, a new round, writing its tool calls), "Editando" while
+    the slide edits land. The CLI does not stream a tool call while the model writes it: after
+    1.2 s with nothing on stdout following text (`proc.Lines.poll`) the phase is `working`, and
+    for every agent `codex_live.frame` brings the status back under text that has been typed out
+    and still for 0.9 s while the turn runs, so the chat never sits still. The text stays open,
+    so a final answer still ends the turn as the answer.
   - The CLI's own tools (`codemode`, `search_tools`, reading files...) get no row in the chat; only
     the slide tools (rows added by the MCP server) and the plan show. `todo_write` and
     `update_plan` both set the plan; a turn that ends well shows every plan step completed.
@@ -680,7 +691,11 @@ the glue on the render thread.
   the turn started; a line over 6000 bytes is cut with the count of bytes left out. Each turn keeps its CLI session id:
   undo and regenerate resume it with `--resume` and `--fork-session` to cut the conversation back.
 - **Workspace.** `data\commandcode\` (under the build's data folder) holds the `AGENTS.md` the CLI
-  reads and the `.mcp.json` that names the MCP server. The MCP token goes in the CLI's environment
+  reads, the `.mcp.json` that names the MCP server and `.commandcode\settings.json`, project
+  settings that only runs in this folder read: they deny the CLI's own web tools (`web_search`,
+  `web_fetch`; deny rules win over `--yolo`), so it browses nothing until the app offers its own
+  browser over MCP. A message with `<selected_elements>` gets its own app context and AGENTS.md
+  rule: edit those elements right away from the slide and data given, without `get_deck`. The MCP token goes in the CLI's environment
   only; no file holds it.
 - **Process.** The CLI runs in a Windows job object, so it ends with the app.
 - **MCP server.** HTTP on `127.0.0.1`, on a port chosen at start, with a token per run. Slide tool

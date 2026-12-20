@@ -299,6 +299,11 @@ pub const chat_send_hover_bg: u32 = 0xFF1B9BD0;
 
 pub const chat_list_pad_top: f32 = 24 + topbar.height;
 pub const chat_list_pad_bottom: f32 = 14;
+/// The message box's side padding in the sidebar.
+pub const chat_footer_side: f32 = 16;
+/// The widest the chat's column gets (messages and message box): a wider
+/// chat (pulled to the whole window) centers it, like the Codex app.
+pub const chat_content_max: f32 = 760;
 /// The list draws nothing above this line (under the top bar's pill): the
 /// canvas clips there itself, so no band of its own covers the sidebar.
 pub const chat_list_mask_h: f32 = topbar.height;
@@ -386,7 +391,7 @@ pub fn buildWorkspaceView(a: std.mem.Allocator, state: *AppState) !*ui.Element {
         .children(&.{ attach_btn, send_btn });
 
     const chat_box = try ui.div(a);
-    _ = chat_box.wFull().p4(12, 14, 14, 14).flexCol().gap(10).rounded(18)
+    _ = chat_box.wFull().maxW(ui.px(chat_content_max)).p4(12, 14, 14, 14).flexCol().gap(10).rounded(18)
         .bgColor(ui.rgba(chat_box_bg)).border(1, chat_box_border)
         .focus_within_of(&.{.{ .border = ui.border(1, chat_box_focus_border) }})
         .children(&.{ chips_row, sidebar_input, actions });
@@ -396,9 +401,10 @@ pub fn buildWorkspaceView(a: std.mem.Allocator, state: *AppState) !*ui.Element {
     state.questions.input = sidebar_input;
     state.questions.placeholder = chat_placeholder_text;
     const question_card = try agent_questions.build(a, &state.questions);
+    _ = question_card.maxW(ui.px(chat_content_max));
 
     const chat_footer = try ui.div(a);
-    _ = chat_footer.wFull().flexShrink(0).p4(8, 16, 16, 16).flexCol().children(&.{ question_card, chat_box });
+    _ = chat_footer.wFull().flexShrink(0).p4(8, chat_footer_side, 16, chat_footer_side).flexCol().itemsCenter().children(&.{ question_card, chat_box });
 
     const body = try ui.div(a);
     const chat_handle = try chat_resize.build(a, &state.top_bar, body);

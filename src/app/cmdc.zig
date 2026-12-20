@@ -140,6 +140,8 @@ pub const Cmdc = struct {
         self.tail.clear();
         self.capture.begin();
         engine.beginTurn();
+        // Until the model reasons, the status says "Trabajando".
+        engine.setPhase(.working);
         self.turn_running.store(true, .release);
         self.turn_thread = std.Thread.spawn(.{}, turn.run, .{job}) catch {
             self.turn_running.store(false, .release);
