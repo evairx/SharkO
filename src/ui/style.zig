@@ -20,6 +20,10 @@ pub const Glass = struct {
     /// what is behind (from a mip chain of the backdrop), no refraction or
     /// sheen. 0 = the glass card's own ring blur and light.
     frost: f32 = 0,
+    /// Frosted only: the left and right sides fade over this many px, tint
+    /// and blur together, down to the clear scene behind (developer,
+    /// 2026-12-20: "que termine sin blur").
+    feather_x: f32 = 0,
 };
 pub const LineHeight = struct {
     kind: enum { normal, mult, px } = .normal,

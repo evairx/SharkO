@@ -158,7 +158,7 @@ pub fn drawBox(rr: *gpu.Renderer, e: *element.Element, b: layout.Rect, xf: inter
             const bh_px = b.h * k;
             const fill = e.bg_color.premul();
             const bord = if (has_border) e.border_color.premul() else gpu.Color{};
-            rr.glassCardEx(bx, by, bw_px, bh_px, scaleRadii(e.radius, k), if (has_border) e.border_width * k else 0, fill, bord, gl.blur * k, gl.specular, gl.frost);
+            rr.glassCardEx(bx, by, bw_px, bh_px, scaleRadii(e.radius, k), if (has_border) e.border_width * k else 0, fill, bord, gl.blur * k, gl.specular, gl.frost, gl.feather_x * k);
             if (has_out) {
                 const ow = e.outline_width;
                 const ox = (xf.k * b.x + xf.tx - ow * xf.k) * s;

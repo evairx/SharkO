@@ -100,7 +100,7 @@ test "DX11 frosted glass blurs a hard edge smoothly from the backdrop's mips" {
     renderer.begin(128, 64, 1);
     renderer.clearColor(.{ .r = 0.02, .g = 0.08, .b = 0.14, .a = 1 });
     renderer.rect(0, 0, 64, 64, 0, 0, .{ .r = 0.9, .g = 0.9, .b = 0.9, .a = 1 }, .{});
-    renderer.glassCardEx(0, 0, 128, 64, .{}, 0, .{ .r = 0.016 * 0.2, .g = 0.082 * 0.2, .b = 0.141 * 0.2, .a = 0.2 }, .{}, 24, 0, 1);
+    renderer.glassCardEx(0, 0, 128, 64, .{}, 0, .{ .r = 0.016 * 0.2, .g = 0.082 * 0.2, .b = 0.141 * 0.2, .a = 0.2 }, .{}, 24, 0, 1, 0);
     try backend.drawFrame(&renderer);
 
     const pixels = try readBackBuffer(&backend, std.testing.allocator, 128, 64);

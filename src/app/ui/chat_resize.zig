@@ -29,6 +29,8 @@ pub const glass_tint: u32 = 0x8C041524;
 pub const glass_blur: f32 = 44;
 pub const glass_specular: f32 = 0;
 pub const glass_frost: f32 = 1;
+/// How wide each side of the glass fades to the clear ocean.
+pub const glass_feather: f32 = 120;
 const glass_cfg = motion.SpringConfig.of(0.38, 0);
 
 const State = struct {

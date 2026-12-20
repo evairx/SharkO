@@ -329,13 +329,17 @@ src/app/
                       window; pulled 56 px past half it glides (spring) to the whole window and
                       follows the window's width, pulled back under that it returns to half;
                       pulled far right it closes. At the whole window the chat turns to frosted
-                      glass over its column only (the message box's width, centered, its sides
-                      melted by a wide soft shadow; `glass_tint` at 55% over a smooth 44 px
-                      blur; the solid backing fades out), the modes' layer
+                      glass over its column only (the message box's width, centered; its sides
+                      fade over 120 px, tint and blur together, to the clear ocean,
+                      `Glass.feather_x`; `glass_tint` at 55% over a smooth 44 px blur; the solid
+                      backing fades out), the modes' layer
                       (slide, document, board) fades out behind it so only the ocean and its
                       sharks show (`attachModes`, eased on the glass as the chat reaches the
-                      whole window), the user's bubble and the message box take the
-                      top bar's navy (`topbar.pill_bg`), and opening or closing the chat there
+                      whole window), the user's bubble takes the
+                      top bar's navy (`topbar.pill_bg`) and the message box turns into the Codex
+                      desktop app's (taller, sea blue, with the strip naming the mode tucked
+                      behind its top edge; the openai/codex repository has only the terminal
+                      client, so it follows a picture of the desktop app), and opening or closing the chat there
                       is a fade, not a slide (`panel_anim.Panel.fade_only`). Frosted glass (`style.Glass.frost`) is a gaussian of 5x5
                       taps on a mip of the backdrop (the DX11 backdrop copy has a mip chain,
                       rebuilt with GenerateMips for frosted quads), and every repaint that meets

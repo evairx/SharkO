@@ -42,6 +42,17 @@ const ready_fg: u32 = 0xFF041524;
 const stop_bg: u32 = 0xB80C4470;
 const stop_hover_bg: u32 = 0xCC125488;
 const stop_fg: u32 = 0xFFFFFFFF;
+/// With the chat at the whole window the box is the Codex desktop app's
+/// (developer, 2026-12-20, from a picture of it: the openai/codex repository
+/// holds the terminal client, not the desktop app): taller, sea blue in
+/// place of its grey, with the context strip tucked behind its top edge.
+const full_box_bg: u32 = 0xFF103A5E;
+const strip_bg: u32 = 0xFF0B2C4A;
+const strip_text: u32 = 0xFF9DC0DA;
+const strip_h: f32 = 38;
+const strip_tuck: f32 = 16;
+const strip_inset: f32 = 18;
+const full_extra_h: f32 = 22;
 const ring_pad: f32 = 3;
 const ring_thick: f32 = 2;
 const ring_turn_s: f32 = 1.1;
@@ -80,6 +91,11 @@ const Send = struct {
     /// chat fills the window.
     box: ui.Store(ui.Motion),
     box_glass: f32 = -1,
+    /// The Codex context strip over the box, and the box's extra height,
+    /// both shown only with the chat at the whole window.
+    strip: ui.Store(ui.Motion),
+    strip_size: ui.Store(f32),
+    extra_size: ui.Store(f32),
 };
 
 var send: ?*Send = null;
@@ -161,7 +177,11 @@ fn stepFn(raw: *anyopaque, dt: f32, _: i64) bool {
     const box_moving = g != s.box_glass;
     if (box_moving) {
         s.box_glass = g;
-        s.box.set(.{ .bg = mix(box_bg, topbar.pill_bg, g) });
+        const e = motion.ease(.power2_out, g);
+        s.box.set(.{ .bg = mix(box_bg, full_box_bg, g) });
+        s.strip.set(.{ .opacity = e, .y = 8 * (1 - e) });
+        s.strip_size.set(@round(strip_h * e));
+        s.extra_size.set(@round(full_extra_h * e));
     }
 
     var moving = s.ready.step(dt) or box_moving;
@@ -200,6 +220,43 @@ fn onClick(ctx: ?*anyopaque) void {
     AppState.onChatSend(state);
 }
 
+const presentation_svg =
+    \\<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4l18 0" /><path d="M4 4v10a2 2 0 0 0 2 2h12a2 2 0 0 0 2 -2v-10" /><path d="M12 16l0 4" /><path d="M9 20l6 0" /><path d="M8 12l3 -3l2 2l3 -3" /></svg>
+;
+const file_text_svg =
+    \\<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3v4a1 1 0 0 0 1 1h4" /><path d="M17 21h-10a2 2 0 0 1 -2 -2v-14a2 2 0 0 1 2 -2h7l5 5v11a2 2 0 0 1 -2 2z" /><path d="M9 9l1 0" /><path d="M9 13l6 0" /><path d="M9 17l6 0" /></svg>
+;
+const board_svg =
+    \\<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2z" /><path d="M4 9h8" /><path d="M12 15h8" /><path d="M12 4v16" /></svg>
+;
+
+/// One item of the context strip: an icon and its name, shown in its mode.
+fn stripItem(a: std.mem.Allocator, svg_src: []const u8, label: []const u8, shown: *ui.Store(bool)) !*ui.Element {
+    const icon = try ui.svg(a, svg_src);
+    _ = icon.w(ui.px(16)).h(ui.px(16)).flexShrink(0).with(.{ .pointer = false });
+    const text = try ui.textNode(a, label);
+    _ = text.fontSize(13.5).colorHex(strip_text);
+    const item = try ui.div(a);
+    _ = item.flex().itemsCenter().gap(8).colorHex(strip_text).children(&.{ icon, text });
+    try ui.displayStore(a, item, shown, .flex, .none);
+    return item;
+}
+
+/// The strip tucked behind the box's top edge, as in the Codex desktop app:
+/// it says where the agent works (the slides, the document or the board).
+fn buildStrip(a: std.mem.Allocator, state: *AppState) !*ui.Element {
+    const strip = try ui.div(a);
+    _ = strip.absolute().top(0).left(strip_inset).right(strip_inset).h(ui.px(strip_h + strip_tuck)).p4(10, 18, 0, 18).flex().gap(20)
+        .with(.{ .radius = .{ .tl = 18, .tr = 18, .br = 0, .bl = 0 } })
+        .bgColor(ui.rgba(strip_bg)).passThrough().with(.{ .pointer = false })
+        .children(&.{
+        try stripItem(a, presentation_svg, "Presentación", &state.is_ppt),
+        try stripItem(a, file_text_svg, "Documento", &state.is_docx),
+        try stripItem(a, board_svg, "Pizarra", &state.is_board),
+    });
+    return strip;
+}
+
 fn glyph(a: std.mem.Allocator, source: []const u8, store: *ui.Store(ui.Motion)) !*ui.Element {
     const icon = try ui.svg(a, source);
     _ = icon.absolute().inset(0).w(ui.px(icon_size)).h(ui.px(icon_size)).with(.{ .pointer = false });
@@ -228,6 +285,9 @@ pub fn build(a: std.mem.Allocator, state: *AppState, chips_row: *ui.Element, inp
         .stop = ui.stores(ui.Motion, a, .{ .opacity = 0, .scale = 0.55 }),
         .ring_on = ui.stores(bool, a, false),
         .box = ui.stores(ui.Motion, a, .{ .bg = ui.rgba(box_bg) }),
+        .strip = ui.stores(ui.Motion, a, .{ .opacity = 0 }),
+        .strip_size = ui.stores(f32, a, 0),
+        .extra_size = ui.stores(f32, a, 0),
     };
 
     const glyphs = try ui.div(a);
@@ -256,14 +316,28 @@ pub fn build(a: std.mem.Allocator, state: *AppState, chips_row: *ui.Element, inp
     _ = row.wFull().flex().itemsCenter().with(.{ .justify = .space_between }).children(&.{ plus, btn_slot });
 
     _ = input.px(6);
+    // Room the box gains at the whole window, Codex-tall.
+    const extra = try ui.div(a);
+    _ = extra.wFull().h(ui.px(0)).flexShrink(0).with(.{ .pointer = false });
+    try ui.heightStore(a, extra, &s.extra_size);
     const box = try ui.div(a);
     _ = box.wFull().maxW(ui.px(max_w)).p4(12, 10, 10, 10).flexCol().gap(6).rounded(box_radius)
         .bgColor(ui.rgba(box_bg)).border(1, box_border)
         .with(.{ .shadow = .{ .offset_x = 0, .offset_y = 10, .blur = 30, .spread = -8, .color = .{ .r = 0, .g = 0.02, .b = 0.06, .a = 0.45 } } })
         .focus_within_of(&.{.{ .border = ui.border(1, box_focus_border) }})
-        .children(&.{ chips_row, input, row });
+        .children(&.{ chips_row, input, extra, row });
     try ui.motionStore(a, box, &s.box);
-    return box;
+
+    // The strip lies behind the box (drawn first), its foot tucked under
+    // the box's top edge; the room above the box opens with it.
+    const strip = try buildStrip(a, state);
+    try ui.motionStore(a, strip, &s.strip);
+    const strip_room = try ui.div(a);
+    _ = strip_room.wFull().h(ui.px(0)).flexShrink(0).with(.{ .pointer = false });
+    try ui.heightStore(a, strip_room, &s.strip_size);
+    const wrap = try ui.div(a);
+    _ = wrap.relative().wFull().maxW(ui.px(max_w)).flexCol().children(&.{ strip, strip_room, box });
+    return wrap;
 }
 
 test "the send button wakes up only with something to send" {

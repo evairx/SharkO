@@ -39,7 +39,15 @@
             float3 fBord = fBordA > 0.001 ? (i.border.rgb / fBordA) : fBody;
             float fMask = saturate(outerCov - innerCov);
             float3 fRgb = lerp(fBody, lerp(fBody, fBord, fBordA), fMask / max(outerCov, 0.0001));
-            return float4(fRgb * outerCov, outerCov);
+            // extra.w: the sides fade out over that many px, tint and blur
+            // together, so the clear scene shows through at the very edge.
+            float fCov = outerCov;
+            if (i.extra.w > 0.5) {
+                float side = i.size.x - abs(i.local.x);
+                float f = saturate(side / i.extra.w);
+                fCov *= f * f * (3.0 - 2.0 * f);
+            }
+            return float4(fRgb * fCov, fCov);
         }
 
         float edgeBend = smoothstep(-16.0, 0.0, dist);
