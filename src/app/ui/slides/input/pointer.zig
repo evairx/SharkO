@@ -52,7 +52,7 @@ fn down(s: *SlidesState, x: f32, y: f32, shift: bool, clicks: u8) void {
         s.clearSelection();
     }
     d.marquee_add = shift;
-    d.marquee = geom.normBox(d.start, d.start);
+    d.marquee = geom.clampBox(geom.normBox(d.start, d.start), s.doc.canvas_w, s.doc.canvas_h);
     d.mode = .marquee;
     s.touch();
 }

@@ -31,7 +31,11 @@ fn changed(ctx: ?*anyopaque) void {
 }
 
 fn fit(ctx: ?*anyopaque, e: *model.Element) void {
-    text_layout.fitHeight(of(ctx), e);
+    text_layout.fit(of(ctx), e);
+}
+
+fn fitWithin(ctx: ?*anyopaque, e: *model.Element, max_w: f32) bool {
+    return text_layout.fitWithin(of(ctx), e, max_w);
 }
 
 fn goTo(ctx: ?*anyopaque, index: usize) void {
@@ -83,6 +87,7 @@ pub fn execute(state: *AppState, calls: []const wire.Call, scope: []const tools.
             .record = record,
             .changed = changed,
             .fit = fit,
+            .fit_within = fitWithin,
             .go_to = goTo,
             .deselect = deselect,
             .select = select,

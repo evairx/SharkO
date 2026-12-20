@@ -421,17 +421,78 @@ pub fn hit(l: *const Layout, x: f32, y: f32) u32 {
     return ln.end;
 }
 
-pub fn fitHeight(s: *SlidesState, e: *model.Element) void {
-    const sl = s.slide() orelse return;
+/// The widest an auto-width text box grows by itself before it wraps (the
+/// slide less an 80 px margin on each side).
+pub const auto_max_w: f32 = model.canvas_w - 160;
+
+/// Fits an element to its content: an auto-width text box hugs its longest
+/// line (as in Canva), then an auto-height text box or a table grows to fit.
+pub fn fit(s: *SlidesState, e: *model.Element) void {
+    _ = fitWithin(s, e, auto_max_w);
+}
+
+/// `fit` with an auto-width box allowed to grow up to `max_w`. Returns true
+/// when its text needed more than that and wraps there.
+pub fn fitWithin(s: *SlidesState, e: *model.Element, max_w: f32) bool {
+    const sl = s.slide() orelse return false;
     switch (e.body) {
         .text => |*t| {
-            if (!t.auto_height) return;
-            const l = forElement(s, sl, e, null) orelse return;
+            const wrapped = if (t.auto_width) fitWidth(s, sl, e, t, max_w) else false;
+            if (!t.auto_height) return wrapped;
+            const l = forElement(s, sl, e, null) orelse return wrapped;
             e.h = @max(l.height, 4);
+            return wrapped;
         },
         .table => |*t| fitTable(s, sl, e, t),
         else => {},
     }
+    return false;
+}
+
+/// The width a laid-out text needs: its longest line, trailing spaces
+/// included (the caret sits after them while typing), and the biggest size
+/// on it (an empty box keeps room for the caret). `wrapped` says a line
+/// broke because it was too long, not at a newline.
+pub const Natural = struct { w: f32 = 0, size: f32 = 0, wrapped: bool = false };
+
+pub fn natural(l: *const Layout) Natural {
+    var out: Natural = .{};
+    const lines = l.lines.items;
+    for (lines, 0..) |ln, i| {
+        var run: f32 = ln.indent;
+        for (l.glyphs.items[ln.first .. ln.first + ln.count]) |g| run += g.adv;
+        out.w = @max(out.w, run);
+        out.size = @max(out.size, ln.size);
+        if (i + 1 < lines.len and lines[i + 1].start == ln.end) out.wrapped = true;
+    }
+    return out;
+}
+
+/// The box width for a natural width: 2 px of slack so the same glyphs never
+/// wrap, at least room for the caret, at most `max_w`.
+pub fn hugWidth(n: Natural, max_w: f32) f32 {
+    const least = @max(n.size * 0.6, 4);
+    return @min(@max(@ceil(n.w) + 2, least), @max(max_w, least));
+}
+
+fn fitWidth(s: *SlidesState, sl: *const model.Slide, e: *model.Element, t: *const model.Text, max_w: f32) bool {
+    const old_w = e.w;
+    e.w = @max(max_w, 1);
+    const l = forElement(s, sl, e, null) orelse {
+        e.w = old_w;
+        return false;
+    };
+    const n = natural(l);
+    const nw = hugWidth(n, max_w);
+    // The edge the text is aligned to stays put: a left text grows to the
+    // right, a centered one on both sides, a right one to the left.
+    switch (t.@"align") {
+        .center => e.x += (old_w - nw) / 2,
+        .right => e.x += old_w - nw,
+        else => {},
+    }
+    e.w = nw;
+    return n.wrapped;
 }
 
 fn fitTable(s: *SlidesState, sl: *const model.Slide, e: *model.Element, t: *model.Table) void {
@@ -473,4 +534,28 @@ test "a soft-wrapped line ends at its own last glyph" {
     });
     try std.testing.expectEqual(@as(f32, 15), xIn(&l, l.lines.items[0], 2));
     try std.testing.expectEqual(@as(f32, 0), xIn(&l, l.lines.items[1], 2));
+}
+
+test "an auto-width box hugs its longest line, keeps room for the caret and stops at the cap" {
+    const a = std.testing.allocator;
+    var l: Layout = .{};
+    defer l.deinit(a);
+    try l.glyphs.appendSlice(a, &.{
+        .{ .byte = 0, .cp = 'H', .x = 0, .adv = 20.4 },
+        .{ .byte = 1, .cp = 'i', .x = 20.4, .adv = 8 },
+        .{ .byte = 2, .cp = ' ', .x = 28.4, .adv = 9 },
+        .{ .byte = 4, .cp = 'X', .x = 0, .adv = 22 },
+    });
+    try l.lines.appendSlice(a, &.{
+        .{ .start = 0, .end = 3, .first = 0, .count = 3, .size = 36 },
+        .{ .start = 4, .end = 5, .first = 3, .count = 1, .size = 36 },
+    });
+    const n = natural(&l);
+    try std.testing.expectApproxEqAbs(@as(f32, 37.4), n.w, 0.001);
+    try std.testing.expect(!n.wrapped);
+    try std.testing.expectEqual(@as(f32, 40), hugWidth(n, 1120));
+    try std.testing.expectEqual(@as(f32, 30), hugWidth(n, 30));
+    try std.testing.expectApproxEqAbs(@as(f32, 21.6), hugWidth(.{ .w = 0, .size = 36 }, 1120), 0.001);
+    l.lines.items[1].start = 3;
+    try std.testing.expect(natural(&l).wrapped);
 }

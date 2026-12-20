@@ -41,6 +41,7 @@ const pop_cfg = motion.SpringConfig.of(0.42, 0.28);
 const hover_cfg = motion.SpringConfig.of(0.2, 0);
 pub const reveal_open_cfg = motion.SpringConfig.of(0.32, 0);
 pub const reveal_close_cfg = motion.SpringConfig.of(0.26, 0);
+const worked_in_cfg = motion.SpringConfig.of(0.38, 0);
 
 pub const Message = struct {
     agent: bool,
@@ -65,6 +66,9 @@ pub const Message = struct {
     /// 0..1: it takes room only while it shows, so the reply below glides
     /// up when it hides and down when it opens.
     reveal: motion.Spring = motion.Spring.init(0, reveal_open_cfg),
+    /// How far the agent's "Trabajó durante" line has come in on top of its
+    /// turn, 0..1 (it rises in when the turn ends).
+    worked_in: motion.Spring = motion.Spring.init(0, worked_in_cfg),
     /// The agent's work before its answer (notes, actions, plan).
     steps: std.ArrayListUnmanaged(Step) = .{},
     copied_ns: i64 = 0,

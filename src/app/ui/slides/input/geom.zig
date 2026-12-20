@@ -95,6 +95,14 @@ pub fn normBox(a: Vec, b: Vec) ops.Box {
     return .{ .x0 = @min(a[0], b[0]), .y0 = @min(a[1], b[1]), .x1 = @max(a[0], b[0]), .y1 = @max(a[1], b[1]) };
 }
 
+/// The part of `b` inside the slide (0..w, 0..h): the selection box never
+/// reaches past the white page.
+pub fn clampBox(b: ops.Box, w: f32, h: f32) ops.Box {
+    const x0 = std.math.clamp(b.x0, 0, w);
+    const y0 = std.math.clamp(b.y0, 0, h);
+    return .{ .x0 = x0, .y0 = y0, .x1 = std.math.clamp(b.x1, x0, w), .y1 = std.math.clamp(b.y1, y0, h) };
+}
+
 pub fn aabb(r: Rect) ops.Box {
     const c = r.center();
     const a = r.rot * std.math.rad_per_deg;
@@ -169,6 +177,13 @@ test "rotation snaps to 15 degrees and normalizes" {
 test "marquee box is normalized from any drag direction" {
     const b = normBox(.{ 50, 80 }, .{ 10, 20 });
     try std.testing.expect(b.x0 == 10 and b.y0 == 20 and b.x1 == 50 and b.y1 == 80);
+}
+
+test "the marquee box stays inside the slide" {
+    const b = clampBox(normBox(.{ -40, 900 }, .{ 300, 200 }), 1280, 720);
+    try std.testing.expect(b.x0 == 0 and b.y0 == 200 and b.x1 == 300 and b.y1 == 720);
+    const out = clampBox(normBox(.{ -90, -50 }, .{ -10, -5 }), 1280, 720);
+    try std.testing.expect(out.x1 - out.x0 == 0 and out.y1 - out.y0 == 0);
 }
 
 test "rotated bounds of a quarter turn swap the sides" {

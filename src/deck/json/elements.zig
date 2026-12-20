@@ -52,6 +52,7 @@ fn textBody(a: std.mem.Allocator, o: Map) Error!model.Text {
     t.line_height = try value.optFloat(o, "lineHeight", t.line_height);
     t.list = try value.optEnum(model.ListKind, o, "list", t.list);
     t.auto_height = try value.optBool(o, "autoHeight", t.auto_height);
+    t.auto_width = try value.optBool(o, "autoWidth", t.auto_width);
     return t;
 }
 

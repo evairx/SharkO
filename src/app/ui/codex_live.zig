@@ -106,6 +106,7 @@ pub fn finish(state: *AppState, text: ?[]const u8) void {
             if (m.agent and m.live) {
                 const ns = w.clockNow() - l.turn_started_ns;
                 m.worked_s = @divFloor(ns, std.time.ns_per_s);
+                m.worked_in.to(1);
                 // A call that never came back (the turn failed) stops
                 // shimmering.
                 for (m.steps.items) |*st| {

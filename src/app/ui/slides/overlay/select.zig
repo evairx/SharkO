@@ -82,6 +82,7 @@ pub fn editing(f: *const Frame) void {
 }
 
 pub fn marquee(f: *const Frame, b: ops.Box) void {
+    if (b.x1 - b.x0 < 0.5 and b.y1 - b.y0 < 0.5) return;
     const x0 = f.px(b.x0);
     const y0 = f.py(b.y0);
     draw.box(f, x0, y0, (b.x1 - b.x0) * f.zoom, (b.y1 - b.y0) * f.zoom, 0, 1.5 * f.k, draw.color(theme.withAlpha(theme.select, 0.14), 1), draw.color(theme.select, 1));

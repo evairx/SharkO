@@ -80,7 +80,7 @@ pub const defs = [_]Def{
     },
     .{
         .name = "add_text",
-        .description = "Add a text box. The width is fixed and the height grows to fit the text. Separate paragraphs with a newline character.",
+        .description = "Add a text box. The box hugs its text: its width is the longest line (up to w, where it wraps) and the height grows to fit. Separate paragraphs with a newline character.",
         .props = slide_p ++ "," ++ prop("text", "string", "The text.") ++ "," ++ x_p ++ "," ++ y_p ++ "," ++ w_p ++ "," ++
             size_p ++ "," ++ bold_p ++ "," ++ italic_p ++ "," ++ underline_p ++ "," ++ prop("color", "string", "Text color as #RRGGBB. Default: dark ink.") ++ "," ++
             font_p ++ "," ++ align_p ++ "," ++ anchor_p ++ "," ++ fill_p,

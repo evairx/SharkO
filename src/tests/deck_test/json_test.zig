@@ -37,6 +37,7 @@ fn expectText(x: *const model.Text, y: *const model.Text) !void {
     try eq(x.line_height, y.line_height);
     try eq(x.list, y.list);
     try eq(x.auto_height, y.auto_height);
+    try eq(x.auto_width, y.auto_width);
     try expectStyle(x.base, y.base);
 }
 
@@ -164,6 +165,7 @@ fn buildSlide(bg: model.Background) !model.Slide {
         .line_height = 1.5,
         .list = .check,
         .auto_height = false,
+        .auto_width = true,
         .base = styled(30, true, 0xFF123456),
     } } });
     const t = lastText(&s);

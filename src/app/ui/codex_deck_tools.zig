@@ -114,6 +114,13 @@ const Fake = struct {
         e.h = 99;
     }
 
+    fn fitWithin(ctx: ?*anyopaque, e: *model.Element, max_w: f32) bool {
+        of(ctx).fits += 1;
+        e.h = 99;
+        e.w = @min(e.w, max_w);
+        return false;
+    }
+
     fn goTo(ctx: ?*anyopaque, index: usize) void {
         of(ctx).current = index;
     }
@@ -143,6 +150,7 @@ fn hooksFor(f: *Fake) Hooks {
         .record = Fake.record,
         .changed = Fake.changed,
         .fit = Fake.fit,
+        .fit_within = Fake.fitWithin,
         .go_to = Fake.goTo,
         .deselect = Fake.deselect,
         .select = Fake.select,

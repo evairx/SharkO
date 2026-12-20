@@ -7,6 +7,7 @@ const fx = @import("../../fx.zig");
 const kit = @import("../kit.zig");
 const files = @import("files.zig");
 const state = @import("../state.zig");
+const text_layout = @import("../text_layout.zig");
 const anchor = @import("anchor.zig");
 const SlidesState = state.SlidesState;
 
@@ -124,6 +125,13 @@ fn onText(ctx: ?*anyopaque) void {
     const p = center(s, 640, 60);
     const msg = "Escribe aquí";
     const id = ops.addText(s.a, sl, p[0], p[1], 640, msg, .{ .size = 36 }) catch return;
+    // As in Canva: the box hugs "Escribe aquí", stays centered on the slide
+    // and grows as the user types.
+    if (sl.find(id)) |e| {
+        e.body.text.auto_width = true;
+        text_layout.fit(s, e);
+        e.x = (s.doc.canvas_w - e.w) / 2;
+    }
     s.changed();
     s.startEditing(id, null, msg.len);
     if (s.editing) |*f| f.anchor = 0;
