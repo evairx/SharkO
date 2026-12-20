@@ -190,7 +190,7 @@ pub fn marquee(s: *SlidesState, x: f32, y: f32) void {
     const sl = s.slide() orelse return;
     const d = dragOf(s);
     const p = s.view.toSlide(x, y);
-    d.marquee = geom.normBox(d.start, p);
+    d.marquee = geom.clampBox(geom.normBox(d.start, p), s.doc.canvas_w, s.doc.canvas_h);
     s.scratch.clearRetainingCapacity();
     ops.idsInBox(s.a, sl, d.marquee, &s.scratch) catch return;
     if (d.marquee_add) {
