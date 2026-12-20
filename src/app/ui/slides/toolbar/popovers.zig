@@ -299,5 +299,7 @@ pub fn setAll(s: *SlidesState, v: f32) void {
 }
 
 test "popover heights follow the web layout" {
-    try std.testing.expect(borderHeight(true) < borderHeight(false));
+    // The SVG's line thickness row (30) takes the place of the shape's side
+    // tiles (28), so the SVG border menu is 2 px taller.
+    try std.testing.expectEqual(borderHeight(false) + 2, borderHeight(true));
 }
