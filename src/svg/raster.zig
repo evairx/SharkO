@@ -52,12 +52,21 @@ pub fn rasterizeFill(dst: []u8, w: i32, h: i32, sh: *const Shape, scale: f32, ox
     const iy1 = @min(@as(i32, @intFromFloat(@ceil(max_y))), h);
     if (ix0 >= ix1 or iy0 >= iy1) return;
 
-    const sub_offsets = [4]f32{ 0.125, 0.375, 0.625, 0.875 };
     const sr = toU8(col.r);
     const sg = toU8(col.g);
     const sb = toU8(col.b);
     const sa = toU8(col.a);
 
+    if (scanlineFill(dst, w, sh, scale, ox, oy, ix0, iy0, ix1, iy1, sr, sg, sb, sa)) return;
+    fillReference(dst, w, sh, scale, ox, oy, ix0, iy0, ix1, iy1, sr, sg, sb, sa);
+}
+
+const sub_offsets = [4]f32{ 0.125, 0.375, 0.625, 0.875 };
+
+/// The fill as it was first written: every sample tests every edge. Kept as
+/// the reference the scanline fill must match bit for bit, and for shapes
+/// too large for the scanline fill's fixed buffers.
+fn fillReference(dst: []u8, w: i32, sh: *const Shape, scale: f32, ox: f32, oy: f32, ix0: i32, iy0: i32, ix1: i32, iy1: i32, sr: u32, sg: u32, sb: u32, sa: u32) void {
     var py = iy0;
     while (py < iy1) : (py += 1) {
         var px = ix0;
@@ -103,6 +112,127 @@ pub fn rasterizeFill(dst: []u8, w: i32, h: i32, sh: *const Shape, scale: f32, ox
             }
         }
     }
+}
+
+const max_crossings = 2048;
+const max_row = 4096;
+const max_spans = 2048;
+
+const Crossing = struct { x: f32, dir: i32 };
+
+fn crossingLess(_: void, a: Crossing, b: Crossing) bool {
+    return a.x < b.x;
+}
+
+/// The same samples and the same inside test as `fillReference`, but each
+/// sample row finds where the edges cross it once, sorts the crossings and
+/// sweeps the row: the winding at a sample is the sum of the directions of
+/// the crossings to its right, as in the reference. Returns false (drawing
+/// nothing) when a row has more crossings or pixels than its buffers hold.
+fn scanlineFill(dst: []u8, w: i32, sh: *const Shape, scale: f32, ox: f32, oy: f32, ix0: i32, iy0: i32, ix1: i32, iy1: i32, sr: u32, sg: u32, sb: u32, sa: u32) bool {
+    const row_w: usize = @intCast(ix1 - ix0);
+    if (row_w > max_row) return false;
+    var hits: [max_row]u8 = undefined;
+    var xs: [max_crossings]Crossing = undefined;
+    // Each subpath's rows (device y), so a sample row skips the subpaths it
+    // does not cross without walking their edges.
+    var spans_buf: [max_spans][2]f32 = undefined;
+    const spans: ?[][2]f32 = if (sh.subpaths.items.len <= max_spans) blk: {
+        for (sh.subpaths.items, 0..) |sp, i| {
+            var lo: f32 = std.math.inf(f32);
+            var hi: f32 = -std.math.inf(f32);
+            for (sp.points.items) |pt| {
+                const y = pt.y * scale + oy;
+                lo = @min(lo, y);
+                hi = @max(hi, y);
+            }
+            spans_buf[i] = .{ lo, hi };
+        }
+        break :blk spans_buf[0..sh.subpaths.items.len];
+    } else null;
+    // A shape with more edges than the buffer has room for has every row
+    // checked before anything is drawn, so a fallback never draws it twice.
+    var edges: usize = 0;
+    for (sh.subpaths.items) |sp| edges += sp.points.items.len;
+    var py = iy0;
+    if (edges > max_crossings) while (py < iy1) : (py += 1) {
+        for (sub_offsets) |sy_off| {
+            const sy = @as(f32, @floatFromInt(py)) + sy_off;
+            if (rowCrossings(sh, spans, scale, ox, oy, sy, &xs) == null) return false;
+        }
+    };
+    py = iy0;
+    while (py < iy1) : (py += 1) {
+        @memset(hits[0..row_w], 0);
+        for (sub_offsets) |sy_off| {
+            const sy = @as(f32, @floatFromInt(py)) + sy_off;
+            const n = rowCrossings(sh, spans, scale, ox, oy, sy, &xs).?;
+            if (n == 0) continue;
+            const list = xs[0..n];
+            std.sort.pdq(Crossing, list, {}, crossingLess);
+            var total: i32 = 0;
+            for (list) |c| total += c.dir;
+            var j: usize = 0;
+            var left: i32 = 0;
+            var px = ix0;
+            while (px < ix1) : (px += 1) {
+                var count: u8 = 0;
+                for (sub_offsets) |sx_off| {
+                    const sx = @as(f32, @floatFromInt(px)) + sx_off;
+                    while (j < n and list[j].x <= sx) : (j += 1) left += list[j].dir;
+                    const winding = total - left;
+                    const inside = switch (sh.fill_rule) {
+                        .nonzero => winding != 0,
+                        .evenodd => (@mod(winding, 2) != 0),
+                    };
+                    if (inside) count += 1;
+                }
+                hits[@intCast(px - ix0)] += count;
+            }
+        }
+        var px = ix0;
+        while (px < ix1) : (px += 1) {
+            const h: u32 = hits[@intCast(px - ix0)];
+            if (h > 0) {
+                const cov = (h * 255 + 8) / 16;
+                blendPixel(dst, w, px, py, sr, sg, sb, mul255(sa, cov));
+            }
+        }
+    }
+    return true;
+}
+
+/// Where the shape's edges cross the sample row `sy`, worked out exactly as
+/// `fillReference` does; a crossing at NaN, which no sample counts there,
+/// is left out. Null when there are more than the buffer holds.
+fn rowCrossings(sh: *const Shape, spans: ?[][2]f32, scale: f32, ox: f32, oy: f32, sy: f32, out: []Crossing) ?usize {
+    var n: usize = 0;
+    for (sh.subpaths.items, 0..) |sp, i| {
+        const pts = sp.points.items;
+        if (pts.len < 2) continue;
+        // No edge crosses a row outside the subpath's span (NaN spans are
+        // kept, as the reference would walk them).
+        if (spans) |sv| if (sv[i][0] > sy or sv[i][1] < sy) continue;
+        const cnt = pts.len;
+        var k: usize = 0;
+        while (k < cnt) : (k += 1) {
+            const p0 = pts[k];
+            const p1 = pts[(k + 1) % cnt];
+            const ax = p0.x * scale + ox;
+            const ay = p0.y * scale + oy;
+            const bx = p1.x * scale + ox;
+            const by = p1.y * scale + oy;
+            if ((ay <= sy and by > sy) or (by <= sy and ay > sy)) {
+                const t = (sy - ay) / (by - ay);
+                const x_int = ax + t * (bx - ax);
+                if (std.math.isNan(x_int)) continue;
+                if (n == out.len) return null;
+                out[n] = .{ .x = x_int, .dir = if (by > ay) @as(i32, 1) else @as(i32, -1) };
+                n += 1;
+            }
+        }
+    }
+    return n;
 }
 
 pub const max_fitted_points = 2048;
@@ -327,4 +457,40 @@ pub fn blendPixel(dst: []u8, w: i32, x: i32, y: i32, sr: u32, sg: u32, sb: u32, 
     dst[off + 1] = @intCast(og);
     dst[off + 2] = @intCast(or_);
     dst[off + 3] = @intCast(oa);
+}
+
+test "the scanline fill matches the reference fill bit for bit" {
+    const a = std.testing.allocator;
+    const sources = [_][]const u8{
+        "<svg viewBox=\"0 0 24 24\"><path d=\"M12 3l2.6 5.6l6.1 .7l-4.5 4.2l1.2 6l-5.4 -3l-5.4 3l1.2 -6l-4.5 -4.2l6.1 -.7z\"/></svg>",
+        "<svg viewBox=\"0 0 10 10\"><path fill-rule=\"evenodd\" d=\"M0 0H10V10H0Z M2 2H8V8H2Z\"/><path d=\"M1 1A2 2 0 1 1 5 1A2 2 0 1 1 1 1Z M6 6H9V9H6Z M6.5 6.5H8.5V8.5H6.5Z\"/></svg>",
+        "<svg viewBox=\"0 0 7 5\"><path d=\"M0 0H1V1H0Z M1 0H2V1H1Z M0.5 1.5L3.2 4.9L6.9 0.1Z M4 2A1.5 1.5 0 1 0 7 2A1.5 1.5 0 1 0 4 2Z\"/></svg>",
+    };
+    for (sources) |src| {
+        var doc = try svg.parse(a, src);
+        defer doc.deinit();
+        for ([_]i32{ 7, 33, 64, 101 }) |side| {
+            const n: usize = @intCast(side * side * 4);
+            const fast = try a.alloc(u8, n);
+            defer a.free(fast);
+            const slow = try a.alloc(u8, n);
+            defer a.free(slow);
+            @memset(fast, 0);
+            @memset(slow, 0);
+            const scale = svg.fitScale(&doc, side, side);
+            const fw: f32 = @floatFromInt(side);
+            const ox = (fw - doc.vb_w * scale) * 0.5 - doc.vb_x * scale;
+            const oy = (fw - doc.vb_h * scale) * 0.5 - doc.vb_y * scale;
+            for (doc.shapes.items) |*sh| {
+                const c = Rgba{ .r = 0.2, .g = 0.4, .b = 0.9, .a = 0.8 };
+                const sr = toU8(c.r);
+                const sg = toU8(c.g);
+                const sb = toU8(c.b);
+                const sa = toU8(c.a);
+                try std.testing.expect(scanlineFill(fast, side, sh, scale, ox, oy, 0, 0, side, side, sr, sg, sb, sa));
+                fillReference(slow, side, sh, scale, ox, oy, 0, 0, side, side, sr, sg, sb, sa);
+            }
+            try std.testing.expectEqualSlices(u8, slow, fast);
+        }
+    }
 }
