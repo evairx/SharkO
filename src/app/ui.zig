@@ -13,6 +13,7 @@ const slides_mod = @import("ui/slides.zig");
 const view_impl = @import("ui/view.zig");
 const agents = @import("ui/agents.zig");
 const codex_chat = @import("ui/codex_chat.zig");
+const cmdc_chat = @import("ui/cmdc_chat.zig");
 const w = motor.win32;
 const ui = motor.ui;
 
@@ -169,6 +170,7 @@ fn runApp(console: DevConsole) !void {
         .agent_arrow_visible = .{ ui.stores(bool, a, agents.arrowVisible(false, 0)), ui.stores(bool, a, agents.arrowVisible(true, 0)) },
         .agent_dot_motion = .{ ui.stores(ui.Motion, a, agents.dotPose(0, 0)), ui.stores(ui.Motion, a, agents.dotPose(1, 0)) },
         .codex_ui = codex_chat.CodexUi.init(a),
+        .cmdc_ui = cmdc_chat.CmdcUi.init(a),
     };
     for (&state.attachment_names) |*name| name.* = ui.stores([]const u8, a, "");
     for (&state.attachment_visible) |*visible| visible.* = ui.stores(bool, a, false);

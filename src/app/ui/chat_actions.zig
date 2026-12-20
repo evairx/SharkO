@@ -17,6 +17,7 @@ const chat_refs = @import("chat_refs.zig");
 const chat_scroll = @import("chat_scroll.zig");
 const codex = @import("../codex.zig");
 const codex_chat = @import("codex_chat.zig");
+const cmdc_chat = @import("cmdc_chat.zig");
 const picker = @import("picker.zig");
 const ui = motor.ui;
 const w = motor.win32;
@@ -34,6 +35,10 @@ fn takePaths(state: *AppState, m: *const chat_log.Message, out: *[chat_log.max_f
     for (m.files[0..m.file_count], 0..) |f, i| out[i] = state.a.dupe(u8, f.path) catch null;
 }
 
+fn cutHistory(state: *AppState, turns: usize) void {
+    if (cmdc_chat.chosen(state)) cmdc_chat.cutHistory(state, turns) else codex_chat.cutHistory(state, turns);
+}
+
 pub fn undo(state: *AppState, index: usize) void {
     const log = &state.chat_log;
     if (index >= log.len()) return;
@@ -46,7 +51,7 @@ pub fn undo(state: *AppState, index: usize) void {
     defer for (paths) |p| if (p) |owned| state.a.free(owned);
     chat_refs.clear(state);
     chat_refs.restore(state, m);
-    codex_chat.cutHistory(state, log.historyTurnsFrom(index));
+    cutHistory(state, log.historyTurnsFrom(index));
     log.truncate(index);
     for (0..chat_log.max_files) |i| chat.removeChatFile(state, i);
     for (paths) |p| {
@@ -64,7 +69,7 @@ pub fn undo(state: *AppState, index: usize) void {
 pub fn regenerate(state: *AppState, index: usize) void {
     const log = &state.chat_log;
     if (index >= log.len() or !log.at(index).agent) return;
-    if (!codex_chat.codexChosen(state)) return;
+    if (!codex_chat.codexChosen(state) and !cmdc_chat.chosen(state)) return;
     var ask: ?usize = null;
     var i = index;
     while (i > 0) {
@@ -84,9 +89,10 @@ pub fn regenerate(state: *AppState, index: usize) void {
         files[n] = .{ .name = f.name, .path = f.path };
         n += 1;
     }
-    codex_chat.cutHistory(state, log.historyTurnsFrom(q));
+    cutHistory(state, log.historyTurnsFrom(q));
     log.truncate(q + 1);
     log.at(q).in_history = false;
     chat_scroll.pin();
     codex_chat.afterUserMessage(state, prompt, files[0..n]);
+    cmdc_chat.afterUserMessage(state, prompt, files[0..n]);
 }

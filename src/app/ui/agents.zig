@@ -3,6 +3,7 @@ const motor = @import("motor");
 const models = @import("models");
 const app_state = @import("app_state.zig");
 const codex_chat = @import("codex_chat.zig");
+const cmdc_chat = @import("cmdc_chat.zig");
 const ui_file = @import("../ui.zig");
 const ui = motor.ui;
 const AppState = app_state.AppState;
@@ -217,6 +218,7 @@ pub fn onSelect(ctx: ?*anyopaque) void {
     if (agent.index / per_page != self.agents_page.load(.acquire)) return;
     if (self.agents_phase.load(.acquire) != @intFromEnum(Phase.shown)) return;
     if (!codex_chat.select(self, agent.index)) return;
+    if (!cmdc_chat.select(self, agent.index)) return;
     choose(self, agent.index);
 }
 
@@ -296,7 +298,11 @@ fn buildCard(a: std.mem.Allocator, state: *AppState, index: usize) !*ui.Element 
         .colorHex(0xF4FAFF).fontSize(14).fontWeight(700)
         .hover_of(&.{ .{ .bg = ui.rgba(control_hover_bg) }, .{ .border = ui.border(1, control_hover_border) } })
         .on_click_fn(onSelect, &state.agent_contexts[index]);
-    try codex_chat.buildSelectButtonContent(a, state, index, select_button);
+    if (index == cmdc_chat.cmdc_index) {
+        try cmdc_chat.buildSelectButtonContent(a, state, index, select_button);
+    } else {
+        try codex_chat.buildSelectButtonContent(a, state, index, select_button);
+    }
 
     const card = try ui.div(a);
     _ = card.w(ui.px(card_w)).h(ui.px(card_h)).flexShrink(0).flexCol().itemsCenter()

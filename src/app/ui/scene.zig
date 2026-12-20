@@ -5,6 +5,7 @@ const picker = @import("picker.zig");
 const slides = @import("slides.zig");
 const agents = @import("agents.zig");
 const codex_chat = @import("codex_chat.zig");
+const cmdc_chat = @import("cmdc_chat.zig");
 const ocean_mod = @import("../ocean.zig");
 const fx = @import("fx.zig");
 const w = motor.win32;
@@ -18,6 +19,7 @@ pub fn paintOcean(rr: *gpu.Renderer, x: f32, y: f32, width: f32, height: f32, sc
     const self: *AppState = @ptrCast(@alignCast(raw.?));
     showPickedAttachments(self);
     codex_chat.pump(self);
+    cmdc_chat.pump(self);
     const now = w.clockNow();
     _ = fx.step(now);
     self.top_bar.animatePanels(now);

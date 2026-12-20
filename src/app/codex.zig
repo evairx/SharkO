@@ -215,6 +215,18 @@ pub const Codex = struct {
             self.a.free(owned);
             return false;
         };
+        self.beginTurn();
+        self.turn_thread = std.Thread.spawn(.{}, turn.run, .{ self, owned, refs }) catch {
+            self.busy.store(false, .release);
+            self.phase.store(.idle, .release);
+            self.a.free(owned);
+            attach.freeRefs(self.a, refs);
+            return false;
+        };
+        return true;
+    }
+
+    pub fn beginTurn(self: *Codex) void {
         self.mutex.lock();
         self.reply.clearRetainingCapacity();
         self.reply_gen +%= 1;
@@ -230,14 +242,6 @@ pub const Codex = struct {
         self.bridge.reset();
         self.questions.reset();
         self.busy.store(true, .release);
-        self.turn_thread = std.Thread.spawn(.{}, turn.run, .{ self, owned, refs }) catch {
-            self.busy.store(false, .release);
-            self.phase.store(.idle, .release);
-            self.a.free(owned);
-            attach.freeRefs(self.a, refs);
-            return false;
-        };
-        return true;
     }
 
     pub fn setTools(self: *Codex, on: bool) void {
@@ -514,6 +518,28 @@ test "session ids are version 4 uuids" {
     try std.testing.expectEqual(@as(u8, '-'), id[8]);
     try std.testing.expectEqual(@as(u8, '-'), id[23]);
     try std.testing.expectEqual(@as(u8, '4'), id[14]);
+}
+
+test "beginTurn clears the last turn and marks the engine busy" {
+    var c = Codex.init(std.testing.allocator);
+    defer c.deinit();
+    c.appendReply("Respuesta anterior");
+    c.setHeading("Planning");
+    c.finishTurn("boom");
+    const gen = c.reply_gen;
+    const seq = c.reply_seq.load(.acquire);
+    c.beginTurn();
+    try std.testing.expect(c.isBusy());
+    try std.testing.expectEqual(Phase.thinking, c.phase.load(.acquire));
+    try std.testing.expectEqual(@as(usize, 0), c.reply.items.len);
+    try std.testing.expectEqual(@as(usize, 0), c.steps.items.len);
+    try std.testing.expectEqual(@as(usize, 0), c.heading_len);
+    try std.testing.expectEqual(@as(usize, 0), c.failure_len);
+    try std.testing.expect(!c.turn_dropped_user);
+    try std.testing.expect(c.reply_gen != gen);
+    try std.testing.expect(c.reply_seq.load(.acquire) != seq);
+    try std.testing.expectEqual(c.history.items.len, c.turn_base);
+    c.finishTurn(null);
 }
 
 test {

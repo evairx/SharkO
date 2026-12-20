@@ -147,6 +147,10 @@ fn drainTools(state: *AppState) void {
     }
 }
 
+pub fn showCardError(state: *AppState, text: []const u8) void {
+    state.codex_ui.showError(text);
+}
+
 pub fn codexChosen(state: *AppState) bool {
     return state.agents_phase.load(.acquire) == @intFromEnum(agents.Phase.chosen) and
         state.chosen_agent.load(.acquire) == codex_index;
@@ -211,7 +215,7 @@ pub fn afterUserMessage(state: *AppState, text: []const u8, files: []const codex
 
 /// The user's message before the reply now being written is in Codex's
 /// history (undo and regenerate count these).
-fn markSent(state: *AppState) void {
+pub fn markSent(state: *AppState) void {
     var i = state.chat_log.len();
     while (i > 0) {
         i -= 1;
