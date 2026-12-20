@@ -113,6 +113,78 @@ pub const Tail = struct {
     }
 };
 
+/// Every raw line the CLI writes during a turn (stdout and stderr), kept for
+/// the dev console, which drains it on the render thread. A line longer than
+/// `capture_line_max` is cut (with how many bytes were left out); past
+/// `capture_max` waiting bytes the oldest are dropped.
+pub const capture_max = 4 * 1024 * 1024;
+pub const capture_line_max = 6000;
+
+pub const Capture = struct {
+    mutex: std.Thread.Mutex = .{},
+    buf: std.ArrayListUnmanaged(u8) = .{},
+    dropped: usize = 0,
+
+    pub fn deinit(self: *Capture, a: std.mem.Allocator) void {
+        self.buf.deinit(a);
+    }
+
+    pub fn line(self: *Capture, a: std.mem.Allocator, label: []const u8, text: []const u8) void {
+        const keep = utf8Head(text, capture_line_max);
+        self.mutex.lock();
+        defer self.mutex.unlock();
+        if (self.buf.items.len + keep.len + label.len + 64 > capture_max) {
+            self.dropped += 1;
+            return;
+        }
+        const out = self.buf.writer(a);
+        out.writeAll(label) catch return;
+        writeClean(out, keep) catch return;
+        if (keep.len < text.len) out.print(" … (+{d} bytes)", .{text.len - keep.len}) catch return;
+        out.writeByte('\n') catch return;
+    }
+
+    /// What waits, handed over (the caller frees it), or null.
+    pub fn take(self: *Capture, a: std.mem.Allocator) ?[]u8 {
+        self.mutex.lock();
+        defer self.mutex.unlock();
+        if (self.buf.items.len == 0 and self.dropped == 0) return null;
+        if (self.dropped > 0) {
+            self.buf.writer(a).print("[commandcode] ({d} líneas sin mostrar: la consola no alcanzó)\n", .{self.dropped}) catch {};
+            self.dropped = 0;
+        }
+        return self.buf.toOwnedSlice(a) catch null;
+    }
+};
+
+/// `text` with every byte that is not valid UTF-8 written as '?' (the console
+/// drops a whole write that is not UTF-8, and stderr comes in raw chunks).
+fn writeClean(out: anytype, text: []const u8) !void {
+    var i: usize = 0;
+    while (i < text.len) {
+        const n = std.unicode.utf8ByteSequenceLength(text[i]) catch {
+            try out.writeByte('?');
+            i += 1;
+            continue;
+        };
+        if (i + n > text.len or !std.unicode.utf8ValidateSlice(text[i .. i + n])) {
+            try out.writeByte('?');
+            i += 1;
+            continue;
+        }
+        try out.writeAll(text[i .. i + n]);
+        i += n;
+    }
+}
+
+/// At most `max` bytes of `text`, never splitting a UTF-8 character.
+pub fn utf8Head(text: []const u8, max: usize) []const u8 {
+    if (text.len <= max) return text;
+    var end = max;
+    while (end > 0 and (text[end] & 0xC0) == 0x80) end -= 1;
+    return text[0..end];
+}
+
 test "the session stack pops the records a dropped turn left" {
     const a = std.testing.allocator;
     var sessions = Sessions.init(a);
@@ -141,4 +213,22 @@ test "the stderr tail keeps only the newest bytes" {
     tail.append(&block);
     var out: [tail_size]u8 = undefined;
     try std.testing.expectEqual(@as(usize, tail_size), tail.snapshot(&out).len);
+}
+
+test "the capture keeps every line in order and cuts a long one on a character" {
+    const a = std.testing.allocator;
+    var cap = Capture{};
+    defer cap.deinit(a);
+    cap.line(a, "[out] ", "{\"type\":\"event\"}");
+    cap.line(a, "[err] ", "aviso");
+    const got = cap.take(a).?;
+    defer a.free(got);
+    try std.testing.expectEqualStrings("[out] {\"type\":\"event\"}\n[err] aviso\n", got);
+    try std.testing.expect(cap.take(a) == null);
+    cap.line(a, "", &[_]u8{ 'a', 0xC3 });
+    const cut = cap.take(a).?;
+    defer a.free(cut);
+    try std.testing.expectEqualStrings("a?\n", cut);
+    const wide = [_]u8{ 0xC3, 0xB1 } ** 4000;
+    try std.testing.expect(utf8Head(&wide, capture_line_max).len % 2 == 0);
 }

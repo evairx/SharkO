@@ -1,4 +1,5 @@
 const std = @import("std");
+const build_options = @import("build_options");
 const codex = @import("codex.zig");
 const proc = @import("cmdc/proc.zig");
 const locate = @import("cmdc/locate.zig");
@@ -11,6 +12,8 @@ const outcome = @import("cmdc/outcome.zig");
 const prompt = @import("cmdc/prompt.zig");
 
 pub const model = turn.model;
+pub const model_fallback = turn.model_fallback;
+pub const effort = turn.effort;
 pub const install_url = "https://commandcode.ai/docs/quickstart";
 pub const Probe = auth.Probe;
 pub const LoginResult = auth.LoginResult;
@@ -35,6 +38,8 @@ pub const Cmdc = struct {
     turn_running: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
     sessions: state.Sessions,
     tail: state.Tail = .{},
+    /// Every raw line of the CLI, for the dev console (dev builds only).
+    capture: state.Capture = .{},
 
     pub fn init(a: std.mem.Allocator) Cmdc {
         return .{ .a = a, .sessions = state.Sessions.init(a) };
@@ -48,6 +53,7 @@ pub const Cmdc = struct {
         self.probe_guard.cancel();
         self.joinProbe();
         self.sessions.deinit();
+        self.capture.deinit(self.a);
     }
 
     pub fn isBusy(self: *Cmdc) bool {
@@ -60,6 +66,12 @@ pub const Cmdc = struct {
 
     pub fn probe(self: *Cmdc) Probe {
         return self.probe_state.load(.acquire);
+    }
+
+    /// The CLI's raw lines written since the last call (the caller frees
+    /// them), for the dev console.
+    pub fn takeCapture(self: *Cmdc, a: std.mem.Allocator) ?[]u8 {
+        return self.capture.take(a);
     }
 
     pub fn stderrTail(self: *Cmdc, a: std.mem.Allocator) ?[]u8 {
@@ -190,6 +202,7 @@ pub const Cmdc = struct {
             .session = session,
             .port = mcp.port,
             .with_slides = with_slides,
+            .capture = if (build_options.devtools) &self.capture else null,
         };
     }
 

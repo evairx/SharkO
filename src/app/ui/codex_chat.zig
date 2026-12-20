@@ -131,6 +131,10 @@ fn drainTools(state: *AppState) void {
     }
     const now = motor.win32.clockNow();
     while (pace.due(now)) |call| {
+        if (followSlide(state, call)) {
+            pace.holdFor(now, codex_pace.follow_ms);
+            break;
+        }
         var scope_buf: [chat_refs.max_refs]@import("codex_deck_tools.zig").Scoped = undefined;
         const scope = chat_refs.turnScope(state, &scope_buf);
         const result = (if (deck_host.available(state)) deck_host.executeOne(state, call, scope) else state.a.dupe(u8, deck_host.unavailable_reply)) catch {
@@ -145,6 +149,17 @@ fn drainTools(state: *AppState) void {
         const results = pace.takeResults();
         if (!engine.bridge.complete(results)) codex.bridge.freeResults(engine.a, results);
     }
+}
+
+/// An edit for a slide the user is not looking at takes the editor there
+/// first, so the change lands in view (true when it moved).
+fn followSlide(state: *AppState, call: codex.wire.Call) bool {
+    if (!deck_host.available(state)) return false;
+    const target = codex_pace.targetSlide(state.a, call) orelse return false;
+    const s = &state.slides;
+    if (target >= s.doc.slides.items.len or target == s.current) return false;
+    s.goTo(target);
+    return true;
 }
 
 pub fn showCardError(state: *AppState, text: []const u8) void {
@@ -285,9 +300,9 @@ pub fn pump(state: *AppState) void {
         codex_live.sync(state);
         switch (c.engine.phase.load(.acquire)) {
             .idle, .streaming => {},
-            .thinking => codex_live.setStatus(state, codex_live.heading(state) orelse codex_status.label_thinking),
+            .thinking => codex_live.pauseStatus(state, codex_live.heading(state) orelse codex_status.label_thinking),
             .compacting => codex_live.setStatus(state, codex_status.label_compacting),
-            .editing => codex_live.setStatus(state, codex_status.label_editing),
+            .editing => codex_live.pauseStatus(state, codex_status.label_editing),
             .asking => codex_live.setStatus(state, codex_status.label_asking),
             .done => c.live.stream_done = true,
             .failed => {

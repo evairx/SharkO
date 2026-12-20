@@ -28,17 +28,38 @@ fn str(obj: std.json.ObjectMap, name: []const u8) ?[]const u8 {
     };
 }
 
-/// The first line of `s`, at most `max_quote` characters, with "…" when cut.
+/// Emoji and pictographs: the app's Lato fonts have no glyph for them, so a
+/// quote leaves them out instead of showing an empty box.
+fn noGlyph(cp: u21) bool {
+    return (cp >= 0x1F000 and cp <= 0x1FAFF) or (cp >= 0x2600 and cp <= 0x27BF) or
+        (cp >= 0x2B00 and cp <= 0x2BFF) or (cp >= 0xFE00 and cp <= 0xFE0F) or
+        cp == 0x200D or cp == 0x20E3 or (cp >= 0xE0020 and cp <= 0xE007F);
+}
+
+/// The first line of `s`, at most `max_quote` characters, with "…" when cut,
+/// without the characters the font cannot draw.
 fn quote(buf: []u8, s: []const u8) []const u8 {
     const line_end = std.mem.indexOfAny(u8, s, "\r\n") orelse s.len;
     const line = std.mem.trim(u8, s[0..line_end], " \t");
-    var end: usize = 0;
+    var clean: [4 * max_quote + 8]u8 = undefined;
+    var n: usize = 0;
     var chars: usize = 0;
-    while (end < line.len and chars < max_quote) : (chars += 1) {
-        end += @min(std.unicode.utf8ByteSequenceLength(line[end]) catch 1, line.len - end);
+    var i: usize = 0;
+    while (i < line.len and chars < max_quote) {
+        const len = @min(std.unicode.utf8ByteSequenceLength(line[i]) catch 1, line.len - i);
+        const bytes = line[i .. i + len];
+        i += len;
+        const cp = std.unicode.utf8Decode(bytes) catch 0xFFFD;
+        if (noGlyph(cp)) continue;
+        if (cp == ' ' and (n == 0 or clean[n - 1] == ' ')) continue;
+        if (n + len > clean.len) break;
+        @memcpy(clean[n .. n + len], bytes);
+        n += len;
+        chars += 1;
     }
-    const cut = end < line.len or line_end < s.len;
-    return std.fmt.bufPrint(buf, "{s}{s}", .{ line[0..end], if (cut) "…" else "" }) catch line[0..@min(line.len, buf.len)];
+    const cut = i < line.len or line_end < s.len;
+    const kept = std.mem.trimRight(u8, clean[0..n], " \t");
+    return std.fmt.bufPrint(buf, "{s}{s}", .{ kept, if (cut) "…" else "" }) catch buf[0..0];
 }
 
 fn onSlide(buf: []u8, obj: ?std.json.ObjectMap) []const u8 {
@@ -336,4 +357,10 @@ test "the plan's items keep their order and status" {
     var bad = parsePlan(testing.allocator, "nope");
     defer bad.deinit();
     try testing.expectEqual(@as(usize, 0), bad.items().len);
+}
+
+test "a quote leaves out the emoji the font cannot draw" {
+    var buf: [200]u8 = undefined;
+    try std.testing.expectEqualStrings("Hablemos", quote(&buf, "Hablemos 👋"));
+    try std.testing.expectEqualStrings("Ideas que brillan", quote(&buf, "✨ Ideas ✨ que brillan"));
 }

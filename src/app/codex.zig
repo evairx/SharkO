@@ -438,6 +438,19 @@ pub const Codex = struct {
         self.bump();
     }
 
+    /// A copy of the newest plan's JSON, or null when the turn has none.
+    pub fn copyPlan(self: *Codex, a: std.mem.Allocator) ?[]u8 {
+        self.mutex.lock();
+        defer self.mutex.unlock();
+        var i = self.steps.items.len;
+        while (i > 0) {
+            i -= 1;
+            const st = self.steps.items[i];
+            if (st.kind == .plan) return a.dupe(u8, st.text) catch null;
+        }
+        return null;
+    }
+
     pub fn setHeading(self: *Codex, text: []const u8) void {
         self.mutex.lock();
         defer self.mutex.unlock();
