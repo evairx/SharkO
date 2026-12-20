@@ -148,6 +148,7 @@ pub fn describe(a: std.mem.Allocator, buf: []u8, name: []const u8, args: []const
         const where = if (eq(u8, order, "front")) "al frente" else if (eq(u8, order, "back")) "al fondo" else if (eq(u8, order, "forward")) "una capa adelante" else if (eq(u8, order, "backward")) "una capa atrás" else "de capa";
         return .{ .label = fmt(buf, "Movió un elemento {s}{s}", .{ where, slide }) catch "Cambió el orden", .icon = .order };
     }
+    if (cliLabel(buf, &qb, name, obj)) |described| return described;
     return .{ .label = fmt(buf, "Usó {s}", .{name[0..@min(name.len, 48)]}) catch "Usó una herramienta", .icon = .other };
 }
 
@@ -174,6 +175,65 @@ fn askLabel(buf: []u8, qb: []u8, obj: ?std.json.ObjectMap) Described {
     };
     const q = str(first, "question") orelse return .{ .label = "Te hizo una pregunta", .icon = icon };
     return .{ .label = std.fmt.bufPrint(buf, "Te pregunta «{s}»", .{quote(qb, q)}) catch "Te hizo una pregunta", .icon = icon };
+}
+
+fn arg(obj: ?std.json.ObjectMap, names: []const []const u8) []const u8 {
+    const o = obj orelse return "";
+    for (names) |name| {
+        const s = str(o, name) orelse continue;
+        if (s.len > 0) return s;
+    }
+    return "";
+}
+
+fn count(obj: ?std.json.ObjectMap, name: []const u8) usize {
+    const o = obj orelse return 0;
+    return switch (o.get(name) orelse return 0) {
+        .array => |l| l.items.len,
+        else => 0,
+    };
+}
+
+fn baseName(s: []const u8) []const u8 {
+    const trimmed = std.mem.trimRight(u8, s, "\\/");
+    const cut = std.mem.lastIndexOfAny(u8, trimmed, "\\/") orelse return trimmed;
+    return trimmed[cut + 1 ..];
+}
+
+fn hostOf(url: []const u8) []const u8 {
+    const after = if (std.mem.indexOf(u8, url, "://")) |i| url[i + 3 ..] else url;
+    const end = std.mem.indexOfAny(u8, after, "/?#") orelse after.len;
+    const authority = after[0..end];
+    const at = std.mem.lastIndexOfScalar(u8, authority, '@') orelse return authority;
+    return authority[at + 1 ..];
+}
+
+fn quoted(buf: []u8, qb: []u8, comptime prefix: []const u8, text: []const u8, fallback: []const u8, icon: ActionIcon) Described {
+    if (text.len == 0) return .{ .label = fallback, .icon = icon };
+    return .{ .label = std.fmt.bufPrint(buf, prefix ++ " «{s}»", .{quote(qb, text)}) catch fallback, .icon = icon };
+}
+
+fn cliLabel(buf: []u8, qb: []u8, name: []const u8, obj: ?std.json.ObjectMap) ?Described {
+    const eq = std.mem.eql;
+    if (eq(u8, name, "read_file")) {
+        const path = arg(obj, &.{ "file_path", "path" });
+        const n = count(obj, "paths");
+        if (path.len == 0 and n > 1) return .{ .label = std.fmt.bufPrint(buf, "Leyó {d} archivos", .{n}) catch "Leyó archivos", .icon = .read };
+        return quoted(buf, qb, "Leyó", baseName(path), "Leyó un archivo", .read);
+    }
+    if (eq(u8, name, "read_directory")) return quoted(buf, qb, "Revisó la carpeta", baseName(arg(obj, &.{ "path", "file_path" })), "Revisó una carpeta", .read);
+    if (eq(u8, name, "glob")) return quoted(buf, qb, "Buscó archivos", arg(obj, &.{"pattern"}), "Buscó archivos", .read);
+    if (eq(u8, name, "grep")) return quoted(buf, qb, "Buscó", arg(obj, &.{"pattern"}), "Buscó en los archivos", .read);
+    if (eq(u8, name, "write_file")) return quoted(buf, qb, "Escribió", baseName(arg(obj, &.{ "file_path", "path" })), "Escribió un archivo", .edit);
+    if (eq(u8, name, "edit_file")) return quoted(buf, qb, "Editó", baseName(arg(obj, &.{ "file_path", "path" })), "Editó un archivo", .edit);
+    if (eq(u8, name, "shell_command") or eq(u8, name, "powershell")) return quoted(buf, qb, "Ejecutó", arg(obj, &.{ "description", "command" }), "Ejecutó un comando", .other);
+    if (eq(u8, name, "shell_output") or eq(u8, name, "monitor_command") or eq(u8, name, "shell_tasks")) return .{ .label = "Revisó un comando", .icon = .other };
+    if (eq(u8, name, "kill_shell")) return .{ .label = "Detuvo un comando", .icon = .other };
+    if (eq(u8, name, "web_search")) return quoted(buf, qb, "Buscó en la web", arg(obj, &.{"query"}), "Buscó en la web", .read);
+    if (eq(u8, name, "web_fetch")) return quoted(buf, qb, "Leyó", hostOf(arg(obj, &.{"url"})), "Leyó una página web", .read);
+    if (eq(u8, name, "agent")) return quoted(buf, qb, "Delegó", arg(obj, &.{"description"}), "Delegó una tarea", .other);
+    if (eq(u8, name, "activate_skill")) return .{ .label = "Usó una habilidad", .icon = .other };
+    return null;
 }
 
 pub const ParsedPlan = struct {
@@ -246,6 +306,25 @@ test "long texts are cut to their first line" {
     const t = try label("add_text", "{\"text\":\"Una línea muy larga que sigue y sigue sin parar nunca jamás\\nsegunda\"}");
     try testing.expect(std.mem.endsWith(u8, t, "…»"));
     try testing.expect(std.mem.indexOf(u8, t, "segunda") == null);
+}
+
+test "Command Code's own tools read like what they did" {
+    try testing.expectEqualStrings("Leyó «main.zig»", try label("read_file", "{\"file_path\":\"src/main.zig\"}"));
+    try testing.expectEqualStrings("Leyó 3 archivos", try label("read_file", "{\"paths\":[\"a.md\",\"b.md\",\"c.md\"]}"));
+    try testing.expectEqualStrings("Leyó un archivo", try label("read_file", "no es json"));
+    try testing.expectEqualStrings("Revisó la carpeta «diapositivas»", try label("read_directory", "{\"path\":\"C:\\\\proy\\\\diapositivas\\\\\"}"));
+    try testing.expectEqualStrings("Buscó archivos «**/*.zig»", try label("glob", "{\"pattern\":\"**/*.zig\"}"));
+    try testing.expectEqualStrings("Buscó «TODO»", try label("grep", "{\"pattern\":\"TODO\"}"));
+    try testing.expectEqualStrings("Escribió «resumen.md»", try label("write_file", "{\"file_path\":\"notas/resumen.md\",\"content\":\"hola\"}"));
+    try testing.expectEqualStrings("Editó «ui.zig»", try label("edit_file", "{\"file_path\":\"src/app/ui.zig\"}"));
+    try testing.expectEqualStrings("Ejecutó «Ejecuta las pruebas»", try label("shell_command", "{\"command\":\"zig build test\",\"description\":\"Ejecuta las pruebas\"}"));
+    try testing.expectEqualStrings("Ejecutó «dir /b…»", try label("powershell", "{\"command\":\"dir /b\\nexit\"}"));
+    try testing.expectEqualStrings("Revisó un comando", try label("shell_output", "{}"));
+    try testing.expectEqualStrings("Detuvo un comando", try label("kill_shell", "{}"));
+    try testing.expectEqualStrings("Buscó en la web «sharko slides»", try label("web_search", "{\"query\":\"sharko slides\"}"));
+    try testing.expectEqualStrings("Leyó «example.com»", try label("web_fetch", "{\"url\":\"https://example.com/docs/page?x=1\"}"));
+    try testing.expectEqualStrings("Delegó «Revisar el diseño»", try label("agent", "{\"description\":\"Revisar el diseño\"}"));
+    try testing.expectEqualStrings("Usó una habilidad", try label("activate_skill", "{\"name\":\"pdf\"}"));
 }
 
 test "the plan's items keep their order and status" {

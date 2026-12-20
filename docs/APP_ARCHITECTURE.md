@@ -316,6 +316,10 @@ src/app/
                       system prompt, the tool list, every tool call with its result and every
                       error to the dev console. `pump` also answers the tool batches of the worker
                       thread (see "Codex tools on Presentaciones" below)
+    cmdc_chat.zig     CommandCode glue on the render thread (see "CommandCode over its CLI"): the
+                      "Seleccionar" or "Instalar" label and the spinner on its card, the sign-in
+                      with `cmdc login`, and its turns, which render through the same live state
+                      and `codex_chat.pump` as Codex's
     codex_deck_host.zig, codex_deck_tools.zig, codex_deck_exec.zig, codex_deck_slides.zig,
     codex_deck_elements.zig, codex_deck_read.zig, codex_deck_args.zig
                       Codex's hands on the slide editor. host binds the tool executor to
@@ -385,6 +389,9 @@ src/app/
                       json, code...) as an extra input_text part capped at 100 KB, other files as
                       a short note with the name. wire.Message owns its parts (deinit frees
                       them) and an image counts as a fixed 1500 tokens in the compaction estimate
+  cmdc.zig, cmdc/     CommandCode over its CLI: probe, login and turns (see "CommandCode over its CLI")
+  mcp.zig, mcp/       SharkO's MCP server on 127.0.0.1 with a per-run token: the slide tools for the
+                      CLI agents (see "CommandCode over its CLI")
     slides.zig, slides/   Presentaciones mode (state, paint, input, overlay, text edit, toolbar, shell)
                           Top bar pill (`shell/top.zig`), left of the window pill and always
                           outside the chat (`TopBar.followChat`: the chat's edge pushes it,
@@ -615,3 +622,30 @@ the slide editor built); on Documento and Planificación Codex stays a plain cha
   faking a background with a full-slide rectangle. `Element.locked` (Figma's lock) makes every
   edit tool refuse the element (`Exec.editable`) unless `update_element` gets `locked:false` in
   the same call; the add tools and `update_element` take `locked:true` to lock.
+
+## CommandCode over its CLI
+
+CommandCode is the fourth card of the agent picker (`agents.zig`, index 3). It is not an API client:
+it runs the `cmdc` CLI headless, with model `deepseek/deepseek-v4.1-flash`. Three parts make it:
+`cmdc.zig` (`cmdc/`) runs the CLI, `mcp.zig` (`mcp/`) is the MCP server and `ui/cmdc_chat.zig` is
+the glue on the render thread.
+
+- **Probe.** While the picker shows, the app checks the CLI in the background (`Probe`: idle,
+  checking, missing, signed out, ready). A missing CLI shows "Instalar", which opens
+  `cmdc.install_url` in the default browser; after that press the app checks again every 3 s, and
+  the card reads "Seleccionar" once the CLI is found. Pressing "Seleccionar" while the CLI is being
+  checked waits for the answer and chooses the card when it is ready.
+- **Login.** `cmdc login` runs in the background and opens the browser. The card shows a spinner
+  until it ends; a failure is written under the cards (`codex_chat.showCardError`).
+- **Turn.** `send` starts `node` on the CLI's `index.mjs` with `-p --output-format json`, from the
+  workspace folder, and writes the prompt on stdin. The NDJSON events fill the shared
+  `codex.Codex` live state (text, notes, tool steps, plan, status), so `codex_chat.pump` draws the
+  turn like a Codex turn, questions and failures included. Each turn keeps its CLI session id:
+  undo and regenerate resume it with `--resume` and `--fork-session` to cut the conversation back.
+- **Workspace.** `data\commandcode\` (under the build's data folder) holds the `AGENTS.md` the CLI
+  reads and the `.mcp.json` that names the MCP server. The MCP token goes in the CLI's environment
+  only; no file holds it.
+- **Process.** The CLI runs in a Windows job object, so it ends with the app.
+- **MCP server.** HTTP on `127.0.0.1`, on a port chosen at start, with a token per run. Slide tool
+  calls go to `engine.bridge` and questions to `engine.questions`, and are answered on the render
+  thread as Codex's are. The turn gets the slide tools only on Presentaciones (`with_slides`).

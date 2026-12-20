@@ -11,6 +11,7 @@ const chat_scroll = @import("chat_scroll.zig");
 const ui_file = @import("../ui.zig");
 const codex = @import("../codex.zig");
 const codex_chat = @import("codex_chat.zig");
+const cmdc_chat = @import("cmdc_chat.zig");
 const ui = motor.ui;
 const w = motor.win32;
 const dev_console = build_options.devtools;
@@ -77,6 +78,7 @@ fn post(state: *AppState, text: []const u8, files: []const codex.wire.FileRef, w
     defer state.a.free(prompt);
     if (payload != null) chat_refs.logPayload(state, prompt);
     codex_chat.afterUserMessage(state, prompt, files);
+    cmdc_chat.afterUserMessage(state, prompt, files);
     return true;
 }
 
@@ -90,7 +92,7 @@ pub fn sendChatMessage(state: *AppState, value: []const u8) void {
         }
         return;
     }
-    if (codex_chat.blocksSend(state)) return;
+    if (codex_chat.blocksSend(state) or cmdc_chat.blocksSend(state)) return;
     var buf: [attachment_count]codex.wire.FileRef = undefined;
     const files = composerFiles(state, &buf);
     if (!post(state, trimmed, files, true)) return;

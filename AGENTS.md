@@ -59,7 +59,7 @@ URLs or personal data:
   `docs/APP_ARCHITECTURE.md`). Codex chat is plain conversation with automatic context
   compaction everywhere except the Presentaciones screen, where Codex also gets function tools to
   edit the open presentation (slides, text, shapes, SVG, images, colors; see
-  `docs/APP_ARCHITECTURE.md`). Exposing the app's tools to the other agents over MCP comes later.
+  `docs/APP_ARCHITECTURE.md`). CommandCode runs through its CLI (`cmdc -p`, model `deepseek/deepseek-v4.1-flash`, kept updated silently) and reaches the slide tools over SharkO's MCP server (`src/app/mcp/`, HTTP on 127.0.0.1 with a per-run token), the same server the other CLI agents will use.
 - Three work modes on the second screen, next to the chat (right side):
   - **Presentaciones**: native slide editor (`src/app/ui/slides/`) over our own deck model
     (`src/deck/`), saved to `data\decks.db`, exported with our own PPTX compiler
