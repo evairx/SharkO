@@ -747,21 +747,26 @@ the glue on the render thread.
   1. *Harness rules* (`workspace.zig`, enforced by Command Code's permission engine, not the
      model; docs: commandcode.ai/docs/permissions and its headless guide): no `--yolo`;
      `--permission-mode dont-ask` (anything not allowed is denied, never asked);
-     `disableBypass`; `allow` only `mcp__sharko`; `deny` every shell (`Shell`, `Bash`,
-     `PowerShell`), file (`Read`, `Edit`, `Write`, `NotebookEdit`) and web tool (`WebFetch`,
+     `disableBypass`; `allow` only `mcp__sharko` (and `VISION`); `deny` every shell (`Shell`,
+     `Bash`, `PowerShell`), file change (`Edit`, `Write`, `NotebookEdit`), listing and search
+     (`read_directory`, `glob`, `grep`, `read_multiple_files`) and web tool (`WebFetch`,
      `WebSearch`) plus codemode, schedulers, worktrees, artifacts, session messaging and the
      rest of the built-ins; `--no-skills` and `--no-plugins`. Deny rules win in every mode.
   2. *Guard mod* (`workspace.guard_ts`, loaded with `--mod`; docs: commandcode.ai/docs/mods):
-     its `beforeToolCall` blocks every tool call that is not `mcp__sharko__*` or the
-     deferred-tool loader (`search_tools`), so a built-in the rules do not name, or another MCP
-     server the user set up, is refused too.
+     its `beforeToolCall` blocks every tool call that is not `mcp__sharko__*`, the
+     deferred-tool loader (`search_tools`), `VISION`, or a `read_file` of one of this message's
+     pictures, so a built-in the rules do not name, or another MCP server the user set up, is
+     refused too. The picture list is written into the mod on every run (`workspace.guardTs`).
   3. *SharkO's own tools*: `add_image` and `set_slide_background` read a picture by path only
      when the user attached that file in this chat (`Exec.attached`, from
      `chat_refs.attachedPaths`); any other path is refused. This holds for Codex too.
   The app does not touch the CLI's processes (an OS-level watch was tried in 0.1.0-canary.42 and
-  removed because Command Code does not document it). Attachments never go through the agent:
-  the app inlines a text file's content in the message and gives a picture only by path for
-  `add_image`. `AGENTS.md` (`prompt.zig`) also tells the model it has no internet, shell or
+  removed because Command Code does not document it). Attachments: the app inlines a text file's content in the message.
+  A picture is copied into `data\commandcode\attachments\` (emptied each run,
+  `workspace.stagePictures`) so the model can see it with `read_file` (Command Code's docs: a
+  vision model gets the image itself, see commandcode.ai/docs/vision); `dont-ask` refuses any
+  read outside the CLI's folder and the guard allows only those copies. `add_image` gets the
+  original path. `AGENTS.md` (`prompt.zig`) also tells the model it has no internet, shell or
   files. Every future headless harness (Claude Code, Copilot CLI, Antigravity...) gets the same
   lock through what that harness documents: its own deny/allow config with only SharkO's MCP
   allowed, and its own pre-tool hook if it has one.

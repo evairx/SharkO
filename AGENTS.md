@@ -62,7 +62,8 @@ URLs or personal data:
   `docs/APP_ARCHITECTURE.md`). CommandCode runs through its CLI (`cmdc -p`, always model `deepseek/deepseek-v4.1-flash-1214` with low reasoning effort, never changed; `deepseek/deepseek-v4.1-flash` only if the installed CLI does not list it; kept updated silently) and reaches the slide tools over SharkO's MCP server (`src/app/mcp/`, HTTP on 127.0.0.1 with a per-run token), the same server the other CLI agents will use.
 - **Headless agents are locked (developer, 2026-12-20).** An agent run headless (Command Code today,
   any other CLI harness later) gets SharkO's MCP tools and nothing else: no internet, no git or
-  clone, no shell, no file reads or writes. It is enforced with what each harness documents, never by
+  clone, no shell, no file reads or writes (the one read it gets is a copy of each picture the user
+  attached to that message, so a vision model can see it). It is enforced with what each harness documents, never by
   the prompt alone and never with undocumented tricks (stay inside the harness's terms; do not
   read or reverse-engineer its code): the harness's own permission config (only `mcp__sharko`
   allowed, everything else denied, no bypass flag) and its pre-tool hook where it has one. SharkO's

@@ -13,7 +13,7 @@ pub const instructions =
     \\- The mcp__sharko__ tools are the only tools you have. SharkO enforces this: every other tool call is refused before it runs.
     \\- You have no internet: no web search, no web pages, no downloads, no git, no clone, no curl.
     \\- You have no shell or terminal of any kind (bash, PowerShell, cmd) and no programs to run.
-    \\- You cannot read, list, create, edit, move or delete files or folders on this computer. Files the user attaches arrive already inside their message.
+    \\- You cannot read, list, create, edit, move or delete files or folders on this computer. Files the user attaches arrive already inside their message; the one exception is a picture they attach, which you may look at with read_file at the exact path given in <attachments> (no other path opens).
     \\- Do not try any of this, not even to check: refused calls only waste the user's time.
     \\- If the user asks for something outside the presentation (search the web, clone a repository, open or change a file, run a command), say plainly in one sentence that in SharkO you can only work on the presentation, and offer what you can do with the slides. Never claim you did it.
     \\- If the user asks whether you have internet or files, answer truthfully: no, only the presentation tools.
@@ -72,7 +72,10 @@ pub const context_selected = "<app_context>The slide editor is open in SharkO. T
 
 pub const context_chat = "<app_context>No presentation is open on this screen, so the mcp__sharko__ slide tools will refuse. Answer in the chat.</app_context>";
 
-pub fn compose(a: std.mem.Allocator, text: []const u8, files: []const codex.wire.FileRef, with_slides: bool) ![]u8 {
+/// `pictures` are the copies of this message's attached pictures in the
+/// CLI's folder (workspace.stagePictures), in the order of `files`' pictures:
+/// the only files read_file opens.
+pub fn compose(a: std.mem.Allocator, text: []const u8, files: []const codex.wire.FileRef, pictures: []const []const u8, with_slides: bool) ![]u8 {
     const selected = std.mem.indexOf(u8, text, ask.selected_open_tag) != null;
     const context: []const u8 = if (!with_slides) context_chat else if (selected) context_selected else context_slides;
     var out: std.ArrayListUnmanaged(u8) = .{};
@@ -83,10 +86,13 @@ pub fn compose(a: std.mem.Allocator, text: []const u8, files: []const codex.wire
     if (files.len > 0) {
         // The agent cannot read files: SharkO reads them and puts their
         // text here; pictures only travel by path, for add_image.
-        try out.appendSlice(a, "\n\n<attachments>\nThe user attached these files. You cannot open files: what you may use is below.\n");
+        try out.appendSlice(a, "\n\n<attachments>\nThe user attached these files. What you may use is below; no other file opens.\n");
+        var picture: usize = 0;
         for (files) |file| {
             try out.append(a, '\n');
-            try appendAttachment(a, &out, file);
+            const copy: ?[]const u8 = if (codex.attach.isImageName(file.name) and picture < pictures.len) pictures[picture] else null;
+            if (codex.attach.isImageName(file.name)) picture += 1;
+            try appendAttachment(a, &out, file, copy);
             try out.append(a, '\n');
         }
         try out.appendSlice(a, "</attachments>");
@@ -94,10 +100,14 @@ pub fn compose(a: std.mem.Allocator, text: []const u8, files: []const codex.wire
     return out.toOwnedSlice(a);
 }
 
-fn appendAttachment(a: std.mem.Allocator, out: *std.ArrayListUnmanaged(u8), file: codex.wire.FileRef) !void {
+fn appendAttachment(a: std.mem.Allocator, out: *std.ArrayListUnmanaged(u8), file: codex.wire.FileRef, copy: ?[]const u8) !void {
     const attach = codex.attach;
     if (attach.isImageName(file.name)) {
-        try out.writer(a).print("Picture \"{s}\": to put it on a slide, call mcp__sharko__add_image with path {s}\n", .{ file.name, file.path });
+        if (copy) |seen| {
+            try out.writer(a).print("Picture \"{s}\": to see it, call read_file with file_path {s} (look at it before you describe or use it). To put it on a slide, call mcp__sharko__add_image with path {s}\n", .{ file.name, seen, file.path });
+        } else {
+            try out.writer(a).print("Picture \"{s}\": it could not be prepared for viewing. To put it on a slide, call mcp__sharko__add_image with path {s}\n", .{ file.name, file.path });
+        }
         return;
     }
     if (attach.isTextName(file.name)) {
@@ -124,15 +134,16 @@ fn readText(a: std.mem.Allocator, file: codex.wire.FileRef) ?[]u8 {
     return part.data;
 }
 
-test "an attached picture travels only by path, for add_image" {
+test "an attached picture is seen through its copy and placed by its own path" {
     const a = std.testing.allocator;
     const files = [_]codex.wire.FileRef{.{ .name = "logo.png", .path = "C:\\x\\logo.png" }};
-    const text = try compose(a, "Hola", &files, true);
+    const seen = [_][]const u8{"C:\\ws\\attachments\\1-logo.png"};
+    const text = try compose(a, "Hola", &files, &seen, true);
     defer a.free(text);
     try std.testing.expect(std.mem.startsWith(u8, text, context_slides));
     try std.testing.expect(std.mem.indexOf(u8, text, "\n\nHola\n\n<attachments>\n") != null);
     try std.testing.expect(std.mem.indexOf(u8, text, "mcp__sharko__add_image with path C:\\x\\logo.png") != null);
-    try std.testing.expect(std.mem.indexOf(u8, text, "read_file") == null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "call read_file with file_path C:\\ws\\attachments\\1-logo.png") != null);
     try std.testing.expect(std.mem.endsWith(u8, text, "</attachments>"));
 }
 
@@ -144,7 +155,7 @@ test "an attached text file arrives inside the message, read by the app" {
     const path = try tmp.dir.realpathAlloc(a, "notas.txt");
     defer a.free(path);
     const files = [_]codex.wire.FileRef{.{ .name = "notas.txt", .path = path }};
-    const text = try compose(a, "Usa esto", &files, true);
+    const text = try compose(a, "Usa esto", &files, &.{}, true);
     defer a.free(text);
     try std.testing.expect(std.mem.indexOf(u8, text, "Ventas 2026: 40 por ciento") != null);
     try std.testing.expect(std.mem.indexOf(u8, text, path) == null);
@@ -159,7 +170,7 @@ test "the instructions say there is no shell, no files and no internet" {
 
 test "a message without files has no attachment block" {
     const a = std.testing.allocator;
-    const text = try compose(a, "Hola", &.{}, false);
+    const text = try compose(a, "Hola", &.{}, &.{}, false);
     defer a.free(text);
     try std.testing.expectEqualStrings(context_chat ++ "\n\nHola", text);
 }
@@ -174,7 +185,7 @@ test "the instructions keep the agent on one slide at a time, without codemode, 
 
 test "a message with handed-over elements goes straight to them" {
     const a = std.testing.allocator;
-    const text = try compose(a, "<user_message>\ncambia [element 1]\n</user_message>\n\n<selected_elements>\n{}\n</selected_elements>", &.{}, true);
+    const text = try compose(a, "<user_message>\ncambia [element 1]\n</user_message>\n\n<selected_elements>\n{}\n</selected_elements>", &.{}, &.{}, true);
     defer a.free(text);
     try std.testing.expect(std.mem.startsWith(u8, text, context_selected));
     try std.testing.expect(std.mem.indexOf(u8, instructions, "do not review the presentation") != null);
