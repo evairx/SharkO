@@ -65,6 +65,12 @@ pub const Message = struct {
     worked_s: i64 = -1,
     /// The reply is still being written.
     live: bool = false,
+    /// The user stopped the reply with the stop button.
+    stopped: bool = false,
+    /// The older steps of a long turn fold into one "N pasos anteriores"
+    /// row: whether the user opened it, and how far it is open (0..1).
+    older_expanded: bool = false,
+    older: motion.Spring = motion.Spring.init(0, fold_cfg),
     pop: motion.Spring = motion.Spring.init(0, pop_cfg),
     hover: motion.Spring = motion.Spring.init(0, hover_cfg),
     /// How far the row under a user's bubble (time, copy, undo) is open,
@@ -285,6 +291,8 @@ pub const max_steps = 160;
 pub const max_plan_items = 12;
 
 const step_pop_cfg = motion.SpringConfig.of(0.36, 0.1);
+/// A folded group of actions opens and closes on this spring.
+pub const fold_cfg = motion.SpringConfig.of(0.34, 0);
 
 pub const Step = struct {
     kind: StepKind,
@@ -293,6 +301,10 @@ pub const Step = struct {
     para: Para = .{},
     items: std.ArrayListUnmanaged(PlanItem) = .{},
     pop: motion.Spring = motion.Spring.init(0, step_pop_cfg),
+    /// On the step that heads a group of actions (its note, or its first
+    /// action): whether the user opened the group, and how far it is open.
+    expanded: bool = false,
+    open: motion.Spring = motion.Spring.init(0, fold_cfg),
 
     pub fn deinit(self: *Step, a: std.mem.Allocator) void {
         self.para.deinit(a);

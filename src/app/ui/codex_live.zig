@@ -153,6 +153,20 @@ pub fn finish(state: *AppState, text: ?[]const u8) void {
     l.active = false;
 }
 
+/// The user stopped the turn: what was already shown stays, the rest of
+/// the text that came is not typed out, and the turn says it was stopped.
+pub fn stopped(state: *AppState) void {
+    const m = turnMessage(state);
+    if (m) |msg| {
+        msg.stopped = true;
+        // A call cut short is not a failure the user should worry about.
+        for (msg.steps.items) |*st| {
+            if (st.state == .running) st.state = .ok;
+        }
+    }
+    finish(state, null);
+}
+
 /// Ends the reply without a word (undo and regenerate cut it away).
 pub fn drop(state: *AppState) void {
     const l = live(state);

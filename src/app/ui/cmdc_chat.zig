@@ -203,6 +203,12 @@ pub fn cutHistory(state: *AppState, turns: usize) void {
     codex_live.drop(state);
 }
 
+/// The stop button: the CLI's turn ends where it is.
+pub fn stop(state: *AppState) void {
+    state.cmdc_ui.engine.stopTurn(&state.codex_ui.engine);
+    codex_live.stopped(state);
+}
+
 pub fn afterUserMessage(state: *AppState, text: []const u8, files: []const codex.wire.FileRef) void {
     if (!chosen(state) or (text.len == 0 and files.len == 0)) return;
     const c = &state.cmdc_ui;

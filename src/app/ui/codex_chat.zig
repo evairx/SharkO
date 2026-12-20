@@ -269,6 +269,20 @@ pub fn cutHistory(state: *AppState, turns: usize) void {
     codex_live.drop(state);
 }
 
+/// The stop button: the turn ends where it is (a sign-in still waiting for
+/// the browser is dropped too).
+pub fn stop(state: *AppState) void {
+    const c = &state.codex_ui;
+    if (c.pending != null) {
+        c.engine.cancelLogin();
+        c.dropPending();
+        c.login_busy.set(false);
+    }
+    c.engine.stopTurn();
+    unmarkSent(state);
+    codex_live.stopped(state);
+}
+
 fn finishLive(state: *AppState, text: []const u8) void {
     codex_live.finish(state, text);
 }
