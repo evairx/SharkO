@@ -265,6 +265,23 @@ const P = struct {
     /// is centered once the chat is wider than its column); hit boxes are
     /// kept in the list's own coordinates.
     ox: f32 = 0,
+    /// Over the glass the list's edges fade what crosses them instead of
+    /// painting a color over them (a color would show as a band on the
+    /// glass): how strong each fade is (0..1) and how tall, in device px.
+    top_s: f32 = 0,
+    top_h: f32 = 1,
+    bot_s: f32 = 0,
+    bot_h: f32 = 1,
+
+    /// How much of something whose visible part spans `sy`..`sy + sh`
+    /// (device px) shows at the list's faded edges.
+    fn edge(p: *const P, sy: f32, sh: f32) f32 {
+        if (p.top_s <= 0.001 and p.bot_s <= 0.001) return 1;
+        const c = sy + sh / 2;
+        const t = motion.ease(.sine_in_out, std.math.clamp((c - p.clip[1]) / p.top_h, 0, 1));
+        const b = motion.ease(.sine_in_out, std.math.clamp((p.clip[3] - c) / p.bot_h, 0, 1));
+        return (1 - p.top_s * (1 - t)) * (1 - p.bot_s * (1 - b));
+    }
 
     fn X(p: *const P, x: f32) f32 {
         return p.x0 + (x + p.dx) * p.k;
@@ -295,8 +312,9 @@ const P = struct {
         const top = p.Y(y);
         const r: gpu.Radii = .{ .tl = radii.tl * k, .tr = radii.tr * k, .br = radii.br * k, .bl = radii.bl * k };
         const c = clipBox(top, bh * k, p.clip[1], p.clip[3], r) orelse return;
+        const mul_e = mul * p.edge(c.y, c.h);
         if (!c.cut_top and !c.cut_bottom) {
-            p.rr.rectRounded(p.X(x), top, bw * k, bh * k, r, if (border != 0) k else 0, p.col(fill, mul), p.col(border, mul));
+            p.rr.rectRounded(p.X(x), top, bw * k, bh * k, r, if (border != 0) k else 0, p.col(fill, mul_e), p.col(border, mul_e));
             return;
         }
         // Cut by the list's edge: the part inside, with no border drawn
@@ -304,14 +322,14 @@ const P = struct {
         const left = p.X(x);
         const wd = bw * k;
         if (border == 0) {
-            p.rr.rectRounded(left, c.y, wd, c.h, c.radii, 0, p.col(fill, mul), p.col(fill, mul));
+            p.rr.rectRounded(left, c.y, wd, c.h, c.radii, 0, p.col(fill, mul_e), p.col(fill, mul_e));
             return;
         }
-        p.rr.rectRounded(left, c.y, wd, c.h, c.radii, 0, p.col(border, mul), p.col(border, mul));
+        p.rr.rectRounded(left, c.y, wd, c.h, c.radii, 0, p.col(border, mul_e), p.col(border, mul_e));
         const it: f32 = if (c.cut_top) 0 else k;
         const ib: f32 = if (c.cut_bottom) 0 else k;
         const inner: gpu.Radii = .{ .tl = @max(0, c.radii.tl - k), .tr = @max(0, c.radii.tr - k), .br = @max(0, c.radii.br - k), .bl = @max(0, c.radii.bl - k) };
-        p.rr.rectRounded(left + k, c.y + it, wd - 2 * k, c.h - it - ib, inner, 0, p.col(fill, mul), p.col(fill, mul));
+        p.rr.rectRounded(left + k, c.y + it, wd - 2 * k, c.h - it - ib, inner, 0, p.col(fill, mul_e), p.col(fill, mul_e));
     }
 
     /// One line of text whose box starts at `y`, `h` tall.
@@ -323,7 +341,7 @@ const P = struct {
         const m = p.ts.font.metrics(px);
         const nat = m.ascent + m.descent + m.line_gap;
         const baseline = @round(p.Y(y) + (h * p.k - nat) / 2 + m.ascent);
-        const end = p.ts.drawRunClipped(p.rr, s, px, p.X(x), baseline, p.col(argb, mul), p.clip[0], p.clip[1], p.clip[2], p.clip[3]);
+        const end = p.ts.drawRunClipped(p.rr, s, px, p.X(x), baseline, p.col(argb, mul * p.edge(p.Y(y), h * p.k)), p.clip[0], p.clip[1], p.clip[2], p.clip[3]);
         return (end - p.x0) / p.k - p.dx;
     }
 
@@ -336,19 +354,20 @@ const P = struct {
     fn icon(p: *const P, ic: Icon, x: f32, y: f32, size: f32, argb: u32, mul: f32) void {
         if (!p.visible(y, size)) return;
         const img = p.v.icons.get(p.rr, ic, size * p.k, argb) orelse return;
-        p.rr.drawImageClippedAlpha(p.X(x), p.Y(y), size * p.k, size * p.k, img, p.clip[0], p.clip[1], p.clip[2], p.clip[3], std.math.clamp(mul * p.alpha, 0, 1));
+        p.rr.drawImageClippedAlpha(p.X(x), p.Y(y), size * p.k, size * p.k, img, p.clip[0], p.clip[1], p.clip[2], p.clip[3], std.math.clamp(mul * p.alpha * p.edge(p.Y(y), size * p.k), 0, 1));
     }
 
     fn image(p: *const P, img: *gpu.Image, x: f32, y: f32, side: f32, radius: f32) void {
         if (!p.visible(y, side)) return;
         const k = p.k;
         const top = p.Y(y);
-        if (p.alpha > 0.99 and top >= p.clip[1] and top + side * k <= p.clip[3]) {
+        const a = p.alpha * p.edge(top, side * k);
+        if (a > 0.99 and top >= p.clip[1] and top + side * k <= p.clip[3]) {
             const r = radius * k;
             p.rr.drawImageRounded(p.X(x), top, side * k, side * k, img, .{ .tl = r, .tr = r, .br = r, .bl = r });
             return;
         }
-        p.rr.drawImageClippedAlpha(p.X(x), top, side * k, side * k, img, p.clip[0], p.clip[1], p.clip[2], p.clip[3], p.alpha);
+        p.rr.drawImageClippedAlpha(p.X(x), top, side * k, side * k, img, p.clip[0], p.clip[1], p.clip[2], p.clip[3], a);
     }
 
     /// Text broken into the message's lines, first line box at `y`.
@@ -365,6 +384,7 @@ const P = struct {
             const fm = p.ts.font.metrics(px);
             const nat = fm.ascent + fm.descent + fm.line_gap;
             const baseline = @round(p.Y(ly) + (line_h * p.k - nat) / 2 + fm.ascent);
+            const e = p.edge(p.Y(ly), line_h * p.k);
             var pen = p.X(x);
             var wi = l.start;
             while (wi < l.end) : (wi += 1) {
@@ -373,12 +393,12 @@ const P = struct {
                     const cw = words[wi].w * p.k;
                     if (k < m.ref_count) {
                         const r = &m.refs[k];
-                        chat_chip.paint(p.rr, p.ts, &p.v.icons, .{ .kind = r.kind, .label = r.label, .svg = r.svg }, pen, p.Y(ly), cw, line_h * p.k, text_size, p.k, p.clip, bubble_chip, p.alpha);
+                        chat_chip.paint(p.rr, p.ts, &p.v.icons, .{ .kind = r.kind, .label = r.label, .svg = r.svg }, pen, p.Y(ly), cw, line_h * p.k, text_size, p.k, p.clip, bubble_chip, p.alpha * e);
                     }
                     pen += cw;
                     continue;
                 }
-                pen = p.ts.drawRunClipped(p.rr, l.piece(words, wi), px, pen, baseline, p.col(argb, 1), p.clip[0], p.clip[1], p.clip[2], p.clip[3]);
+                pen = p.ts.drawRunClipped(p.rr, l.piece(words, wi), px, pen, baseline, p.col(argb, e), p.clip[0], p.clip[1], p.clip[2], p.clip[3]);
             }
         }
     }
@@ -396,11 +416,12 @@ const P = struct {
             const fm = p.ts.font.metrics(px);
             const nat = fm.ascent + fm.descent + fm.line_gap;
             const baseline = @round(p.Y(ly) + (lh * p.k - nat) / 2 + fm.ascent);
+            const line_mul = mul * p.edge(p.Y(ly), lh * p.k);
             var pen = p.X(x);
             var wi = l.start;
             while (wi < l.end) : (wi += 1) {
                 if (wi > l.start) pen += space;
-                pen = p.ts.drawRunClipped(p.rr, l.piece(words, wi), px, pen, baseline, p.col(argb, mul), p.clip[0], p.clip[1], p.clip[2], p.clip[3]);
+                pen = p.ts.drawRunClipped(p.rr, l.piece(words, wi), px, pen, baseline, p.col(argb, line_mul), p.clip[0], p.clip[1], p.clip[2], p.clip[3]);
             }
         }
     }
@@ -858,8 +879,11 @@ fn agentBlock(p: *P, v: *View, c: Ctx, i: usize, m: *Message, cw: f32, y: f32, d
     // the status follows it as the step at work while the agent thinks or
     // works quietly (developer, 2026-12-20).
     const live = m.live and last;
-    const live_text = live and m.str().len > 0;
-    const status_row = live and (l.status_on or (groups.len == 0 and !live_text));
+    // A plain answer (no step yet) types out as the answer itself, with no
+    // spinner beside it: the agent is answering, not thinking (developer,
+    // 2026-12-20). The status shows alone before its first word.
+    const live_text = live and m.str().len > 0 and groups.len > 0;
+    const status_row = live and (if (groups.len == 0) m.str().len == 0 else l.status_on);
     var prev_cy: ?f32 = null;
     // A finished turn folds all its steps behind one line, under the work
     // time; a long running one folds its older steps.
@@ -1013,6 +1037,17 @@ pub fn paintWith(rr: *gpu.Renderer, ts: *ui.Typesetter, x: f32, y: f32, wpx: f32
     // Nothing is drawn under the top bar's pill: the list clips there.
     const mask = @min(ui_file.chat_list_mask_h * k, hpx);
     var p = P{ .rr = rr, .ts = ts, .v = v, .x0 = x + col.off * k, .y0 = y, .k = k, .scroll = scroll, .ox = col.off, .clip = .{ x, y + mask, x + wpx, y + hpx } };
+    // Over the glass the edges fade the messages themselves (developer,
+    // 2026-12-20: at the whole window the text was cut hard at the top and
+    // the bottom). How much is hidden below comes from the last frame.
+    const glass = chat_resize.glassAmount();
+    if (glass > 0.001) {
+        const below_was = @max(chat_scroll.maxScroll(v.content_h, v.view_h) - scroll, 0);
+        p.top_s = glass * fadeIn(scroll);
+        p.bot_s = glass * fadeIn(below_was);
+        p.top_h = @max(ui_file.chat_list_fade_top * k, 1);
+        p.bot_h = @max(ui_file.chat_list_fade_bottom * k, 1);
+    }
     v.hit_count = 0;
     v.toggle_count = 0;
     if (v.mouse) |mm| v.hovered = messageAt(c.log, mm[1]);
@@ -1068,6 +1103,8 @@ pub fn paintWith(rr: *gpu.Renderer, ts: *ui.Typesetter, x: f32, y: f32, wpx: f32
     edgeFades(rr, x, y, wpx, hpx, k, mask, fadeIn(scroll) * solid, fadeIn(below) * solid);
     p.x0 = x;
     p.ox = 0;
+    p.top_s = 0;
+    p.bot_s = 0;
     jumpButton(&p, v, c, lw, dt, now);
 }
 

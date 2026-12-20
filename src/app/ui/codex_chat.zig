@@ -340,7 +340,7 @@ pub fn pump(state: *AppState) void {
 }
 
 fn workingLabel(state: *AppState) []const u8 {
-    return if (codex_live.shownNothing(state)) codex_status.label_thinking else codex_status.label_working;
+    return if (codex_live.hasActed(state)) codex_status.label_working else codex_status.label_thinking;
 }
 
 fn loginDone(state: *AppState, result: codex.LoginResult) void {
