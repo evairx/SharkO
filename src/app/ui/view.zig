@@ -397,6 +397,8 @@ pub fn buildWorkspaceView(a: std.mem.Allocator, state: *AppState) !*ui.Element {
     _ = glass_pane.wFull().maxW(ui.px(chat_content_max + 2 * chat_footer_side)).hFull()
         .bgColor(ui.rgba(chat_resize.glass_tint))
         .with(.{ .glass = .{ .blur = chat_resize.glass_blur, .specular = chat_resize.glass_specular, .frost = chat_resize.glass_frost } })
+        // A wide soft shadow of the same navy melts its sides into the ocean.
+        .with(.{ .shadow = .{ .offset_x = 0, .offset_y = 0, .blur = 56, .spread = 0, .color = .{ .r = 0.016, .g = 0.08, .b = 0.14, .a = 0.45 } } })
         .with(.{ .pointer = false });
     const backing_glass = try ui.div(a);
     _ = backing_glass.absolute().inset(0).flex().justifyCenter().passThrough()

@@ -268,8 +268,8 @@ src/app/
                       its items. While the turn runs, what the agent is writing is one more
                       step (so it never reads as the end while the agent still works), and past
                       4 steps the older ones fold into "N pasos anteriores" (`Message.older`,
-                      opens on a click). When the turn ends every step folds into "N pasos"
-                      and only the answer shows: plain text on the background, never in a
+                      opens on a click; the line's only mark is its arrow, on the rail). When
+                      the turn ends every step folds into "N pasos" and only the answer shows: plain text on the background, never in a
                       bubble or card, with copy and the time under it.
                       While the agent thinks, or works before writing a step, the status is the
                       step at work ("Pensando" until it shows anything, then "Trabajando",
@@ -329,10 +329,12 @@ src/app/
                       window; pulled 56 px past half it glides (spring) to the whole window and
                       follows the window's width, pulled back under that it returns to half;
                       pulled far right it closes. At the whole window the chat turns to frosted
-                      glass over its column only (the message box's width, `glass_tint` at 55%
-                      over a smooth 44 px blur; the solid backing fades out), the modes' layer
+                      glass over its column only (the message box's width, centered, its sides
+                      melted by a wide soft shadow; `glass_tint` at 55% over a smooth 44 px
+                      blur; the solid backing fades out), the modes' layer
                       (slide, document, board) fades out behind it so only the ocean and its
-                      sharks show (`attachModes`), the user's bubble and the message box take the
+                      sharks show (`attachModes`, eased on the glass as the chat reaches the
+                      whole window), the user's bubble and the message box take the
                       top bar's navy (`topbar.pill_bg`), and opening or closing the chat there
                       is a fade, not a slide (`panel_anim.Panel.fade_only`). Frosted glass (`style.Glass.frost`) is a gaussian of 5x5
                       taps on a mip of the backdrop (the DX11 backdrop copy has a mip chain,

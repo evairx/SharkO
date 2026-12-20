@@ -608,7 +608,9 @@ const done_color: u32 = 0xFF63B2DC;
 const group_gap: f32 = 18;
 const fold_h: f32 = 24;
 const fold_size: f32 = 13;
-const fold_icon: f32 = 14;
+/// The fold line's arrow sits on the rail, alone, about as big as the copy
+/// icon (developer, 2026-12-20).
+const fold_icon: f32 = 18;
 const fold_text: u32 = 0xFF86ADC9;
 const fold_hot_text: u32 = 0xFFCFE6F5;
 const row_icon: f32 = 15;
@@ -647,7 +649,7 @@ fn spinner(p: *const P, cx: f32, cy: f32, now: i64) void {
     }
 }
 
-const Mark = enum { done, running, plan, older };
+const Mark = enum { done, running, plan };
 
 /// The rail's mark for a step whose first line is `lh` tall at `y`.
 /// Returns the mark's center line.
@@ -658,7 +660,6 @@ fn railMark(p: *const P, mark: Mark, y: f32, lh: f32, now: i64) f32 {
         .running => spinner(p, ix + rail_icon / 2, cy, now),
         .done => p.icon(.circle_check, ix, cy - rail_icon / 2, rail_icon, done_color, 1),
         .plan => p.icon(.list_check, ix, cy - rail_icon / 2, rail_icon, done_color, 1),
-        .older => p.icon(.stack, ix, cy - rail_icon / 2, rail_icon, fold_text, 1),
     }
     return cy;
 }
@@ -688,11 +689,13 @@ fn toggleHot(v: *const View, msg: usize, key: u16) bool {
 
 /// The line that folds a step's actions: a chevron (right when folded, down
 /// when open) and `label`. Its whole width takes the click.
-fn foldRow(p: *const P, v: *View, msg: usize, key: u16, label: []const u8, open: f32, x: f32, y: f32, draw: bool) f32 {
+fn foldRow(p: *const P, v: *View, msg: usize, key: u16, label: []const u8, open: f32, tx: f32, y: f32, draw: bool) f32 {
     if (!draw) return fold_h;
     const hot = toggleHot(v, msg, key);
     const glow = if (hot) v.toggle_glow.value() else 0;
     const color = mixArgb(fold_text, fold_hot_text, glow);
+    // The arrow is the line's only mark, centered on the rail.
+    const x = pad_x + rail_icon / 2 - fold_icon / 2;
     const iy = y + (fold_h - fold_icon) / 2;
     const o = motion.ease(.power2_out, std.math.clamp(open, 0, 1));
     // Icons are cached per color: two colors, crossfaded, never a blend.
@@ -700,7 +703,7 @@ fn foldRow(p: *const P, v: *View, msg: usize, key: u16, label: []const u8, open:
     p.icon(.chevron_right, x, iy, fold_icon, fold_hot_text, (1 - o) * glow);
     p.icon(.chevron_down, x, iy, fold_icon, fold_text, o * (1 - glow));
     p.icon(.chevron_down, x, iy, fold_icon, fold_hot_text, o * glow);
-    const end = p.text(label, x + fold_icon + 6, y, fold_h, fold_size, 400, color, 1);
+    const end = p.text(label, tx, y, fold_h, fold_size, 400, color, 1);
     addToggle(p, v, .{ .msg = msg, .key = key, .x = x - 4, .y = y, .w = end - x + 10, .h = fold_h });
     return fold_h;
 }
@@ -864,9 +867,7 @@ fn agentBlock(p: *P, v: *View, c: Ctx, i: usize, m: *Message, cw: f32, y: f32, d
     if (older > 0) {
         var ob: [40]u8 = undefined;
         const label = if (m.live) chat_steps.olderLabel(&ob, older) else chat_steps.stepsLabel(&ob, older);
-        if (draw) {
-            prev_cy = railMark(p, .older, y + h, fold_h, now);
-        } else prev_cy = y + h + fold_h / 2;
+        prev_cy = y + h + fold_h / 2;
         h += foldRow(p, v, i, older_key, label, m.older.value(), pad_x + rail_text, y + h, draw);
         any = true;
         // The older steps, revealed under their line as it opens.
