@@ -305,9 +305,10 @@ pub const chat_list_mask_h: f32 = topbar.height;
 /// Once the list is scrolled, the messages fade out under the top bar over
 /// this height (sidebar color at the clip line, clear at the bottom), and
 /// fade into the message box over `chat_list_fade_bottom` while more of the
-/// chat waits below.
+/// chat waits below: tall enough to cover the "back to the newest" chevron
+/// and some room above it, so the chevron sits on the sidebar color.
 pub const chat_list_fade_top: f32 = 44;
-pub const chat_list_fade_bottom: f32 = 40;
+pub const chat_list_fade_bottom: f32 = 84;
 pub const chat_list_gap: f32 = 8;
 
 pub const chat_attach_icon_svg =

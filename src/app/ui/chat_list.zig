@@ -63,18 +63,17 @@ const plan_now: u32 = 0xFF4FC3F7;
 const sep_color: u32 = 0x334F86AE;
 
 /// The "back to the newest" chevron at the bottom of the list: the icon
-/// alone (no circle, no background), over the bottom fade, bobbing gently.
-/// `jump_size` is the square it is centered in and that takes the click.
-const jump_size: f32 = 40;
-const jump_icon: f32 = 28;
-const jump_mb: f32 = 6;
+/// alone (no circle, no background), white, over the bottom fade, bobbing
+/// gently. `jump_size` is the square it is centered in and that takes the
+/// click.
+const jump_size: f32 = 46;
+const jump_icon: f32 = 34;
+const jump_mb: f32 = 4;
 const jump_rise: f32 = 10;
 /// One full bob (down and back up), and how far it travels.
 const jump_bob_s: f32 = 1.6;
 const jump_bob_px: f32 = 4;
-const jump_color: u32 = 0xFFD4EBF9;
-/// Something new arrived below: the chevron turns sea-cyan.
-const jump_new_color: u32 = 0xFF4FC3F7;
+const jump_color: u32 = 0xFFFFFFFF;
 /// Below this much scroll a fade is only partly in, so the first message's
 /// top margin and the last line at the bottom never get faded at rest.
 const fade_ramp: f32 = 28;
@@ -101,7 +100,6 @@ pub const View = struct {
     /// the pointer is on it, and where it was last drawn (list px).
     jump_in: motion.Spring = motion.Spring.init(0, motion.springs.smooth),
     jump_hover: motion.Spring = motion.Spring.init(0, motion.springs.color),
-    jump_new: motion.Spring = motion.Spring.init(0, motion.springs.color),
     jump_on: bool = false,
     jump_at: [2]f32 = .{ 0, 0 },
 
@@ -641,15 +639,15 @@ fn agentBlock(p: *P, v: *View, c: Ctx, i: usize, m: *Message, cw: f32, y: f32, d
         h += agent_actions_mt;
         if (draw) {
             const copied = now - m.copied_ns < copied_ms * std.time.ns_per_ms;
+            // Copy and the time; no regenerate: a reply is not retried here.
             var bx = pad_x - 5;
             if (m.str().len > 0) {
                 button(p, v, i, .copy, if (copied) .check else .copy, bx, y + h, 1, true);
                 bx += action_step;
             }
-            button(p, v, i, .regenerate, .refresh, bx, y + h, 1, true);
             var buf: [48]u8 = undefined;
             const label = if (copied) "Copiado" else ago(&buf, m, now);
-            _ = p.text(label, bx + action_step + 4, y + h, action_btn, meta_size, 400, meta_color, 1);
+            _ = p.text(label, bx + 4, y + h, action_btn, meta_size, 400, meta_color, 1);
         }
         h += action_btn;
     }
@@ -780,15 +778,12 @@ pub fn bob(now: i64) f32 {
 
 /// The chevron that brings the list back to the newest message, at the
 /// bottom center while the reader is up in the history, drawn over the
-/// bottom fade. It rises and fades in on a spring and bobs while it shows;
-/// it turns sea-cyan when something new arrived below.
+/// bottom fade. It rises and fades in on a spring and bobs while it shows.
 fn jumpButton(p: *P, v: *View, c: Ctx, lw: f32, dt: f32, now: i64) void {
     v.jump_in.to(if (c.jump) 1 else 0);
     _ = v.jump_in.step(dt);
     v.jump_hover.to(if (v.jump_on and c.jump) 1 else 0);
     _ = v.jump_hover.step(dt);
-    v.jump_new.to(if (c.unseen) 1 else 0);
-    _ = v.jump_new.step(dt);
     const g = std.math.clamp(v.jump_in.value(), 0, 1);
     v.jump_at = .{ (lw - jump_size) / 2, v.view_h - jump_mb - jump_size };
     if (g < 0.01) return;
@@ -797,12 +792,9 @@ fn jumpButton(p: *P, v: *View, c: Ctx, lw: f32, dt: f32, now: i64) void {
     p.dy = (1 - g) * jump_rise + bob(now);
     p.alpha = g;
     const hv = std.math.clamp(v.jump_hover.value(), 0, 1);
-    const nw = std.math.clamp(v.jump_new.value(), 0, 1);
     const ix = v.jump_at[0] + (jump_size - jump_icon) / 2;
     const iy = v.jump_at[1] + (jump_size - jump_icon) / 2;
-    const base = 0.82 + 0.18 * hv;
-    if (nw < 0.99) p.icon(.chevron_down, ix, iy, jump_icon, jump_color, base * (1 - nw));
-    if (nw > 0.01) p.icon(.chevron_down, ix, iy, jump_icon, jump_new_color, base * nw);
+    p.icon(.chevron_down, ix, iy, jump_icon, jump_color, 0.88 + 0.12 * hv);
 }
 
 pub fn mixArgb(a: u32, b: u32, t: f32) u32 {
