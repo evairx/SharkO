@@ -1,9 +1,9 @@
 //! The slide background, from the Fondo button in the top bar: the button
 //! shows the background icon and a small circle of the slide's color, and
 //! drops down the same color picker the element bar uses (color or
-//! gradient, square, hue, alpha, hex, eyedropper, recent colors), plus a
-//! picture from the PC and "use on all slides". The picker is drawn in a
-//! canvas of its own over the window, right under the button.
+//! gradient, square, hue, alpha, hex, eyedropper, recent colors), and only
+//! that. The picker is drawn in a canvas of its own over the window, right
+//! under the button.
 
 const std = @import("std");
 const motor = @import("motor");
@@ -20,17 +20,21 @@ const ids = @import("../toolbar/ids.zig");
 const picker = @import("../toolbar/picker.zig");
 const tb_input = @import("../toolbar/input.zig");
 const actions = @import("../toolbar/actions.zig");
-const wd = @import("../toolbar/widgets.zig");
 const state = @import("../state.zig");
 const SlidesState = state.SlidesState;
 
-/// Room around the picker inside its canvas, for the menu's shadow.
-pub const margin: f32 = 18;
-const extra_gap: f32 = 8;
-const extra_pad: f32 = 8;
-const extra_btn_h: f32 = 34;
-pub const extra_h: f32 = extra_btn_h + 2 * extra_pad;
+/// Room around the picker inside its canvas for the menu's shadow to fade
+/// out completely: the canvas clips what it draws, so a tighter margin cut
+/// the blurred shadow into a flat dark box. It covers the blur's full reach
+/// (three sigmas) plus the shadow's drop below the picker.
+pub const margin: f32 = shadowReach(theme.shadow_pop);
 pub const canvas_w: f32 = picker.width + 2 * margin;
+
+/// How far a toolbar shadow reaches past its box, at the side that reaches
+/// farthest (the bottom, where it drops), rounded up.
+pub fn shadowReach(sh: theme.Shadow) f32 {
+    return @ceil(1.5 * sh.blur + @abs(sh.y) + 2);
+}
 
 pub const Background = struct {
     /// The picker is open (the Fondo button shows as on).
@@ -154,7 +158,7 @@ pub fn close(s: *SlidesState) bool {
 }
 
 fn totalH(s: *SlidesState) f32 {
-    return margin + picker.height(s, &s.bgbar) + extra_gap + extra_h + margin;
+    return margin + picker.height(s, &s.bgbar) + margin;
 }
 
 /// Every frame: the picker's place, size and the circle's color.
@@ -241,36 +245,15 @@ fn paintPicker(rr: *gpu.Renderer, ts: *ui.Typesetter, x: f32, y: f32, w: f32, h:
     };
     p.origin = .{ margin, margin };
     picker.paint(&g, s, b);
-    // Picture and "all slides" in a small card under the picker, on the
-    // picker's own opening motion.
-    const ph = picker.height(s, b);
-    const cx = margin;
-    const cy = margin + ph + extra_gap;
-    const saved = g.xf;
-    defer g.xf = saved;
-    _ = g.push(p.pop.fx(b.now), cx + picker.width / 2, margin);
-    wd.menuShell(&g, cx, cy, picker.width, extra_h, 12, theme.shadow_pop);
-    g.hit(ids.hid(.picker, 1), cx, cy, picker.width, extra_h);
-    const bw = (picker.width - 2 * extra_pad - 6) / 2;
-    extra(&g, b, ids.hid(.slide_image, 0), .photo, "Imagen", cx + extra_pad, cy + extra_pad, bw, actions.slideImage(s));
-    extra(&g, b, ids.hid(.slide_all, 0), .stack, "A todas", cx + extra_pad + bw + 6, cy + extra_pad, bw, false);
-}
-
-fn extra(g: *gfx.G, b: *const @import("../toolbar/state.zig").BarState, h: u32, ic: icons.Icon, label: []const u8, x: f32, y: f32, w: f32, active: bool) void {
-    const hov = wd.hovered(b, h);
-    const fill: u32 = if (active) theme.active else if (hov) theme.hover else theme.raised;
-    g.frame(x, y, w, extra_btn_h, 9, fill, if (hov or active) theme.fgA(36) else theme.fgA(14), 1);
-    const tw = g.textW(label, 12.5, 700);
-    const total = 18 + 7 + tw;
-    const lx = x + (w - total) / 2;
-    const c = if (hov or active) theme.fg else theme.text_dim;
-    g.icon(ic, lx, y + (extra_btn_h - 18) / 2, 18, c);
-    g.text(label, lx + 25, y + extra_btn_h / 2, 12.5, 700, c);
-    g.hit(h, x, y, w, extra_btn_h);
 }
 
 test "the Fondo circle shows the slide's color, opaque" {
     try std.testing.expectEqual(@as(u32, 0xFFFFFFFF), swatchColor(.none));
     try std.testing.expectEqual(@as(u32, 0xFF0F172A), swatchColor(.{ .solid = 0x800F172A }));
     try std.testing.expectEqual(@as(u32, 0xFF0066FF), swatchColor(.{ .gradient = model.Gradient.two(0xFF0066FF, 0xFF8A2BE2, 90) }));
+}
+
+test "the picker's canvas leaves room for its whole shadow" {
+    const sh = theme.shadow_pop;
+    try std.testing.expect(margin >= 1.5 * sh.blur + sh.y);
 }
