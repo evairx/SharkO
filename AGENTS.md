@@ -112,11 +112,11 @@ another long-lived branch, tag scheme or channel. Nobody pushes directly to `can
 
 Names are fixed by the developer; never change them on your own:
 
-| Channel      | Build name (`-Dname`) | Data folder                     | Installed exe        |
-| ------------ | --------------------- | ------------------------------- | -------------------- |
-| `canary`     | `SharkO-canary`       | `%LOCALAPPDATA%\SharkO-canary`  | `SharkO Canary.exe`  |
-| `rc`         | `SharkO-rc`           | `%LOCALAPPDATA%\SharkO-rc`      | `SharkO RC.exe`      |
-| `production` | `SharkO`              | `%LOCALAPPDATA%\SharkO`         | `SharkO.exe`         |
+| Channel      | Build name (`-Dname`) | Data folder                     |
+| ------------ | --------------------- | ------------------------------- |
+| `canary`     | `SharkO-canary`       | `%LOCALAPPDATA%\SharkO-canary`  |
+| `rc`         | `SharkO-rc`           | `%LOCALAPPDATA%\SharkO-rc`      |
+| `production` | `SharkO`              | `%LOCALAPPDATA%\SharkO`         |
 
 - **Release assets** a user downloads carry the product, the version, the system and the
   architecture, in that order: `SharkO-<version>-<os>-<arch>.<ext>`. Today only
@@ -124,9 +124,11 @@ Names are fixed by the developer; never change them on your own:
   packages keep the pattern (`SharkO-<version>-windows-x64.msi`,
   `SharkO-<version>-linux-x64.AppImage`, `SharkO-<version>-macos-arm64.dmg`). The files the exe
   downloads by itself keep fixed names: `core.dll`, `engine.dll`, `assets.pak`.
-- **The installed exe has a fixed name per channel** (table above), so shortcuts, taskbar pins and
-  the single-instance lock survive every update. On its first start the downloaded exe renames
-  itself to that name in its own folder; updates replace that file.
+- **The exe never renames itself** (developer, 2026-12-20): it keeps the name it was downloaded
+  with, so the user can open the same file again (renaming it broke reopening, above all on a
+  OneDrive Desktop). An exe update replaces that same file in place. Up to 0.1.0-canary.31 the exe
+  renamed itself to `SharkO Canary.exe`, `SharkO RC.exe` or `SharkO.exe`; such a file keeps
+  working under that name.
 - Up to 0.1.0-canary.17 the names were `app-html-canary`, `app-html-rc` and `app-html`. On its
   first start the exe moves the old data folder into the new one and keeps one instance per
   channel against a still running old app (`docs/APP_ARCHITECTURE.md`, "One app per channel").
@@ -374,7 +376,7 @@ zig build -Dname=SharkO-canary -Dlauncher=true -Dupdate_env=canary -Doptimize=Re
 `-Dname` decides the data folder under `%LOCALAPPDATA%` and the names of the files a build loads
 next to the exe: `SharkO-canary`, `SharkO-rc` and `SharkO` (production). `-Dupdate_env` is
 the channel the exe updates from (`canary`, `rc`, `production`), that is, the branch whose
-`version.json` it reads; it also picks the installed exe name and the old data folder to move. `-Dupdate_repo` is the GitHub repository (`evairx/SharkO`). Keep those
+`version.json` it reads; it also picks the old data folder to move. `-Dupdate_repo` is the GitHub repository (`evairx/SharkO`). Keep those
 names.
 `-Dapp_version` is the release's semver (`0.1.0-canary.3`); it defaults to `0.0.0`, which turns
 updates off.
