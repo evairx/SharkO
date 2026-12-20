@@ -214,6 +214,10 @@ const P = struct {
     alpha: f32 = 1,
     dx: f32 = 0,
     dy: f32 = 0,
+    /// How far the column of messages sits from the list's left edge (it
+    /// is centered once the chat is wider than its column); hit boxes are
+    /// kept in the list's own coordinates.
+    ox: f32 = 0,
 
     fn X(p: *const P, x: f32) f32 {
         return p.x0 + (x + p.dx) * p.k;
@@ -400,7 +404,7 @@ fn button(p: *const P, v: *View, msg: usize, action: Action, ic: Icon, x: f32, y
     if (hot) p.box(x, y, action_btn, action_btn, .{ .tl = 8, .tr = 8, .br = 8, .bl = 8 }, btn_hover_bg, 0, mul * v.btn_glow.value());
     const off = (action_btn - action_icon) / 2;
     p.icon(ic, x + off, y + off, action_icon, icon_color, mul * (if (hot) @as(f32, 1) else 0.82));
-    if (live_hits and p.visible(y, action_btn)) addHit(v, .{ .msg = msg, .action = action, .x = x + p.dx, .y = y - p.scroll });
+    if (live_hits and p.visible(y, action_btn)) addHit(v, .{ .msg = msg, .action = action, .x = x + p.dx + p.ox, .y = y - p.scroll });
 }
 
 fn ago(buf: []u8, m: *const Message, now: i64) []const u8 {
@@ -718,10 +722,14 @@ pub fn paintWith(rr: *gpu.Renderer, ts: *ui.Typesetter, x: f32, y: f32, wpx: f32
     _ = v.btn_glow.step(dt);
     const lw = wpx / k;
     v.view_h = hpx / k;
-    const cw = @max(lw - 2 * pad_x, 40);
+    // The messages keep to the message box's column: as wide as the chat
+    // up to `chat_content_max`, centered when the chat is wider (pulled to
+    // the whole window), like the Codex app.
+    const col = column(lw);
+    const cw = col.w;
     // Nothing is drawn under the top bar's pill: the list clips there.
     const mask = @min(ui_file.chat_list_mask_h * k, hpx);
-    var p = P{ .rr = rr, .ts = ts, .v = v, .x0 = x, .y0 = y, .k = k, .scroll = scroll, .clip = .{ x, y + mask, x + wpx, y + hpx } };
+    var p = P{ .rr = rr, .ts = ts, .v = v, .x0 = x + col.off * k, .y0 = y, .k = k, .scroll = scroll, .ox = col.off, .clip = .{ x, y + mask, x + wpx, y + hpx } };
     v.hit_count = 0;
     if (v.mouse) |mm| v.hovered = messageAt(c.log, mm[1]);
     const log = c.log;
@@ -765,6 +773,8 @@ pub fn paintWith(rr: *gpu.Renderer, ts: *ui.Typesetter, x: f32, y: f32, wpx: f32
     chat_fx.reportShown(shown);
     const below = chat_scroll.maxScroll(v.content_h, v.view_h) - scroll;
     edgeFades(rr, x, y, wpx, hpx, k, mask, fadeIn(scroll), fadeIn(below));
+    p.x0 = x;
+    p.ox = 0;
     jumpButton(&p, v, c, lw, dt, now);
 }
 
@@ -788,6 +798,18 @@ fn edgeFades(rr: *gpu.Renderer, x: f32, y: f32, wpx: f32, hpx: f32, k: f32, mask
         const fh = @min(ui_file.chat_list_fade_bottom * k, @max(hpx - mask, 0));
         rr.linearGradient(x, y + hpx - fh, wpx, fh, .{}, clear, premul(view.chat_sidebar_bg, bottom), down);
     }
+}
+
+pub const Column = struct { w: f32, off: f32 };
+
+/// The width of the messages' text and how far it moves right to sit in
+/// the middle, for a list `lw` logical px wide: the message box's column
+/// (`chat_content_max`, `chat_footer_side` padding on each side) less 4 px
+/// on each side, so text lines up just inside the box.
+pub fn column(lw: f32) Column {
+    const room = lw - 2 * ui_file.chat_footer_side;
+    const box = @min(room, ui_file.chat_content_max);
+    return .{ .w = @max(box - 8, 40), .off = @max(0, (room - box) / 2) };
 }
 
 fn premul(argb: u32, mul: f32) gpu.Color {
@@ -886,4 +908,13 @@ test "the chevron bobs between rest and its full travel, and back" {
         const b = bob(t);
         try std.testing.expect(b >= -0.001 and b <= jump_bob_px + 0.001);
     }
+}
+
+test "the messages keep to a centered column once the chat is wide" {
+    const narrow = column(360);
+    try std.testing.expectEqual(@as(f32, 360 - 2 * pad_x), narrow.w);
+    try std.testing.expectEqual(@as(f32, 0), narrow.off);
+    const wide = column(1366);
+    try std.testing.expectEqual(ui_file.chat_content_max - 8, wide.w);
+    try std.testing.expectEqual((1366 - 32 - ui_file.chat_content_max) / 2, wide.off);
 }

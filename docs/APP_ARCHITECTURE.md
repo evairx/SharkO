@@ -311,6 +311,13 @@ src/app/
                       property (`codex_deck_read.writeElement`). Copy gives "[label]"; undo puts
                       text and chips back. Everything the agent reads besides the user's own
                       words is English; the dev console prints exactly what is sent
+    chat_resize.zig   The chat sidebar's left edge: drag to resize from 300 px up to half the
+                      window; pulled 56 px past half it glides (spring) to the whole window and
+                      follows the window's width, pulled back under that it returns to half;
+                      pulled far right it closes. The messages and the message box keep to one
+                      column `chat_content_max` (760 px) wide, centered when the chat is wider
+                      (`chat_list.column`), like the Codex app; the deck pill fades out when the
+                      chat pushes it into the bar's left (`topbar.deckOpacity`)
     attachment_preview.zig
                       Composer attachment chip for the chat sidebar: a 24 px thumbnail (images and
                       SVG decoded once when attached, adopted by the image element) or the Tabler
