@@ -301,7 +301,13 @@ pub const chat_list_pad_top: f32 = 24 + topbar.height;
 pub const chat_list_pad_bottom: f32 = 14;
 /// The list draws nothing above this line (under the top bar's pill): the
 /// canvas clips there itself, so no band of its own covers the sidebar.
-pub const chat_list_mask_h: f32 = chat_list_pad_top - 6;
+pub const chat_list_mask_h: f32 = topbar.height;
+/// Once the list is scrolled, the messages fade out under the top bar over
+/// this height (sidebar color at the clip line, clear at the bottom), and
+/// fade into the message box over `chat_list_fade_bottom` while more of the
+/// chat waits below.
+pub const chat_list_fade_top: f32 = 44;
+pub const chat_list_fade_bottom: f32 = 40;
 pub const chat_list_gap: f32 = 8;
 
 pub const chat_attach_icon_svg =

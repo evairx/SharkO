@@ -62,16 +62,22 @@ const plan_done_text: u32 = 0xFF7FA6C2;
 const plan_now: u32 = 0xFF4FC3F7;
 const sep_color: u32 = 0x334F86AE;
 
-/// The round "back to the newest" button at the bottom of the list.
-const jump_size: f32 = 34;
-const jump_icon: f32 = 18;
-const jump_mb: f32 = 12;
+/// The "back to the newest" chevron at the bottom of the list: the icon
+/// alone (no circle, no background), over the bottom fade, bobbing gently.
+/// `jump_size` is the square it is centered in and that takes the click.
+const jump_size: f32 = 40;
+const jump_icon: f32 = 28;
+const jump_mb: f32 = 6;
 const jump_rise: f32 = 10;
-const jump_bg: u32 = 0xFF0B2E49;
-const jump_hover_bg: u32 = 0xFF134468;
-const jump_border: u32 = 0xFF265E8A;
-const jump_dot: f32 = 9;
-const jump_dot_color: u32 = 0xFF4FC3F7;
+/// One full bob (down and back up), and how far it travels.
+const jump_bob_s: f32 = 1.6;
+const jump_bob_px: f32 = 4;
+const jump_color: u32 = 0xFFD4EBF9;
+/// Something new arrived below: the chevron turns sea-cyan.
+const jump_new_color: u32 = 0xFF4FC3F7;
+/// Below this much scroll a fade is only partly in, so the first message's
+/// top margin and the last line at the bottom never get faded at rest.
+const fade_ramp: f32 = 28;
 
 pub const Action = enum(u8) { copy, undo, regenerate };
 
@@ -95,6 +101,7 @@ pub const View = struct {
     /// the pointer is on it, and where it was last drawn (list px).
     jump_in: motion.Spring = motion.Spring.init(0, motion.springs.smooth),
     jump_hover: motion.Spring = motion.Spring.init(0, motion.springs.color),
+    jump_new: motion.Spring = motion.Spring.init(0, motion.springs.color),
     jump_on: bool = false,
     jump_at: [2]f32 = .{ 0, 0 },
 
@@ -125,10 +132,8 @@ fn of(ctx: ?*anyopaque) *AppState {
 
 fn onJump(v: *const View, x: f32, y: f32) bool {
     if (v.jump_in.value() < 0.5) return false;
-    const cx = v.jump_at[0] + jump_size / 2;
-    const cy = v.jump_at[1] + jump_size / 2;
-    const r = jump_size / 2 + 2;
-    return (x - cx) * (x - cx) + (y - cy) * (y - cy) <= r * r;
+    return x >= v.jump_at[0] and x <= v.jump_at[0] + jump_size and
+        y >= v.jump_at[1] - jump_bob_px and y <= v.jump_at[1] + jump_size + jump_bob_px;
 }
 
 fn hitAt(v: *const View, x: f32, y: f32) ?Hit {
@@ -727,34 +732,77 @@ pub fn paintWith(rr: *gpu.Renderer, ts: *ui.Typesetter, x: f32, y: f32, wpx: f32
     if (log.len() > 0) cy -= message_gap;
     v.content_h = cy + ui_file.chat_list_pad_bottom;
     chat_fx.reportShown(shown);
-    jumpButton(&p, v, c, lw, dt);
+    const below = chat_scroll.maxScroll(v.content_h, v.view_h) - scroll;
+    edgeFades(rr, x, y, wpx, hpx, k, mask, fadeIn(scroll), fadeIn(below));
+    jumpButton(&p, v, c, lw, dt, now);
 }
 
-/// The round button that brings the list back to the newest message, at
-/// the bottom center while the reader is up in the history. It rises and
-/// fades in on a spring; a dot on it says something new arrived below.
-fn jumpButton(p: *P, v: *View, c: Ctx, lw: f32, dt: f32) void {
+/// How far a fade is in (0..1) for `px` of chat hidden behind its edge.
+pub fn fadeIn(px: f32) f32 {
+    return motion.ease(.sine_in_out, std.math.clamp(px / fade_ramp, 0, 1));
+}
+
+/// The sidebar color over the list's edges: from the clip line under the
+/// top bar down to clear, and from clear down to the message box. Each one
+/// shows only while chat is hidden behind its edge (`top`, `bottom` 0..1),
+/// so a message slides away softly instead of being cut by a hard line.
+fn edgeFades(rr: *gpu.Renderer, x: f32, y: f32, wpx: f32, hpx: f32, k: f32, mask: f32, top: f32, bottom: f32) void {
+    const clear: gpu.Color = .{ .r = 0, .g = 0, .b = 0, .a = 0 };
+    const down = std.math.pi * 0.5;
+    if (top > 0.002) {
+        const fh = @min(ui_file.chat_list_fade_top * k, @max(hpx - mask, 0));
+        rr.linearGradient(x, y + mask, wpx, fh, .{}, premul(view.chat_sidebar_bg, top), clear, down);
+    }
+    if (bottom > 0.002) {
+        const fh = @min(ui_file.chat_list_fade_bottom * k, @max(hpx - mask, 0));
+        rr.linearGradient(x, y + hpx - fh, wpx, fh, .{}, clear, premul(view.chat_sidebar_bg, bottom), down);
+    }
+}
+
+fn premul(argb: u32, mul: f32) gpu.Color {
+    const a = @as(f32, @floatFromInt((argb >> 24) & 0xFF)) / 255 * std.math.clamp(mul, 0, 1);
+    return .{
+        .r = @as(f32, @floatFromInt((argb >> 16) & 0xFF)) / 255 * a,
+        .g = @as(f32, @floatFromInt((argb >> 8) & 0xFF)) / 255 * a,
+        .b = @as(f32, @floatFromInt(argb & 0xFF)) / 255 * a,
+        .a = a,
+    };
+}
+
+/// Up-and-down offset of the chevron at time `now`: a slow sine-eased swing
+/// between 0 and `jump_bob_px`, so it looks alive without pulling the eye.
+pub fn bob(now: i64) f32 {
+    const period: i64 = @intFromFloat(jump_bob_s * std.time.ns_per_s);
+    const t = @as(f32, @floatFromInt(@mod(now, period))) / @as(f32, @floatFromInt(period));
+    const swing = if (t < 0.5) t * 2 else 2 - t * 2;
+    return motion.ease(.sine_in_out, swing) * jump_bob_px;
+}
+
+/// The chevron that brings the list back to the newest message, at the
+/// bottom center while the reader is up in the history, drawn over the
+/// bottom fade. It rises and fades in on a spring and bobs while it shows;
+/// it turns sea-cyan when something new arrived below.
+fn jumpButton(p: *P, v: *View, c: Ctx, lw: f32, dt: f32, now: i64) void {
     v.jump_in.to(if (c.jump) 1 else 0);
     _ = v.jump_in.step(dt);
     v.jump_hover.to(if (v.jump_on and c.jump) 1 else 0);
     _ = v.jump_hover.step(dt);
+    v.jump_new.to(if (c.unseen) 1 else 0);
+    _ = v.jump_new.step(dt);
     const g = std.math.clamp(v.jump_in.value(), 0, 1);
     v.jump_at = .{ (lw - jump_size) / 2, v.view_h - jump_mb - jump_size };
     if (g < 0.01) return;
     p.scroll = 0;
     p.dx = 0;
-    p.dy = (1 - g) * jump_rise;
+    p.dy = (1 - g) * jump_rise + bob(now);
     p.alpha = g;
-    const bx = v.jump_at[0];
-    const by = v.jump_at[1];
     const hv = std.math.clamp(v.jump_hover.value(), 0, 1);
-    const round: gpu.Radii = .{ .tl = 999, .tr = 999, .br = 999, .bl = 999 };
-    p.box(bx, by, jump_size, jump_size, round, mixArgb(jump_bg, jump_hover_bg, hv), jump_border, 1);
-    p.icon(.arrow_down, bx + (jump_size - jump_icon) / 2, by + (jump_size - jump_icon) / 2 + hv * 1.5, jump_icon, chip_text, 1);
-    if (c.unseen) {
-        const d = jump_dot;
-        p.box(bx + jump_size - d + 1, by - 1, d, d, round, jump_dot_color, view.chat_sidebar_bg, 1);
-    }
+    const nw = std.math.clamp(v.jump_new.value(), 0, 1);
+    const ix = v.jump_at[0] + (jump_size - jump_icon) / 2;
+    const iy = v.jump_at[1] + (jump_size - jump_icon) / 2;
+    const base = 0.82 + 0.18 * hv;
+    if (nw < 0.99) p.icon(.chevron_down, ix, iy, jump_icon, jump_color, base * (1 - nw));
+    if (nw > 0.01) p.icon(.chevron_down, ix, iy, jump_icon, jump_new_color, base * nw);
 }
 
 pub fn mixArgb(a: u32, b: u32, t: f32) u32 {
@@ -793,4 +841,24 @@ test "the button color blends channel by channel" {
     try std.testing.expectEqual(@as(u32, 0xFF0B2E49), mixArgb(0xFF0B2E49, 0xFF134468, 0));
     try std.testing.expectEqual(@as(u32, 0xFF134468), mixArgb(0xFF0B2E49, 0xFF134468, 1));
     try std.testing.expectEqual(@as(u32, 0xFF808080), mixArgb(0xFF000000, 0xFFFFFFFF, 0.5025));
+}
+
+test "the edge fades stay out at rest and come in over the first px of hidden chat" {
+    try std.testing.expectEqual(@as(f32, 0), fadeIn(0));
+    try std.testing.expectEqual(@as(f32, 0), fadeIn(-5));
+    try std.testing.expectApproxEqAbs(@as(f32, 0.5), fadeIn(fade_ramp / 2), 0.001);
+    try std.testing.expectEqual(@as(f32, 1), fadeIn(fade_ramp));
+    try std.testing.expectEqual(@as(f32, 1), fadeIn(fade_ramp * 10));
+}
+
+test "the chevron bobs between rest and its full travel, and back" {
+    const period: i64 = @intFromFloat(jump_bob_s * std.time.ns_per_s);
+    try std.testing.expectApproxEqAbs(@as(f32, 0), bob(0), 0.001);
+    try std.testing.expectApproxEqAbs(jump_bob_px, bob(@divFloor(period, 2)), 0.001);
+    try std.testing.expectApproxEqAbs(@as(f32, 0), bob(period), 0.001);
+    var t: i64 = 0;
+    while (t < period) : (t += @divFloor(period, 37)) {
+        const b = bob(t);
+        try std.testing.expect(b >= -0.001 and b <= jump_bob_px + 0.001);
+    }
 }
