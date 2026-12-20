@@ -14,6 +14,8 @@ const chat_chip = @import("chat_chip.zig");
 const chat_scroll = @import("chat_scroll.zig");
 const chat_fx = @import("chat_fx.zig");
 const chat_actions = @import("chat_actions.zig");
+const chat_steps = @import("chat_steps.zig");
+const chat_resize = @import("chat_resize.zig");
 const status_mod = @import("codex_status.zig");
 const codex_live = @import("codex_live.zig");
 const view = @import("view.zig");
@@ -87,6 +89,12 @@ pub const Action = enum(u8) { copy, undo, regenerate };
 const Hit = struct { msg: usize, action: Action, x: f32, y: f32 };
 const max_hits = 96;
 
+/// A line that opens or folds part of an agent's turn: the actions of a
+/// step (`key` = the step keeping its state) or its older steps.
+const Toggle = struct { msg: usize, key: u16, x: f32, y: f32, w: f32, h: f32 };
+const older_key: u16 = 0xFFFF;
+const max_toggles = 64;
+
 pub const View = struct {
     a: std.mem.Allocator = undefined,
     icons: chat_icons.Cache = .{},
@@ -106,6 +114,10 @@ pub const View = struct {
     jump_hover: motion.Spring = motion.Spring.init(0, motion.springs.color),
     jump_on: bool = false,
     jump_at: [2]f32 = .{ 0, 0 },
+    toggles: [max_toggles]Toggle = undefined,
+    toggle_count: usize = 0,
+    toggle_hot: ?Toggle = null,
+    toggle_glow: motion.Spring = motion.Spring.init(0, motion.springs.color),
 
     pub fn init(self: *View, a: std.mem.Allocator) void {
         self.* = .{ .a = a, .icons = chat_icons.Cache.init(a) };
@@ -145,6 +157,28 @@ fn hitAt(v: *const View, x: f32, y: f32) ?Hit {
     return null;
 }
 
+fn toggleAt(v: *const View, x: f32, y: f32) ?Toggle {
+    for (v.toggles[0..v.toggle_count]) |t| {
+        if (x >= t.x and x <= t.x + t.w and y >= t.y and y <= t.y + t.h) return t;
+    }
+    return null;
+}
+
+/// Opens or folds what the line `t` holds.
+fn flip(log: *chat_log.Log, t: Toggle) void {
+    if (t.msg >= log.len()) return;
+    const m = log.at(t.msg);
+    if (t.key == older_key) {
+        m.older_expanded = !m.older_expanded;
+        m.older.to(if (m.older_expanded) 1 else 0);
+        return;
+    }
+    if (t.key >= m.steps.items.len) return;
+    const st = &m.steps.items[t.key];
+    st.expanded = !st.expanded;
+    st.open.to(if (st.expanded) 1 else 0);
+}
+
 fn messageAt(log: *chat_log.Log, y: f32) ?usize {
     const cy = y + chat_scroll.offset();
     for (log.items.items, 0..) |*m, i| {
@@ -165,6 +199,13 @@ fn onMove(x: f32, y: f32, ctx: ?*anyopaque) bool {
         v.btn_glow.snap(0);
         if (h != null) v.btn_glow.to(1);
     }
+    const t = toggleAt(v, x, y);
+    const same = if (t) |a| if (v.toggle_hot) |b| a.msg == b.msg and a.key == b.key else false else v.toggle_hot == null;
+    if (!same) {
+        v.toggle_hot = t;
+        v.toggle_glow.snap(0);
+        if (t != null) v.toggle_glow.to(1);
+    }
     return true;
 }
 
@@ -175,6 +216,7 @@ fn onHover(hovered: bool, ctx: ?*anyopaque) void {
     v.hovered = null;
     v.btn = null;
     v.jump_on = false;
+    v.toggle_hot = null;
 }
 
 fn onClick(ctx: ?*anyopaque) void {
@@ -183,6 +225,10 @@ fn onClick(ctx: ?*anyopaque) void {
     const m = v.mouse orelse return;
     if (onJump(v, m[0], m[1])) {
         chat_scroll.jumpToLatest();
+        return;
+    }
+    if (toggleAt(v, m[0], m[1])) |t| {
+        flip(&state.chat_log, t);
         return;
     }
     const h = hitAt(v, m[0], m[1]) orelse return;
@@ -198,7 +244,7 @@ fn cursorAt(x: f32, y: f32, ctx: ?*anyopaque) gpu.Cursor {
     const v = &of(ctx).chat_view;
     // The arrow everywhere else: the canvas takes clicks, so without it the
     // whole list would show the hand.
-    return if (onJump(v, x, y) or hitAt(v, x, y) != null) .pointer else .arrow;
+    return if (onJump(v, x, y) or hitAt(v, x, y) != null or toggleAt(v, x, y) != null) .pointer else .arrow;
 }
 
 /// Draws in logical px: (x, y) is a point of the list, scrolled.
@@ -541,26 +587,206 @@ fn workedLine(p: *P, m: *const Message, cw: f32, y: f32, draw: bool, g: f32) f32
     return status_h * g;
 }
 
-/// Steps the chat leaves out: the agent's questions show in the question
-/// card over the chat box, not as rows.
-fn hiddenStep(st: *const chat_log.Step) bool {
-    return st.kind == .action and st.icon == .ask;
-}
+// ------------------------------------------------------------ the agent's turn
+//
+// The turn reads as a short timeline (developer, 2026-12-20, after the
+// reference pictures they sent): each note the agent wrote to the user is a step
+// with a check (a spinner while it is the step at work), and the actions it
+// took after that note fold under it into one line that opens on a click.
+// A long turn folds its older steps into "N pasos anteriores". The answer
+// follows the timeline as plain text.
 
-fn shownSteps(m: *const Message) usize {
-    var n: usize = 0;
-    for (m.steps.items) |*st| {
-        if (!hiddenStep(st)) n += 1;
-    }
-    return n;
-}
+/// Text of the timeline starts this far right of the rail's icon.
+const rail_text: f32 = 26;
+const rail_icon: f32 = 16;
+const rail_color: u32 = 0x4A5B8DB5;
+const done_color: u32 = 0xFF63B2DC;
+const group_gap: f32 = 14;
+const fold_h: f32 = 24;
+const fold_size: f32 = 13;
+const fold_icon: f32 = 14;
+const fold_text: u32 = 0xFF86ADC9;
+const fold_hot_text: u32 = 0xFFCFE6F5;
+const row_icon: f32 = 15;
+const row_gap_small: f32 = 4;
+const spinner_r: f32 = 6;
+const spinner_dot: f32 = 2.8;
+/// After a timeline, the answer to the user sits in a soft card of its own
+/// (as in the developer's reference pictures).
+const answer_px: f32 = 16;
+const answer_py: f32 = 12;
+const answer_radius: f32 = 18;
+const answer_bg: u32 = 0xFF0A2439;
+const answer_border: u32 = 0xFF123754;
 
 fn stepAlpha(st: *const chat_log.Step) f32 {
     return motion.ease(.power2_out, std.math.clamp(st.pop.value(), 0, 1));
 }
 
-/// One step of the agent's work. Returns its height.
-fn stepBlock(p: *P, c: Ctx, st: *chat_log.Step, cw: f32, y: f32, draw: bool, now: i64) f32 {
+fn seconds(now: i64) f32 {
+    return @floatCast(@as(f64, @floatFromInt(@mod(now, 60 * std.time.ns_per_s))) / std.time.ns_per_s);
+}
+
+/// The rail's spinner: eight dots on a ring, the bright one going round.
+fn spinner(p: *const P, cx: f32, cy: f32, now: i64) void {
+    const t = seconds(now) * 1.15;
+    const head = (t - @floor(t)) * 8;
+    for (0..8) |k| {
+        const kf: f32 = @floatFromInt(k);
+        const ang = kf / 8 * 2 * std.math.pi - std.math.pi / 2.0;
+        const behind = @mod(head - kf + 8, 8) / 8;
+        const lit = 0.25 + 0.75 * (1 - behind) * (1 - behind);
+        const x = cx + @cos(ang) * spinner_r - spinner_dot / 2;
+        const y = cy + @sin(ang) * spinner_r - spinner_dot / 2;
+        const r = spinner_dot / 2;
+        p.box(x, y, spinner_dot, spinner_dot, .{ .tl = r, .tr = r, .br = r, .bl = r }, status_mod.status_color, 0, lit);
+    }
+}
+
+const Mark = enum { done, running, plan, older };
+
+/// The rail's mark for a step whose first line is `lh` tall at `y`.
+/// Returns the mark's center line.
+fn railMark(p: *const P, mark: Mark, y: f32, lh: f32, now: i64) f32 {
+    const cy = y + lh / 2;
+    const ix = pad_x;
+    switch (mark) {
+        .running => spinner(p, ix + rail_icon / 2, cy, now),
+        .done => p.icon(.circle_check, ix, cy - rail_icon / 2, rail_icon, done_color, 1),
+        .plan => p.icon(.list_check, ix, cy - rail_icon / 2, rail_icon, done_color, 1),
+        .older => p.icon(.stack, ix, cy - rail_icon / 2, rail_icon, fold_text, 1),
+    }
+    return cy;
+}
+
+/// The rail's thin line between two marks.
+fn railLine(p: *const P, from_cy: f32, to_cy: f32) void {
+    const top = from_cy + rail_icon / 2 + 4;
+    const bottom = to_cy - rail_icon / 2 - 4;
+    if (bottom - top < 2) return;
+    p.box(pad_x + rail_icon / 2 - 0.5, top, 1, bottom - top, .{}, rail_color, 0, 1);
+}
+
+fn addToggle(p: *const P, v: *View, t: Toggle) void {
+    if (v.toggle_count >= max_toggles or !p.visible(t.y, t.h)) return;
+    if (p.alpha < 0.5) return;
+    var hit = t;
+    hit.x += p.dx + p.ox;
+    hit.y -= p.scroll;
+    v.toggles[v.toggle_count] = hit;
+    v.toggle_count += 1;
+}
+
+fn toggleHot(v: *const View, msg: usize, key: u16) bool {
+    const t = v.toggle_hot orelse return false;
+    return t.msg == msg and t.key == key;
+}
+
+/// The line that folds a step's actions: a chevron (right when folded, down
+/// when open) and `label`. Its whole width takes the click.
+fn foldRow(p: *const P, v: *View, msg: usize, key: u16, label: []const u8, open: f32, x: f32, y: f32, draw: bool) f32 {
+    if (!draw) return fold_h;
+    const hot = toggleHot(v, msg, key);
+    const glow = if (hot) v.toggle_glow.value() else 0;
+    const color = mixArgb(fold_text, fold_hot_text, glow);
+    const iy = y + (fold_h - fold_icon) / 2;
+    const o = motion.ease(.power2_out, std.math.clamp(open, 0, 1));
+    // Icons are cached per color: two colors, crossfaded, never a blend.
+    p.icon(.chevron_right, x, iy, fold_icon, fold_text, (1 - o) * (1 - glow));
+    p.icon(.chevron_right, x, iy, fold_icon, fold_hot_text, (1 - o) * glow);
+    p.icon(.chevron_down, x, iy, fold_icon, fold_text, o * (1 - glow));
+    p.icon(.chevron_down, x, iy, fold_icon, fold_hot_text, o * glow);
+    const end = p.text(label, x + fold_icon + 6, y, fold_h, fold_size, 400, color, 1);
+    addToggle(p, v, .{ .msg = msg, .key = key, .x = x - 4, .y = y, .w = end - x + 10, .h = fold_h });
+    return fold_h;
+}
+
+/// One action as a row: its icon and what it did.
+fn actionRow(p: *const P, c: Ctx, st: *chat_log.Step, x: f32, room: f32, y: f32, draw: bool, now: i64) f32 {
+    const tx = x + row_icon + 8;
+    st.para.layout(c.a, p.ts, room - (tx - x), small_size);
+    const th = @as(f32, @floatFromInt(st.para.lineCount())) * small_line_h;
+    if (draw) {
+        const failed = st.state == .failed;
+        const ic: Icon = if (failed) .x else chat_icons.forAction(st.icon);
+        const color: u32 = if (failed) failed_text else action_text;
+        p.icon(ic, x, y + (small_line_h - row_icon) / 2, row_icon, color, 0.85);
+        if (st.state == .running) {
+            _ = p.shimmer(st.para.str(), tx, y, small_line_h, small_size, 400, color, seconds(now));
+        } else {
+            p.para(&st.para, tx, y, small_size, small_line_h, color, 1);
+        }
+    }
+    return th;
+}
+
+/// The group's actions one under the other, revealed `open` (0..1) of the
+/// way down: what is past the reveal is clipped, so opening slides them out
+/// from under the line above.
+fn actionRows(p: *P, c: Ctx, m: *Message, g: chat_steps.Group, x: f32, room: f32, y: f32, open: f32, draw: bool, now: i64) f32 {
+    var full: f32 = 0;
+    var i: usize = g.start;
+    while (i < g.end) : (i += 1) {
+        const st = &m.steps.items[i];
+        if (st.kind != .action or chat_steps.hidden(st)) continue;
+        full += row_gap_small + actionRow(p, c, st, x, room, y + full + row_gap_small, false, now);
+    }
+    const shown = full * motion.ease(.power3_out, std.math.clamp(open, 0, 1));
+    if (!draw or shown < 0.5) return shown;
+    const base_alpha = p.alpha;
+    const old_clip = p.clip[3];
+    defer {
+        p.alpha = base_alpha;
+        p.clip[3] = old_clip;
+    }
+    p.clip[3] = @min(old_clip, p.Y(y + shown));
+    p.alpha = base_alpha * std.math.clamp(open * 1.4, 0, 1);
+    var at: f32 = 0;
+    i = g.start;
+    while (i < g.end) : (i += 1) {
+        const st = &m.steps.items[i];
+        if (st.kind != .action or chat_steps.hidden(st)) continue;
+        if (at > shown) break;
+        at += row_gap_small;
+        at += actionRow(p, c, st, x, room, y + at, true, now);
+    }
+    return shown;
+}
+
+/// The plan's items under its title.
+fn planItems(p: *const P, c: Ctx, st: *chat_log.Step, x: f32, room: f32, y: f32, draw: bool) f32 {
+    var h: f32 = 0;
+    for (st.items.items) |*it| {
+        h += 4;
+        const ix = x + plan_icon + 8;
+        it.para.layout(c.a, p.ts, room - (ix - x), small_size);
+        if (draw) {
+            const ic: Icon = switch (it.status) {
+                .pending => .circle,
+                .in_progress => .circle_dot,
+                .completed => .circle_check,
+            };
+            const ic_color: u32 = switch (it.status) {
+                .pending => plan_done_text,
+                .in_progress => plan_now,
+                .completed => action_text,
+            };
+            const tc: u32 = if (it.status == .completed) plan_done_text else plan_text;
+            p.icon(ic, x, y + h + (small_line_h - plan_icon) / 2, plan_icon, ic_color, 1);
+            p.para(&it.para, ix, y + h, small_size, small_line_h, tc, 1);
+        }
+        h += @as(f32, @floatFromInt(it.para.lineCount())) * small_line_h;
+    }
+    return h;
+}
+
+/// One step of the timeline. `cy` gets the center line of its rail mark.
+fn groupBlock(p: *P, v: *View, c: Ctx, msg: usize, m: *Message, g: chat_steps.Group, running: bool, cw: f32, y: f32, draw: bool, now: i64, cy: *f32) f32 {
+    const steps = m.steps.items;
+    const tx = pad_x + rail_text;
+    const room = cw - rail_text;
+    const key = g.key();
+    const keep = &steps[key];
     const base_alpha = p.alpha;
     const base_dy = p.dy;
     defer {
@@ -568,65 +794,66 @@ fn stepBlock(p: *P, c: Ctx, st: *chat_log.Step, cw: f32, y: f32, draw: bool, now
         p.dy = base_dy;
     }
     if (draw) {
-        const g = stepAlpha(st);
-        p.alpha = base_alpha * g;
-        p.dy = base_dy + (1 - std.math.clamp(st.pop.value(), 0, 1)) * 6;
+        p.alpha = base_alpha * stepAlpha(keep);
+        p.dy = base_dy + (1 - std.math.clamp(keep.pop.value(), 0, 1)) * 6;
     }
-    switch (st.kind) {
-        .note => {
-            st.para.layout(c.a, p.ts, cw, text_size);
-            if (draw) p.para(&st.para, pad_x, y, text_size, line_h, 0xFF000000 | view.chat_bubble_text, 1);
-            return @as(f32, @floatFromInt(st.para.lineCount())) * line_h;
-        },
-        .action => {
-            const tx = pad_x + step_icon + step_icon_gap;
-            st.para.layout(c.a, p.ts, cw - (tx - pad_x), small_size);
-            const th = @as(f32, @floatFromInt(st.para.lineCount())) * small_line_h;
-            if (draw) {
-                const failed = st.state == .failed;
-                const ic: Icon = if (failed) .x else chat_icons.forAction(st.icon);
-                const color: u32 = if (failed) failed_text else action_text;
-                p.icon(ic, pad_x, y + (small_line_h - step_icon) / 2, step_icon, color, 0.9);
-                if (st.state == .running) {
-                    const t: f32 = @floatCast(@as(f64, @floatFromInt(@mod(now, 60 * std.time.ns_per_s))) / std.time.ns_per_s);
-                    _ = p.shimmer(st.para.str(), tx, y, small_line_h, small_size, 400, color, t);
-                } else {
-                    p.para(&st.para, tx, y, small_size, small_line_h, color, 1);
-                }
-            }
-            return th;
-        },
-        .plan => {
-            var h: f32 = small_line_h;
-            if (draw) {
-                p.icon(.list_check, pad_x, y + (small_line_h - step_icon) / 2, step_icon, action_text, 0.9);
-                _ = p.text("Plan", pad_x + step_icon + step_icon_gap, y, small_line_h, small_size, 700, action_text, 1);
-            }
-            const tx = pad_x + step_icon + step_icon_gap;
-            for (st.items.items) |*it| {
-                h += 4;
-                const ix = tx + plan_icon + 8;
-                it.para.layout(c.a, p.ts, cw - (ix - pad_x), small_size);
+    var h: f32 = 0;
+    var sb: [160]u8 = undefined;
+    const open = keep.open.value();
+    if (g.head) |hi| {
+        const head = &steps[hi];
+        switch (head.kind) {
+            .plan => {
                 if (draw) {
-                    const ic: Icon = switch (it.status) {
-                        .pending => .circle,
-                        .in_progress => .circle_dot,
-                        .completed => .circle_check,
-                    };
-                    const ic_color: u32 = switch (it.status) {
-                        .pending => plan_done_text,
-                        .in_progress => plan_now,
-                        .completed => action_text,
-                    };
-                    const tc: u32 = if (it.status == .completed) plan_done_text else plan_text;
-                    p.icon(ic, tx, y + h + (small_line_h - plan_icon) / 2, plan_icon, ic_color, 1);
-                    p.para(&it.para, ix, y + h, small_size, small_line_h, tc, 1);
-                }
-                h += @as(f32, @floatFromInt(it.para.lineCount())) * small_line_h;
-            }
-            return h;
-        },
+                    cy.* = railMark(p, .plan, y, small_line_h, now);
+                    _ = p.text("Plan", tx, y, small_line_h, small_size, 700, action_text, 1);
+                } else cy.* = y + small_line_h / 2;
+                h = small_line_h + planItems(p, c, head, tx, room, y + small_line_h, draw);
+                return h;
+            },
+            else => {
+                head.para.layout(c.a, p.ts, room, text_size);
+                if (draw) {
+                    cy.* = railMark(p, if (running) .running else .done, y, line_h, now);
+                    p.para(&head.para, tx, y, text_size, line_h, 0xFF000000 | view.chat_bubble_text, 1);
+                } else cy.* = y + line_h / 2;
+                h = @as(f32, @floatFromInt(head.para.lineCount())) * line_h;
+            },
+        }
+        if (g.actions == 1) {
+            h += row_gap_small + 2;
+            h += actionRow(p, c, &steps[g.last_action.?], tx, room, y + h, draw, now);
+        } else if (g.folds()) {
+            h += 2;
+            h += foldRow(p, v, msg, key, chat_steps.summary(&sb, steps, g), open, tx, y + h, draw);
+            h += actionRows(p, c, m, g, tx + 2, room - 2, y + h, open, draw, now);
+        }
+    } else if (g.actions == 1) {
+        // A lone action with no note: the action is the step.
+        if (draw) {
+            cy.* = railMark(p, if (running) .running else .done, y, small_line_h, now);
+        } else cy.* = y + small_line_h / 2;
+        h = actionRow(p, c, &steps[g.last_action.?], tx, room, y, draw, now);
+    } else {
+        if (draw) {
+            cy.* = railMark(p, if (running) .running else .done, y, fold_h, now);
+        } else cy.* = y + fold_h / 2;
+        h = foldRow(p, v, msg, key, chat_steps.summary(&sb, steps, g), open, tx, y, draw);
+        h += actionRows(p, c, m, g, tx + 2, room - 2, y + h, open, draw, now);
     }
+    // The step at work, folded: its latest action shows under the line, so
+    // the turn never looks still.
+    if (running and g.folds() and !keep.expanded) {
+        if (g.last_action) |la| {
+            const fade = 1 - std.math.clamp(open, 0, 1);
+            const base = p.alpha;
+            p.alpha = base * fade;
+            h += row_gap_small;
+            h += actionRow(p, c, &steps[la], tx + 2, room - 2, y + h, draw and fade > 0.01, now);
+            p.alpha = base;
+        }
+    }
+    return h;
 }
 
 fn agentBlock(p: *P, v: *View, c: Ctx, i: usize, m: *Message, cw: f32, y: f32, draw: bool, now: i64) f32 {
@@ -635,34 +862,78 @@ fn agentBlock(p: *P, v: *View, c: Ctx, i: usize, m: *Message, cw: f32, y: f32, d
     var any = false;
     const l = c.live;
     const thinking = m.live and l.status_on and i + 1 == c.log.len();
+    var gbuf: [chat_log.max_steps]chat_steps.Group = undefined;
+    const groups = chat_steps.group(m.steps.items, &gbuf);
     const worked = !m.live and m.worked_s >= 1;
-    const steps = shownSteps(m);
-    // The work time leads the whole turn (its actions and its answer), and
+    // The work time leads the whole turn (its steps and its answer), and
     // comes in on a spring when the turn ends.
     if (worked) {
         const g = motion.ease(.power2_out, std.math.clamp(m.worked_in.value(), 0, 1));
         h += workedLine(p, m, cw, y, draw, g);
-        if (steps > 0 or m.str().len > 0) h += (if (steps > 0) step_gap else 4) * g;
+        if (groups.len > 0 or m.str().len > 0) h += (if (groups.len > 0) step_gap else 4) * g;
     }
-    for (m.steps.items) |*st| {
-        if (hiddenStep(st)) continue;
-        if (any) h += step_gap;
-        h += stepBlock(p, c, st, cw, y + h, draw, now);
-        any = true;
-    }
-    if (m.str().len > 0) {
-        if (any) h += answer_gap;
-        m.layout(c.a, p.ts, cw, text_size);
-        const th = @as(f32, @floatFromInt(m.lines.items.len)) * line_h;
-        if (draw) p.lines(m, pad_x, y + h, 0xFF000000 | view.chat_bubble_text);
-        h += th;
-        any = true;
-    }
-    if (thinking) {
-        if (any) h += step_gap;
+    const last_running = m.live and groups.len > 0 and groups[groups.len - 1].running;
+    var prev_cy: ?f32 = null;
+    const older = chat_steps.olderCount(groups.len);
+    if (older > 0) {
+        var ob: [40]u8 = undefined;
         if (draw) {
+            const cy = railMark(p, .older, y + h, fold_h, now);
+            prev_cy = cy;
+        } else prev_cy = y + h + fold_h / 2;
+        h += foldRow(p, v, i, older_key, chat_steps.olderLabel(&ob, older), m.older.value(), pad_x + rail_text, y + h, draw);
+        any = true;
+        // The older steps, revealed under their line as it opens.
+        const open = std.math.clamp(m.older.value(), 0, 1);
+        if (open > 0.001) {
+            var full: f32 = 0;
+            var tmp: f32 = 0;
+            for (groups[0..older]) |g| full += group_gap + groupBlock(p, v, c, i, m, g, false, cw, y + h + full + group_gap, false, now, &tmp);
+            const shown = full * motion.ease(.power3_out, open);
+            if (draw) {
+                const base_alpha = p.alpha;
+                const old_clip = p.clip[3];
+                p.clip[3] = @min(old_clip, p.Y(y + h + shown));
+                p.alpha = base_alpha * std.math.clamp(open * 1.3, 0, 1);
+                var at: f32 = 0;
+                for (groups[0..older]) |g| {
+                    if (at > shown) break;
+                    at += group_gap;
+                    var cy: f32 = 0;
+                    const gh = groupBlock(p, v, c, i, m, g, false, cw, y + h + at, true, now, &cy);
+                    if (prev_cy) |pc| railLine(p, pc, cy);
+                    prev_cy = cy;
+                    at += gh;
+                }
+                p.alpha = base_alpha;
+                p.clip[3] = old_clip;
+                // The line under the reveal joins what follows.
+                prev_cy = @min(prev_cy.?, y + h + shown - rail_icon / 2 - 4);
+            }
+            h += shown;
+        }
+    }
+    for (groups[older..], older..) |g, gi| {
+        if (any) h += group_gap;
+        const at_work = m.live and gi + 1 == groups.len and (g.running or !thinking);
+        var cy: f32 = 0;
+        const gh = groupBlock(p, v, c, i, m, g, at_work, cw, y + h, draw, now, &cy);
+        if (draw) {
+            if (prev_cy) |pc| railLine(p, pc, cy);
+        }
+        prev_cy = cy;
+        h += gh;
+        any = true;
+    }
+    // The agent at work with nothing new on its last step: the status as
+    // one more step of the timeline.
+    if (thinking and !last_running) {
+        if (any) h += group_gap;
+        if (draw) {
+            const cy = railMark(p, .running, y + h, status_h, now);
+            if (prev_cy) |pc| railLine(p, pc, cy);
             const t = l.statusSeconds(now);
-            const x = p.shimmer(l.status.text(), pad_x, y + h, status_h, text_size, 700, status_mod.status_color, t);
+            const x = p.shimmer(l.status.text(), pad_x + rail_text, y + h, status_h, text_size, 700, status_mod.status_color, t);
             const secs: i64 = @intFromFloat(@floor(l.workSeconds(now)));
             if (secs >= 1) {
                 var buf: [24]u8 = undefined;
@@ -671,8 +942,39 @@ fn agentBlock(p: *P, v: *View, c: Ctx, i: usize, m: *Message, cw: f32, y: f32, d
             }
         }
         h += status_h;
+        any = true;
     }
-    if (!m.live and (m.str().len > 0 or steps > 0)) {
+    if (m.str().len > 0) {
+        if (any) {
+            // The answer to the user, in its card under the steps.
+            h += answer_gap + 2;
+            m.layout(c.a, p.ts, cw - 2 * answer_px, text_size);
+            const th = @as(f32, @floatFromInt(m.lines.items.len)) * line_h;
+            const bh = th + 2 * answer_py;
+            if (draw) {
+                const r = answer_radius;
+                p.box(pad_x, y + h, cw, bh, .{ .tl = r, .tr = r, .br = r, .bl = r }, answer_bg, answer_border, 1);
+                p.lines(m, pad_x + answer_px, y + h + answer_py, 0xFF000000 | view.chat_bubble_text);
+            }
+            h += bh;
+        } else {
+            m.layout(c.a, p.ts, cw, text_size);
+            const th = @as(f32, @floatFromInt(m.lines.items.len)) * line_h;
+            if (draw) p.lines(m, pad_x, y + h, 0xFF000000 | view.chat_bubble_text);
+            h += th;
+        }
+        any = true;
+    }
+    if (m.stopped and !m.live) {
+        if (any) h += 6;
+        if (draw) {
+            p.icon(.circle_x, pad_x, y + h + (status_h - 14) / 2, 14, meta_color, 1);
+            _ = p.text("Detuviste la respuesta", pad_x + 20, y + h, status_h, 13, 400, meta_color, 1);
+        }
+        h += status_h;
+        any = true;
+    }
+    if (!m.live and (m.str().len > 0 or groups.len > 0)) {
         h += agent_actions_mt;
         if (draw) {
             const copied = now - m.copied_ns < copied_ms * std.time.ns_per_ms;
@@ -720,6 +1022,7 @@ pub fn paintWith(rr: *gpu.Renderer, ts: *ui.Typesetter, x: f32, y: f32, wpx: f32
     if (!(wpx > 0 and hpx > 0 and k > 0)) return;
     const dt = v.clock.tick(now);
     _ = v.btn_glow.step(dt);
+    _ = v.toggle_glow.step(dt);
     const lw = wpx / k;
     v.view_h = hpx / k;
     // The messages keep to the message box's column: as wide as the chat
@@ -731,6 +1034,7 @@ pub fn paintWith(rr: *gpu.Renderer, ts: *ui.Typesetter, x: f32, y: f32, wpx: f32
     const mask = @min(ui_file.chat_list_mask_h * k, hpx);
     var p = P{ .rr = rr, .ts = ts, .v = v, .x0 = x + col.off * k, .y0 = y, .k = k, .scroll = scroll, .ox = col.off, .clip = .{ x, y + mask, x + wpx, y + hpx } };
     v.hit_count = 0;
+    v.toggle_count = 0;
     if (v.mouse) |mm| v.hovered = messageAt(c.log, mm[1]);
     const log = c.log;
     var cy: f32 = ui_file.chat_list_pad_top;
@@ -748,8 +1052,14 @@ pub fn paintWith(rr: *gpu.Renderer, ts: *ui.Typesetter, x: f32, y: f32, wpx: f32
             }
             _ = m.reveal.step(dt);
         }
-        for (m.steps.items) |*st| _ = st.pop.step(dt);
-        if (m.agent) _ = m.worked_in.step(dt);
+        for (m.steps.items) |*st| {
+            _ = st.pop.step(dt);
+            _ = st.open.step(dt);
+        }
+        if (m.agent) {
+            _ = m.worked_in.step(dt);
+            _ = m.older.step(dt);
+        }
         const pop = std.math.clamp(m.pop.value(), 0, 1.2);
         // Measure first (no drawing), then draw where it lands.
         p.alpha = 1;
@@ -772,7 +1082,10 @@ pub fn paintWith(rr: *gpu.Renderer, ts: *ui.Typesetter, x: f32, y: f32, wpx: f32
     v.content_h = cy + ui_file.chat_list_pad_bottom;
     chat_fx.reportShown(shown);
     const below = chat_scroll.maxScroll(v.content_h, v.view_h) - scroll;
-    edgeFades(rr, x, y, wpx, hpx, k, mask, fadeIn(scroll), fadeIn(below));
+    // Over the glass (the chat pulled to the whole window) a solid fade
+    // would paint a band: they thin out with the sidebar's own color.
+    const solid = 1 - 0.8 * chat_resize.glassAmount();
+    edgeFades(rr, x, y, wpx, hpx, k, mask, fadeIn(scroll) * solid, fadeIn(below) * solid);
     p.x0 = x;
     p.ox = 0;
     jumpButton(&p, v, c, lw, dt, now);

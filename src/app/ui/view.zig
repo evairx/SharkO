@@ -16,6 +16,7 @@ const chat_fx = @import("chat_fx.zig");
 const attachment_preview = @import("attachment_preview.zig");
 const back_fade = @import("back_fade.zig");
 const chat_resize = @import("chat_resize.zig");
+const chat_composer = @import("chat_composer.zig");
 const chat_scroll = @import("chat_scroll.zig");
 const fx = @import("fx.zig");
 const motion = @import("../motion.zig");
@@ -302,8 +303,9 @@ pub const chat_list_pad_bottom: f32 = 14;
 /// The message box's side padding in the sidebar.
 pub const chat_footer_side: f32 = 16;
 /// The widest the chat's column gets (messages and message box): a wider
-/// chat (pulled to the whole window) centers it, like the Codex app.
-pub const chat_content_max: f32 = 760;
+/// chat (pulled to the whole window) centers it, like the Codex app. The
+/// developer marked this width on the screen (2026-12-20): about 640.
+pub const chat_content_max: f32 = 640;
 /// The list draws nothing above this line (under the top bar's pill): the
 /// canvas clips there itself, so no band of its own covers the sidebar.
 pub const chat_list_mask_h: f32 = topbar.height;
@@ -357,7 +359,7 @@ pub fn buildWorkspaceView(a: std.mem.Allocator, state: *AppState) !*ui.Element {
     try ui.displayStore(a, chips_row, &state.composer_chips_any, .flex, .none);
 
     const sidebar_input = try ui.inputText(a);
-    _ = sidebar_input.rows(1).placeholder(chat_placeholder_text).wFull().minH(ui.px(44)).maxH(ui.px(132))
+    _ = sidebar_input.rows(1).placeholder(chat_placeholder_text).wFull().minH(ui.px(40)).maxH(ui.px(168))
         .bgColor(.{ .r = 0, .g = 0, .b = 0, .a = 0 }).colorHex(chat_input_text)
         .placeholderColorHex(chat_placeholder).fontSize(15).lineHeightMul(1.4)
         .scrollbarColorHex(0x143A57)
@@ -368,33 +370,9 @@ pub fn buildWorkspaceView(a: std.mem.Allocator, state: *AppState) !*ui.Element {
     // words, where the caret was.
     chat_refs.attach(state, sidebar_input);
 
-    const attach_icon_el = try ui.svg(a, chat_attach_icon_svg);
-    _ = attach_icon_el.w(ui.px(17)).h(ui.px(17));
-    const attach_btn = try ui.button(a, "");
-    _ = attach_btn.w(ui.px(34)).h(ui.px(34)).flexShrink(0).rounded(999)
-        .bgColor(ui.rgba(chat_attach_bg)).border(1, chat_attach_border).colorHex(chat_attach_icon)
-        .children(&.{attach_icon_el})
-        .on_click_fn(AppState.onChatAttachClick, state);
-    _ = try fx.hover(a, attach_btn, .{ .bg = chat_attach_bg, .hover_bg = chat_attach_hover_bg, .hover_scale = 1.08, .press_scale = 0.86 });
-
-    const send_icon = try ui.svg(a, chat_send_icon_svg);
-    _ = send_icon.w(ui.px(17)).h(ui.px(17));
-    const send_btn = try ui.button(a, "");
-    _ = send_btn.w(ui.px(34)).h(ui.px(34)).flexShrink(0).rounded(999)
-        .bgColor(ui.rgba(chat_send_bg)).colorHex(0xFFFFFF)
-        .children(&.{send_icon})
-        .on_click_fn(AppState.onChatSend, state);
-    _ = try fx.hover(a, send_btn, .{ .bg = chat_send_bg, .hover_bg = chat_send_hover_bg, .hover_scale = 1.1, .press_scale = 0.84 });
-
-    const actions = try ui.div(a);
-    _ = actions.wFull().flex().itemsCenter().with(.{ .justify = .space_between })
-        .children(&.{ attach_btn, send_btn });
-
-    const chat_box = try ui.div(a);
-    _ = chat_box.wFull().maxW(ui.px(chat_content_max)).p4(12, 14, 14, 14).flexCol().gap(10).rounded(18)
-        .bgColor(ui.rgba(chat_box_bg)).border(1, chat_box_border)
-        .focus_within_of(&.{.{ .border = ui.border(1, chat_box_focus_border) }})
-        .children(&.{ chips_row, sidebar_input, actions });
+    // The message box in the Codex app's style: text on top, then "+",
+    // the agent at work and the send / stop button.
+    const chat_box = try chat_composer.build(a, state, chips_row, sidebar_input, chat_content_max);
 
     // The agent's question rises above the message box (its own canvas,
     // zero tall while there is none).
@@ -409,10 +387,21 @@ pub fn buildWorkspaceView(a: std.mem.Allocator, state: *AppState) !*ui.Element {
     const body = try ui.div(a);
     const chat_handle = try chat_resize.build(a, &state.top_bar, body);
 
+    // Two backings under the chat: its solid color, and the frosted glass it
+    // turns into when pulled to the whole window (the slide shows through,
+    // blurred, under the color at 20%).
+    const backing_glass = try ui.div(a);
+    _ = backing_glass.absolute().inset(0).bgColor(ui.rgba(chat_resize.glass_tint))
+        .with(.{ .glass = .{ .blur = chat_resize.glass_blur, .specular = chat_resize.glass_specular } })
+        .with(.{ .pointer = false });
+    const backing_solid = try ui.div(a);
+    _ = backing_solid.absolute().inset(0).bgColor(ui.rgba(chat_sidebar_bg)).with(.{ .pointer = false })
+        .with(.{ .shadow = .{ .offset_x = -6, .offset_y = 0, .blur = 24, .spread = -4, .color = .{ .r = 0, .g = 0.02, .b = 0.05, .a = 0.3 } } });
+    try chat_resize.attachBackings(a, backing_solid, backing_glass);
+
     const sidebar = try ui.div(a);
-    _ = sidebar.w(ui.px(chat_resize.default_w)).hFull().flexShrink(0).bgColor(ui.rgba(chat_sidebar_bg))
-        .with(.{ .shadow = .{ .offset_x = -6, .offset_y = 0, .blur = 24, .spread = -4, .color = .{ .r = 0, .g = 0.02, .b = 0.05, .a = 0.3 } } })
-        .flexCol().children(&.{ chat_area, chat_footer, chat_handle });
+    _ = sidebar.w(ui.px(chat_resize.default_w)).hFull().flexShrink(0)
+        .flexCol().children(&.{ backing_glass, backing_solid, chat_area, chat_footer, chat_handle });
 
     state.top_bar.init(a);
     state.top_bar.chat_input = sidebar_input;

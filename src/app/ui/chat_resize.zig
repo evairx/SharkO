@@ -17,6 +17,13 @@ pub const close_pull: f32 = 90;
 pub const handle_w: f32 = 8;
 /// The width glides to full and back on a spring, never jumps.
 const snap_cfg = motion.SpringConfig.of(0.42, 0.08);
+/// Pulled to the whole window, the chat turns to frosted glass over the
+/// slide (developer, 2026-12-20): its color at 20% over a blur of what is
+/// behind it. The slide keeps the room it had at half, behind the glass.
+pub const glass_tint: u32 = 0x33041524;
+pub const glass_blur: f32 = 22;
+pub const glass_specular: f32 = 0.18;
+const glass_cfg = motion.SpringConfig.of(0.38, 0);
 
 const State = struct {
     bar: ?*topbar.TopBar = null,
@@ -30,6 +37,10 @@ const State = struct {
     full: bool = false,
     width: motion.Spring = motion.Spring.init(default_w, snap_cfg),
     gliding: bool = false,
+    /// 0 = solid sidebar, 1 = frosted glass (follows `full`).
+    glass: motion.Spring = motion.Spring.init(0, glass_cfg),
+    solid_store: ?*ui.Store(ui.Motion) = null,
+    glass_on: ?*ui.Store(bool) = null,
 };
 
 var st: State = .{};
@@ -48,6 +59,40 @@ pub fn widthFor(start_w: f32, start_x: f32, x: f32, room: f32) Step {
 /// clear of it).
 pub fn isFull() bool {
     return st.full;
+}
+
+/// How far the chat has turned to glass, 0..1 (the list's edge fades thin
+/// out with it, so they never paint a solid band over the glass).
+pub fn glassAmount() f32 {
+    return std.math.clamp(st.glass.value(), 0, 1);
+}
+
+/// The sidebar's two backings: the solid color (fades out over the glass)
+/// and the glass layer (mounted only while the chat is or turns to glass).
+pub fn attachBackings(a: std.mem.Allocator, solid: *ui.Element, glass: *ui.Element) !void {
+    const solid_store = try a.create(ui.Store(ui.Motion));
+    solid_store.* = ui.Store(ui.Motion).init(a, .{});
+    try ui.motionStore(a, solid, solid_store);
+    const glass_on = try a.create(ui.Store(bool));
+    glass_on.* = ui.Store(bool).init(a, false);
+    try ui.displayStore(a, glass, glass_on, .block, .none);
+    st.solid_store = solid_store;
+    st.glass_on = glass_on;
+}
+
+/// Full: the slide keeps the room it had at half the window.
+fn setFull(bar: *topbar.TopBar, full: bool) void {
+    st.full = full;
+    bar.chat_panel.setLayoutCap(if (full) @round(roomWidth() * max_share) else null);
+}
+
+fn stepGlass(dt: f32) bool {
+    st.glass.to(if (st.full) 1 else 0);
+    const moving = st.glass.step(dt);
+    const g = glassAmount();
+    if (st.glass_on) |on| on.set(g > 0.001);
+    if (st.solid_store) |s| s.set(.{ .opacity = 1 - motion.ease(.power2_out, g) });
+    return moving;
 }
 
 fn roomWidth() f32 {
@@ -83,24 +128,26 @@ pub fn build(a: std.mem.Allocator, bar: *topbar.TopBar, body: *ui.Element) !*ui.
 
 fn stepFn(_: *anyopaque, dt: f32, _: i64) bool {
     const bar = st.bar orelse return false;
+    const glass_moving = stepGlass(dt);
     // Full: the chat follows the window's width.
     if (st.full and !st.dragging) {
         const r = @round(roomWidth());
         if (!st.gliding and r != bar.chat_panel.full_w) bar.chat_panel.setWidth(r);
         if (st.gliding and st.width.target() != r) st.width.to(r);
+        bar.chat_panel.setLayoutCap(@round(r * max_share));
     }
     if (st.gliding) {
         const moving = st.width.step(dt);
         bar.chat_panel.setWidth(@round(st.width.value()));
         if (!moving) st.gliding = false;
-        return moving;
+        return moving or glass_moving;
     }
-    const w = st.restore orelse return false;
-    if (bar.chat_shown.get() or bar.chat_panel.moving()) return false;
+    const w = st.restore orelse return glass_moving;
+    if (bar.chat_shown.get() or bar.chat_panel.moving()) return glass_moving;
     st.restore = null;
-    st.full = false;
+    setFull(bar, false);
     bar.chat_panel.setWidth(w);
-    return false;
+    return glass_moving;
 }
 
 fn cursorAt(_: f32, _: f32, _: ?*anyopaque) gpu.Cursor {
@@ -129,12 +176,12 @@ fn onPointer(kind: ui.TextPointerKind, x: f32, _: f32, _: bool, _: u8, _: ?*anyo
             switch (widthFor(st.start_w, st.start_x, gx, r)) {
                 .width => |w| {
                     const was_full = st.full;
-                    st.full = false;
+                    setFull(bar, false);
                     goTo(bar, w, was_full);
                 },
                 .full => {
                     const was_full = st.full;
-                    st.full = true;
+                    setFull(bar, true);
                     goTo(bar, @round(r), !was_full);
                 },
                 .close => {

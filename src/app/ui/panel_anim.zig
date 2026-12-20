@@ -97,6 +97,12 @@ const Track = struct {
 pub const Panel = struct {
     /// Docked: the slot's width. Card: the sliding frame's width.
     width: ?*ui.Store(f32) = null,
+    /// Docked: the width the panel shows (the slot's width unless capped).
+    reach_width: ?*ui.Store(f32) = null,
+    /// Docked: the most room the panel takes from the layout. A panel wider
+    /// than this lies over what is beside it (the chat pulled to the whole
+    /// window floats over the slide, which keeps its place behind it).
+    layout_cap: ?f32 = null,
     panel_width: ?*ui.Store(f32) = null,
     content: ?*ui.Store(ui.Motion) = null,
     dim: ?*ui.Store(ui.Motion) = null,
@@ -130,6 +136,15 @@ pub const Panel = struct {
         if (w == self.full_w) return;
         self.full_w = w;
         if (self.panel_width) |pw| pw.set(w);
+        self.apply();
+    }
+
+    /// Caps the room the docked panel takes from the layout (null: all of
+    /// its width). Past the cap the panel lies over its neighbour.
+    pub fn setLayoutCap(self: *Panel, cap: ?f32) void {
+        if (std.meta.eql(cap, self.layout_cap)) return;
+        self.layout_cap = cap;
+        self.applied = -1;
         self.apply();
     }
 
@@ -196,7 +211,8 @@ pub const Panel = struct {
             const width = @round(open * reach * 2) / 2;
             if (width != self.applied) {
                 self.applied = width;
-                st.set(width);
+                st.set(layoutWidth(width, self.layout_cap));
+                if (self.reach_width) |rw| rw.set(width);
             }
         }
         if (self.content) |cs| {
@@ -216,6 +232,12 @@ pub const Panel = struct {
         if (self.mounted) |m| m.set(open > 0 or self.alpha.value > 0 or self.shade.value > 0);
     }
 };
+
+/// The room a docked panel `width` wide takes from the layout under `cap`.
+pub fn layoutWidth(width: f32, cap: ?f32) f32 {
+    const c = cap orelse return width;
+    return @min(width, @max(c, 0));
+}
 
 /// Delay of item `index` in a list of `count`, squeezed so the last one
 /// never starts more than `item_spread_max_ms` after the first.
@@ -260,7 +282,17 @@ pub fn slot(a: std.mem.Allocator, panel: *Panel, panel_el: *ui.Element, full_w: 
 
     switch (look) {
         .docked => {
-            _ = frame.relative().hFull().flexShrink(0).w(ui.px(0)).children(&.{panel_el});
+            // The frame is the panel's room in the layout; `reach` is as
+            // wide as the panel shows, pinned to the window's edge, so a
+            // capped frame lets the panel lie over its neighbour.
+            const reach = try ui.div(a);
+            _ = reach.absolute().top(0).bottom(0).w(ui.px(0)).children(&.{panel_el});
+            if (from_left) _ = reach.left(0) else _ = reach.right(0);
+            const reach_width = try a.create(ui.Store(f32));
+            reach_width.* = ui.Store(f32).init(a, 0);
+            try ui.widthStore(a, reach, reach_width);
+            panel.reach_width = reach_width;
+            _ = frame.relative().hFull().flexShrink(0).w(ui.px(0)).children(&.{reach});
             try ui.widthStore(a, frame, width);
             panel.jump(shown);
             return frame;
@@ -288,6 +320,12 @@ pub fn slot(a: std.mem.Allocator, panel: *Panel, panel_el: *ui.Element, full_w: 
             return layer;
         },
     }
+}
+
+test "a capped docked panel takes at most the cap from the layout" {
+    try std.testing.expectEqual(@as(f32, 360), layoutWidth(360, null));
+    try std.testing.expectEqual(@as(f32, 683), layoutWidth(1366, 683));
+    try std.testing.expectEqual(@as(f32, 200), layoutWidth(200, 683));
 }
 
 test "items start 60 ms apart, squeezed for long lists" {

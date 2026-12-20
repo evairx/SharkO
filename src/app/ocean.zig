@@ -492,6 +492,10 @@ test {
     _ = @import("ui/chat_chip.zig");
     _ = @import("ui/chat.zig");
     _ = @import("ui/chat_list.zig");
+    _ = @import("ui/chat_steps.zig");
+    _ = @import("ui/chat_composer.zig");
+    _ = @import("ui/chat_resize.zig");
+    _ = @import("ui/panel_anim.zig");
     _ = @import("ui/back_fade.zig");
     _ = @import("ui/agent_actions.zig");
     _ = @import("ui/agent_questions.zig");

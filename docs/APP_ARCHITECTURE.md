@@ -247,7 +247,8 @@ src/app/
     app_state.zig     AppState: the stores for modes (docx, ppt, board), menus, chat, motion
     view.zig, scene.zig, topbar.zig, panel_anim.zig, effects.zig, fx.zig
                       Screens, the top bar / window pill, panels and effects
-    chat.zig, chat_log.zig, chat_list.zig, chat_actions.zig, chat_icons.zig, chat_refs.zig, chat_chip.zig,
+    chat.zig, chat_log.zig, chat_list.zig, chat_steps.zig, chat_composer.zig, chat_actions.zig, chat_icons.zig,
+    chat_refs.zig, chat_chip.zig,
     chat_fx.zig, chat_scroll.zig, attachments.zig, picker.zig
                       Chat sidebar, attachments and the native file picker. The messages are plain
                       data (`chat_log.zig`: text, files with a small decoded thumbnail, slide
@@ -257,17 +258,25 @@ src/app/
                       copy and undo under it: that row takes room only while it shows (its height
                       follows `Message.reveal`, a critically damped spring), so the reply below
                       glides down when it opens and back up when it hides. The agent's turn on
-                      the left reads like the Codex CLI's: "Trabajó durante N s" with a thin
-                      line on top of the turn (it rises in on `Message.worked_in` when the turn
-                      ends, so the turn glides down under it), then its steps in order
-                      (`Message.steps`: notes it wrote before its tool calls, one row per tool
-                      call with a Tabler icon and a Spanish label from `agent_actions.zig`,
-                      shimmering while it runs and red with an X when it failed, and its plan
-                      with a circle, a dot or a check per item; question steps are kept but not
-                      drawn, the question card shows them), then the answer, with copy,
-                      regenerate and the time under it. While it works the
-                      shimmering status sits last ("Pensando", "Trabajando", "Editando" or the heading of the
-                      model's reasoning summary) with the seconds since the turn started. Steps
+                      the left is a short timeline (`chat_steps.zig` groups, `chat_list.zig`
+                      draws): "Trabajó durante N s" with a thin line on top of the turn (it rises
+                      in on `Message.worked_in` when the turn ends), then its steps on a rail:
+                      each note the agent wrote to the user heads a step (a check on the rail, a
+                      spinner while it is the step at work) and the actions after it fold into
+                      one line, "12 acciones · 6 formas, 4 textos y 2 ajustes" (`summary`), that
+                      opens on a click (chevron, `Step.expanded`/`Step.open`, rows revealed by
+                      clipping; one action shows as its own row; actions with no note before
+                      them are a step; the plan is a step with its items). While a folded step
+                      works, its latest action shows under the line, shimmering. Past 4 steps
+                      the older ones fold into "N pasos anteriores" (`Message.older`). Action
+                      rows carry a Tabler icon and a Spanish label from `agent_actions.zig` (red
+                      with an X when they failed); question steps are kept but not drawn, the
+                      question card shows them. After the steps the answer sits in a soft card
+                      (plain text when the turn had no steps), with copy and the time under it.
+                      While it works with nothing new on its last step, the status is one more
+                      step on the rail ("Pensando", "Trabajando", "Editando" or the heading of
+                      the model's reasoning summary) with the seconds since the turn started; a
+                      turn stopped with the stop button ends with "Detuviste la respuesta". Steps
                       are agent-agnostic data in `chat_log.zig`, so other agents fill the same
                       rows. Relative times are short: "hace 5 s", "hace 14 m", "hace 2 h",
                       "hace 3 d"; the work time "12 s", "2 m 5 s", "1 h 3 m". Over empty space
@@ -290,8 +299,13 @@ src/app/
                       has no container clipping, so the canvas clips itself: nothing above
                       `chat_list_mask_h` (under the top bar's pill) and nothing below its own
                       bottom (`clipBox` cuts boxes; text, icons and images are drawn clipped). The
-                      sidebar keeps ONE background: an extra layer of the same color fades in
-                      darker while the panel fades, which looked like a delayed background. The
+                      sidebar keeps ONE solid background (its first child): an extra layer of the
+                      same color fades in darker while the panel fades, which looked like a
+                      delayed background. `chat_composer.zig` is the message box after the
+                      Codex desktop app's: text on top, then "+" (attach), the agent at work
+                      (logo and name) and one round button that sends (dimmed and inert with
+                      nothing to send) and turns into stop (a square) while the agent works;
+                      stop ends the turn where it is (`chat.stopReply`, Codex and CommandCode). The
                       sidebar opens with the workspace (closing the slide strip). In dev builds
                       the dev console prints the RAM at each startup stage (`devtrace.ram`)
     chat_refs.zig     "Asistente" on a slide element's bar: every selected element becomes a chip
@@ -314,10 +328,13 @@ src/app/
     chat_resize.zig   The chat sidebar's left edge: drag to resize from 300 px up to half the
                       window; pulled 56 px past half it glides (spring) to the whole window and
                       follows the window's width, pulled back under that it returns to half;
-                      pulled far right it closes. The messages and the message box keep to one
-                      column `chat_content_max` (760 px) wide, centered when the chat is wider
-                      (`chat_list.column`), like the Codex app; the deck pill fades out when the
-                      chat pushes it into the bar's left (`topbar.deckOpacity`)
+                      pulled far right it closes. At the whole window the chat turns to frosted
+                      glass (its color at 20% over a blur, `glass_tint`, the solid backing fades
+                      out) and lies over the slide, which keeps the room it had at half
+                      (`panel_anim.Panel.setLayoutCap`). The messages and the message box keep
+                      to one column `chat_content_max` (640 px) wide, centered when the chat is
+                      wider (`chat_list.column`), like the Codex app; the deck pill fades out
+                      when the chat pushes it into the bar's left (`topbar.deckOpacity`)
     attachment_preview.zig
                       Composer attachment chip for the chat sidebar: a 24 px thumbnail (images and
                       SVG decoded once when attached, adopted by the image element) or the Tabler

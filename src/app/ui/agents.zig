@@ -242,7 +242,7 @@ pub fn revealWhenWaiting(self: *AppState) void {
 }
 
 /// The logo as a data URI, read from assets.pak. Null when it is missing (the card shows a letter).
-fn logoSource(a: std.mem.Allocator, stem: []const u8) ?[]u8 {
+pub fn logoSource(a: std.mem.Allocator, stem: []const u8) ?[]u8 {
     const p = models.find(stem) orelse {
         motor.devtrace.mark("ERROR: {s} no viene en assets.pak.", .{stem});
         return null;

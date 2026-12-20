@@ -82,6 +82,13 @@ fn post(state: *AppState, c: *const chat_refs.Composed, files: []const codex.wir
     return true;
 }
 
+/// The stop button: the agent's turn ends where it is. What it already
+/// wrote and did stays in the chat, marked as stopped.
+pub fn stopReply(state: *AppState) void {
+    if (dev_console) state.console.write("[chat] detenido por el usuario\n");
+    if (cmdc_chat.chosen(state)) cmdc_chat.stop(state) else codex_chat.stop(state);
+}
+
 pub fn sendChatMessage(state: *AppState, value: []const u8) void {
     const trimmed = std.mem.trim(u8, value, " \t\r\n");
     var c = chat_refs.compose(state, trimmed) catch return;
