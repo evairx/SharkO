@@ -247,7 +247,7 @@ src/app/
     app_state.zig     AppState: the stores for modes (docx, ppt, board), menus, chat, motion
     view.zig, scene.zig, topbar.zig, panel_anim.zig, effects.zig, fx.zig
                       Screens, the top bar / window pill, panels and effects
-    chat.zig, chat_log.zig, chat_list.zig, chat_actions.zig, chat_icons.zig, chat_refs.zig,
+    chat.zig, chat_log.zig, chat_list.zig, chat_actions.zig, chat_icons.zig, chat_refs.zig, chat_chip.zig,
     chat_fx.zig, chat_scroll.zig, attachments.zig, picker.zig
                       Chat sidebar, attachments and the native file picker. The messages are plain
                       data (`chat_log.zig`: text, files with a small decoded thumbnail, slide
@@ -295,13 +295,22 @@ src/app/
                       sidebar opens with the workspace (closing the slide strip). In dev builds
                       the dev console prints the RAM at each startup stage (`devtrace.ram`)
     chat_refs.zig     "Asistente" on a slide element's bar: every selected element becomes a chip
-                      in the message box (Tabler icon by kind and its text or "Imagen 2"); on send
-                      the prompt gets the user's text in `<user_message>` tags (their language),
-                      then a `<selected_elements>` block in English: an instruction to change only
-                      those elements and `{"selected_elements":[{"slide":N,"element":{...}}]}` with
-                      every property (`codex_deck_read.writeElement`). Everything the agent reads
-                      besides the user's own words is English. Codex receives it; for every
-                      other agent the dev console prints exactly what would be sent
+                      INSIDE the message text, at the caret ("hazlo como [Título] con la
+                      [Imagen 1]"). A chip is one Private Use character (U+E000 + slot): the
+                      text input lays it out as one letter as wide as the chip (`ui.InputAtoms`,
+                      set with `Element.atoms`), so arrows step over it and Backspace removes it;
+                      a slot whose character is gone leaves the message. The chip shows the
+                      element's own SVG drawing for an SVG element, the Tabler text icon for
+                      text, the Tabler photo icon for images (chat_chip.zig, shared with the
+                      bubble). On send (`compose`) the chips are numbered in the order the text
+                      names them: the bubble keeps them inline (atom k = the message's ref k,
+                      drawn by chat_list), the prompt gets "[element N]" in their place inside
+                      `<user_message>` tags (user's language), then a `<selected_elements>` block
+                      in English: an instruction to change only those elements and
+                      `{"selected_elements":[{"ref":N,"slide":N,"element":{...}}]}` with every
+                      property (`codex_deck_read.writeElement`). Copy gives "[label]"; undo puts
+                      text and chips back. Everything the agent reads besides the user's own
+                      words is English; the dev console prints exactly what is sent
     attachment_preview.zig
                       Composer attachment chip for the chat sidebar: a 24 px thumbnail (images and
                       SVG decoded once when attached, adopted by the image element) or the Tabler

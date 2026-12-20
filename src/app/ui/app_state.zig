@@ -97,7 +97,7 @@ pub const AppState = struct {
     chat_refs: chat_refs.Refs = .{},
     /// The agent's question above the message box, while one waits.
     questions: agent_questions.Panel = .{},
-    /// Files or slide elements wait in the message box.
+    /// Files wait above the message box.
     composer_chips_any: ui.Store(bool),
     chat_file_names: [attachment_count]ui.Store([]const u8) = undefined,
     chat_file_visible: [attachment_count]ui.Store(bool) = undefined,
@@ -283,6 +283,7 @@ pub const AppState = struct {
 
     pub fn onChatInputChange(value: []const u8, ctx: ?*anyopaque) void {
         const self: *AppState = @ptrCast(@alignCast(ctx.?));
+        chat_refs.onInputChange(self, value);
         if (dev_console) self.console.typing(value);
     }
 
@@ -338,7 +339,7 @@ pub const AppState = struct {
     }
 
     pub fn syncComposerChips(self: *AppState) void {
-        self.composer_chips_any.set(self.chat_files_any.get() or self.chat_refs.any.get());
+        self.composer_chips_any.set(self.chat_files_any.get());
     }
 
     pub fn onChatSubmit(value: []const u8, ctx: ?*anyopaque) void {

@@ -10,6 +10,7 @@ const motion = @import("../motion.zig");
 const app_state = @import("app_state.zig");
 const chat_log = @import("chat_log.zig");
 const chat_icons = @import("chat_icons.zig");
+const chat_chip = @import("chat_chip.zig");
 const chat_scroll = @import("chat_scroll.zig");
 const chat_fx = @import("chat_fx.zig");
 const chat_actions = @import("chat_actions.zig");
@@ -55,6 +56,7 @@ const meta_color: u32 = 0xFF6F93AE;
 const icon_color: u32 = 0xFF9EC3DC;
 const btn_hover_bg: u32 = 0x2E8CC4EC;
 const chip_text: u32 = 0xFFD4EBF9;
+const bubble_chip: chat_chip.Colors = .{ .fill = 0x2EFFFFFF, .border = 0x47FFFFFF, .text = 0xFFF2FAFD };
 const action_text: u32 = 0xFFA9CDE6;
 const failed_text: u32 = 0xFFF0A8A8;
 const plan_text: u32 = 0xFFCFE6F5;
@@ -298,7 +300,34 @@ const P = struct {
 
     /// Text broken into the message's lines, first line box at `y`.
     fn lines(p: *const P, m: *const Message, x: f32, y: f32, argb: u32) void {
-        p.wrapped(m.words.items, m.lines.items, x, y, text_size, line_h, argb, 1);
+        if (m.agent or m.ref_count == 0) return p.wrapped(m.words.items, m.lines.items, x, y, text_size, line_h, argb, 1);
+        // The user's words with the slide elements they named, as chips
+        // where they put them.
+        const px = text_size * p.k;
+        const space = p.ts.width(" ", px);
+        const words = m.words.items;
+        for (m.lines.items, 0..) |l, li| {
+            const ly = y + @as(f32, @floatFromInt(li)) * line_h;
+            if (!p.visible(ly, line_h)) continue;
+            const fm = p.ts.font.metrics(px);
+            const nat = fm.ascent + fm.descent + fm.line_gap;
+            const baseline = @round(p.Y(ly) + (line_h * p.k - nat) / 2 + fm.ascent);
+            var pen = p.X(x);
+            var wi = l.start;
+            while (wi < l.end) : (wi += 1) {
+                if (wi > l.start) pen += space;
+                if (chat_chip.atomOf(words[wi].s)) |k| {
+                    const cw = words[wi].w * p.k;
+                    if (k < m.ref_count) {
+                        const r = &m.refs[k];
+                        chat_chip.paint(p.rr, p.ts, &p.v.icons, .{ .kind = r.kind, .label = r.label, .svg = r.svg }, pen, p.Y(ly), cw, line_h * p.k, text_size, p.k, p.clip, bubble_chip, p.alpha);
+                    }
+                    pen += cw;
+                    continue;
+                }
+                pen = p.ts.drawRunClipped(p.rr, l.piece(words, wi), px, pen, baseline, p.col(argb, 1), p.clip[0], p.clip[1], p.clip[2], p.clip[3]);
+            }
+        }
     }
 
     fn para(p: *const P, t: *const chat_log.Para, x: f32, y: f32, size: f32, lh: f32, argb: u32, mul: f32) void {
@@ -386,6 +415,8 @@ fn chips(p: *const P, m: *const Message, right: f32, max_w: f32, y: f32, draw: b
     var any = false;
     const n = @as(usize, m.file_count) + m.ref_count;
     for (0..n) |i| {
+        // A chip the user put among the words shows there, not here.
+        if (i >= m.file_count and m.refs[i - m.file_count].in_text) continue;
         var cw: f32 = undefined;
         var ch: f32 = undefined;
         var name: []const u8 = "";

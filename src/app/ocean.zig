@@ -489,6 +489,7 @@ test {
     _ = @import("ui/chat_log.zig");
     _ = @import("ui/chat_icons.zig");
     _ = @import("ui/chat_refs.zig");
+    _ = @import("ui/chat_chip.zig");
     _ = @import("ui/chat.zig");
     _ = @import("ui/chat_list.zig");
     _ = @import("ui/back_fade.zig");

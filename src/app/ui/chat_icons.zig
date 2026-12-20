@@ -149,8 +149,19 @@ pub const Cache = struct {
 
     /// The icon `px_f` device px wide in `argb` (straight alpha).
     pub fn get(self: *Cache, rr: *gpu.Renderer, ic: Icon, px_f: f32, argb: u32) ?*gpu.Image {
+        return self.raster(rr, @as(u64, @intFromEnum(ic)) << 40, source(ic), px_f, argb);
+    }
+
+    /// Any SVG markup (a slide's own drawing), `px_f` device px wide, with
+    /// `argb` as its currentColor; cached by the markup's hash.
+    pub fn getMarkup(self: *Cache, rr: *gpu.Renderer, markup: []const u8, px_f: f32, argb: u32) ?*gpu.Image {
+        const h = std.hash.Wyhash.hash(0, markup);
+        return self.raster(rr, (@as(u64, 1) << 63) | ((h & 0x7FFFFF) << 40), markup, px_f, argb);
+    }
+
+    fn raster(self: *Cache, rr: *gpu.Renderer, tag: u64, markup: []const u8, px_f: f32, argb: u32) ?*gpu.Image {
         const px: u32 = @intFromFloat(std.math.clamp(@round(px_f), 4, 128));
-        const key: u64 = (@as(u64, @intFromEnum(ic)) << 40) | (@as(u64, px) << 32) | argb;
+        const key: u64 = tag | (@as(u64, px) << 32) | argb;
         for (self.entries.items) |e| {
             if (e.key == key) return &e.img;
         }
@@ -160,7 +171,8 @@ pub const Cache = struct {
             self.a.destroy(e);
             return null;
         };
-        var doc = svg.parse(self.a, source(ic)) catch {
+        @memset(bytes, 0);
+        var doc = svg.parse(self.a, markup) catch {
             self.a.free(bytes);
             self.a.destroy(e);
             return null;

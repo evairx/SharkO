@@ -54,14 +54,14 @@ fn homeFiles(state: *AppState, out: *[attachment_count]codex.wire.FileRef) []con
 
 /// Adds the user's message with its files and chips, and hands it to the
 /// assistant. Returns false when nothing was sent.
-fn post(state: *AppState, text: []const u8, files: []const codex.wire.FileRef, with_refs: bool) bool {
-    const payload = if (with_refs) chat_refs.payloadAlloc(state) else null;
-    if (text.len == 0 and files.len == 0 and payload == null) return false;
+fn post(state: *AppState, c: *const chat_refs.Composed, files: []const codex.wire.FileRef, with_refs: bool) bool {
+    const payload = if (with_refs) chat_refs.payloadAlloc(state, c) else null;
+    if (c.bubble.len == 0 and files.len == 0 and payload == null) return false;
     if (dev_console) {
         for (files) |f| state.console.attachment(f.name, f.path);
-        state.console.message(text);
+        state.console.message(c.readable);
     }
-    const index = state.chat_log.push(false, text, w.clockNow()) orelse {
+    const index = state.chat_log.push(false, c.bubble, w.clockNow()) orelse {
         if (payload) |p| state.a.free(p);
         return false;
     };
@@ -71,10 +71,10 @@ fn post(state: *AppState, text: []const u8, files: []const codex.wire.FileRef, w
         const is_image = if (kind) |t| t.kind == .image or t.kind == .svg else false;
         m.addFile(state.a, f.path, f.name, is_image);
     }
-    if (with_refs) chat_refs.moveToMessage(state, m);
+    if (with_refs) chat_refs.moveToMessage(state, m, c);
     m.payload = payload;
     chat_scroll.pin();
-    const prompt = promptAlloc(state.a, text, payload) orelse return true;
+    const prompt = promptAlloc(state.a, c.ai, payload) orelse return true;
     defer state.a.free(prompt);
     if (payload != null) chat_refs.logPayload(state, prompt);
     codex_chat.afterUserMessage(state, prompt, files);
@@ -84,18 +84,21 @@ fn post(state: *AppState, text: []const u8, files: []const codex.wire.FileRef, w
 
 pub fn sendChatMessage(state: *AppState, value: []const u8) void {
     const trimmed = std.mem.trim(u8, value, " \t\r\n");
+    var c = chat_refs.compose(state, trimmed) catch return;
+    defer c.deinit(state.a);
     // While the agent asks something, what the user sends is the answer.
     if (state.questions.isOpen()) {
-        if (trimmed.len == 0) return;
-        if (state.questions.answerText(trimmed)) {
+        if (c.readable.len == 0) return;
+        if (state.questions.answerText(c.readable)) {
             if (state.sidebar_input) |input| _ = input.value("");
+            chat_refs.clear(state);
         }
         return;
     }
     if (codex_chat.blocksSend(state) or cmdc_chat.blocksSend(state)) return;
     var buf: [attachment_count]codex.wire.FileRef = undefined;
     const files = composerFiles(state, &buf);
-    if (!post(state, trimmed, files, true)) return;
+    if (!post(state, &c, files, true)) return;
     for (0..attachment_count) |index| removeChatFile(state, index);
     chat_refs.clear(state);
     if (state.sidebar_input) |input| _ = input.value("");
@@ -104,8 +107,10 @@ pub fn sendChatMessage(state: *AppState, value: []const u8) void {
 /// The first screen's message opens a new chat with it and its files.
 pub fn sendFromHome(state: *AppState, trimmed: []const u8) void {
     clearChat(state);
+    var c = chat_refs.plain(state, trimmed) catch return;
+    defer c.deinit(state.a);
     var buf: [attachment_count]codex.wire.FileRef = undefined;
-    _ = post(state, trimmed, homeFiles(state, &buf), false);
+    _ = post(state, &c, homeFiles(state, &buf), false);
 }
 
 pub fn showChatFile(state: *AppState, item: *PickedAttachment) !void {

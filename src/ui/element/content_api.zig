@@ -55,6 +55,32 @@ pub fn value(self: *Element, s: []const u8) *Element {
     return self;
 }
 
+/// Lets the app draw inline atoms (Private Use characters) in the text.
+pub fn atoms(self: *Element, at: ?text_input.Atoms) *Element {
+    if (self.input_state) |is| {
+        is.atoms = at;
+        self.markLayoutDirty();
+        self.invalidatePaint();
+    }
+    return self;
+}
+
+/// Types `s` at the caret as if the user had, replacing any selection,
+/// and reports the change.
+pub fn insertText(self: *Element, s: []const u8) void {
+    const is = self.input_state orelse return;
+    if (!is.insertSlice(s)) return;
+    is.notifyChange();
+    self.markLayoutDirty();
+    self.invalidatePaint();
+}
+
+/// The caret's byte offset, or null for an element without text input.
+pub fn caretOffset(self: *const Element) ?usize {
+    const is = self.input_state orelse return null;
+    return is.caret;
+}
+
 pub fn getValue(self: *const Element) []const u8 {
     if (self.input_state) |is| return is.getValue();
     return self.text;
