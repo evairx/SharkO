@@ -39,7 +39,14 @@ pub const x_svg = tabler("2", "<path d=\"M18 6l-12 12\" /><path d=\"M6 6l12 12\"
 pub const message_question_svg = tabler("2", "<path d=\"M8 9h8\" /><path d=\"M8 13h6\" /><path d=\"M14 18h-1l-5 3v-3h-2a3 3 0 0 1 -3 -3v-8a3 3 0 0 1 3 -3h12a3 3 0 0 1 3 3v4.5\" /><path d=\"M19 22v.01\" /><path d=\"M19 19a2.003 2.003 0 0 0 .914 -3.782a1.98 1.98 0 0 0 -2.414 .483\" />");
 pub const list_check_svg = tabler("2", "<path d=\"M3.5 5.5l1.5 1.5l2.5 -2.5\" /><path d=\"M3.5 11.5l1.5 1.5l2.5 -2.5\" /><path d=\"M3.5 17.5l1.5 1.5l2.5 -2.5\" /><path d=\"M11 6l9 0\" /><path d=\"M11 12l9 0\" /><path d=\"M11 18l9 0\" />");
 
-pub const Icon = enum(u8) { copy, check, undo, refresh, file, text_size, photo, shape, vector, table, arrow_down, eye, presentation, pencil, trash, palette, stack, arrows, circle, circle_check, circle_dot, x, list_check, message_question };
+pub const help_circle_svg = tabler("2", "<path d=\"M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0\" /><path d=\"M12 17v.01\" /><path d=\"M12 13.5a1.5 1.5 0 0 1 1 -1.5a2.6 2.6 0 1 0 -3 -4\" />");
+pub const chevron_left_svg = tabler("2", "<path d=\"M15 6l-6 6l6 6\" />");
+pub const chevron_right_svg = tabler("2", "<path d=\"M9 6l6 6l-6 6\" />");
+pub const chevron_down_svg = tabler("2", "<path d=\"M6 9l6 6l6 -6\" />");
+pub const chevron_up_svg = tabler("2", "<path d=\"M6 15l6 -6l6 6\" />");
+pub const arrow_right_svg = tabler("2", "<path d=\"M5 12l14 0\" /><path d=\"M13 18l6 -6\" /><path d=\"M13 6l6 6\" />");
+
+pub const Icon = enum(u8) { copy, check, undo, refresh, file, text_size, photo, shape, vector, table, arrow_down, eye, presentation, pencil, trash, palette, stack, arrows, circle, circle_check, circle_dot, x, list_check, message_question, help_circle, chevron_left, chevron_right, chevron_down, chevron_up, arrow_right };
 
 pub fn source(ic: Icon) []const u8 {
     return switch (ic) {
@@ -67,6 +74,12 @@ pub fn source(ic: Icon) []const u8 {
         .x => x_svg,
         .list_check => list_check_svg,
         .message_question => message_question_svg,
+        .help_circle => help_circle_svg,
+        .chevron_left => chevron_left_svg,
+        .chevron_right => chevron_right_svg,
+        .chevron_down => chevron_down_svg,
+        .chevron_up => chevron_up_svg,
+        .arrow_right => arrow_right_svg,
     };
 }
 

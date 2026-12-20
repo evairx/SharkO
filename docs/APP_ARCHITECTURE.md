@@ -302,18 +302,27 @@ src/app/
                       written, and types the received text in smoothly (exponential catch-up with
                       a minimum speed, never splitting a UTF-8 character)
     agent_questions.zig
-                      The agent's question card above the message box (one canvas between the
-                      list and the box, its height a spring through `heightStore`, so the list
-                      glides up as it grows): header, question, one row per option (number badge,
-                      label, description, "Recomendada" pill for the option the agent marked
-                      "(Recommended)"), "O escribe tu respuesta abajo" and "Omitir". The card
-                      rises from behind the box while it fades in and its pieces come in one after
-                      another (the slide element menu's stagger); a hovered row lifts a pixel; a
-                      picked row lights up, then the card sinks back and closes. The next question
-                      of a request slides in from the right. While it shows, what the user sends
-                      from the message box answers it (a lone number picks that option) and the
-                      placeholder reads "Escribe tu respuesta...". If the chat sidebar is closed
-                      when a question arrives it opens. Agent-agnostic: it answers any `ask.Ask`
+                      The agent's compact question card on top of the message box (one canvas
+                      between the list and the box, its height a spring through `heightStore`,
+                      so the list glides up as it grows; inset from the box's sides, its bottom
+                      edge hidden behind the box). One question at a time, like Antigravity:
+                      header row (Tabler help icon, the agent's short header, "1/3" pager with
+                      chevron arrows, a fold chevron and a close X), the question, tight numbered
+                      option rows (label, description cut to one line, "Recomendada" pill for
+                      the option marked "(Recommended)"), and a last row "Otra respuesta" (focuses
+                      the message box) with "Omitir" and "Continuar" ("Enviar" when nothing else
+                      is left). Every icon is Tabler's (`chat_icons.zig`). Folding springs the
+                      card down to its header row, which then shows the question on one line.
+                      The pager goes back to a question already answered (its row shows picked);
+                      answering moves to the next unanswered question, and the answers go when
+                      none is left; the X sends them with what is left skipped. The card rises
+                      from behind the box while it fades in and its pieces come in one after
+                      another (the slide element menu's stagger); a picked row lights up and its
+                      number pops, then the next question slides in from its side, or the card
+                      sinks back and closes. While it shows, what the user sends from the message
+                      box (or "Continuar" with text in the box) answers it (a lone number picks
+                      that option) and the placeholder reads "Escribe tu respuesta...". If the
+                      chat sidebar is closed when a question arrives it opens. Agent-agnostic: it answers any `ask.Ask`
     agent_actions.zig What a tool call did, in Spanish ("Agregó el texto «Hola» en la diapositiva
                       2"), with its icon, from the tool name and JSON arguments; and update_plan's
                       arguments as plan items
