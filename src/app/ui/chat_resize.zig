@@ -85,7 +85,7 @@ pub fn attachBackings(a: std.mem.Allocator, solid: *ui.Element, glass: *ui.Eleme
     try ui.motionStore(a, solid, solid_store);
     const glass_on = try a.create(ui.Store(bool));
     glass_on.* = ui.Store(bool).init(a, false);
-    try ui.displayStore(a, glass, glass_on, .block, .none);
+    try ui.displayStore(a, glass, glass_on, .flex, .none);
     st.solid_store = solid_store;
     st.glass_on = glass_on;
 }
@@ -158,7 +158,8 @@ pub fn build(a: std.mem.Allocator, bar: *topbar.TopBar, body: *ui.Element) !*ui.
 
 fn stepFn(_: *anyopaque, dt: f32, _: i64) bool {
     const bar = st.bar orelse return false;
-    const glass_moving = stepGlass(dt) or stepModes(bar);
+    const glass_step = stepGlass(dt);
+    const glass_moving = stepModes(bar) or glass_step;
     // Full: the chat follows the window's width.
     if (st.full and !st.dragging) {
         const r = @round(roomWidth());
