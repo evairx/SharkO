@@ -10,7 +10,8 @@ pub const card_light_strength: f32 = 0.3;
 
 pub const card_light_lap_seconds: f32 = 7.0;
 
-pub const attachment_card_px: f32 = 76;
+/// A small square above the message box (developer, 2026-12-20).
+pub const attachment_card_px: f32 = 56;
 
 pub const attachment_thumb_px: u32 = 2 * @as(u32, @intFromFloat(attachment_card_px));
 
@@ -20,41 +21,36 @@ pub fn buildAttachmentPreview(a: std.mem.Allocator, state: *AppState) !*ui.Eleme
     var cards: [attachment_count]*ui.Element = undefined;
     for (0..attachment_count) |i| {
         const preview_image = try ui.image(a, "");
-        _ = preview_image.absolute().inset(0).wFull().hFull().rounded(13);
+        _ = preview_image.absolute().inset(0).wFull().hFull().rounded(11);
         try ui.displayStore(a, preview_image, &state.attachment_is_image[i], .block, .none);
         state.attachment_images[i] = preview_image;
 
+        // Any file that is not a picture shows the Tabler file icon alone,
+        // as in the chat (developer, 2026-12-20).
         const doc_icon = try ui.svg(a, "");
-        _ = doc_icon.absolute().inset(0).wFull().hFull();
+        _ = doc_icon.w(ui.px(26)).h(ui.px(26)).flexShrink(0).with(.{ .pointer = false });
         state.attachment_doc_icons[i] = doc_icon;
-        const letter = try ui.textStore([]const u8, a, &state.attachment_letters[i], "", "");
-        _ = letter.fontSize(16).colorHex(0xFFFFFF).mt(5);
-        const page = try ui.div(a);
-        _ = page.relative().w(ui.px(32)).h(ui.px(38)).flex().itemsCenter().justifyCenter()
-            .children(&.{ doc_icon, letter });
-        const name = try ui.textStore([]const u8, a, &state.attachment_names[i], "", "");
-        _ = name.fontSize(10).lineHeightPx(12).colorHex(0xD8EAF8);
         const doc_tile = try ui.div(a);
-        _ = doc_tile.absolute().inset(0).flexCol().itemsCenter().justifyCenter().gap(5).px(4)
-            .children(&.{ page, name });
+        _ = doc_tile.absolute().inset(0).flex().itemsCenter().justifyCenter().colorHex(ui_file.chat_attach_icon)
+            .children(&.{doc_icon});
         try ui.displayStore(a, doc_tile, &state.attachment_is_image[i], .none, .flex);
 
         const remove_label = try ui.textNode(a, "×");
         _ = remove_label.fontSize(13).colorHex(0xFFFFFF);
         const remove = try ui.button(a, "");
         state.remove_context[i] = .{ .state = state, .index = i };
-        _ = remove.absolute().top(4).right(4).z(2).w(ui.px(20)).h(ui.px(20))
+        _ = remove.absolute().top(3).right(3).z(2).w(ui.px(18)).h(ui.px(18))
             .rounded(999).bgColor(ui.rgba(0xE6061829)).border(1, 0xFF4B7FB2)
             .hover_of(&.{.{ .bg = ui.rgb(0x1D5A8C) }})
             .children(&.{remove_label})
             .on_click_fn(AppState.onRemoveAttachment, &state.remove_context[i]);
 
         const light = try ui.div(a);
-        _ = light.absolute().inset(0).rounded(14);
+        _ = light.absolute().inset(0).rounded(12);
         try ui.nativeGlowStore(a, light, &state.attachment_glows[i]);
 
         const card = try ui.div(a);
-        _ = card.relative().w(ui.px(attachment_card_px)).h(ui.px(attachment_card_px)).rounded(14)
+        _ = card.relative().w(ui.px(attachment_card_px)).h(ui.px(attachment_card_px)).rounded(12)
             .bgColor(ui.rgba(0xFF0E2D4C)).border(1, 0xFF3A73A8)
             .with(.{ .shadow = .{ .offset_x = 0, .offset_y = 6, .blur = 16, .spread = -4, .color = ui.rgba(0x80010810) } })
             .children(&.{ preview_image, doc_tile, light, remove });

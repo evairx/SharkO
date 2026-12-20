@@ -25,9 +25,11 @@ const AppState = app_state.AppState;
 pub const max_refs = chat_log.max_refs;
 const label_max = 22;
 
+/// Darker than the sea-blue message box, so the elements stand out in it
+/// (developer, 2026-12-20).
 const chip_colors: chat_chip.Colors = .{
-    .fill = 0xFF000000 | ui_file.chat_attach_bg,
-    .border = 0xFF000000 | ui_file.chat_attach_border,
+    .fill = 0xFF072238,
+    .border = 0xFF24598A,
     .text = 0xFF000000 | ui_file.chat_attach_icon,
 };
 
