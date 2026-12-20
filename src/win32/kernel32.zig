@@ -80,6 +80,7 @@ pub extern "kernel32" fn GlobalAlloc(u32, usize) callconv(.winapi) ?HANDLE;
 pub extern "kernel32" fn GlobalFree(HANDLE) callconv(.winapi) ?HANDLE;
 pub extern "kernel32" fn GlobalLock(HANDLE) callconv(.winapi) ?*anyopaque;
 pub extern "kernel32" fn GlobalUnlock(HANDLE) callconv(.winapi) i32;
+pub extern "kernel32" fn GlobalSize(HANDLE) callconv(.winapi) usize;
 pub extern "kernel32" fn LoadLibraryW([*:0]const u16) callconv(.winapi) ?HINSTANCE;
 pub extern "kernel32" fn LoadLibraryExW([*:0]const u16, ?HANDLE, u32) callconv(.winapi) ?HINSTANCE;
 pub extern "kernel32" fn GetProcAddress(HINSTANCE, [*:0]const u8) callconv(.winapi) ?*anyopaque;

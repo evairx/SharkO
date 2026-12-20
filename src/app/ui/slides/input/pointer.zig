@@ -51,7 +51,16 @@ fn down(s: *SlidesState, x: f32, y: f32, shift: bool, clicks: u8) void {
     } else {
         s.clearSelection();
     }
-    d.marquee_add = shift;
+    // A click on the empty slide picks its background (as in Canva): the
+    // floating bar shows the background controls until something else is
+    // selected or a marquee starts.
+    s.bg_open = !shift and pick.onSlide(d.start, s.doc.canvas_w, s.doc.canvas_h);
+    beginMarquee(s, shift);
+}
+
+fn beginMarquee(s: *SlidesState, add: bool) void {
+    const d = &s.pointer.drag;
+    d.marquee_add = add;
     d.marquee = geom.clampBox(geom.normBox(d.start, d.start), s.doc.canvas_w, s.doc.canvas_h);
     d.mode = .marquee;
     s.touch();
@@ -71,7 +80,12 @@ fn elementDown(s: *SlidesState, sl: *model.Slide, id: u32, shift: bool, clicks: 
     } else if (s.sel.items.len > 1) {
         d.collapse_to = id;
     }
-    if (e.locked and s.sel.items.len == 1) return;
+    // A locked element stays selected (its bar can unlock it) but does not
+    // move: dragging from it draws a marquee over it, as in Figma.
+    if (e.locked and !shift) {
+        if (s.sel.items.len == 1) return beginMarquee(s, false);
+        return;
+    }
     drag.beginMove(s);
 }
 

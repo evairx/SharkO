@@ -330,6 +330,11 @@ pub const GetOpenFileNameW = gdi.GetOpenFileNameW;
 pub const GetSaveFileNameW = gdi.GetSaveFileNameW;
 pub const getClipboardUtf8 = clipboard.getClipboardUtf8;
 pub const setClipboardUtf8 = clipboard.setClipboardUtf8;
+pub const clipboardSequence = clipboard.clipboardSequence;
+pub const ClipboardFormat = clipboard.Format;
+pub const getClipboardBytes = clipboard.getClipboardBytes;
+pub const getClipboardFiles = clipboard.getClipboardFiles;
+pub const parseDropFiles = clipboard.parseDropFiles;
 
 pub fn createFileWriteW(path_w: [*:0]const u16) ?HANDLE {
     const raw = CreateFileW(path_w, GENERIC_WRITE, FILE_SHARE_READ, null, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, null);

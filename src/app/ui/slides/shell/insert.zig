@@ -9,6 +9,9 @@ const files = @import("files.zig");
 const state = @import("../state.zig");
 const text_layout = @import("../text_layout.zig");
 const anchor = @import("anchor.zig");
+const toolbar = @import("../toolbar.zig");
+const picker = @import("../toolbar/picker.zig");
+const bar_ids = @import("../toolbar/ids.zig");
 const SlidesState = state.SlidesState;
 
 const shape_fill: u32 = 0xFF1E88C8;
@@ -78,6 +81,7 @@ pub fn group(a: std.mem.Allocator, s: *SlidesState) !*ui.Element {
         try buttonAt(a, s, kit.svg_shapes, "Formas", onShapes, &ins.shapes_open, &ins.anchor.button),
         try button(a, s, kit.svg_image, "Imagen desde tu PC", onImage, null),
         try button(a, s, kit.svg_table, "Tabla de 3 × 3", onTable, null),
+        try button(a, s, kit.svg_background, "Fondo de la diapositiva", onBackground, null),
     });
     return row;
 }
@@ -176,6 +180,19 @@ fn onTable(ctx: ?*anyopaque) void {
     const id = ops.addTable(s.a, sl, 3, 3, c[0], c[1], 780, 300) catch return;
     s.selectOnly(id);
     s.changed();
+}
+
+/// Opens the slide's background controls (color, gradient, picture) with
+/// the color picker already open, as a click on the empty slide does.
+fn onBackground(ctx: ?*anyopaque) void {
+    const s = of(ctx);
+    s.frame.insert.shapes_open.set(false);
+    if (s.slide() == null) return;
+    s.clearSelection();
+    s.bg_open = true;
+    toolbar.sync(s);
+    if (s.bar.inited) picker.open(s, &s.bar, bar_ids.hid(.slide_bg, 0));
+    s.touch();
 }
 
 fn onUndo(ctx: ?*anyopaque) void {

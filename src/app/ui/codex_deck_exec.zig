@@ -117,6 +117,6 @@ pub const Exec = struct {
     }
 
     pub fn editable(self: *Exec, e: *const model.Element) Fail!void {
-        if (e.locked) return self.fail("element {d} is locked by the user", .{e.id});
+        if (e.locked) return self.fail("element {d} is locked; leave it as it is, or pass locked:false to update_element only if the user asked to unlock or change it", .{e.id});
     }
 };

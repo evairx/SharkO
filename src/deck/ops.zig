@@ -59,6 +59,7 @@ pub const setBorder = setters.setBorder;
 pub const setRadii = setters.setRadii;
 pub const setShadow = setters.setShadow;
 pub const setOpacity = setters.setOpacity;
+pub const setLocked = setters.setLocked;
 pub const setRotation = setters.setRotation;
 pub const normalizeAngle = setters.normalizeAngle;
 pub const applyTextStyle = setters.applyTextStyle;

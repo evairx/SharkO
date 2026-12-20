@@ -134,7 +134,20 @@ fn click(s: *SlidesState, b: *BarState, h: u32, x: f32, y: f32) void {
         .table_add => actions.addRows(s, b.table_count),
         .cell_del => actions.deleteRow(s),
         .size, .svg_size, .table_count, .link_input, .font_search, .bw, .rad_global, .rad_corner, .hex, .alpha_input, .stop_pos, .stop_hex => fields.focus(s, b, h),
-        .color, .svg_fill, .svg_bg, .shape_bg, .table_bg, .border_color => picker.open(s, b, h),
+        .color, .svg_fill, .svg_bg, .shape_bg, .table_bg, .border_color, .slide_bg => picker.open(s, b, h),
+        .slide_image => {
+            b.closeAll(b.now, null);
+            actions.pickBackgroundImage(s);
+        },
+        .slide_all => {
+            b.closeAll(b.now, null);
+            actions.backgroundToAll(s);
+        },
+        .lock => {
+            b.closeAll(b.now, null);
+            actions.toggleLock(s);
+            b.enter_t0 = b.now;
+        },
         .bold => actions.toggle(s, "bold"),
         .italic => actions.toggle(s, "italic"),
         .underline => actions.toggle(s, "underline"),

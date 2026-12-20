@@ -399,3 +399,65 @@ test "bad calls answer ok false without touching the deck" {
     try std.testing.expectEqual(@as(usize, 0), deck.slides.items[0].elements.items.len);
     try std.testing.expectEqual(@as(usize, 0), fake.records);
 }
+
+test "set_slide_background sets a gradient on every slide and a picture on one, without rectangles" {
+    const a = std.testing.allocator;
+    var deck = model.Deck.init(a);
+    defer deck.deinit();
+    _ = try ops.addSlide(a, &deck, null);
+    _ = try ops.addSlide(a, &deck, null);
+    var fake = Fake{};
+    var ex = Exec{ .a = a, .deck = &deck, .current = &fake.current, .hooks = hooksFor(&fake) };
+    defer ex.deinit();
+
+    var grad = try callTool(&ex, "set_slide_background", "{\"color\":\"#112233\",\"color2\":\"#445566\",\"angle\":180,\"all_slides\":true}");
+    defer grad.deinit();
+    try std.testing.expectEqual(@as(i64, 2), (try expectOk(grad)).get("slides_changed").?.integer);
+    for (deck.slides.items) |*sl| {
+        try std.testing.expectEqual(@as(u8, 2), sl.bg.gradient.count);
+        try std.testing.expectEqual(@as(f32, 180), sl.bg.gradient.angle);
+        try std.testing.expectEqual(@as(u32, 0xFF445566), sl.bg.gradient.stops[1].color);
+        try std.testing.expectEqual(@as(usize, 0), sl.elements.items.len);
+    }
+    var pic = try callTool(&ex, "set_slide_background", "{\"slide\":2,\"image_path\":\"C:\\\\fotos\\\\logo.png\"}");
+    defer pic.deinit();
+    _ = try expectOk(pic);
+    try std.testing.expectEqualStrings("img-test.png", deck.slides.items[1].bg.image.slice());
+    try std.testing.expect(deck.slides.items[0].bg == .gradient);
+    var none = try callTool(&ex, "set_slide_background", "{}");
+    defer none.deinit();
+    try std.testing.expect(!none.value.object.get("ok").?.bool);
+}
+
+test "a locked element refuses changes until the model unlocks it on purpose" {
+    const a = std.testing.allocator;
+    var deck = model.Deck.init(a);
+    defer deck.deinit();
+    _ = try ops.addSlide(a, &deck, null);
+    var fake = Fake{};
+    var ex = Exec{ .a = a, .deck = &deck, .current = &fake.current, .hooks = hooksFor(&fake) };
+    defer ex.deinit();
+
+    var added = try callTool(&ex, "add_shape", "{\"kind\":\"rect\",\"locked\":true}");
+    defer added.deinit();
+    const id = (try expectOk(added)).get("id").?.integer;
+    const e = deck.slides.items[0].find(@intCast(id)).?;
+    try std.testing.expect(e.locked);
+    var buf: [120]u8 = undefined;
+    var moved = try callTool(&ex, "update_element", try std.fmt.bufPrint(&buf, "{{\"id\":{d},\"x\":5}}", .{id}));
+    defer moved.deinit();
+    try std.testing.expect(!moved.value.object.get("ok").?.bool);
+    var gone = try callTool(&ex, "delete_element", try std.fmt.bufPrint(&buf, "{{\"id\":{d}}}", .{id}));
+    defer gone.deinit();
+    try std.testing.expect(!gone.value.object.get("ok").?.bool);
+    var unlocked = try callTool(&ex, "update_element", try std.fmt.bufPrint(&buf, "{{\"id\":{d},\"locked\":false,\"x\":5}}", .{id}));
+    defer unlocked.deinit();
+    _ = try expectOk(unlocked);
+    const e2 = deck.slides.items[0].find(@intCast(id)).?;
+    try std.testing.expect(!e2.locked);
+    try std.testing.expectEqual(@as(f32, 5), e2.x);
+    var relocked = try callTool(&ex, "update_element", try std.fmt.bufPrint(&buf, "{{\"id\":{d},\"locked\":true}}", .{id}));
+    defer relocked.deinit();
+    _ = try expectOk(relocked);
+    try std.testing.expect(deck.slides.items[0].find(@intCast(id)).?.locked);
+}

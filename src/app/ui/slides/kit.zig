@@ -257,6 +257,7 @@ test "label always repaints a changed value" {
 pub const svg_text = icon("<path d=\"M6 4l12 0\" /><path d=\"M12 4l0 16\" />");
 pub const svg_shapes = icon("<path d=\"M3 3h8v8h-8z\" /><path d=\"M17 7m-4 0a4 4 0 1 0 8 0a4 4 0 1 0 -8 0\" /><path d=\"M7 14l4 7h-8z\" /><path d=\"M14 14h7v7h-7z\" />");
 pub const svg_image = icon("<path d=\"M15 8h.01\" /><path d=\"M3 6a3 3 0 0 1 3 -3h12a3 3 0 0 1 3 3v12a3 3 0 0 1 -3 3h-12a3 3 0 0 1 -3 -3v-12z\" /><path d=\"M3 16l5 -5c.928 -.893 2.072 -.893 3 0l5 5\" /><path d=\"M14 14l1 -1c.928 -.893 2.072 -.893 3 0l3 3\" />");
+pub const svg_background = icon("<path d=\"M4 8l4 -4\" /><path d=\"M14 4l-10 10\" /><path d=\"M4 20l16 -16\" /><path d=\"M20 10l-10 10\" /><path d=\"M20 16l-4 4\" />");
 pub const svg_table = icon("<path d=\"M3 5a2 2 0 0 1 2 -2h14a2 2 0 0 1 2 2v14a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-14z\" /><path d=\"M3 10h18\" /><path d=\"M10 3v18\" />");
 pub const svg_undo = icon("<path d=\"M9 14l-4 -4l4 -4\" /><path d=\"M5 10h11a4 4 0 1 1 0 8h-1\" />");
 pub const svg_redo = icon("<path d=\"M15 14l4 -4l-4 -4\" /><path d=\"M19 10h-11a4 4 0 1 0 0 8h1\" />");

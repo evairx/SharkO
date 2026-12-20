@@ -74,6 +74,7 @@ pub fn addText(ex: *Exec, args: *Args) Fail!void {
     const alignment = try args.choice(model.Align, "align");
     const anchor = try args.choice(model.Anchor, "anchor");
     const fill = try args.color("fill");
+    const locked = (try args.flag("locked")) orelse false;
     // The box hugs its text (auto width, as in Canva): `w` is only how wide
     // it may grow before it wraps.
     const w = @max((try args.num("w")) orelse auto_max_w, 20);
@@ -91,6 +92,7 @@ pub fn addText(ex: *Exec, args: *Args) Fail!void {
     // A text longer than `w` keeps that width and wraps in it (a fixed box);
     // a shorter one stays auto width, so editing it later hugs it again.
     if (ex.hooks.fit_within(ex.hooks.ctx, e, w)) t.auto_width = false;
+    e.locked = locked;
     ex.hooks.select(ex.hooks.ctx, id);
     try report(ex, e);
 }
@@ -105,12 +107,14 @@ pub fn addShape(ex: *Exec, args: *Args) Fail!void {
     const stroke_color = try args.color("stroke_color");
     const stroke_width = try args.num("stroke_width");
     const radius = try args.num("radius");
+    const locked = (try args.flag("locked")) orelse false;
     const sl = try ex.slideAt(args);
     ex.touch();
     const id = ops.addShape(ex.a, sl, kind, x, y, w, h, fill) catch return error.OutOfMemory;
     const e = sl.find(id).?;
     applyStroke(e, stroke_color, stroke_width);
     if (radius) |r| e.radii = model.Radii.all(@max(r, 0));
+    e.locked = locked;
     ex.hooks.select(ex.hooks.ctx, id);
     try report(ex, e);
 }
@@ -123,9 +127,11 @@ pub fn addSvg(ex: *Exec, args: *Args) Fail!void {
     const x = (try args.num("x")) orelse (ex.deck.canvas_w - w) / 2;
     const y = (try args.num("y")) orelse (ex.deck.canvas_h - h) / 2;
     const color = solid(try args.color("color")) orelse ex.deck.theme.ink;
+    const locked = (try args.flag("locked")) orelse false;
     const sl = try ex.slideAt(args);
     ex.touch();
     const id = ops.addSvg(ex.a, sl, source, color, x, y, w, h) catch return error.OutOfMemory;
+    sl.find(id).?.locked = locked;
     ex.hooks.select(ex.hooks.ctx, id);
     try report(ex, sl.find(id).?);
 }
@@ -152,6 +158,7 @@ pub fn addImage(ex: *Exec, args: *Args) Fail!void {
     const want_h = try args.num("h");
     const want_x = try args.num("x");
     const want_y = try args.num("y");
+    const locked = (try args.flag("locked")) orelse false;
     const bytes = blk: {
         if (path) |p| break :blk ex.hooks.read_file(ex.hooks.ctx, ex.a, p) orelse return ex.fail("the file could not be read: {s}", .{p});
         if (data_url) |d| break :blk decodeDataUrl(ex.a, d) orelse return ex.fail("data_url must look like data:image/png;base64,...", .{});
@@ -173,6 +180,7 @@ pub fn addImage(ex: *Exec, args: *Args) Fail!void {
     }
     e.x = want_x orelse (ex.deck.canvas_w - e.w) / 2;
     e.y = want_y orelse (ex.deck.canvas_h - e.h) / 2;
+    e.locked = locked;
     ex.hooks.select(ex.hooks.ctx, id);
     try report(ex, e);
 }
@@ -200,9 +208,11 @@ pub fn updateElement(ex: *Exec, args: *Args) Fail!void {
     const line_height = try args.num("line_height");
     const new_svg = try args.str("svg");
     const fit = try args.choice(model.Fit, "fit");
+    const locked = try args.flag("locked");
     const sl = try ex.slideAt(args);
     const e = try ex.element(sl, args);
-    try ex.editable(e);
+    // locked:false unlocks first, so the same call can then change it.
+    if (!(locked != null and !locked.?)) try ex.editable(e);
     const kind = e.kind();
     const is_text = kind == .text or kind == .table;
     const styles_text = size != null or bold != null or italic != null or underline != null or font != null or
@@ -249,6 +259,7 @@ pub fn updateElement(ex: *Exec, args: *Args) Fail!void {
         sv.source.appendSlice(ex.a, source) catch return error.OutOfMemory;
     }
     if (fit) |v| ops.setImageFit(sl, &ids, v);
+    if (locked) |v| e.locked = v;
     switch (e.body) {
         .text => |*t| {
             if (h != null) t.auto_height = false;

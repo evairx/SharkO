@@ -6,6 +6,7 @@ const state = @import("../state.zig");
 const text_layout = @import("../text_layout.zig");
 const edit = @import("../text_edit/edit.zig");
 const keys = @import("../input/keys.zig");
+const files = @import("../shell/files.zig");
 
 const SlidesState = state.SlidesState;
 
@@ -375,4 +376,70 @@ pub fn shapeKind(s: *SlidesState) ?model.ShapeKind {
         .shape => |k| k,
         else => null,
     };
+}
+
+/// True when the selected element (or every selected one) is locked.
+pub fn lockedNow(s: *SlidesState) bool {
+    const sl = s.slide() orelse return false;
+    if (s.sel.items.len == 0) return false;
+    for (s.sel.items) |id| {
+        const e = sl.find(id) orelse continue;
+        if (!e.locked) return false;
+    }
+    return true;
+}
+
+/// Locks the selection, or unlocks it when it is all locked (Figma's
+/// Ctrl+Shift+L). A locked element cannot be moved, resized, rotated,
+/// edited or deleted until it is unlocked.
+pub fn toggleLock(s: *SlidesState) void {
+    const sl = s.slide() orelse return;
+    if (s.sel.items.len == 0) return;
+    const lock = !lockedNow(s);
+    if (lock and s.editing != null) s.stopEditing();
+    s.record(state.editKey("bar-lock", 0));
+    ops.setLocked(sl, s.sel.items, lock);
+    s.changed();
+}
+
+/// The current slide's background as a fill (an image shows as none).
+pub fn slideFill(s: *SlidesState) model.Fill {
+    const sl = s.slide() orelse return .none;
+    return switch (s.doc.background(sl)) {
+        .solid => |c| .{ .solid = c },
+        .gradient => |g| .{ .gradient = g },
+        .theme => .{ .solid = s.doc.theme.bg },
+        .image => .none,
+    };
+}
+
+pub fn slideImage(s: *SlidesState) bool {
+    const sl = s.slide() orelse return false;
+    return sl.bg == .image;
+}
+
+/// Sets the current slide's background. A clear color goes back to the
+/// theme's background.
+pub fn setSlideFill(s: *SlidesState, fill: model.Fill) void {
+    const sl = s.slide() orelse return;
+    s.record(state.editKey("bar-slide-bg", 0));
+    sl.bg = switch (fill) {
+        .none => .theme,
+        .solid => |c| if ((c >> 24) == 0) .theme else .{ .solid = c | 0xFF000000 },
+        .gradient => |g| .{ .gradient = g },
+    };
+    s.changed();
+}
+
+/// Gives every slide the current slide's background.
+pub fn backgroundToAll(s: *SlidesState) void {
+    const sl = s.slide() orelse return;
+    const bg = sl.bg;
+    s.record(0);
+    for (s.doc.slides.items) |*o| o.bg = bg;
+    s.changed();
+}
+
+pub fn pickBackgroundImage(s: *SlidesState) void {
+    files.pickBackground(s);
 }

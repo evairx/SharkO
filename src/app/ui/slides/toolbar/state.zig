@@ -7,10 +7,10 @@ const field_mod = @import("field.zig");
 const color = @import("color.zig");
 const fit = @import("fit.zig");
 
-pub const Kind = enum(u8) { none, text, svg, shape, table, other };
+pub const Kind = enum(u8) { none, text, svg, shape, table, other, slide };
 pub const Menu = enum(u8) { font, list, align_, layer, border, radius };
 pub const menu_count = 6;
-pub const Target = enum(u8) { text, svg_fill, svg_bg, svg_border, shape_bg, shape_border, table_cell };
+pub const Target = enum(u8) { text, svg_fill, svg_bg, svg_border, shape_bg, shape_border, table_cell, slide_bg };
 pub const Mode = enum(u8) { solid, gradient };
 pub const Drag = enum(u8) { none, sv, hue, alpha, thumb, angle, slider };
 
