@@ -156,8 +156,8 @@ fn importOne(src: *const Path, dst: *const Path, comptime src_name: []const u8, 
 }
 
 fn loadEngine() bool {
-    if (openEngine()) return true else |err| {
-        if (files.Stamp.of(engine_path.z()).exists) console.print("[launcher] latest\\engine.dll no sirve: {s}.", .{describe(err)});
+    if (openEngine(false)) return true else |err| {
+        if (files.Stamp.of(engine_path.z()).exists) console.print("[launcher] latest\\engine.dll no sirve: {s}. Bajo el engine de la última versión.", .{describe(err)});
     }
     if (!opts.update_enabled) {
         console.print("[launcher] Build local: falta " ++ beside_engine_name ++ " junto al exe.", .{});
@@ -169,7 +169,7 @@ fn loadEngine() bool {
         return false;
     };
     offline = false;
-    if (openEngine()) return true else |err| {
+    if (openEngine(true)) return true else |err| {
         console.print("[launcher] ERROR: el engine.dll que bajé no sirve: {s}.", .{describe(err)});
         return false;
     }
@@ -209,11 +209,17 @@ const agent = std.unicode.utf8ToUtf16LeStringLiteral(opts.app_name ++ "-exe");
 fn downloadEngine() !void {
     var ubuf: [256]u8 = undefined;
     const url = try feed.versionUrl(&ubuf, opts.update_repo, opts.update_env);
-    console.print("[launcher] Primera vez: leo el version.json de la rama {s} para bajar engine.dll...", .{opts.update_env});
-    var json: TextSink = .{};
-    try net.get(url, agent, &json);
+    console.print("[launcher] Leo el version.json de la rama {s} para bajar engine.dll...", .{opts.update_env});
     var tbuf: [1024]u8 = undefined;
-    const answer = try feed.toText(json.buf[0..json.len], opts.update_env, &tbuf);
+    const answer = readVersionJson(url, null, &tbuf) catch |e1| blk: {
+        console.print("[launcher] No pude leer {s}: {s}. Pruebo con la API de GitHub.", .{ url, describe(e1) });
+        var abuf: [256]u8 = undefined;
+        const api_url = try feed.apiVersionUrl(&abuf, opts.update_repo, opts.update_env);
+        break :blk readVersionJson(api_url, feed.api_headers, &tbuf) catch |e2| {
+            console.print("[launcher] Tampoco pude leer {s}: {s}.", .{ api_url, describe(e2) });
+            return if (e1 == error.Offline or e2 == error.Offline) error.Offline else e2;
+        };
+    };
     const m = files.Manifest.parse(answer) orelse return error.BadAnswer;
     const e = m.entries[0];
     if (!e.present) return error.NoEngine;
@@ -241,6 +247,14 @@ fn downloadEngine() !void {
     console.print("[launcher] Bajé engine.dll de la versión {s} ({d} KB) a latest\\.", .{ m.ver(), e.size / 1024 });
 }
 
+fn readVersionJson(url: []const u8, headers: ?[]const u8, out: []u8) ![]const u8 {
+    var json: TextSink = .{};
+    try net.getWith(url, agent, headers, &json);
+    const answer = try feed.toText(json.buf[0..json.len], opts.update_env, out);
+    if (files.Manifest.parse(answer) == null) return error.BadAnswer;
+    return answer;
+}
+
 fn contractIn(text: []const u8, comptime key: []const u8) ?u16 {
     var lines = std.mem.splitScalar(u8, text, '\n');
     while (lines.next()) |raw| {
@@ -251,12 +265,24 @@ fn contractIn(text: []const u8, comptime key: []const u8) ?u16 {
     return null;
 }
 
-fn openEngine() !void {
+/// Opens latest\engine.dll. An engine older than this exe (or one too old to say its version,
+/// like every engine up to 0.1.0-canary.30) is refused unless `allow_older`: an old engine may
+/// speak to an update server that no longer exists and keep the app on an old version forever.
+/// `allow_older` is only for the engine just downloaded from the channel's version.json, which is
+/// the newest the channel has even when the exe is a few minutes ahead of it.
+fn openEngine(allow_older: bool) !void {
     const module = try load(&engine_path);
     errdefer _ = w.FreeLibrary(module);
     const get: api.GetApiFn = @ptrCast(w.GetProcAddress(module, api.symbol) orelse return error.NotAnEngine);
     const e = get();
     if (e.size < api.Api.v2_size or e.contract < abi.engine_contract) return error.EngineTooOld;
+    if (opts.update_enabled and feed.olderThan(e.versionText(), opts.launcher_version)) {
+        if (!allow_older) {
+            console.print("[launcher] latest\\engine.dll es de la versión {s}, más vieja que este exe ({s}).", .{ e.versionText() orelse "0.1.0-canary.30 o anterior", opts.launcher_version });
+            return error.EngineOlderThanExe;
+        }
+        console.print("[launcher] El engine que bajé es de la versión {s}, la más nueva del canal aunque este exe es {s}: lo uso.", .{ e.versionText() orelse "?", opts.launcher_version });
+    }
     const cfg: api.Config = .{
         .root = sets.root.z(),
         .host = std.fmt.comptimePrint("{s}", .{opts.update_repo}),
@@ -286,7 +312,7 @@ fn engineStatus(status: api.Status) callconv(.c) void {
 }
 
 fn checkCache() bool {
-    openEngine() catch return false;
+    openEngine(false) catch return false;
     const e = engine orelse return false;
     var plan: api.Plan = .{};
     e.peek(&plan);
@@ -439,6 +465,7 @@ fn describe(err: anyerror) []const u8 {
         error.NotAnApp => "no es una DLL de esta app",
         error.NotAnEngine => "no es el engine de esta app",
         error.EngineTooOld => "es un engine más viejo que el que necesita este exe",
+        error.EngineOlderThanExe => "es de una versión anterior a este exe y no lo uso",
         error.AccessDenied => "acceso denegado",
         error.FileBusy => "el archivo está en uso (¿se está copiando?)",
         error.FileNotFound => "no existe",

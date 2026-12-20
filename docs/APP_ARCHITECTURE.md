@@ -193,7 +193,15 @@ How the exe and the engine use it (`src/engine/feed.zig`, `src/engine/net.zig`):
   `-Dupdate_repo`.
 - `version.json` is read from
   `https://raw.githubusercontent.com/<repo>/<channel>/version.json`. GitHub's cache can serve the
-  previous file for up to 5 minutes after a release.
+  previous file for up to 5 minutes after a release. If that read fails for any reason (no route to
+  that host, a 404, a 5xx, a cut or unparsable answer), the exe and the engine read the same file
+  from GitHub's contents API, `https://api.github.com/repos/<repo>/contents/version.json?ref=<channel>`
+  with `Accept: application/vnd.github.raw+json` (`feed.apiVersionUrl`, `feed.api_headers`). A 404
+  on both is `NoVersionFile`; only a file whose `version` is null or empty is "no versions
+  published". At startup the engine tries both sources twice, 2 s apart, before it falls back.
+- A failed or empty answer is never read as "no newer version". With an expired cache and no
+  answer, the engine may open `latest\` only if `latest\` is not older than the exe; the background
+  check keeps asking every `retry_s`.
 - The updater refuses a `version.json` whose `channel` is not its own, or whose version is not of
   its channel (canary takes only `-canary.N`, rc only `-rc.N`, production only final versions), so
   a promotion merge that carries another branch's file never moves an app to another channel.
@@ -207,6 +215,25 @@ How the exe and the engine use it (`src/engine/feed.zig`, `src/engine/net.zig`):
   (the release was pruned) makes the engine read `version.json` again once.
 - The engine converts `version.json` to the plain `name=size sha256` text it keeps in
   `data\cache.db`, so the cache, its 1 hour TTL, hot update and `update\` staging work as before.
+
+### A newer exe never runs an older install
+
+The cache only serves an exe that is not newer than what it describes. Rules (developer's request,
+2026-12-20), with the exe's version from `-Dlauncher_version`:
+
+- `engine.dll` reports its version in `Api.version` (built from `-Dapp_version`). The exe refuses a
+  `latest\engine.dll` older than itself, or one with no `version` field (every engine up to
+  0.1.0-canary.30), and downloads the engine named by the channel's `version.json` instead
+  (`openEngine` in `src/launcher/main.zig`). The freshly downloaded engine is accepted even if the
+  exe is a few minutes ahead of `version.json`. Reason: an engine up to 0.1.0-canary.16 asks the
+  removed Worker, reads its 404 as "no versions" and keeps the old version forever, and a new exe
+  that kept loading it never updated.
+- The engine ignores a cached version older than the exe, and `peek` never opens a `latest\`
+  older than the exe without asking the network.
+- If `latest\` (its `manifest`) is older than the exe, the engine does not open it while it cannot
+  get a version at least as new as the exe: it waits on the splash ("Actualizando", or "Sin
+  conexión para actualizar") and tries again. The one exception is a channel whose `version.json`
+  itself is older than the exe (a release still being written): then `latest\` opens.
 
 ## Where each part lives in `src/`
 

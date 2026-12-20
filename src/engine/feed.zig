@@ -9,6 +9,9 @@ pub const max_asset_name = 96;
 
 pub const Error = error{ BadAnswer, NoVersions, WrongChannel };
 
+/// Header GitHub's contents API needs to answer with the file itself instead of base64 JSON.
+pub const api_headers = "Accept: application/vnd.github.raw+json\r\nX-GitHub-Api-Version: 2022-11-28\r\n";
+
 pub fn validRepo(text: []const u8) bool {
     const slash = std.mem.indexOfScalar(u8, text, '/') orelse return false;
     if (slash == 0 or slash + 1 == text.len or text.len > 140) return false;
@@ -25,9 +28,56 @@ pub fn validChannel(text: []const u8) bool {
     return std.mem.eql(u8, text, "canary") or std.mem.eql(u8, text, "rc") or std.mem.eql(u8, text, "production");
 }
 
+pub fn versionKey(text: []const u8) ?u64 {
+    const dash = std.mem.indexOfScalar(u8, text, '-');
+    const core = text[0 .. dash orelse text.len];
+    var parts = [3]u64{ 0, 0, 0 };
+    var i: usize = 0;
+    var digits = false;
+    for (core) |ch| {
+        if (ch == '.') {
+            if (!digits or i == 2) return null;
+            i += 1;
+            digits = false;
+        } else if (ch >= '0' and ch <= '9') {
+            parts[i] = parts[i] * 10 + (ch - '0');
+            if (parts[i] >= 1 << 16) return null;
+            digits = true;
+        } else return null;
+    }
+    if (i != 2 or !digits) return null;
+    const pre: u64 = if (dash) |d| (preKey(text[d + 1 ..]) orelse return null) else 0xFFFF;
+    return (parts[0] << 48) | (parts[1] << 32) | (parts[2] << 16) | pre;
+}
+
+fn preKey(text: []const u8) ?u64 {
+    const dot = std.mem.indexOfScalar(u8, text, '.') orelse return null;
+    const base: u64 = if (std.mem.eql(u8, text[0..dot], "canary")) 0 else if (std.mem.eql(u8, text[0..dot], "rc")) 0x8000 else return null;
+    const digits = text[dot + 1 ..];
+    if (digits.len == 0 or (digits.len > 1 and digits[0] == '0')) return null;
+    const n = std.fmt.parseInt(u16, digits, 10) catch return null;
+    if (n == 0 or n >= 0x7FFF) return null;
+    return base + n;
+}
+
 pub fn versionUrl(out: []u8, repo: []const u8, channel: []const u8) Error![]const u8 {
     if (!validRepo(repo) or !validChannel(channel)) return error.BadAnswer;
     return std.fmt.bufPrint(out, "https://raw.githubusercontent.com/{s}/{s}/" ++ version_file, .{ repo, channel }) catch error.BadAnswer;
+}
+
+/// Second source for the same version.json: GitHub's contents API on another host
+/// (api.github.com), for networks where raw.githubusercontent.com fails or is blocked.
+pub fn apiVersionUrl(out: []u8, repo: []const u8, channel: []const u8) Error![]const u8 {
+    if (!validRepo(repo) or !validChannel(channel)) return error.BadAnswer;
+    return std.fmt.bufPrint(out, "https://api.github.com/repos/{s}/contents/" ++ version_file ++ "?ref={s}", .{ repo, channel }) catch error.BadAnswer;
+}
+
+/// True when `version` is a real release version older than `than`. Unknown or unreadable
+/// versions count as older, so a file that cannot say its version never wins over a newer exe.
+pub fn olderThan(version: ?[]const u8, than: []const u8) bool {
+    const mine = versionKey(than) orelse return false;
+    const theirs = versionKey(version orelse return true) orelse return true;
+    return theirs < mine;
 }
 
 fn validVersion(version: []const u8) bool {
@@ -180,4 +230,15 @@ test "urls point at the branch and at the release" {
     try std.testing.expect(!validRepo("a/b/c"));
     try std.testing.expect(validRepo("evairx/SharkO"));
     try std.testing.expectError(error.BadAnswer, versionUrl(&buf, "evairx/SharkO", "dev"));
+    try std.testing.expectEqualStrings("https://api.github.com/repos/evairx/SharkO/contents/version.json?ref=canary", try apiVersionUrl(&buf, "evairx/SharkO", "canary"));
+}
+
+test "a file older than the exe, or with no version, never wins" {
+    try std.testing.expect(olderThan("0.1.0-canary.16", "0.1.0-canary.31"));
+    try std.testing.expect(olderThan(null, "0.1.0-canary.31"));
+    try std.testing.expect(olderThan("basura", "0.1.0-canary.31"));
+    try std.testing.expect(!olderThan("0.1.0-canary.31", "0.1.0-canary.31"));
+    try std.testing.expect(!olderThan("0.1.0-rc.1", "0.1.0-canary.31"));
+    try std.testing.expect(!olderThan(null, "0.0.0-local"));
+    try std.testing.expect(versionKey("0.1.0-canary.9").? < versionKey("0.1.0-canary.10").?);
 }

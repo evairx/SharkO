@@ -2,41 +2,12 @@ const std = @import("std");
 const w = @import("win32");
 const files = @import("files");
 const net = @import("net.zig");
+const feed = @import("feed.zig");
 const engine = @import("engine.zig");
 const latestMatches = engine.latestMatches;
 const exeOutdated = engine.exeOutdated;
 
-pub fn versionKey(text: []const u8) ?u64 {
-    const dash = std.mem.indexOfScalar(u8, text, '-');
-    const core = text[0 .. dash orelse text.len];
-    var parts = [3]u64{ 0, 0, 0 };
-    var i: usize = 0;
-    var digits = false;
-    for (core) |ch| {
-        if (ch == '.') {
-            if (!digits or i == 2) return null;
-            i += 1;
-            digits = false;
-        } else if (ch >= '0' and ch <= '9') {
-            parts[i] = parts[i] * 10 + (ch - '0');
-            if (parts[i] >= 1 << 16) return null;
-            digits = true;
-        } else return null;
-    }
-    if (i != 2 or !digits) return null;
-    const pre: u64 = if (dash) |d| (preKey(text[d + 1 ..]) orelse return null) else 0xFFFF;
-    return (parts[0] << 48) | (parts[1] << 32) | (parts[2] << 16) | pre;
-}
-
-fn preKey(text: []const u8) ?u64 {
-    const dot = std.mem.indexOfScalar(u8, text, '.') orelse return null;
-    const base: u64 = if (std.mem.eql(u8, text[0..dot], "canary")) 0 else if (std.mem.eql(u8, text[0..dot], "rc")) 0x8000 else return null;
-    const digits = text[dot + 1 ..];
-    if (digits.len == 0 or (digits.len > 1 and digits[0] == '0')) return null;
-    const n = std.fmt.parseInt(u16, digits, 10) catch return null;
-    if (n == 0 or n >= 0x7FFF) return null;
-    return base + n;
-}
+pub const versionKey = feed.versionKey;
 
 pub fn validVersion(text: []const u8) bool {
     return versionKey(text) != null;
@@ -86,7 +57,7 @@ pub const TextSink = struct {
     }
 };
 
-pub const FetchError = net.Error || error{ TooLarge, NoVersions, WrongChannel };
+pub const FetchError = net.Error || error{ TooLarge, NoVersions, WrongChannel, NoVersionFile };
 
 pub fn describe(err: anyerror) []const u8 {
     return switch (err) {
@@ -94,6 +65,7 @@ pub fn describe(err: anyerror) []const u8 {
         error.HttpUnavailable => "Windows no tiene WinHTTP",
         error.NotFound => "la release no tiene ese archivo",
         error.NoVersions => "el canal no tiene versiones publicadas",
+        error.NoVersionFile => "no encontré version.json en la rama del canal (404 en GitHub y en su API)",
         error.WrongChannel => "el version.json de la rama es de otro canal",
         error.Gone => "la release ya no está (salió otra versión mientras descargaba)",
         error.HttpStatus => "GitHub respondió con un error",

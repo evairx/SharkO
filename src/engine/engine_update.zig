@@ -12,6 +12,7 @@ const i_exe = engine_versions.i_exe;
 const Latest = engine_versions.Latest;
 const TextSink = engine_versions.TextSink;
 const FetchError = engine_versions.FetchError;
+const describe = engine_versions.describe;
 const Needs = engine_versions.Needs;
 const computeNeeds = engine_versions.computeNeeds;
 const StageError = engine_versions.StageError;
@@ -28,16 +29,29 @@ pub fn olderThanExe(ver: []const u8) bool {
     return theirs < mine;
 }
 
+/// Reads this channel's version.json. First from raw.githubusercontent.com, then, if that
+/// fails for any reason (no network to that host, a 404, a 5xx, a cut answer, a body that does
+/// not parse), from GitHub's contents API on api.github.com. A missing file on both sources is
+/// `NoVersionFile`, never "no newer version": the caller keeps trying.
 pub fn fetchLatest() FetchError!Latest {
-    var ubuf: [256]u8 = undefined;
-    const url = feed.versionUrl(&ubuf, engine.repo(), env()) catch return error.BadAnswer;
-    var json: TextSink = .{};
-    net.get(url, &engine.agent, &json) catch |err| {
-        if (err == error.NotFound) return error.NoVersions;
-        return err;
-    };
     var tbuf: [1024]u8 = undefined;
-    const body = try feed.toText(json.buf[0..json.len], env(), &tbuf);
+    var ubuf: [256]u8 = undefined;
+    const raw_url = feed.versionUrl(&ubuf, engine.repo(), env()) catch return error.BadAnswer;
+    const first = readFrom(raw_url, null, &tbuf);
+    const body = first catch |e1| blk: {
+        var n1: [16]u8 = undefined;
+        log("No pude leer {s}: {s}{s}. Pruebo con la API de GitHub.", .{ raw_url, describe(e1), statusNote(&n1, e1, net.last_status) });
+        var abuf: [256]u8 = undefined;
+        const api_url = feed.apiVersionUrl(&abuf, engine.repo(), env()) catch return e1;
+        break :blk readFrom(api_url, feed.api_headers, &tbuf) catch |e2| {
+            var n2: [16]u8 = undefined;
+            log("Tampoco pude leer {s}: {s}{s}.", .{ api_url, describe(e2), statusNote(&n2, e2, net.last_status) });
+            if (e1 == error.NotFound and e2 == error.NotFound) return error.NoVersionFile;
+            if (e1 == error.NoVersions or e2 == error.NoVersions) return error.NoVersions;
+            if (e1 == error.WrongChannel or e2 == error.WrongChannel) return error.WrongChannel;
+            return if (e1 == error.Offline or e2 == error.Offline) error.Offline else e2;
+        };
+    };
     const l = Latest.parse(body) orelse return error.BadAnswer;
     if (engine.db_ok) {
         const now = nowMs();
@@ -45,6 +59,20 @@ pub fn fetchLatest() FetchError!Latest {
         db_mod.putBlock(&engine.db, env(), l.m.ver(), l.min_exe, l.min_engine, now) catch log("No pude guardar el bloqueo en la caché: {s}", .{engine.db.errmsg()});
     }
     return l;
+}
+
+fn readFrom(url: []const u8, headers: ?[]const u8, out: []u8) FetchError![]const u8 {
+    var json: TextSink = .{};
+    net.last_status = 0;
+    try net.getWith(url, &engine.agent, headers, &json);
+    const body = try feed.toText(json.buf[0..json.len], env(), out);
+    if (Latest.parse(body) == null) return error.BadAnswer;
+    return body;
+}
+
+fn statusNote(buf: []u8, err: anyerror, status: u32) []const u8 {
+    if (status == 0 or !(err == error.HttpStatus or err == error.NotFound or err == error.Gone)) return "";
+    return std.fmt.bufPrint(buf, " (HTTP {d})", .{status}) catch "";
 }
 
 pub fn latestMatches(name: []const u8, e: api.Entry) bool {
@@ -148,7 +176,7 @@ pub fn stageLatest(l: *Latest, needs: *Needs) StageError!void {
         if (err != error.Gone) return err;
         log("Salió otra versión mientras descargaba: pregunto de nuevo.", .{});
         l.* = fetchLatest() catch |e2| return switch (e2) {
-            error.NoVersions => error.NotFound,
+            error.NoVersions, error.NoVersionFile => error.NotFound,
             error.TooLarge, error.WrongChannel => error.BadAnswer,
             else => |x| x,
         };

@@ -53,11 +53,20 @@ pub const Api = extern struct {
     close: *const fn () callconv(.c) void,
     peek: *const fn (plan: *Plan) callconv(.c) void,
     decks: ?*const DeckStore = null,
+    /// Release version this engine.dll was built for ("0.1.0-canary.31"). Engines up to
+    /// 0.1.0-canary.30 have no such field: the exe treats them as older than itself.
+    version: ?[*:0]const u8 = null,
 
     pub const v2_size: u32 = @offsetOf(Api, "decks");
 
     pub fn hasDecks(self: *const Api) bool {
         return self.size >= @offsetOf(Api, "decks") + @sizeOf(?*const DeckStore);
+    }
+
+    pub fn versionText(self: *const Api) ?[]const u8 {
+        if (self.size < @offsetOf(Api, "version") + @sizeOf(?[*:0]const u8)) return null;
+        const v = self.version orelse return null;
+        return @import("std").mem.span(v);
     }
 };
 
