@@ -81,7 +81,18 @@ pub fn run(job: Job) void {
     var owned = job;
     defer owned.running.store(false, .release);
     defer owned.deinit();
-    workspace.prepare(owned.a, owned.dir, owned.port) catch {
+    workspace.ensureDir(owned.dir) catch {
+        finishEarly(owned.engine, outcome.msg_failed);
+        return;
+    };
+    // This message's pictures, copied into our folder: the only files the
+    // CLI may open (to see them).
+    const pictures = workspace.stagePictures(owned.a, owned.dir, owned.refs) catch {
+        finishEarly(owned.engine, outcome.msg_failed);
+        return;
+    };
+    defer workspace.freePictures(owned.a, pictures);
+    workspace.prepare(owned.a, owned.dir, owned.port, pictures) catch {
         finishEarly(owned.engine, outcome.msg_failed);
         return;
     };
@@ -92,7 +103,7 @@ pub fn run(job: Job) void {
             finishEarly(owned.engine, "");
             return;
         }
-        const input = prompt.compose(owned.a, owned.text, owned.refs, owned.with_slides) catch {
+        const input = prompt.compose(owned.a, owned.text, owned.refs, pictures, owned.with_slides) catch {
             finishEarly(owned.engine, outcome.msg_failed);
             return;
         };
