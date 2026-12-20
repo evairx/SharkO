@@ -126,6 +126,7 @@ fn body(a: std.mem.Allocator, o: Map, kind: model.Kind) Error!model.Body {
                 try s.source.appendSlice(a, src);
             }
             s.color = try value.optColor(so, "color", s.color);
+            s.stroke_width = try value.optFloat(so, "strokeWidth", s.stroke_width);
             return .{ .svg = s };
         },
         .table => return .{ .table = try tableBody(a, try subObject(o, "table")) },

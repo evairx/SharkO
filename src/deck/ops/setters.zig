@@ -140,6 +140,22 @@ pub fn setSvgColor(slide: *Slide, ids: Ids, color: u32) void {
     }
 }
 
+/// Max line thickness an SVG takes, in its viewBox units.
+pub const max_svg_stroke: f32 = 64;
+
+/// The SVG drawings' own line thickness (viewBox units, 0 or more); a
+/// negative value goes back to what the markup says.
+pub fn setSvgStrokeWidth(slide: *Slide, ids: Ids, width: f32) void {
+    const v: f32 = if (width < 0) -1 else @min(width, max_svg_stroke);
+    for (slide.elements.items) |*e| {
+        if (!inIds(ids, e.id)) continue;
+        switch (e.body) {
+            .svg => |*s| s.stroke_width = v,
+            else => {},
+        }
+    }
+}
+
 pub fn setImageFit(slide: *Slide, ids: Ids, fit: model.Fit) void {
     for (slide.elements.items) |*e| {
         if (!inIds(ids, e.id)) continue;

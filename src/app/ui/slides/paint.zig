@@ -100,10 +100,32 @@ pub fn paint(rr: *gpu.Renderer, ts: *ui.Typesetter, x: f32, y: f32, w: f32, h: f
         .y1 = @min(f.clip.y1, f.py(s.doc.canvas_h)),
     };
     if (sf.clip.x1 > sf.clip.x0 and sf.clip.y1 > sf.clip.y0) {
-        if (s.slide()) |sl| paintSlide(&sf, &s.doc, sl);
+        if (s.slide()) |sl| paintLive(&sf, s, sl);
     }
     overlay.paint(&f);
     toolbar.paint(&f);
+}
+
+/// The slide in the editor: like `paintSlide`, with the elements the
+/// assistant just added fading in from a little below their place.
+fn paintLive(f: *const Frame, s: *SlidesState, sl: *const model.Slide) void {
+    const now = motor.win32.clockNow();
+    if (s.appear.n == 0 or !s.appear.active(now)) {
+        s.appear.clear();
+        return paintSlide(f, &s.doc, sl);
+    }
+    element.background(f, &s.doc, sl);
+    for (sl.elements.items) |*e| {
+        const fx = s.appear.sample(s.current, e.id, now) orelse {
+            element.paint(f, sl, e);
+            continue;
+        };
+        var moved = e.*;
+        moved.y += fx.dy;
+        moved.opacity *= fx.alpha;
+        element.paint(f, sl, &moved);
+    }
+    s.touch();
 }
 
 pub fn paintSlide(f: *const Frame, d: *const model.Deck, sl: *const model.Slide) void {

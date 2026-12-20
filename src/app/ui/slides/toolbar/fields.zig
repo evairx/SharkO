@@ -25,6 +25,7 @@ pub fn current(s: *SlidesState, b: *BarState, h: u32, buf: []u8) []const u8 {
         .table_count => wd.fmtInt(buf, @floatFromInt(b.table_count)),
         .link_input => actions.linkNow(s) orelse "",
         .bw => popovers.stepperValue(b, s, buf),
+        .svg_sw => popovers.svgStrokeValue(s, b, buf),
         .rad_global => if (actions.radiiNow(s).uniform()) |u| wd.fmtInt(buf, u) else "",
         .rad_corner => blk: {
             const r = actions.radiiNow(s);
@@ -49,7 +50,7 @@ fn maxLen(id: Id) usize {
         .link_input => 160,
         .font_search => 48,
         .hex, .stop_hex => 7,
-        .bw => 4,
+        .bw, .svg_sw => 4,
         else => 6,
     };
 }
@@ -97,6 +98,7 @@ pub fn live(s: *SlidesState, b: *BarState, final: bool) void {
             };
         },
         .bw => if (num) |v| popovers.setWidth(s, b, v),
+        .svg_sw => if (num) |v| popovers.setSvgStroke(s, v),
         .rad_global => if (num) |v| popovers.setAll(s, v),
         .rad_corner => if (num) |v| popovers.setCorner(s, i, v),
         .hex => if (color.parseHex(txt)) |c| {
@@ -135,7 +137,7 @@ fn step(s: *SlidesState, b: *BarState, dir: f32) void {
     var buf: [32]u8 = undefined;
     const cur = color.parseNumber(current(s, b, h, &buf)) orelse 0;
     const id = ids.idOf(h);
-    const inc: f32 = if (id == .bw and popovers.isSvg(b)) 0.5 else 1;
+    const inc: f32 = if (id == .svg_sw) popovers.svg_stroke_step else if (id == .bw and popovers.isSvg(b)) 0.5 else 1;
     var out: [32]u8 = undefined;
     b.field.set(wd.fmtNum(&out, cur + dir * inc));
     live(s, b, false);

@@ -186,9 +186,16 @@ fn channel(v: u32) f32 {
 }
 
 pub fn svgToPng(a: std.mem.Allocator, source: []const u8, color: u32, w: u32, h: u32) ![]u8 {
+    return svgToPngStroke(a, source, color, -1, w, h);
+}
+
+/// `svgToPng` with the drawing's lines `stroke_width` thick (viewBox units);
+/// negative keeps the markup's.
+pub fn svgToPngStroke(a: std.mem.Allocator, source: []const u8, color: u32, stroke_width: f32, w: u32, h: u32) ![]u8 {
     if (w == 0 or h == 0 or w > max_side or h > max_side) return error.InvalidSize;
     var doc = try svg.parse(a, source);
     defer doc.deinit();
+    if (stroke_width >= 0) svg.overrideStroke(&doc, stroke_width);
     const n: usize = @as(usize, w) * h * 4;
     const buf = try a.alloc(u8, n);
     defer a.free(buf);

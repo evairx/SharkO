@@ -133,7 +133,7 @@ fn click(s: *SlidesState, b: *BarState, h: u32, x: f32, y: f32) void {
         .table_plus => b.table_count = @min(b.table_count + 1, 50),
         .table_add => actions.addRows(s, b.table_count),
         .cell_del => actions.deleteRow(s),
-        .size, .svg_size, .table_count, .link_input, .font_search, .bw, .rad_global, .rad_corner, .hex, .alpha_input, .stop_pos, .stop_hex => fields.focus(s, b, h),
+        .size, .svg_size, .table_count, .link_input, .font_search, .bw, .svg_sw, .rad_global, .rad_corner, .hex, .alpha_input, .stop_pos, .stop_hex => fields.focus(s, b, h),
         .color, .svg_fill, .svg_bg, .shape_bg, .table_bg, .border_color, .slide_bg => picker.open(s, b, h),
         .slide_image => {
             b.closeAll(b.now, null);
@@ -187,6 +187,8 @@ fn click(s: *SlidesState, b: *BarState, h: u32, x: f32, y: f32) void {
         .style => popovers.setStyle(s, b, i),
         .bw_minus => popovers.stepWidth(s, b, -1),
         .bw_plus => popovers.stepWidth(s, b, 1),
+        .svg_sw_minus => popovers.stepSvgStroke(s, b, -1),
+        .svg_sw_plus => popovers.stepSvgStroke(s, b, 1),
         .rad_split => b.rad_split = !b.rad_split,
         .rad_slider => {
             p.drag = .slider;

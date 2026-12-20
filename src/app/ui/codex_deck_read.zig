@@ -37,6 +37,15 @@ fn writeFill(out: *List, a: std.mem.Allocator, fill: model.Fill) !void {
     }
 }
 
+/// The line thickness an SVG is drawn with: the one set in the editor, or
+/// the markup's own (null for a drawing with no lines).
+fn svgStroke(a: std.mem.Allocator, sv: *const model.Svg) ?f32 {
+    if (sv.strokeSet()) return sv.stroke_width;
+    var doc = motor.svg.parse(a, sv.source.items) catch return null;
+    defer doc.deinit();
+    return motor.svg.strokeWidthOf(&doc);
+}
+
 pub fn writeElement(out: *List, a: std.mem.Allocator, e: *const model.Element) !void {
     const w = out.writer(a);
     try w.print("{{\"id\":{d},\"type\":\"{s}\",\"x\":{d},\"y\":{d},\"w\":{d},\"h\":{d}", .{ e.id, @tagName(e.kind()), rounded(e.x), rounded(e.y), rounded(e.w), rounded(e.h) });
@@ -66,6 +75,7 @@ pub fn writeElement(out: *List, a: std.mem.Allocator, e: *const model.Element) !
         .svg => |*sv| {
             try out.appendSlice(a, ",\"color\":");
             try writeColor(out, a, sv.color);
+            if (svgStroke(a, sv)) |sw| try w.print(",\"svg_stroke_width\":{d}", .{rounded(sw)});
             try out.appendSlice(a, ",\"svg\":");
             try wire.writeJsonString(out, a, clip(sv.source.items, max_svg));
         },

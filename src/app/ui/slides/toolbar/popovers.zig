@@ -32,7 +32,47 @@ pub fn isSvg(b: *const BarState) bool {
 }
 
 pub fn borderHeight(svg: bool) f32 {
-    return 2 * pad + head_h + gap + 30 + gap + 30 + if (svg) 0 else 28 + gap;
+    // An SVG adds the row for its drawing's own line thickness on top.
+    return 2 * pad + head_h + gap + 30 + gap + 30 + if (svg) 30 + gap else 28 + gap;
+}
+
+/// One step of the SVG line thickness stepper (its viewBox units).
+pub const svg_stroke_step: f32 = 0.5;
+const stroke_label_w: f32 = 56;
+
+pub fn svgStrokeValue(s: *SlidesState, b: *BarState, buf: []u8) []const u8 {
+    return wd.fmtNum(buf, actions.svgStrokeNow(s, b));
+}
+
+pub fn setSvgStroke(s: *SlidesState, v: f32) void {
+    actions.setSvgStroke(s, @round(@max(v, 0) * 10) / 10);
+}
+
+pub fn stepSvgStroke(s: *SlidesState, b: *BarState, dir: f32) void {
+    const cur = actions.svgStrokeNow(s, b);
+    // Steps land on the half grid, so 1.3 goes to 1.5 or 1.0.
+    const snapped = if (dir > 0) @floor(cur / svg_stroke_step + 0.001) + 1 else @ceil(cur / svg_stroke_step - 0.001) - 1;
+    setSvgStroke(s, std.math.clamp(snapped * svg_stroke_step, 0, model_max_stroke));
+}
+
+const model_max_stroke: f32 = motor.deck.ops.max_svg_stroke;
+
+/// "Trazo" and a stepper for the SVG's own line thickness: the same value
+/// the assistant changes with svg_stroke_width.
+fn strokeRow(g: *G, s: *SlidesState, b: *BarState, x: f32, y: f32, w: f32) void {
+    g.text("Trazo", x, y + 15, 12, 700, theme.subtle);
+    const sx = x + stroke_label_w;
+    const sw = w - stroke_label_w;
+    const focused = b.field.is(hid(.svg_sw, 0));
+    g.frame(sx, y, sw, 30, 7, theme.raised, if (focused) theme.fgA(36) else theme.fgA(12), 1);
+    wd.iconBtn(g, b, hid(.svg_sw_minus, 0), .minus, sx + 3, y + 3, 24, 24, false, 14);
+    wd.iconBtn(g, b, hid(.svg_sw_plus, 0), .plus, sx + sw - 27, y + 3, 24, 24, false, 14);
+    var buf: [16]u8 = undefined;
+    const val = if (focused) b.field.text() else svgStrokeValue(s, b, &buf);
+    const vw = @max(g.textW(val, 13.5, 700), 10);
+    const vx = sx + sw / 2 - vw / 2;
+    wd.fieldText(g, b, hid(.svg_sw, 0), svgStrokeValue(s, b, &buf), vx, vw, y + 15, 13.5, 700, theme.fg, .right, "");
+    g.hit(hid(.svg_sw, 0), sx + 27, y, sw - 54, 30);
 }
 
 pub fn radiusOpen(s: *SlidesState, b: *const BarState) bool {
@@ -103,6 +143,13 @@ pub fn paintBorder(g: *G, s: *SlidesState, b: *BarState) void {
     const iw = width - 2 * pad;
     var y = at[1];
     var idx: usize = 1;
+    if (svg) {
+        const tp = g.push(p.item(b.now, idx), at[0] + iw / 2, y + 15);
+        strokeRow(g, s, b, at[0], y, iw);
+        g.pop(tp);
+        idx += 1;
+        y += 30 + gap;
+    }
     if (!svg) {
         const tw = (iw - 4 * 4) / 5;
         const gp = g.push(p.item(b.now, idx), at[0] + iw / 2, y + 14);

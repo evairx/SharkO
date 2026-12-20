@@ -269,6 +269,13 @@ pub const Image = struct {
 pub const Svg = struct {
     source: std.ArrayListUnmanaged(u8) = .{},
     color: u32 = 0xFF0F172A,
+    /// The drawing's own line thickness (its viewBox units), set from the
+    /// element bar or by the assistant; negative keeps the markup's.
+    stroke_width: f32 = -1,
+
+    pub fn strokeSet(self: *const Svg) bool {
+        return self.stroke_width >= 0;
+    }
 
     pub fn deinit(self: *Svg, a: std.mem.Allocator) void {
         self.source.deinit(a);
@@ -276,7 +283,7 @@ pub const Svg = struct {
     }
 
     pub fn clone(self: *const Svg, a: std.mem.Allocator) !Svg {
-        var out: Svg = .{ .color = self.color };
+        var out: Svg = .{ .color = self.color, .stroke_width = self.stroke_width };
         try out.source.appendSlice(a, self.source.items);
         return out;
     }

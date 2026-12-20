@@ -109,13 +109,14 @@ pub fn paintSvg(f: *const Frame, e: *const model.Element, v: *const model.Svg, a
     const ps = &f.s.painter;
     var h = std.hash.Wyhash.init(0x5e9);
     h.update(v.source.items);
-    const bits = [3]u64{ v.color, iw, ih };
+    const bits = [4]u64{ v.color, iw, ih, @as(u32, @bitCast(v.stroke_width)) };
     h.update(std.mem.asBytes(&bits));
     const key = h.final() | 1;
     const img = ps.pool.find(key) orelse blk: {
         const s = ps.pool.alloc(key, iw, ih) orelse return;
         var doc = svg.parse(ps.a, v.source.items) catch break :blk s.img;
         defer doc.deinit();
+        if (v.strokeSet()) svg.overrideStroke(&doc, v.stroke_width);
         const c = v.color;
         const col = svg.Rgba{
             .r = @as(f32, @floatFromInt((c >> 16) & 0xFF)) / 255,

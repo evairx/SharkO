@@ -10,6 +10,7 @@ const paint = @import("paint.zig");
 const input = @import("input.zig");
 const toolbar = @import("toolbar.zig");
 const shell = @import("shell.zig");
+const appear_mod = @import("appear.zig");
 
 pub const Phase = enum { idle, saving, saved, failed, offline };
 
@@ -83,6 +84,8 @@ pub const SlidesState = struct {
     /// button in the top bar (its own hits, fields and picker).
     bgbar: toolbar.BarState = .{},
     frame: shell.ShellState = .{},
+    /// Elements the assistant just added, fading in.
+    appear: appear_mod.Appear = .{},
 
     pub fn init(self: *SlidesState, a: std.mem.Allocator) !void {
         self.* = .{ .a = a };

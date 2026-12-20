@@ -26,7 +26,19 @@ pub const Hooks = struct {
     select: *const fn (?*anyopaque, u32) void,
     read_file: *const fn (?*anyopaque, std.mem.Allocator, []const u8) ?[]u8,
     put_image: *const fn (?*anyopaque, []const u8) ?ImageAsset,
+    /// One step back or forward in the editor's history, like the top bar's
+    /// buttons; false when there is nothing to undo or redo.
+    undo: *const fn (?*anyopaque) bool = noStep,
+    redo: *const fn (?*anyopaque) bool = noStep,
+    /// An element the assistant just added: the editor fades it in.
+    appeared: *const fn (?*anyopaque, u32) void = noAppear,
 };
+
+fn noStep(_: ?*anyopaque) bool {
+    return false;
+}
+
+fn noAppear(_: ?*anyopaque, _: u32) void {}
 
 /// A selected element: its 0-based slide and its id.
 pub const Scoped = struct { slide: usize, id: u32 };
@@ -61,6 +73,13 @@ pub const Exec = struct {
 
     pub fn message(self: *const Exec) []const u8 {
         return self.msg[0..self.msg_len];
+    }
+
+    /// Each tool call that changes the deck is its own step in the editor's
+    /// history, so undo (the user's or the assistant's) goes back one edit
+    /// at a time, not one whole batch.
+    pub fn nextCall(self: *Exec) void {
+        self.recorded = false;
     }
 
     pub fn touch(self: *Exec) void {

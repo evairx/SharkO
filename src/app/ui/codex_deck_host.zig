@@ -70,6 +70,28 @@ fn putImage(ctx: ?*anyopaque, bytes: []const u8) ?tools.ImageAsset {
     return .{ .name = model.AssetName.of(name), .w = @floatFromInt(size[0]), .h = @floatFromInt(size[1]) };
 }
 
+fn undoStep(ctx: ?*anyopaque) bool {
+    const s = of(ctx);
+    if (!s.hist.canUndo()) return false;
+    s.stopEditing();
+    s.undo();
+    return true;
+}
+
+fn redoStep(ctx: ?*anyopaque) bool {
+    const s = of(ctx);
+    if (!s.hist.canRedo()) return false;
+    s.stopEditing();
+    s.redo();
+    return true;
+}
+
+fn appeared(ctx: ?*anyopaque, id: u32) void {
+    const s = of(ctx);
+    s.appear.add(s.current, id, motor.win32.clockNow());
+    s.touch();
+}
+
 pub fn available(state: *AppState) bool {
     return state.is_ppt.get() and state.slides.inited and state.slides.frame.inited;
 }
@@ -82,21 +104,45 @@ pub fn execute(state: *AppState, calls: []const wire.Call, scope: []const tools.
         .deck = &s.doc,
         .current = &s.current,
         .scope = scope,
-        .hooks = .{
-            .ctx = s,
-            .record = record,
-            .changed = changed,
-            .fit = fit,
-            .fit_within = fitWithin,
-            .go_to = goTo,
-            .deselect = deselect,
-            .select = select,
-            .read_file = readFile,
-            .put_image = putImage,
-        },
+        .hooks = hooks(s),
     };
     defer ex.deinit();
     return tools.runBatch(&ex, calls);
+}
+
+/// One call of the model's batch, as its own edit (its own undo step).
+pub fn executeOne(state: *AppState, call: wire.Call, scope: []const tools.Scoped) std.mem.Allocator.Error![]u8 {
+    const s = &state.slides;
+    if (!s.frame.files.started) files.start(s);
+    var ex = tools.Exec{
+        .a = state.a,
+        .deck = &s.doc,
+        .current = &s.current,
+        .scope = scope,
+        .hooks = hooks(s),
+    };
+    defer ex.deinit();
+    const reply = try tools.run(&ex, call.name, call.arguments);
+    ex.finish();
+    return reply;
+}
+
+fn hooks(s: *SlidesState) tools.Hooks {
+    return .{
+        .ctx = s,
+        .record = record,
+        .changed = changed,
+        .fit = fit,
+        .fit_within = fitWithin,
+        .go_to = goTo,
+        .deselect = deselect,
+        .select = select,
+        .read_file = readFile,
+        .put_image = putImage,
+        .undo = undoStep,
+        .redo = redoStep,
+        .appeared = appeared,
+    };
 }
 
 pub fn refuse(a: std.mem.Allocator, count: usize) std.mem.Allocator.Error![][]u8 {

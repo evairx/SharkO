@@ -32,6 +32,8 @@ const table = [_]Entry{
     .{ .name = "update_element", .run = elements.updateElement },
     .{ .name = "delete_element", .run = elements.deleteElement },
     .{ .name = "reorder_element", .run = elements.reorderElement },
+    .{ .name = "undo", .run = slides.undo },
+    .{ .name = "redo", .run = slides.redo },
 };
 
 fn errorReply(ex: *Exec, text: []const u8) std.mem.Allocator.Error![]u8 {
@@ -45,6 +47,7 @@ fn errorReply(ex: *Exec, text: []const u8) std.mem.Allocator.Error![]u8 {
 pub fn run(ex: *Exec, name: []const u8, arguments: []const u8) std.mem.Allocator.Error![]u8 {
     ex.out.clearRetainingCapacity();
     ex.msg_len = 0;
+    ex.nextCall();
     var args = exec.Args.parse(ex.a, arguments) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
         else => return errorReply(ex, "the arguments are not a valid JSON object"),
@@ -96,6 +99,10 @@ const Fake = struct {
     changes: usize = 0,
     fits: usize = 0,
     selected: u32 = 0,
+    /// Steps the fake history can still undo.
+    history: usize = 0,
+    undone: usize = 0,
+    appeared: usize = 0,
 
     fn of(ctx: ?*anyopaque) *Fake {
         return @ptrCast(@alignCast(ctx.?));
@@ -138,6 +145,18 @@ const Fake = struct {
         return a.dupe(u8, "\x89PNG\r\n\x1a\n") catch null;
     }
 
+    fn undo(ctx: ?*anyopaque) bool {
+        const f = of(ctx);
+        if (f.history == 0) return false;
+        f.history -= 1;
+        f.undone += 1;
+        return true;
+    }
+
+    fn appear(ctx: ?*anyopaque, _: u32) void {
+        of(ctx).appeared += 1;
+    }
+
     fn putImage(_: ?*anyopaque, bytes: []const u8) ?ImageAsset {
         if (bytes.len < 8) return null;
         return .{ .name = model.AssetName.of("img-test.png"), .w = 400, .h = 200 };
@@ -156,6 +175,8 @@ fn hooksFor(f: *Fake) Hooks {
         .select = Fake.select,
         .read_file = Fake.readFile,
         .put_image = Fake.putImage,
+        .undo = Fake.undo,
+        .appeared = Fake.appear,
     };
 }
 
@@ -181,7 +202,7 @@ test "every advertised tool has a handler" {
     try std.testing.expectEqual(tools.defs.len, table.len);
 }
 
-test "the model builds a slide edit by edit and the user can undo it as one step per batch" {
+test "the model builds a slide edit by edit and every edit is its own undo step" {
     const a = std.testing.allocator;
     var deck = model.Deck.init(a);
     defer deck.deinit();
@@ -201,7 +222,7 @@ test "the model builds a slide edit by edit and the user can undo it as one step
         for (results) |r| a.free(r);
         a.free(results);
     }
-    try std.testing.expectEqual(@as(usize, 1), fake.records);
+    try std.testing.expectEqual(@as(usize, 3), fake.records);
     try std.testing.expectEqual(@as(usize, 1), fake.changes);
     const sl = &deck.slides.items[0];
     try std.testing.expectEqual(@as(u32, 0xFF0B2A44), sl.bg.solid);
@@ -460,4 +481,78 @@ test "a locked element refuses changes until the model unlocks it on purpose" {
     defer relocked.deinit();
     _ = try expectOk(relocked);
     try std.testing.expect(deck.slides.items[0].find(@intCast(id)).?.locked);
+}
+
+test "undo goes back one edit at a time and says when nothing is left" {
+    const a = std.testing.allocator;
+    var deck = model.Deck.init(a);
+    defer deck.deinit();
+    _ = try ops.addSlide(a, &deck, null);
+    var fake = Fake{ .history = 2 };
+    var ex = Exec{ .a = a, .deck = &deck, .current = &fake.current, .hooks = hooksFor(&fake) };
+    defer ex.deinit();
+    {
+        const r = try callTool(&ex, "undo", "{}");
+        defer r.deinit();
+        const o = try expectOk(r);
+        try std.testing.expectEqual(@as(i64, 1), o.get("undone").?.integer);
+    }
+    {
+        const r = try callTool(&ex, "undo", "{\"steps\":5}");
+        defer r.deinit();
+        const o = try expectOk(r);
+        try std.testing.expectEqual(@as(i64, 1), o.get("undone").?.integer);
+        try std.testing.expect(o.get("note") != null);
+    }
+    try std.testing.expectEqual(@as(usize, 2), fake.undone);
+    {
+        const r = try callTool(&ex, "redo", "{\"steps\":0}");
+        defer r.deinit();
+        try std.testing.expect(!r.value.object.get("ok").?.bool);
+    }
+}
+
+test "an svg's own line thickness changes with svg_stroke_width and elements fade in" {
+    const a = std.testing.allocator;
+    var deck = model.Deck.init(a);
+    defer deck.deinit();
+    _ = try ops.addSlide(a, &deck, null);
+    var fake = Fake{};
+    var ex = Exec{ .a = a, .deck = &deck, .current = &fake.current, .hooks = hooksFor(&fake) };
+    defer ex.deinit();
+    const icon = "{\"svg\":\"<svg viewBox=\\\"0 0 24 24\\\" fill=\\\"none\\\" stroke=\\\"currentColor\\\" stroke-width=\\\"2\\\"><path d=\\\"M6 9l6 6l6 -6\\\"/></svg>\"}";
+    {
+        const r = try callTool(&ex, "add_svg", icon);
+        defer r.deinit();
+        _ = try expectOk(r);
+    }
+    {
+        const r = try callTool(&ex, "get_deck", "{}");
+        defer r.deinit();
+        const o = try expectOk(r);
+        const el = o.get("slides").?.array.items[0].object.get("elements").?.array.items[0].object;
+        try std.testing.expectEqual(@as(i64, 2), el.get("svg_stroke_width").?.integer);
+    }
+    try std.testing.expectEqual(@as(usize, 1), fake.appeared);
+    const id = deck.slides.items[0].elements.items[0].id;
+    var buf: [96]u8 = undefined;
+    const upd = try std.fmt.bufPrint(&buf, "{{\"id\":{d},\"svg_stroke_width\":3.5}}", .{id});
+    {
+        const r = try callTool(&ex, "update_element", upd);
+        defer r.deinit();
+        _ = try expectOk(r);
+    }
+    try std.testing.expectEqual(@as(f32, 3.5), deck.slides.items[0].elements.items[0].body.svg.stroke_width);
+    {
+        const r = try callTool(&ex, "add_shape", "{\"kind\":\"rect\"}");
+        defer r.deinit();
+        _ = try expectOk(r);
+    }
+    const shape_id = deck.slides.items[0].elements.items[1].id;
+    const bad = try std.fmt.bufPrint(&buf, "{{\"id\":{d},\"svg_stroke_width\":3}}", .{shape_id});
+    {
+        const r = try callTool(&ex, "update_element", bad);
+        defer r.deinit();
+        try std.testing.expect(!r.value.object.get("ok").?.bool);
+    }
 }

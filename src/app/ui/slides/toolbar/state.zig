@@ -115,6 +115,10 @@ pub const BarState = struct {
     tip: Tip = .{},
     assistant: ?Hook = null,
     menu_box: [menu_count][4]f32 = [_][4]f32{.{ 0, 0, 0, 0 }} ** menu_count,
+    /// The SVG line thickness its markup gives, for the last source read
+    /// (hash of the source and the value), so the popover parses it once.
+    svg_stroke_key: u64 = 0,
+    svg_stroke_markup: f32 = 0,
 
     pub fn init(self: *BarState, a: std.mem.Allocator) !void {
         self.* = .{ .a = a };

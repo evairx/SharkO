@@ -83,7 +83,7 @@ pub fn cursorAt(s: *SlidesState, x: f32, y: f32) ?gpu.Cursor {
     const h = b.hits.top(x, y) orelse return null;
     return switch (ids.idOf(h.id)) {
         .bar, .menu, .pop, .picker => .arrow,
-        .size, .svg_size, .table_count, .link_input, .font_search, .bw, .rad_global, .rad_corner, .hex, .alpha_input, .stop_pos, .stop_hex => .ibeam,
+        .size, .svg_size, .table_count, .link_input, .font_search, .bw, .svg_sw, .rad_global, .rad_corner, .hex, .alpha_input, .stop_pos, .stop_hex => .ibeam,
         .grad_thumb => .grab,
         else => .pointer,
     };

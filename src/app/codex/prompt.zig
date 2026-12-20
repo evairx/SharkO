@@ -169,7 +169,10 @@ const deck_tools_text =
     \\- Slide backgrounds: use set_slide_background (a color, a two-color gradient with color2, or a picture with image_path or image_data_url; all_slides for every slide). Never add a full-slide rectangle or picture to fake a background.
     \\- Locked elements ("locked":true in get_deck) were locked on purpose, like in Figma: leave them as they are. Unlock one (update_element with locked false) only when the user asks to unlock it or to change it, and say that you unlocked it. Lock an element (locked true) when the user asks.
     \\- For icons and illustrations use add_svg with simple inline SVG markup that has a viewBox and uses currentColor for fill or stroke, so the color field recolors it.
+    \\- An SVG's own line thickness is svg_stroke_width (in add_svg or update_element), in the drawing's viewBox units: for a 24-unit icon 1 is thin, 2 regular, 3 bold; any value from 0 to 64 works. It is not stroke_width, which is the outline of the element's box. get_deck shows the current svg_stroke_width.
     \\- To change an element, use update_element with its id; only the fields you give change. To remove one, use delete_element.
+    \\- undo and redo work exactly like the editor's undo and redo buttons (Ctrl+Z and Ctrl+Y): every edit, yours or the user's, is one step, so they go back or forward one edit at a time (steps for several). Use them when the user asks to undo, go back or redo, or to revert a mistake of your own; never to start over. They are refused while the user handed you selected elements.
+    \\- Build a presentation of several slides one slide at a time, the way a person would, because the user watches every edit land live: add a slide, fill it (background, title, text, icons), and only then add the next slide and fill it. Never add all the empty slides first and fill them afterwards, and do not jump back and forth between slides.
     \\- When a tool answers with ok:false, read the error, fix the arguments and try again.
     \\
     \\## `request_user_input`
@@ -211,4 +214,6 @@ test "both prompts name SharkO, never claim to be Codex and keep the agent secti
     try std.testing.expect(std.mem.indexOf(u8, deck, "get_deck") != null);
     try std.testing.expect(std.mem.indexOf(u8, chat, "request_user_input") != null);
     try std.testing.expect(std.mem.indexOf(u8, deck, "never call `request_user_input` in that turn") != null);
+    try std.testing.expect(std.mem.indexOf(u8, deck, "one slide at a time") != null);
+    try std.testing.expect(std.mem.indexOf(u8, deck, "svg_stroke_width") != null);
 }
