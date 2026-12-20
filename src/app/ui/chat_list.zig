@@ -478,17 +478,41 @@ fn userBlock(p: *const P, v: *View, c: Ctx, i: usize, m: *Message, cw: f32, y: f
     return h + row_h;
 }
 
-/// "Trabajó durante 12 s" with a thin line after it, between the agent's
-/// work and its answer (as the Codex CLI marks it).
-fn workedLine(p: *const P, m: *const Message, cw: f32, y: f32, draw: bool) f32 {
-    if (draw) {
+/// "Trabajó durante 12 s" with a thin line after it, on top of the turn:
+/// the agent's actions and its answer under it are one group. `g` (0..1) is
+/// how far it has come in once the turn ended: it takes that share of its
+/// room, so the turn glides down under it instead of jumping.
+fn workedLine(p: *P, m: *const Message, cw: f32, y: f32, draw: bool, g: f32) f32 {
+    if (draw and g > 0.01) {
+        const base_alpha = p.alpha;
+        const base_dy = p.dy;
+        defer {
+            p.alpha = base_alpha;
+            p.dy = base_dy;
+        }
+        p.alpha = base_alpha * g;
+        p.dy = base_dy - (1 - g) * 6;
         var buf: [48]u8 = undefined;
         const end = p.text(chat_log.worked(&buf, m.worked_s), pad_x, y, status_h, 13, 400, meta_color, 1);
         const lx = end + sep_line_gap;
         const right = pad_x + cw;
         if (right - lx > 8) p.box(lx, y + status_h / 2, right - lx, 1, .{}, sep_color, 0, 1);
     }
-    return status_h;
+    return status_h * g;
+}
+
+/// Steps the chat leaves out: the agent's questions show in the question
+/// card over the chat box, not as rows.
+fn hiddenStep(st: *const chat_log.Step) bool {
+    return st.kind == .action and st.icon == .ask;
+}
+
+fn shownSteps(m: *const Message) usize {
+    var n: usize = 0;
+    for (m.steps.items) |*st| {
+        if (!hiddenStep(st)) n += 1;
+    }
+    return n;
 }
 
 fn stepAlpha(st: *const chat_log.Step) f32 {
@@ -567,29 +591,35 @@ fn stepBlock(p: *P, c: Ctx, st: *chat_log.Step, cw: f32, y: f32, draw: bool, now
 
 fn agentBlock(p: *P, v: *View, c: Ctx, i: usize, m: *Message, cw: f32, y: f32, draw: bool, now: i64) f32 {
     var h: f32 = 0;
+    // Something above needs a gap before the next piece.
+    var any = false;
     const l = c.live;
     const thinking = m.live and l.status_on and i + 1 == c.log.len();
     const worked = !m.live and m.worked_s >= 1;
-    // With no steps the work time leads the reply, as before; with steps it
-    // sits between the work and the answer.
-    if (worked and m.steps.items.len == 0) h += workedLine(p, m, cw, y, draw);
-    for (m.steps.items) |*st| {
-        if (h > 0) h += step_gap;
-        h += stepBlock(p, c, st, cw, y + h, draw, now);
+    const steps = shownSteps(m);
+    // The work time leads the whole turn (its actions and its answer), and
+    // comes in on a spring when the turn ends.
+    if (worked) {
+        const g = motion.ease(.power2_out, std.math.clamp(m.worked_in.value(), 0, 1));
+        h += workedLine(p, m, cw, y, draw, g);
+        if (steps > 0 or m.str().len > 0) h += (if (steps > 0) step_gap else 4) * g;
     }
-    if (worked and m.steps.items.len > 0) {
-        h += answer_gap;
-        h += workedLine(p, m, cw, y + h, draw);
+    for (m.steps.items) |*st| {
+        if (hiddenStep(st)) continue;
+        if (any) h += step_gap;
+        h += stepBlock(p, c, st, cw, y + h, draw, now);
+        any = true;
     }
     if (m.str().len > 0) {
-        if (h > 0) h += if (m.steps.items.len > 0 and !worked) step_gap else 4;
+        if (any) h += answer_gap;
         m.layout(c.a, p.ts, cw, text_size);
         const th = @as(f32, @floatFromInt(m.lines.items.len)) * line_h;
         if (draw) p.lines(m, pad_x, y + h, 0xFF000000 | view.chat_bubble_text);
         h += th;
+        any = true;
     }
     if (thinking) {
-        if (h > 0) h += step_gap;
+        if (any) h += step_gap;
         if (draw) {
             const t = l.statusSeconds(now);
             const x = p.shimmer(l.status.text(), pad_x, y + h, status_h, text_size, 700, status_mod.status_color, t);
@@ -602,7 +632,7 @@ fn agentBlock(p: *P, v: *View, c: Ctx, i: usize, m: *Message, cw: f32, y: f32, d
         }
         h += status_h;
     }
-    if (!m.live and (m.str().len > 0 or m.steps.items.len > 0)) {
+    if (!m.live and (m.str().len > 0 or steps > 0)) {
         h += agent_actions_mt;
         if (draw) {
             const copied = now - m.copied_ns < copied_ms * std.time.ns_per_ms;
@@ -675,6 +705,7 @@ pub fn paintWith(rr: *gpu.Renderer, ts: *ui.Typesetter, x: f32, y: f32, wpx: f32
             _ = m.reveal.step(dt);
         }
         for (m.steps.items) |*st| _ = st.pop.step(dt);
+        if (m.agent) _ = m.worked_in.step(dt);
         const pop = std.math.clamp(m.pop.value(), 0, 1.2);
         // Measure first (no drawing), then draw where it lands.
         p.alpha = 1;

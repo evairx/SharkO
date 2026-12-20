@@ -24,8 +24,8 @@ pub fn finish(s: *SlidesState) void {
     const sl = s.slide() orelse return;
     const e = sl.find(f.id) orelse return;
     switch (e.body) {
-        .text => |*t| if (t.auto_height) text_layout.fitHeight(s, e),
-        .table => text_layout.fitHeight(s, e),
+        .text => |*t| if (t.auto_height or t.auto_width) text_layout.fit(s, e),
+        .table => text_layout.fit(s, e),
         else => {},
     }
     s.changed();

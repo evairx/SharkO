@@ -12,6 +12,8 @@ const Fail = exec.Fail;
 const Color = args_mod.Color;
 
 const default_fill: u32 = 0xFF1E88C8;
+/// How wide a new text box may grow by itself (as the slide editor's own).
+const auto_max_w: f32 = model.canvas_w - 160;
 const max_svg_bytes = 100_000;
 const max_image_bytes = 8 * 1024 * 1024;
 
@@ -72,22 +74,23 @@ pub fn addText(ex: *Exec, args: *Args) Fail!void {
     const alignment = try args.choice(model.Align, "align");
     const anchor = try args.choice(model.Anchor, "anchor");
     const fill = try args.color("fill");
-    const w = @max((try args.num("w")) orelse 1120, 20);
+    // The box hugs its text (auto width, as in Canva): `w` is only how wide
+    // it may grow before it wraps.
+    const w = @max((try args.num("w")) orelse auto_max_w, 20);
     const x = (try args.num("x")) orelse (ex.deck.canvas_w - w) / 2;
     const y = (try args.num("y")) orelse 80;
     const sl = try ex.slideAt(args);
     ex.touch();
     const id = ops.addText(ex.a, sl, x, y, w, text, style) catch return error.OutOfMemory;
     const e = sl.find(id).?;
-    switch (e.body) {
-        .text => |*t| {
-            if (alignment) |v| t.@"align" = v;
-            if (anchor) |v| t.anchor = v;
-        },
-        else => {},
-    }
+    const t = &e.body.text;
+    if (alignment) |v| t.@"align" = v;
+    if (anchor) |v| t.anchor = v;
+    t.auto_width = true;
     if (fill) |f| e.fill = fillOf(f);
-    ex.hooks.fit(ex.hooks.ctx, e);
+    // A text longer than `w` keeps that width and wraps in it (a fixed box);
+    // a shorter one stays auto width, so editing it later hugs it again.
+    if (ex.hooks.fit_within(ex.hooks.ctx, e, w)) t.auto_width = false;
     ex.hooks.select(ex.hooks.ctx, id);
     try report(ex, e);
 }
@@ -249,7 +252,8 @@ pub fn updateElement(ex: *Exec, args: *Args) Fail!void {
     switch (e.body) {
         .text => |*t| {
             if (h != null) t.auto_height = false;
-            if (t.auto_height) ex.hooks.fit(ex.hooks.ctx, e);
+            if (w != null) t.auto_width = false;
+            if (t.auto_height or t.auto_width) ex.hooks.fit(ex.hooks.ctx, e);
         },
         .table => ex.hooks.fit(ex.hooks.ctx, e),
         else => {},

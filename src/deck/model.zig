@@ -218,6 +218,9 @@ pub const Text = struct {
     line_height: f32 = 1.25,
     list: ListKind = .none,
     auto_height: bool = true,
+    /// The box hugs its longest line and grows as text is typed (a new box,
+    /// as in Canva); dragging its width turns it into a fixed width that wraps.
+    auto_width: bool = false,
     base: RunStyle = .{},
 
     pub fn deinit(self: *Text, a: std.mem.Allocator) void {

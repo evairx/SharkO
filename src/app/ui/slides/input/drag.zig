@@ -112,9 +112,20 @@ pub fn move(s: *SlidesState, x: f32, y: f32, shift: bool) void {
     s.changed();
 }
 
+/// A text box whose width the user drags keeps that width and wraps in it
+/// (an auto-width box stops hugging its text, as in Canva).
+fn fixWidth(e: *model.Element, old_w: f32) void {
+    switch (e.body) {
+        .text => |*t| if (t.auto_width and @abs(e.w - old_w) > 0.01) {
+            t.auto_width = false;
+        },
+        else => {},
+    }
+}
+
 fn fit(s: *SlidesState, e: *model.Element) void {
     switch (e.body) {
-        .text => |*t| if (t.auto_height) text_layout.fitHeight(s, e),
+        .text => |*t| if (t.auto_height or t.auto_width) text_layout.fit(s, e),
         else => {},
     }
 }
@@ -135,6 +146,7 @@ pub fn resize(s: *SlidesState, x: f32, y: f32, shift: bool) void {
             e.y = nr.y + (sv.y - d.box0.y0) * sy;
             e.w = @max(sv.w * sx, 1);
             e.h = @max(sv.h * sy, 1);
+            fixWidth(e, sv.w);
             fit(s, e);
         }
         d.badge = .size;
@@ -152,6 +164,7 @@ pub fn resize(s: *SlidesState, x: f32, y: f32, shift: bool) void {
     e.y = nr.y;
     e.w = nr.w;
     e.h = nr.h;
+    fixWidth(e, sv.w);
     fit(s, e);
     d.badge = .size;
     d.badge_a = e.w;

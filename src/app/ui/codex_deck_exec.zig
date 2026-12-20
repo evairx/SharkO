@@ -18,6 +18,9 @@ pub const Hooks = struct {
     record: *const fn (?*anyopaque) void,
     changed: *const fn (?*anyopaque) void,
     fit: *const fn (?*anyopaque, *model.Element) void,
+    /// `fit` with an auto-width text box allowed to grow up to the width
+    /// given; true when the text needed more and wraps there.
+    fit_within: *const fn (?*anyopaque, *model.Element, f32) bool,
     go_to: *const fn (?*anyopaque, usize) void,
     deselect: *const fn (?*anyopaque) void,
     select: *const fn (?*anyopaque, u32) void,

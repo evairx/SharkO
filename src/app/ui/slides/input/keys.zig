@@ -163,7 +163,10 @@ fn paste(s: *SlidesState) void {
     s.record(state.editKey("paste", 0));
     const id = ops.addText(s.a, sl, 80, 80, 480, clean, .{}) catch return;
     if (id == 0) return;
-    if (sl.find(id)) |e| text_layout.fitHeight(s, e);
+    if (sl.find(id)) |e| {
+        e.body.text.auto_width = true;
+        text_layout.fit(s, e);
+    }
     s.selectOnly(id);
     s.changed();
 }

@@ -48,6 +48,8 @@ fn textFields(o: *Obj, w: W, t: *const model.Text) E!void {
     try emit.tag(w, t.list);
     try o.key("autoHeight");
     try emit.boolean(w, t.auto_height);
+    try o.key("autoWidth");
+    try emit.boolean(w, t.auto_width);
     try o.key("base");
     try emit.style(w, &t.base);
 }

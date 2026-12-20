@@ -24,8 +24,8 @@ fn refit(s: *SlidesState) void {
     for (s.sel.items) |id| {
         const e = sl.find(id) orelse continue;
         switch (e.body) {
-            .text => |*t| if (t.auto_height) text_layout.fitHeight(s, e),
-            .table => text_layout.fitHeight(s, e),
+            .text => |*t| if (t.auto_height or t.auto_width) text_layout.fit(s, e),
+            .table => text_layout.fit(s, e),
             else => {},
         }
     }
@@ -328,7 +328,7 @@ pub fn addRows(s: *SlidesState, count: u16) void {
     const at: usize = if (cellRef(s, tb)) |c| c.r + 1 else tb.rows;
     s.record(state.editKey("bar-rows", e.id));
     ops.tableInsertRows(s.a, tb, at, std.math.clamp(count, 1, 50)) catch return;
-    text_layout.fitHeight(s, e);
+    text_layout.fit(s, e);
     s.changed();
 }
 
@@ -346,7 +346,7 @@ pub fn deleteRow(s: *SlidesState) void {
     s.record(state.editKey("bar-del-row", e.id) +% s.revision);
     e.h = @max(20, e.h - e.h * share);
     ops.tableDeleteRow(s.a, tb, c.r);
-    text_layout.fitHeight(s, e);
+    text_layout.fit(s, e);
     s.startEditing(e.id, .{ .r = @min(c.r, tb.rows - 1), .c = c.c }, 0);
     s.changed();
 }

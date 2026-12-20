@@ -164,7 +164,7 @@ const deck_tools_text =
     \\- Call get_deck before the first edit and again whenever you are unsure what the deck contains. Element ids come from it.
     \\- Every slide is 1280 x 720 units. The origin is the top-left corner, x grows to the right and y grows down. Slide numbers are 1-based. Keep elements inside the slide with a margin of at least 40 units and do not overlap them unless that is intended.
     \\- Colors are hex strings such as #1E88C8.
-    \\- A text box keeps its width and grows in height to fit its text, so choose w and size so the lines fit: titles 44 to 60, body 24 to 32, never below 18.
+    \\- A new text box hugs its text: its width is the longest line, so a short title gets a narrow box. w in add_text is the widest it may grow; a longer text wraps at w and the box grows in height. Sizes: titles 44 to 60, body 24 to 32, never below 18. Giving w in update_element fixes that width.
     \\- Keep text readable: strong contrast against the background (change it with set_slide_background).
     \\- For icons and illustrations use add_svg with simple inline SVG markup that has a viewBox and uses currentColor for fill or stroke, so the color field recolors it.
     \\- To change an element, use update_element with its id; only the fields you give change. To remove one, use delete_element.
