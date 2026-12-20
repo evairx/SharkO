@@ -177,6 +177,16 @@ pub fn drop(state: *AppState) void {
     setLive(state, false);
 }
 
+/// The turn has done something in the app (an action): only then is the
+/// agent "Trabajando"; before that it is thinking (developer, 2026-12-20).
+pub fn hasActed(state: *AppState) bool {
+    const m = turnMessage(state) orelse return false;
+    for (m.steps.items) |st| {
+        if (st.kind == .action) return true;
+    }
+    return false;
+}
+
 /// The turn has shown nothing yet: no words and no step.
 pub fn shownNothing(state: *AppState) bool {
     if (live(state).received.items.len > 0) return false;

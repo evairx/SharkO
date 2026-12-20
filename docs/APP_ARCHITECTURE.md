@@ -271,8 +271,10 @@ src/app/
                       opens on a click; the line's only mark is its arrow, on the rail). When
                       the turn ends every step folds into "N pasos" and only the answer shows: plain text on the background, never in a
                       bubble or card, with copy and the time under it.
-                      While the agent thinks, or works before writing a step, the status is the
-                      step at work ("Pensando" until it shows anything, then "Trabajando",
+                      A turn with no step yet types its answer out as plain text with no spinner
+                      beside it. While the agent thinks, or works before writing a step, the
+                      status is the step at work ("Pensando" until it has done something in the
+                      app, then "Trabajando",
                       "Editando" or its reasoning heading), with no seconds beside it; a turn
                       stopped with the stop button ends with "Detuviste la respuesta". Steps
                       are agent-agnostic data in `chat_log.zig`, so other agents fill the same
@@ -330,12 +332,15 @@ src/app/
                       text and chips back. Everything the agent reads besides the user's own
                       words is English; the dev console prints exactly what is sent
     chat_resize.zig   The chat sidebar's left edge: it follows the hand from the first pixel,
-                      from 300 px to the whole window, and past half the glass and the slide's
+                      from a 120 px sliver to the whole window, and never closes or changes mode
+                      while held, however fast; letting go decides (`releaseFor`): pulled or
+                      flung far right it closes, under 300 px it springs back to 300, up to half
+                      it stays, and past half the glass and the slide's
                       fade follow how far it is toward the whole window, live (`glassAt`). Let go
                       past half, it springs to the whole window or back to half, whichever is
                       nearer once the flick's speed is counted (`settlesFull`), the spring
                       starting at the hand's speed; at the whole window it follows the window's
-                      width; pulled far right it closes. At the whole window the chat turns to frosted
+                      width, and a chat across the whole window always has its glass. At the whole window the chat turns to frosted
                       glass over its column only (the message box's width, centered; its sides
                       fade over 120 px, tint and blur together, to the clear ocean,
                       `Glass.feather_x`; `glass_tint` at 55% over a smooth 44 px blur; the solid

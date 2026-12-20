@@ -64,16 +64,32 @@ const State = struct {
 
 var st: State = .{};
 
-pub const Step = union(enum) { width: f32, close };
-
 /// Where the held edge puts the chat: it follows the pointer from the first
-/// pixel all the way from the narrowest to the whole window (developer,
-/// 2026-12-20: "que desde el principio se note que se está deslizando"),
-/// and far right it closes.
-pub fn widthFor(start_w: f32, start_x: f32, x: f32, room: f32) Step {
+/// pixel (developer, 2026-12-20: "que desde el principio se note que se
+/// está deslizando"), from a sliver to the whole window, and never closes
+/// or changes mode while held, however fast the hand goes: what happens is
+/// decided when it lets go (`releaseFor`).
+pub fn widthFor(start_w: f32, start_x: f32, x: f32, room: f32) f32 {
     const raw = start_w + (start_x - x);
-    if (raw < min_w - close_pull) return .close;
-    return .{ .width = @round(std.math.clamp(raw, min_w, @max(room, min_w))) };
+    return @round(std.math.clamp(raw, drag_floor, @max(room, min_w)));
+}
+
+/// The narrowest the held chat gets: a sliver that still reads as the chat.
+pub const drag_floor: f32 = 120;
+
+pub const Release = enum { stay, narrowest, half, full, close };
+
+/// What the chat does when the hand lets go at width `w` moving at `speed`
+/// (width per second): closes when pulled far right (or flung there),
+/// springs back to the narrowest, stays where it is up to half, and past
+/// half settles on half or the whole window.
+pub fn releaseFor(w: f32, speed: f32, room: f32) Release {
+    const thrown = w + speed * fling_s;
+    if (@min(w, thrown) < min_w - close_pull) return .close;
+    if (w < min_w) return .narrowest;
+    const half = @max(min_w, room * max_share);
+    if (w <= half) return .stay;
+    return if (settlesFull(w, speed, room)) .full else .half;
 }
 
 /// Let go between half and the whole window, the chat settles on the
@@ -208,11 +224,21 @@ fn stepFn(_: *anyopaque, dt: f32, _: i64) bool {
         if (!moving) st.gliding = false;
         return moving or glass_moving;
     }
-    const w = st.restore orelse return glass_moving;
-    if (bar.chat_shown.get() or bar.chat_panel.moving()) return glass_moving;
-    st.restore = null;
-    setFull(bar, false);
-    bar.chat_panel.setWidth(w);
+    if (st.restore) |w| {
+        // Closed by the edge: it comes back at its old width, set before
+        // it shows again (also when it is opened again mid-close).
+        if (bar.chat_shown.get() or !bar.chat_panel.moving()) {
+            st.restore = null;
+            setFull(bar, false);
+            bar.chat_panel.setWidth(w);
+        }
+        return glass_moving;
+    }
+    // Never a chat across the whole window without its glass.
+    if (!st.dragging and !st.full and bar.chat_shown.get() and bar.chat_panel.full_w >= @round(roomWidth()) - 1) {
+        setFull(bar, true);
+        return true;
+    }
     return glass_moving;
 }
 
@@ -245,16 +271,7 @@ fn onPointer(kind: ui.TextPointerKind, x: f32, _: f32, _: bool, _: u8, _: ?*anyo
             if (!st.dragging) return;
             trackSpeed(gx);
             const r = roomWidth();
-            switch (widthFor(st.start_w, st.start_x, gx, r)) {
-                .width => |w| follow(bar, w, r),
-                .close => {
-                    st.dragging = false;
-                    st.glass_held = false;
-                    st.restore = if (st.full or bar.chat_panel.full_w > r * max_share) default_w else st.start_w;
-                    st.gliding = false;
-                    bar.showChat(false);
-                },
-            }
+            follow(bar, widthFor(st.start_w, st.start_x, gx, r), r);
         },
         .up => {
             if (!st.dragging) return;
@@ -263,20 +280,43 @@ fn onPointer(kind: ui.TextPointerKind, x: f32, _: f32, _: bool, _: u8, _: ?*anyo
             const r = roomWidth();
             const w = bar.chat_panel.full_w;
             const half = @round(@max(min_w, r * max_share));
-            if (w <= half) return;
-            // Let go past half: on to the whole window or back to half, on
-            // a spring that starts with the hand's own speed.
-            const full = settlesFull(w, st.speed, r);
-            setFull(bar, full);
-            // Back to half, the slide keeps its half of the room the whole
-            // way instead of following the chat's edge.
-            if (!full) bar.chat_panel.setLayoutCap(half);
-            st.width.snap(w);
-            st.width.kick(st.speed);
-            st.gliding = true;
-            st.width.to(if (full) @round(r) else half);
+            switch (releaseFor(w, st.speed, r)) {
+                .stay => {},
+                .narrowest => {
+                    setFull(bar, false);
+                    glideTo(w, min_w);
+                },
+                .close => {
+                    // Back at its old width next time (the narrowest up to
+                    // half when it started wider than that).
+                    setFull(bar, false);
+                    st.gliding = false;
+                    st.restore = std.math.clamp(if (st.start_w > half) default_w else st.start_w, min_w, half);
+                    bar.showChat(false);
+                },
+                .half => {
+                    setFull(bar, false);
+                    // Back to half, the slide keeps its half of the room
+                    // the whole way instead of following the chat's edge.
+                    bar.chat_panel.setLayoutCap(half);
+                    glideTo(w, half);
+                },
+                .full => {
+                    setFull(bar, true);
+                    glideTo(w, @round(r));
+                },
+            }
         },
     }
+}
+
+/// From the hand's width `from` on to `to`, on a spring that starts with
+/// the hand's own speed.
+fn glideTo(from: f32, to: f32) void {
+    st.width.snap(from);
+    st.width.kick(st.speed);
+    st.gliding = true;
+    st.width.to(to);
 }
 
 /// The chat under the hand: its edge is the pointer; past half the slide
@@ -306,25 +346,35 @@ fn trackSpeed(gx: f32) void {
     st.last_ns = now;
 }
 
-test "the held edge follows the pointer from the narrowest to the whole window and closes far right" {
-    try std.testing.expectEqual(Step{ .width = 400 }, widthFor(360, 1000, 960, 1366));
-    try std.testing.expectEqual(Step{ .width = min_w }, widthFor(360, 1000, 1100, 1366));
-    try std.testing.expectEqual(Step.close, widthFor(360, 1000, 1000 + 360 - min_w + close_pull + 1, 1366));
+test "the held edge follows the pointer from a sliver to the whole window and never closes while held" {
+    try std.testing.expectEqual(@as(f32, 400), widthFor(360, 1000, 960, 1366));
+    // Pulled far right, fast or slow, it is a sliver until let go.
+    try std.testing.expectEqual(drag_floor, widthFor(360, 1000, 2000, 1366));
+    try std.testing.expectEqual(drag_floor, widthFor(1366, 0, 1366, 1366));
     // Past half it keeps following, up to the whole window.
-    try std.testing.expectEqual(Step{ .width = 900 }, widthFor(360, 1000, 1000 - 540, 1366));
-    try std.testing.expectEqual(Step{ .width = 1366 }, widthFor(360, 1000, -100, 1366));
+    try std.testing.expectEqual(@as(f32, 900), widthFor(360, 1000, 1000 - 540, 1366));
+    try std.testing.expectEqual(@as(f32, 1366), widthFor(360, 1000, -100, 1366));
     // From full, the first pixels of a pull already narrow it.
-    try std.testing.expectEqual(Step{ .width = 1360 }, widthFor(1366, 0, 6, 1366));
+    try std.testing.expectEqual(@as(f32, 1360), widthFor(1366, 0, 6, 1366));
+}
+
+test "letting go decides: close far right, back to the narrowest, stay, half or full" {
+    try std.testing.expectEqual(Release.close, releaseFor(drag_floor, 0, 1366));
+    try std.testing.expectEqual(Release.narrowest, releaseFor(min_w - 20, 0, 1366));
+    // A fling right from near the narrowest closes it.
+    try std.testing.expectEqual(Release.close, releaseFor(min_w + 10, -2000, 1366));
+    try std.testing.expectEqual(Release.stay, releaseFor(500, 0, 1366));
+    try std.testing.expectEqual(Release.half, releaseFor(800, 0, 1366));
+    try std.testing.expectEqual(Release.full, releaseFor(1300, 0, 1366));
+    // A fast throw right from full lands on half, not closed.
+    try std.testing.expectEqual(Release.half, releaseFor(1200, -3000, 1366));
 }
 
 test "let go past half, the chat settles on the nearer side unless flicked" {
     try std.testing.expect(settlesFull(1300, 0, 1366));
     try std.testing.expect(!settlesFull(800, 0, 1366));
-    // A quick pull back from near full lands on half.
     try std.testing.expect(!settlesFull(1200, -3000, 1366));
-    // A quick throw from near half goes full.
     try std.testing.expect(settlesFull(780, 2500, 1366));
-    // At half or under it stays where it was left.
     try std.testing.expect(!settlesFull(683, 5000, 1366));
 }
 

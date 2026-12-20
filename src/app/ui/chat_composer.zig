@@ -29,8 +29,10 @@ const ghost_hover_bg: u32 = 0xFF1A4C77;
 
 /// The round button, as Codex's: a light disc with a dark glyph when it can
 /// send or stop, a faint one while there is nothing to send.
-const idle_bg: u32 = 0xFF143550;
-const idle_fg: u32 = 0xFF5A7F9C;
+/// Disabled, it still stands out from the sea-blue box: a lighter disc with
+/// a soft glyph (developer, 2026-12-20: it blended into the box).
+const idle_bg: u32 = 0xFF2E6594;
+const idle_fg: u32 = 0xFFA9C9E2;
 const ready_bg: u32 = 0xFFE6F4FB;
 const ready_hover_bg: u32 = 0xFFFFFFFF;
 const ready_fg: u32 = 0xFF041524;
