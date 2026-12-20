@@ -83,6 +83,7 @@ pub const Id = enum(u8) {
     qr_bg,
     qr_frame,
     qr_ball,
+    qr_edit,
 };
 
 pub fn hid(id: Id, i: usize) u32 {
@@ -131,6 +132,9 @@ pub fn tip(id: Id, i: usize) ?[]const u8 {
         .slide_bg => "Color de fondo de la diapositiva",
         .slide_image => "Imagen de fondo desde tu PC",
         .slide_all => "Usar este fondo en todas las diapositivas",
+        .qr_edit => "Editar el QR: contenido, formas y ojos",
+        .qr_body => "Color o degradado del QR",
+        .qr_bg => "Fondo del QR",
         .lock => "Bloquear o desbloquear (Ctrl+Shift+L)",
         .side => switch (i) {
             0 => "Todos los lados",

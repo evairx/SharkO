@@ -12,6 +12,7 @@ const actions = @import("actions.zig");
 const wd = @import("widgets.zig");
 const items = @import("bar_items.zig");
 const fit = @import("fit.zig");
+const qr_menu = @import("../shell/qr.zig");
 const state = @import("../state.zig");
 
 const G = gfx.G;
@@ -69,7 +70,7 @@ pub fn kindOf(s: *SlidesState) st.Kind {
     if (s.editing) |f| if (f.cell != null and e.body == .table) return .text;
     return switch (e.body) {
         .text => .text,
-        .svg => .svg,
+        .svg => |*v| if (qr_menu.isQr(v.source.items)) .qr else .svg,
         .shape => .shape,
         .table => .table,
         .image => .other,
@@ -128,6 +129,13 @@ pub fn layout(g: *G, s: *SlidesState, b: *BarState) Layout {
             l.row.add(.svg_fill, theme.swatch_w, 0);
             l.row.add(.svg_bg, 21 + 3 + theme.swatch_w, 0);
             l.row.add(.svg_border, theme.btn, 0);
+            _ = l.row.place();
+        },
+        .qr => {
+            l.row.add(.svg_size, theme.field_icon_w + 2 * theme.step_w + theme.num_w, 0);
+            l.row.add(.qr_edit, theme.btn, 0);
+            l.row.add(.qr_body, theme.swatch_w, 0);
+            l.row.add(.qr_bg, 21 + 3 + theme.swatch_w, 0);
             _ = l.row.place();
         },
         .shape => {

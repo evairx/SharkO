@@ -14,6 +14,7 @@ const menus = @import("menus.zig");
 const fields = @import("fields.zig");
 const bar = @import("bar.zig");
 const tip = @import("tip.zig");
+const qr_menu = @import("../shell/qr.zig");
 const state = @import("../state.zig");
 
 const Id = ids.Id;
@@ -134,7 +135,15 @@ fn click(s: *SlidesState, b: *BarState, h: u32, x: f32, y: f32) void {
         .table_add => actions.addRows(s, b.table_count),
         .cell_del => actions.deleteRow(s),
         .size, .svg_size, .table_count, .link_input, .font_search, .bw, .svg_sw, .rad_global, .rad_corner, .hex, .alpha_input, .stop_pos, .stop_hex => fields.focus(s, b, h),
-        .color, .svg_fill, .svg_bg, .shape_bg, .table_bg, .border_color, .slide_bg, .qr_body, .qr_bg, .qr_frame, .qr_ball => picker.open(s, b, h),
+        .color, .svg_fill, .svg_bg, .shape_bg, .table_bg, .border_color, .slide_bg => picker.open(s, b, h),
+        .qr_body, .qr_bg, .qr_frame, .qr_ball => {
+            if (b == &s.bar) qr_menu.adoptSelected(s);
+            picker.open(s, b, h);
+        },
+        .qr_edit => {
+            b.closeAll(b.now, null);
+            qr_menu.toggle(s);
+        },
         .slide_image => {
             b.closeAll(b.now, null);
             actions.pickBackgroundImage(s);
