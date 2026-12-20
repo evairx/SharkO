@@ -155,6 +155,7 @@ pub fn build(b: *std.Build) void {
             .engine_salt = engine_salt,
             .cache_ttl_s = cache_ttl_s,
             .retry_s = retry_s,
+            .version = app_version,
         });
         const install_exe = b.addInstallArtifact(parts.exe, .{});
         const install_dll = b.addInstallArtifact(parts.dll, .{ .implib_dir = .disabled, .pdb_dir = .disabled, .h_dir = .disabled });
@@ -295,6 +296,7 @@ const LauncherUpdate = struct {
     engine_salt: []const u8,
     cache_ttl_s: u32,
     retry_s: u32,
+    version: []const u8,
 };
 
 fn addLauncherApp(
@@ -444,6 +446,7 @@ fn addEngineDeps(
     engine_opts.addOption([]const u8, "salt", update.engine_salt);
     engine_opts.addOption(u32, "retry_s", update.retry_s);
     engine_opts.addOption([]const u8, "update_repo", update.repo);
+    engine_opts.addOption([]const u8, "version", update.version);
     step.root_module.addImport("win32", win32_mod);
     step.root_module.addImport("engine_api", api_mod);
     step.root_module.addImport("files", files_mod);

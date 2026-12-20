@@ -104,6 +104,21 @@ pub const Target = struct {
 var chunk: [64 * 1024]u8 = undefined;
 
 pub fn get(url: []const u8, agent: [*:0]const u16, sink: anytype) (Error || @TypeOf(sink.*).WriteError)!void {
+    return getWith(url, agent, null, sink);
+}
+
+/// Same as `get`, with extra ASCII request headers ("Name: value\r\n" lines).
+pub fn getWith(url: []const u8, agent: [*:0]const u16, headers: ?[]const u8, sink: anytype) (Error || @TypeOf(sink.*).WriteError)!void {
+    var hbuf: [256]u16 = undefined;
+    var hlen: u32 = 0;
+    if (headers) |h| {
+        if (h.len > hbuf.len) return error.BadAnswer;
+        for (h, 0..) |c, i| {
+            if (c >= 0x7f) return error.BadAnswer;
+            hbuf[i] = c;
+        }
+        hlen = @intCast(h.len);
+    }
     const a = loadApi() orelse return error.HttpUnavailable;
     const target = Target.parse(url) orelse return error.BadAnswer;
 
@@ -120,20 +135,18 @@ pub fn get(url: []const u8, agent: [*:0]const u16, sink: anytype) (Error || @Typ
     _ = a.set_option(req, WINHTTP_OPTION_REDIRECT_POLICY, &policy, @sizeOf(u32));
     const hops: u32 = 5;
     _ = a.set_option(req, WINHTTP_OPTION_MAX_HTTP_AUTOMATIC_REDIRECTS, &hops, @sizeOf(u32));
-    if (a.send_request(req, null, 0, null, 0, 0, 0) == 0) return error.Offline;
+    if (a.send_request(req, if (hlen != 0) &hbuf else null, hlen, null, 0, 0, 0) == 0) return error.Offline;
     if (a.receive_response(req, null) == 0) return error.Offline;
 
     var status: u32 = 0;
     var status_len: u32 = @sizeOf(u32);
     if (a.query_headers(req, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, null, &status, &status_len, null) == 0) return error.Offline;
+    last_status = status;
     switch (status) {
         200 => {},
         404 => return error.NotFound,
         410 => return error.Gone,
-        else => {
-            last_status = status;
-            return error.HttpStatus;
-        },
+        else => return error.HttpStatus,
     }
     while (true) {
         var got: u32 = 0;

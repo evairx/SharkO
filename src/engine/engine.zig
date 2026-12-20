@@ -47,7 +47,10 @@ const table: api.Api = .{
     .close = close,
     .peek = peek,
     .decks = &decks.table,
+    .version = version_z,
 };
+
+const version_z: [*:0]const u8 = std.fmt.comptimePrint("{s}", .{opts.version});
 
 fn getApi() callconv(.c) *const api.Api {
     return &table;
@@ -242,35 +245,48 @@ fn startup(plan: *api.Plan) callconv(.c) void {
             }
         }
     }
+    var server_behind = false;
     if (latest_v == null) {
         log("Leo el version.json de la rama {s} en {s}...", .{ env(), repo() });
-        if (fetchLatest()) |l| {
-            if (olderThanExe(l.m.ver())) {
-                log("El version.json dice que la última es {s}, más vieja que este exe: no vuelvo atrás y abro lo que tiene latest\\.", .{l.m.ver()});
-            } else {
-                latest_v = l;
-                from_net = true;
-                log("La última versión es {s} (contrato de exe {d}, mínimo {d}; engine {d}, mínimo {d}).", .{ l.m.ver(), l.exe_contract, l.min_exe, l.engine_contract, l.min_engine });
-            }
-        } else |err| {
-            if (err == error.Offline) plan.offline = 1;
-            if (err == error.NoVersions) {
-                log("{s} no tiene versiones publicadas: sigo con lo que hay.", .{env()});
-            } else if (err == error.HttpStatus) {
-                log("No pude preguntar: {s} (HTTP {d}).", .{ describe(err), net.last_status });
-            } else {
-                log("No pude preguntar: {s}.", .{describe(err)});
-            }
-            if (have) {
-                if (Latest.parse(cached.text())) |l| {
-                    if (!olderThanExe(l.m.ver())) {
-                        latest_v = l;
-                        log("Me quedo con la versión en caché: {s} (de hace {d} min).", .{ l.m.ver(), @divTrunc(now - cached.fetched_at, 60_000) });
+        var tries: u32 = 0;
+        while (true) : (tries += 1) {
+            if (fetchLatest()) |l| {
+                if (olderThanExe(l.m.ver())) {
+                    server_behind = true;
+                    log("El version.json dice que la última es {s}, más vieja que este exe: no vuelvo atrás y abro lo que tiene latest\\.", .{l.m.ver()});
+                } else {
+                    latest_v = l;
+                    from_net = true;
+                    log("La última versión es {s} (contrato de exe {d}, mínimo {d}; engine {d}, mínimo {d}).", .{ l.m.ver(), l.exe_contract, l.min_exe, l.engine_contract, l.min_engine });
+                }
+                break;
+            } else |err| {
+                if (tries == 0 and err != error.WrongChannel and err != error.NoVersions) {
+                    log("No pude leer el version.json ({s}): pruebo otra vez en {d} s.", .{ describe(err), fetch_retry_ms / 1000 });
+                    w.Sleep(fetch_retry_ms);
+                    continue;
+                }
+                if (err == error.Offline) plan.offline = 1;
+                if (err == error.NoVersions) {
+                    log("{s} no tiene versiones publicadas: sigo con lo que hay.", .{env()});
+                } else {
+                    log("No pude leer el version.json: {s}. Esto no quiere decir que no haya versión nueva: vuelvo a preguntar en {d} s.", .{ describe(err), opts.retry_s });
+                }
+                if (have) {
+                    if (Latest.parse(cached.text())) |l| {
+                        if (!olderThanExe(l.m.ver())) {
+                            latest_v = l;
+                            log("Mientras tanto uso la versión de la caché vencida: {s} (de hace {d} min).", .{ l.m.ver(), @divTrunc(now - cached.fetched_at, 60_000) });
+                        } else {
+                            log("La caché vencida dice {s}, más vieja que este exe ({s}): no me sirve.", .{ l.m.ver(), std.mem.span(cfg.exe_version) });
+                        }
                     }
                 }
+                break;
             }
         }
     }
+    const old_install = installOlderThanExe();
 
     var min_exe: u16 = 0;
     if (latest_v) |l| {
@@ -286,8 +302,13 @@ fn startup(plan: *api.Plan) callconv(.c) void {
     if (blocked) log("Este exe (contrato {d}) no puede abrir la última versión: pide un exe de contrato {d} o más. No abro el core.", .{ cfg.exe_contract, min_exe });
 
     var l = latest_v orelse {
-        plan.action = if (!blocked and latestRunnable()) .load else .wait;
-        if (plan.action == .wait) log("No tengo con qué abrir la app todavía: espero y pruebo de nuevo en {d} s.", .{plan.retry_s});
+        const may_open = !blocked and latestRunnable() and (server_behind or !old_install);
+        plan.action = if (may_open) .load else .wait;
+        if (!may_open and old_install and latestRunnable()) {
+            log("latest\\ tiene una versión más vieja que este exe ({s}): no la abro. Espero a poder bajar una igual o más nueva y pruebo de nuevo en {d} s.", .{ std.mem.span(cfg.exe_version), plan.retry_s });
+        } else if (plan.action == .wait) {
+            log("No tengo con qué abrir la app todavía: espero y pruebo de nuevo en {d} s.", .{plan.retry_s});
+        }
         return;
     };
     setVersion(plan, l.m.ver());
@@ -323,7 +344,7 @@ fn startup(plan: *api.Plan) callconv(.c) void {
         const offline_now = err == error.Offline;
         if (offline_now) plan.offline = 1;
         const strict = from_net or !offline_now;
-        if (!blocked and !strict and latestRunnable()) {
+        if (!blocked and !strict and !old_install and latestRunnable()) {
             log("Sin conexión: abro la app con la versión que ya tengo.", .{});
             plan.action = .load;
         } else {
@@ -352,7 +373,10 @@ fn peek(plan: *api.Plan) callconv(.c) void {
         }
     }
     const m = files.readManifest(&latest, &scratch) orelse return;
-    if (olderThanExe(m.ver())) return;
+    if (olderThanExe(m.ver())) {
+        log("latest\\ tiene la versión {s}, más vieja que este exe ({s}): no uso la caché y leo el version.json antes de abrir.", .{ m.ver(), std.mem.span(cfg.exe_version) });
+        return;
+    }
     if (!m.entries[i_core].present or !m.entries[i_pak].present) return;
     inline for (.{ i_engine, i_core, i_pak }) |i| {
         const e = m.entries[i];
@@ -379,6 +403,17 @@ fn peek(plan: *api.Plan) callconv(.c) void {
 }
 
 const first_check_ms: i64 = 4000;
+const fetch_retry_ms: u32 = 2000;
+
+/// True when latest\ holds a version older than the exe that runs it (or no readable version
+/// at all). A newer exe never opens an older install: it waits until it can download a version
+/// at least as new as itself, unless the channel itself has nothing that new yet.
+fn installOlderThanExe() bool {
+    const mine = exe_key orelse return false;
+    const m = files.readManifest(&latest, &scratch) orelse return latestRunnable();
+    const theirs = versionKey(m.ver()) orelse return true;
+    return theirs < mine;
+}
 
 fn watch() callconv(.c) void {
     if (!enabled or watch_thread != null) return;
