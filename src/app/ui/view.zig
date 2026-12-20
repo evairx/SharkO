@@ -392,7 +392,7 @@ pub fn buildWorkspaceView(a: std.mem.Allocator, state: *AppState) !*ui.Element {
     // blurred, under the color at 20%).
     const backing_glass = try ui.div(a);
     _ = backing_glass.absolute().inset(0).bgColor(ui.rgba(chat_resize.glass_tint))
-        .with(.{ .glass = .{ .blur = chat_resize.glass_blur, .specular = chat_resize.glass_specular } })
+        .with(.{ .glass = .{ .blur = chat_resize.glass_blur, .specular = chat_resize.glass_specular, .frost = chat_resize.glass_frost } })
         .with(.{ .pointer = false });
     const backing_solid = try ui.div(a);
     _ = backing_solid.absolute().inset(0).bgColor(ui.rgba(chat_sidebar_bg)).with(.{ .pointer = false })

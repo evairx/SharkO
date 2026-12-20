@@ -145,6 +145,22 @@ pub fn collectPartialClips(
     hud.collectDirtyClips(dst, a, rr, now_ns);
 }
 
+/// Frosted glass blurs what lies behind it from the back buffer, so a
+/// repaint that touches it must repaint everything it samples: otherwise the
+/// part outside the damage still holds last frame's glass, which then gets
+/// blurred again (stripes and ghost copies). Any frosted element whose
+/// reach meets a clip adds its whole reach as a clip.
+pub fn growForFrost(dst: *std.ArrayListUnmanaged(layout.Rect), a: std.mem.Allocator, e: *const element.Element) void {
+    if (e.hidden or !e.has_image_subtree) return;
+    if (e.glass) |gl| {
+        if (gl.frost > 0 and e.vis_bounds.w > 0 and e.vis_bounds.h > 0) {
+            const reach = rt.expandRect(e.vis_bounds, gl.blur + 8);
+            if (rt.intersectsAny(reach, dst.items)) dst.append(a, reach) catch {};
+        }
+    }
+    for (e.kids.items) |c| growForFrost(dst, a, c);
+}
+
 pub fn toDevClips(dst: *std.ArrayListUnmanaged(gpu.ClipRect), a: std.mem.Allocator, logical: []const layout.Rect, s: f32, max_w: i32, max_h: i32) void {
     dst.clearRetainingCapacity();
     for (logical) |rc| {

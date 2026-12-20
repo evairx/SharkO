@@ -12,6 +12,7 @@ const win_frame = @import("../../window/frame.zig");
 const relayoutDirty = damage.relayoutDirty;
 const syncDirtyBounds = damage.syncDirtyBounds;
 const collectPartialClips = damage.collectPartialClips;
+const growForFrost = damage.growForFrost;
 const toDevClips = damage.toDevClips;
 const fromDevClips = damage.fromDevClips;
 const window_color = gpu.window_background;
@@ -274,6 +275,7 @@ pub fn frameImpl(app: *App, rr: *gpu.Renderer) void {
     if (!full_frame and rr.canPartial()) {
         app.logical_clips.clearRetainingCapacity();
         collectPartialClips(&app.logical_clips, app.a, app.dirty.items, app.geom_changed.items, &app.prof, &app.hud, rr, now_qpc);
+        growForFrost(&app.logical_clips, app.a, app.root);
         toDevClips(&app.dev_clips, app.a, app.logical_clips.items, s, dw, dh);
         if (app.dev_clips.items.len == 0) {
             rr.setPartial(&.{});

@@ -16,6 +16,10 @@ pub const Shadow = struct {
 pub const Glass = struct {
     blur: f32 = 16,
     specular: f32 = 1.0,
+    /// 1 = frosted like CSS `backdrop-filter: blur()`: a smooth gaussian of
+    /// what is behind (from a mip chain of the backdrop), no refraction or
+    /// sheen. 0 = the glass card's own ring blur and light.
+    frost: f32 = 0,
 };
 pub const LineHeight = struct {
     kind: enum { normal, mult, px } = .normal,
