@@ -65,7 +65,7 @@ pub fn runLogin(job: LoginJob) void {
 }
 
 fn loginLoop(job: *LoginJob) LoginResult {
-    const args = [_][]const u8{ job.install.entry, "login" };
+    const args = [_][]const u8{ job.install.entry, "login", "--no-auto-update" };
     var child = job.spawner.spawn(job.a, .{
         .exe = job.install.node,
         .args = &args,
@@ -110,7 +110,7 @@ fn loginLoop(job: *LoginJob) LoginResult {
 }
 
 fn statusOnce(a: std.mem.Allocator, spawner: *proc.Spawner, install: locate.Install, dir: []const u8, guard: ?*proc.Guard) Probe {
-    const args = [_][]const u8{ install.entry, "status", "--json" };
+    const args = [_][]const u8{ install.entry, "status", "--json", "--no-auto-update" };
     var child = spawner.spawn(a, .{
         .exe = install.node,
         .args = &args,

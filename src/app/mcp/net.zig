@@ -16,6 +16,8 @@ const so_sndtimeo: i32 = 0x1005;
 const recv_timeout_ms: i32 = 250;
 const send_timeout_ms: i32 = 10_000;
 const backlog: i32 = 8;
+const handle_flag_inherit: u32 = 0x1;
+extern "kernel32" fn SetHandleInformation(h: ?*anyopaque, mask: u32, flags: u32) callconv(.winapi) i32;
 
 pub const SockAddrIn = extern struct {
     family: u16 = 2,
@@ -73,9 +75,16 @@ pub const Opened = struct {
     port: u16,
 };
 
+pub fn noInherit(sock: Socket) void {
+    if (sock == invalid_socket) return;
+    const handle: ?*anyopaque = @ptrFromInt(sock);
+    _ = SetHandleInformation(handle, handle_flag_inherit, 0);
+}
+
 pub fn openLoopback(api: Api) ?Opened {
     const sock = api.socket(af_inet, sock_stream, ipproto_tcp);
     if (sock == invalid_socket) return null;
+    noInherit(sock);
     const local = SockAddrIn{ .port = 0 };
     if (api.bind(sock, &local, @sizeOf(SockAddrIn)) != 0 or api.listen(sock, backlog) != 0) {
         _ = api.closesocket(sock);

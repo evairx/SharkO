@@ -217,8 +217,9 @@ pub fn onSelect(ctx: ?*anyopaque) void {
     const self = agent.state;
     if (agent.index / per_page != self.agents_page.load(.acquire)) return;
     if (self.agents_phase.load(.acquire) != @intFromEnum(Phase.shown)) return;
-    if (!codex_chat.select(self, agent.index)) return;
-    if (!cmdc_chat.select(self, agent.index)) return;
+    const codex_ok = codex_chat.select(self, agent.index);
+    const cmdc_ok = cmdc_chat.select(self, agent.index);
+    if (!codex_ok or !cmdc_ok) return;
     choose(self, agent.index);
 }
 

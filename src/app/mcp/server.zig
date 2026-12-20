@@ -169,6 +169,7 @@ fn acceptMain(self: *Server, api: net.Api) void {
         if (ready == 0) continue;
         const client = api.accept(self.listener, null, null);
         if (client == net.invalid_socket) continue;
+        net.noInherit(client);
         self.adopt(api, client);
     }
 }
