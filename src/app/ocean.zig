@@ -494,6 +494,7 @@ test {
     _ = @import("ui/chat_list.zig");
     _ = @import("ui/chat_steps.zig");
     _ = @import("ui/chat_composer.zig");
+    _ = @import("ui/chat_paste.zig");
     _ = @import("ui/chat_resize.zig");
     _ = @import("ui/panel_anim.zig");
     _ = @import("ui/back_fade.zig");

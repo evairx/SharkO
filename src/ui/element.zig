@@ -378,6 +378,7 @@ pub const Element = struct {
     pub const moveImageFrom = content_api.moveImageFrom;
     pub const on_change_fn = content_api.on_change_fn;
     pub const on_submit_fn = content_api.on_submit_fn;
+    pub const on_paste_fn = content_api.on_paste_fn;
 
     pub const curPaddingTop = restyle_impl.curPaddingTop;
     pub const curPaddingRight = restyle_impl.curPaddingRight;

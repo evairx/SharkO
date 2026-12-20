@@ -9,6 +9,9 @@ const editing = @import("text_input/editing.zig");
 const gpu = @import("../renderer.zig");
 
 pub const TextCallback = *const fn ([]const u8, ?*anyopaque) void;
+/// Runs on Ctrl+V before the clipboard's text is pasted; true when it took
+/// the paste itself (a picture or files), so no text is inserted.
+pub const PasteCallback = *const fn (?*anyopaque) bool;
 
 /// Inline atoms: a character of the Private Use Area from U+E000 to U+E0FF
 /// stands for something the app draws in the text, such as a chip. The
@@ -79,6 +82,8 @@ pub const InputState = struct {
     change_ctx: ?*anyopaque = null,
     on_submit: ?TextCallback = null,
     submit_ctx: ?*anyopaque = null,
+    on_paste: ?PasteCallback = null,
+    paste_ctx: ?*anyopaque = null,
 
     lines: std.ArrayListUnmanaged(LineSpan) = .{},
 
