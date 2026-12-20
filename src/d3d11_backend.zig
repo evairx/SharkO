@@ -65,6 +65,9 @@ pub const Backend = struct {
     glyph_view: ?*anyopaque = null,
     backdrop_texture: ?*anyopaque = null,
     backdrop_view: ?*anyopaque = null,
+    /// Frosted glass's own copy of the backdrop, with a mip chain.
+    frost_texture: ?*anyopaque = null,
+    frost_view: ?*anyopaque = null,
     depth_texture: ?*anyopaque = null,
     depth_view: ?*anyopaque = null,
     depth_state: ?*anyopaque = null,
@@ -156,6 +159,8 @@ pub const Backend = struct {
         release(self.depth_texture);
         release(self.backdrop_view);
         release(self.backdrop_texture);
+        release(self.frost_view);
+        release(self.frost_texture);
         release(self.glyph_view);
         release(self.glyph_texture);
         release(self.frame_buffer);
@@ -199,6 +204,10 @@ pub const Backend = struct {
         self.backdrop_view = null;
         release(self.backdrop_texture);
         self.backdrop_texture = null;
+        release(self.frost_view);
+        self.frost_view = null;
+        release(self.frost_texture);
+        self.frost_texture = null;
         release(self.render_target);
         self.render_target = null;
         const resize = method(self.swap_chain.?, 13, *const fn (*anyopaque, u32, u32, u32, u32, u32) callconv(.winapi) i32);
@@ -314,6 +323,7 @@ pub const Backend = struct {
     pub const createShaderObjects = pipeline.createShaderObjects;
     pub const createPipelineResources = pipeline.createPipelineResources;
     pub const ensureBackdropSurface = pipeline.ensureBackdropSurface;
+    pub const ensureFrostSurface = pipeline.ensureFrostSurface;
     pub const drawGlassOp = pipeline.drawGlassOp;
     pub const createGlyphAtlas = pipeline.createGlyphAtlas;
     pub const updateQuadBuffer = draw_impl.updateQuadBuffer;

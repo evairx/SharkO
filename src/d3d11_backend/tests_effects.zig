@@ -67,6 +67,56 @@ test "DX11 draws frosted glass card with backdrop blur" {
     try std.testing.expect(left_glass[1] > right_glass[1] + 25);
 }
 
+test "DX11 frosted glass blurs a hard edge smoothly from the backdrop's mips" {
+    const instance = w.GetModuleHandleW(null) orelse return error.ModuleUnavailable;
+    const class_name = w.utf16z("GolayoutDx11FrostSmoke");
+    const wnd_class = w.WNDCLASSEXW{
+        .cbSize = @sizeOf(w.WNDCLASSEXW),
+        .style = 0,
+        .lpfnWndProc = smokeWindowProc,
+        .cbClsExtra = 0,
+        .cbWndExtra = 0,
+        .hInstance = instance,
+        .hIcon = null,
+        .hCursor = null,
+        .hbrBackground = null,
+        .lpszMenuName = null,
+        .lpszClassName = class_name,
+        .hIconSm = null,
+    };
+    if (w.RegisterClassExW(&wnd_class) == 0) return error.WindowClassRegistrationFailed;
+    defer _ = w.UnregisterClassW(class_name, instance);
+
+    const hwnd = w.CreateWindowExW(0, class_name, class_name, 0, 0, 0, 128, 64, null, null, instance, null) orelse return error.WindowCreationFailed;
+    defer _ = w.DestroyWindow(hwnd);
+
+    var backend = try Backend.init(std.testing.allocator, hwnd, 128, 64);
+    defer backend.deinit();
+    var renderer = r.Renderer.init(std.testing.allocator);
+    defer renderer.deinit();
+
+    // A hard edge at x = 64 (bright left, dark right) under frosted glass
+    // that covers it all, its tint at 20%.
+    renderer.begin(128, 64, 1);
+    renderer.clearColor(.{ .r = 0.02, .g = 0.08, .b = 0.14, .a = 1 });
+    renderer.rect(0, 0, 64, 64, 0, 0, .{ .r = 0.9, .g = 0.9, .b = 0.9, .a = 1 }, .{});
+    renderer.glassCardEx(0, 0, 128, 64, .{}, 0, .{ .r = 0.016 * 0.2, .g = 0.082 * 0.2, .b = 0.141 * 0.2, .a = 0.2 }, .{}, 24, 0, 1);
+    try backend.drawFrame(&renderer);
+
+    const pixels = try readBackBuffer(&backend, std.testing.allocator, 128, 64);
+    defer std.testing.allocator.free(pixels);
+    const green = struct {
+        fn at(px: []const u8, x: usize) u8 {
+            return px[(32 * 128 + x) * 4 + 1];
+        }
+    }.at;
+    // The edge is soft: just left of it is darker than far left, just right
+    // of it brighter than far right, and the middle sits between them.
+    try std.testing.expect(green(pixels, 6) > green(pixels, 58) + 8);
+    try std.testing.expect(green(pixels, 70) > green(pixels, 122) + 8);
+    try std.testing.expect(green(pixels, 58) > green(pixels, 70));
+}
+
 test "DX11 typed-letter ripple shows a ring, fades at the cut edge and ends clean" {
     const instance = w.GetModuleHandleW(null) orelse return error.ModuleUnavailable;
     const class_name = w.utf16z("GolayoutDx11RippleSmoke");
