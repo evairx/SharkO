@@ -134,6 +134,9 @@ pub fn handleEvent(self: *InputState, ev: win_mod.InputEvent, ts: *text_mod.Type
                         }
                     },
                     'V' => {
+                        if (self.on_paste) |take| {
+                            if (take(self.paste_ctx)) return .{};
+                        }
                         const clip = w.getClipboardUtf8(self.a) orelse return .{};
                         defer self.a.free(clip);
                         var filtered = std.ArrayListUnmanaged(u8){};

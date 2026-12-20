@@ -124,6 +124,14 @@ pub fn on_change_fn(self: *Element, f: text_input.TextCallback, ctx: ?*anyopaque
     return self;
 }
 
+pub fn on_paste_fn(self: *Element, f: text_input.PasteCallback, ctx: ?*anyopaque) *Element {
+    if (self.input_state) |is| {
+        is.on_paste = f;
+        is.paste_ctx = ctx;
+    }
+    return self;
+}
+
 pub fn on_submit_fn(self: *Element, f: text_input.TextCallback, ctx: ?*anyopaque) *Element {
     if (self.input_state) |is| {
         is.on_submit = f;

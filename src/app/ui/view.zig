@@ -17,6 +17,7 @@ const attachment_preview = @import("attachment_preview.zig");
 const back_fade = @import("back_fade.zig");
 const chat_resize = @import("chat_resize.zig");
 const chat_composer = @import("chat_composer.zig");
+const chat_paste = @import("chat_paste.zig");
 const chat_scroll = @import("chat_scroll.zig");
 const fx = @import("fx.zig");
 const motion = @import("../motion.zig");
@@ -50,7 +51,8 @@ pub fn buildUi(a: std.mem.Allocator, state: *AppState) !*ui.Element {
         .placeholderColorHex(0x799BB8).fontSize(16.5).lineHeightMul(1.5)
         .scrollbarColorHex(0x1E5685)
         .on_change_fn(AppState.onInputChange, state)
-        .on_submit_fn(AppState.onSubmit, state);
+        .on_submit_fn(AppState.onSubmit, state)
+        .on_paste_fn(chat_paste.onHomePaste, state);
     if (chat_input.input_state) |is| is.underwater_effect = true;
     state.chat_input = chat_input;
 
@@ -364,7 +366,8 @@ pub fn buildWorkspaceView(a: std.mem.Allocator, state: *AppState) !*ui.Element {
         .placeholderColorHex(chat_placeholder).fontSize(15).lineHeightMul(1.4)
         .scrollbarColorHex(0x143A57)
         .on_change_fn(AppState.onChatInputChange, state)
-        .on_submit_fn(AppState.onChatSubmit, state);
+        .on_submit_fn(AppState.onChatSubmit, state)
+        .on_paste_fn(chat_paste.onChatPaste, state);
     state.sidebar_input = sidebar_input;
     // Slide elements handed over with "Asistente" show as chips among the
     // words, where the caret was.

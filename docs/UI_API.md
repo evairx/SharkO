@@ -131,6 +131,7 @@ They all return `*Element` (except `add`, `moveTo` and `deinit`), so calls chain
 - `.getValue() []const u8` — returns the current UTF-8 text.
 - `.on_change_fn(cb, ctx)` — `*const fn ([]const u8, ?*anyopaque) void` callback when the text changes.
 - `.on_submit_fn(cb, ctx)` — `*const fn ([]const u8, ?*anyopaque) void` callback on Enter (single line) or Ctrl+Enter (multi-line).
+- `.on_paste_fn(cb, ctx)` — `*const fn (?*anyopaque) bool` runs on Ctrl+V before the clipboard's text is pasted; return `true` when it took the paste itself (the chat uses it to attach a copied picture), and nothing is inserted.
 
 ## `ui.Style` variants (for `.with`, `.hover_of`, `.active_of`, `.draggable`)
 
