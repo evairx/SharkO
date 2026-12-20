@@ -394,11 +394,11 @@ pub fn buildWorkspaceView(a: std.mem.Allocator, state: *AppState) !*ui.Element {
     // the ocean and its sharks show clear on each side (developer,
     // 2026-12-20).
     const glass_pane = try ui.div(a);
-    _ = glass_pane.wFull().maxW(ui.px(chat_content_max + 2 * chat_footer_side)).hFull()
+    _ = glass_pane.wFull().maxW(ui.px(chat_content_max + 2 * chat_footer_side + 2 * chat_resize.glass_feather)).hFull()
         .bgColor(ui.rgba(chat_resize.glass_tint))
-        .with(.{ .glass = .{ .blur = chat_resize.glass_blur, .specular = chat_resize.glass_specular, .frost = chat_resize.glass_frost } })
-        // A wide soft shadow of the same navy melts its sides into the ocean.
-        .with(.{ .shadow = .{ .offset_x = 0, .offset_y = 0, .blur = 56, .spread = 0, .color = .{ .r = 0.016, .g = 0.08, .b = 0.14, .a = 0.45 } } })
+        // Its sides fade, tint and blur together, to the clear ocean
+        // (developer, 2026-12-20: cut straight it looked square).
+        .with(.{ .glass = .{ .blur = chat_resize.glass_blur, .specular = chat_resize.glass_specular, .frost = chat_resize.glass_frost, .feather_x = chat_resize.glass_feather } })
         .with(.{ .pointer = false });
     const backing_glass = try ui.div(a);
     _ = backing_glass.absolute().inset(0).flex().justifyCenter().passThrough()
