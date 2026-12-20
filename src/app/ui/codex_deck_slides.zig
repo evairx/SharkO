@@ -103,7 +103,10 @@ pub fn setBackground(ex: *Exec, args: *Args) Fail!void {
     const bg: model.Background = blk: {
         if (path != null or data_url != null) {
             const bytes = blk2: {
-                if (path) |p| break :blk2 ex.hooks.read_file(ex.hooks.ctx, ex.a, p) orelse return ex.fail("the file could not be read: {s}", .{p});
+                if (path) |p| {
+                    if (!ex.isAttached(p)) return ex.fail("only a picture the user attached in this chat can be used, and {s} was not attached: ask the user to attach it", .{p});
+                    break :blk2 ex.hooks.read_file(ex.hooks.ctx, ex.a, p) orelse return ex.fail("the file could not be read: {s}", .{p});
+                }
                 break :blk2 elements.decodeDataUrl(ex.a, data_url.?) orelse return ex.fail("image_data_url must look like data:image/png;base64,...", .{});
             };
             defer ex.a.free(bytes);

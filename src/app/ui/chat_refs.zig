@@ -574,6 +574,24 @@ pub fn turnScope(state: *AppState, out: *[max_refs]deck_tools.Scoped) []const de
     return out[0..0];
 }
 
+/// Every file the user attached in this chat, newest first: the only files
+/// the slide tools may read by path. The paths are borrowed from the log;
+/// free only the returned slice.
+pub fn attachedPaths(state: *AppState, a: std.mem.Allocator) ![]const []const u8 {
+    var out: std.ArrayListUnmanaged([]const u8) = .{};
+    errdefer out.deinit(a);
+    var i = state.chat_log.len();
+    while (i > 0) {
+        i -= 1;
+        const m = state.chat_log.at(i);
+        if (m.agent) continue;
+        for (m.files[0..m.file_count]) |f| {
+            if (f.path.len > 0) try out.append(a, f.path);
+        }
+    }
+    return out.toOwnedSlice(a);
+}
+
 pub fn logPayload(state: *AppState, prompt: []const u8) void {
     if (!build_options.devtools) return;
     state.console.write("[chat] prompt sent to the agent (user message + selected elements):\n");
