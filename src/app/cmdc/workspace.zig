@@ -9,14 +9,50 @@ const settings_dir = ".commandcode";
 const settings_name = "settings.json";
 
 /// The project settings of our own folder (only runs started here read
-/// them, never the user's other projects): the CLI's own web tools are
-/// denied, so the agent works on the presentation through SharkO alone.
-/// Deny rules win over --yolo. The app will offer its own browser over MCP
-/// later.
+/// them, never the user's other projects). Command Code enforces them in
+/// its own permission engine, not the model: deny rules win in every mode,
+/// "dont-ask" denies whatever is not allowed instead of asking, and bypass
+/// (--yolo) cannot be switched on. Only SharkO's MCP server is allowed;
+/// shell (bash, PowerShell, cmd), every file tool, the web tools, sub-agent
+/// helpers, schedulers, worktrees, artifacts and session messaging are
+/// denied. The app will offer its own browser over MCP later.
 pub const settings_json =
-    \\{"permissions":{"deny":["web_search","web_fetch"]}}
+    \\{"permissions":{"defaultMode":"dont-ask","disableBypass":"disable","allow":["mcp__sharko"],"deny":[
+    \\"Shell","Bash","PowerShell","Read","Edit","Write","NotebookEdit","WebFetch","WebSearch",
+    \\"read_multiple_files","get_diagnostics","codemode","activate_skill","agent_output","taste",
+    \\"todo_write","task_create","task_update","task_list","task_get","task_output","task_stop",
+    \\"cron_create","cron_list","cron_delete","schedule_wakeup","sleep","enter_worktree","exit_worktree",
+    \\"list_sessions","send_message","artifact_publish","artifact_manage","enter_plan_mode","exit_plan_mode",
+    \\"plan_review","get_command_code_knowledge","get_self_knowledge","canvas_*"]}}
     \\
 ;
+
+/// The guard mod, loaded with --mod on every run: after the permission
+/// engine, it blocks every tool call that is not SharkO's MCP or the loader
+/// of deferred tools, so a tool the rules do not name (a new built-in, a
+/// tool of another MCP server the user set up) is refused too.
+pub const guard_ts =
+    \\// SharkO guard: written by the app on every run, do not edit.
+    \\// The agent may only use SharkO's own MCP tools: no shell, no files, no web.
+    \\const loaders = new Set(['search_tools', 'tool_search']);
+    \\
+    \\export default function (cmd: any): void {
+    \\    cmd.hooks({
+    \\        beforeToolCall: async ({toolName}: {toolName: string}) => {
+    \\            const name = String(toolName ?? '');
+    \\            if (name.startsWith('mcp__sharko__') || loaders.has(name)) return undefined;
+    \\            return {
+    \\                block: true,
+    \\                additionalContext: `SharkO blocked "${name}". In SharkO you have no shell, no files and no internet: only the mcp__sharko__ tools for the presentation. Tell the user you cannot do that here.`,
+    \\            };
+    \\        },
+    \\    });
+    \\}
+    \\
+;
+
+const guard_dir = ".sharko";
+const guard_name = "guard.ts";
 
 pub fn path(a: std.mem.Allocator) ![]u8 {
     const data = try motor.deck.store.dataDir(a);
@@ -44,6 +80,16 @@ pub fn prepare(a: std.mem.Allocator, dir: []const u8, port: u16) !void {
     const settings = try std.fs.path.join(a, &.{ settings_folder, settings_name });
     defer a.free(settings);
     try writeIfChanged(a, settings, settings_json);
+    const guard_folder = try std.fs.path.join(a, &.{ dir, guard_dir });
+    defer a.free(guard_folder);
+    try ensureDir(guard_folder);
+    const guard = try guardPath(a, dir);
+    defer a.free(guard);
+    try writeIfChanged(a, guard, guard_ts);
+}
+
+pub fn guardPath(a: std.mem.Allocator, dir: []const u8) ![]u8 {
+    return std.fs.path.join(a, &.{ dir, guard_dir, guard_name });
 }
 
 pub fn mcpJson(a: std.mem.Allocator, port: u16) ![]u8 {
@@ -87,11 +133,28 @@ test "the MCP config points at the local server and reads the token from the env
     try std.testing.expectEqualStrings("http://127.0.0.1:4321/mcp", sharko.get("url").?.string);
 }
 
-test "our folder's settings deny the CLI's web tools" {
+test "our folder's settings allow only SharkO's MCP and deny shell, files and web" {
     const a = std.testing.allocator;
     const parsed = try std.json.parseFromSlice(std.json.Value, a, settings_json, .{});
     defer parsed.deinit();
-    const deny = parsed.value.object.get("permissions").?.object.get("deny").?.array.items;
-    try std.testing.expectEqualStrings("web_search", deny[0].string);
-    try std.testing.expectEqualStrings("web_fetch", deny[1].string);
+    const permissions = parsed.value.object.get("permissions").?.object;
+    try std.testing.expectEqualStrings("dont-ask", permissions.get("defaultMode").?.string);
+    try std.testing.expectEqualStrings("disable", permissions.get("disableBypass").?.string);
+    const allow = permissions.get("allow").?.array.items;
+    try std.testing.expectEqual(@as(usize, 1), allow.len);
+    try std.testing.expectEqualStrings("mcp__sharko", allow[0].string);
+    const deny = permissions.get("deny").?.array.items;
+    for ([_][]const u8{ "Shell", "PowerShell", "Read", "Edit", "Write", "WebFetch", "WebSearch", "codemode" }) |rule| {
+        var found = false;
+        for (deny) |item| {
+            if (std.mem.eql(u8, item.string, rule)) found = true;
+        }
+        try std.testing.expect(found);
+    }
+}
+
+test "the guard lets through only SharkO's MCP and the tool loader" {
+    try std.testing.expect(std.mem.indexOf(u8, guard_ts, "name.startsWith('mcp__sharko__')") != null);
+    try std.testing.expect(std.mem.indexOf(u8, guard_ts, "block: true") != null);
+    try std.testing.expect(std.mem.indexOf(u8, guard_ts, "'search_tools'") != null);
 }

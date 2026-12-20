@@ -722,13 +722,38 @@ the glue on the render thread.
   the turn started; a line over 6000 bytes is cut with the count of bytes left out. Each turn keeps its CLI session id:
   undo and regenerate resume it with `--resume` and `--fork-session` to cut the conversation back.
 - **Workspace.** `data\commandcode\` (under the build's data folder) holds the `AGENTS.md` the CLI
-  reads, the `.mcp.json` that names the MCP server and `.commandcode\settings.json`, project
-  settings that only runs in this folder read: they deny the CLI's own web tools (`web_search`,
-  `web_fetch`; deny rules win over `--yolo`), so it browses nothing until the app offers its own
-  browser over MCP. A message with `<selected_elements>` gets its own app context and AGENTS.md
-  rule: edit those elements right away from the slide and data given, without `get_deck`. The MCP token goes in the CLI's environment
-  only; no file holds it.
-- **Process.** The CLI runs in a Windows job object, so it ends with the app.
+  reads, the `.mcp.json` that names the MCP server, `.commandcode\settings.json` (project settings
+  that only runs in this folder read) and `.sharko\guard.ts` (the guard mod). The app rewrites them
+  before every run. A message with `<selected_elements>` gets its own app context and AGENTS.md
+  rule: edit those elements right away from the slide and data given, without `get_deck`. The MCP
+  token goes in the CLI's environment only; no file holds it.
+- **Agent lock (strict).** A headless agent works on the presentation through SharkO's MCP and
+  nothing else: no internet, no git, no shell, no file reads or writes. Three layers, in
+  `src/app/cmdc/`:
+  1. *Harness rules* (`workspace.zig`, enforced by Command Code's permission engine, not the
+     model): no `--yolo`; `--permission-mode dont-ask` (anything not allowed is denied, never
+     asked); `disableBypass`; `allow` only `mcp__sharko`; `deny` every shell (`Shell`, `Bash`,
+     `PowerShell`), file (`Read`, `Edit`, `Write`, `NotebookEdit`) and web tool (`WebFetch`,
+     `WebSearch`) plus codemode, schedulers, worktrees, artifacts, session messaging and the
+     rest of the built-ins; `--no-skills` and `--no-plugins`. Deny rules win in every mode.
+  2. *Guard mod* (`workspace.guard_ts`, loaded with `--mod`): its `beforeToolCall` blocks every
+     tool call that is not `mcp__sharko__*` or the deferred-tool loader (`search_tools`), so a
+     built-in the rules do not name, or another MCP server the user set up, is refused too.
+  3. *Operating system* (`lock.zig`): the job object reports each process created inside it
+     through an I/O completion port, and the app terminates at once any process that is not
+     the CLI's own node process or `reg.exe` / `conhost.exe` from the Windows system folder
+     (the CLI reads the machine id with `reg.exe`). So git, curl, PowerShell, cmd or any other
+     program cannot keep running, whatever the harness allows. If the watch cannot be set up
+     the CLI is never started (fail closed). Stopped programs are printed to the dev console.
+  The node process itself must reach its model service, so the OS layer cannot cut its
+  network; its own web and file tools are closed by layers 1 and 2. Attachments never go
+  through the agent: the app inlines a text file's content in the message and gives a picture
+  only by path for `add_image`. `AGENTS.md` (`prompt.zig`) also tells the model it has no
+  internet, shell or files. Every future headless harness (Claude Code, Copilot CLI,
+  Antigravity...) gets the same three layers: its own deny/allow config with only SharkO's
+  MCP allowed, its own pre-tool hook if it has one, and the `lock.Sentry` on its job.
+- **Process.** The CLI runs in a Windows job object, so it ends with the app, watched by
+  `lock.Sentry` (above).
 - **MCP server.** HTTP on `127.0.0.1`, on a port chosen at start, with a token per run. Slide tool
   calls go to `engine.bridge` and questions to `engine.questions`, and are answered on the render
   thread as Codex's are. The turn gets the slide tools only on Presentaciones (`with_slides`).

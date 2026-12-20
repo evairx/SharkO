@@ -9,6 +9,7 @@ const prompt = @import("prompt.zig");
 const workspace = @import("workspace.zig");
 const state = @import("state.zig");
 const auth = @import("auth.zig");
+const lock = @import("lock.zig");
 
 const w = motor.win32;
 const HANDLE = w.HANDLE;
@@ -22,7 +23,11 @@ pub const model_fallback = "deepseek/deepseek-v4.1-flash";
 /// Low reasoning effort: the first words come quickly, as with Codex.
 pub const effort = "low";
 const max_turns = "100";
-const base_args = [_][]const u8{ "-p", "--output-format", "json", "--yolo", "--trust", "--skip-onboarding", "--no-auto-update", "--max-turns", max_turns };
+/// Headless and locked: no --yolo (print mode then refuses writes, edits
+/// and shell on its own), "dont-ask" denies whatever the settings do not
+/// allow, and no skills or installed plugins are loaded. The guard mod is
+/// added in argv(). See workspace.zig for the rules.
+const base_args = [_][]const u8{ "-p", "--output-format", "json", "--permission-mode", "dont-ask", "--no-skills", "--no-plugins", "--trust", "--skip-onboarding", "--no-auto-update", "--max-turns", max_turns };
 const stderr_chunk = 4096;
 /// Quiet this long after text means the model is writing a tool call.
 const idle_ns: u64 = 1200 * std.time.ns_per_ms;
@@ -92,7 +97,13 @@ pub fn run(job: Job) void {
             finishEarly(owned.engine, outcome.msg_failed);
             return;
         };
-        const args = argv(owned.a, owned.install.entry, owned.session, launch_with) catch {
+        const guard_path = workspace.guardPath(owned.a, owned.dir) catch {
+            owned.a.free(input);
+            finishEarly(owned.engine, outcome.msg_failed);
+            return;
+        };
+        defer owned.a.free(guard_path);
+        const args = argv(owned.a, owned.install.entry, guard_path, owned.session, launch_with) catch {
             owned.a.free(input);
             finishEarly(owned.engine, outcome.msg_open);
             return;
@@ -105,16 +116,34 @@ pub fn run(job: Job) void {
             finishEarly(owned.engine, outcome.msg_open);
             return;
         };
-        const retry = supervise(&owned, &child, input, launch_with, attempt < max_retries) orelse return;
-        launch_with = retry;
+        // The OS half of the lock: no program the CLI starts may live.
+        // Fails closed: without it the CLI never starts.
+        var killed = std.atomic.Value(u32).init(0);
+        const job_handle = child.job orelse {
+            owned.a.free(input);
+            abandon(&owned, &child, outcome.msg_failed);
+            return;
+        };
+        var console = Console{ .a = owned.a, .capture = owned.capture };
+        const report: lock.Report = if (owned.capture != null) .{ .context = &console, .stopped = reportStopped } else .{};
+        var sentry = lock.Sentry.watch(job_handle, child.process, &killed, report) catch {
+            owned.a.free(input);
+            abandon(&owned, &child, outcome.msg_failed);
+            return;
+        };
+        const retry = supervise(&owned, &child, input, launch_with, attempt < max_retries);
+        sentry.stop();
+        launch_with = retry orelse return;
     }
 }
 
-pub fn argv(a: std.mem.Allocator, entry: []const u8, session: ?[]const u8, with: Launch) ![]const []const u8 {
+pub fn argv(a: std.mem.Allocator, entry: []const u8, guard: []const u8, session: ?[]const u8, with: Launch) ![]const []const u8 {
     var args: std.ArrayListUnmanaged([]const u8) = .{};
     errdefer args.deinit(a);
     try args.append(a, entry);
     try args.appendSlice(a, &base_args);
+    try args.append(a, "--mod");
+    try args.append(a, guard);
     try args.append(a, "-m");
     try args.append(a, with.model);
     if (with.effort) |level| {
@@ -143,6 +172,18 @@ pub fn retryWith(with: Launch, said: []const []const u8) ?Launch {
         if (about_effort and with.effort != null) return .{ .model = with.model, .effort = null };
     }
     return null;
+}
+
+/// Where the lock reports a program it stopped: the dev console.
+const Console = struct {
+    a: std.mem.Allocator,
+    capture: ?*state.Capture,
+};
+
+fn reportStopped(context: ?*anyopaque, image: []const u8) void {
+    const console: *Console = @ptrCast(@alignCast(context orelse return));
+    const c = console.capture orelse return;
+    c.line(console.a, label_run ++ "programa bloqueado: ", image);
 }
 
 fn capture(job: *Job, label: []const u8, text: []const u8) void {
@@ -345,28 +386,36 @@ fn drainStderr(a: std.mem.Allocator, handle: ?HANDLE, tail: *state.Tail, cap: ?*
 
 test "the headless turn asks for one JSON stream with the pinned model and a low effort" {
     const a = std.testing.allocator;
-    const args = try argv(a, "C:\\cc\\index.mjs", "s-1", .{});
+    const args = try argv(a, "C:\\cc\\index.mjs", "C:\\d\\guard.ts", "s-1", .{});
     defer a.free(args);
-    try std.testing.expectEqual(@as(usize, 17), args.len);
+    try std.testing.expectEqual(@as(usize, 22), args.len);
     try std.testing.expectEqualStrings("C:\\cc\\index.mjs", args[0]);
     try std.testing.expectEqualStrings("-p", args[1]);
-    try std.testing.expectEqualStrings("--max-turns", args[8]);
-    try std.testing.expectEqualStrings("-m", args[10]);
-    try std.testing.expectEqualStrings("deepseek/deepseek-v4.1-flash-1214", args[11]);
-    try std.testing.expectEqualStrings("--effort", args[12]);
-    try std.testing.expectEqualStrings("low", args[13]);
-    try std.testing.expectEqualStrings("--resume", args[14]);
-    try std.testing.expectEqualStrings("s-1", args[15]);
-    try std.testing.expectEqualStrings("--fork-session", args[16]);
+    try std.testing.expectEqualStrings("--permission-mode", args[4]);
+    try std.testing.expectEqualStrings("dont-ask", args[5]);
+    try std.testing.expectEqualStrings("--max-turns", args[11]);
+    try std.testing.expectEqualStrings("--mod", args[13]);
+    try std.testing.expectEqualStrings("C:\\d\\guard.ts", args[14]);
+    try std.testing.expectEqualStrings("-m", args[15]);
+    try std.testing.expectEqualStrings("deepseek/deepseek-v4.1-flash-1214", args[16]);
+    try std.testing.expectEqualStrings("--effort", args[17]);
+    try std.testing.expectEqualStrings("low", args[18]);
+    try std.testing.expectEqualStrings("--resume", args[19]);
+    try std.testing.expectEqualStrings("s-1", args[20]);
+    try std.testing.expectEqualStrings("--fork-session", args[21]);
+    for (args) |arg| {
+        try std.testing.expect(!std.mem.eql(u8, arg, "--yolo"));
+        try std.testing.expect(!std.mem.eql(u8, arg, "--dangerously-skip-permissions"));
+    }
 }
 
 test "a new conversation starts without resuming" {
     const a = std.testing.allocator;
-    const args = try argv(a, "index.mjs", null, .{ .effort = null });
+    const args = try argv(a, "index.mjs", "guard.ts", null, .{ .effort = null });
     defer a.free(args);
-    try std.testing.expectEqual(@as(usize, 12), args.len);
-    try std.testing.expectEqualStrings("100", args[9]);
-    try std.testing.expectEqualStrings(model, args[11]);
+    try std.testing.expectEqual(@as(usize, 17), args.len);
+    try std.testing.expectEqualStrings("100", args[12]);
+    try std.testing.expectEqualStrings(model, args[16]);
 }
 
 test "a refused model falls back to the latest flash, and a refused effort is dropped" {
