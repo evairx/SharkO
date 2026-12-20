@@ -10,7 +10,7 @@ const SlidesState = state.SlidesState;
 
 pub const menu_w: f32 = 236;
 
-const svg_up = kit.icon("<path d=\"M6 15l6 -6l6 6\" />");
+const svg_down = kit.icon("<path d=\"M6 9l6 6l6 -6\" />");
 const svg_pptx = kit.icon("<path d=\"M14 3v4a1 1 0 0 0 1 1h4\" /><path d=\"M17 21h-10a2 2 0 0 1 -2 -2v-14a2 2 0 0 1 2 -2h7l5 5v11a2 2 0 0 1 -2 2z\" /><path d=\"M10 17v-6h2a2 2 0 0 1 0 4h-2\" />");
 const svg_pdf = kit.icon("<path d=\"M14 3v4a1 1 0 0 0 1 1h4\" /><path d=\"M17 21h-10a2 2 0 0 1 -2 -2v-14a2 2 0 0 1 2 -2h7l5 5v11a2 2 0 0 1 -2 2z\" /><path d=\"M9 17h6\" /><path d=\"M9 13h6\" />");
 
@@ -61,7 +61,7 @@ pub fn button(a: std.mem.Allocator, s: *SlidesState) !*ui.Element {
     _ = ic.w(ui.px(16)).h(ui.px(16)).relative();
     const t = try ui.textNode(a, "Exportar");
     _ = t.fontSize(12).fontWeight(700);
-    const chev = try ui.svg(a, svg_up);
+    const chev = try ui.svg(a, svg_down);
     _ = chev.w(ui.px(14)).h(ui.px(14)).relative();
     const inner = try ui.div(a);
     _ = inner.flex().itemsCenter().justifyCenter().gap(6).relative().children(&.{ ic, t, chev });
@@ -69,7 +69,7 @@ pub fn button(a: std.mem.Allocator, s: *SlidesState) !*ui.Element {
     _ = kit.act(b, onToggle, s);
     if (s.canvas) |c| _ = b.focusTo(c);
     m.anchor.button = b;
-    return kit.tip(a, s, b, "Elige el formato y dónde guardar", &m.open);
+    return kit.tipBelow(a, s, b, "Elige el formato y dónde guardar", &m.open);
 }
 
 fn option(a: std.mem.Allocator, s: *SlidesState, text: []const u8, on: *ui.Store(bool), f: *const fn (?*anyopaque) void) !*ui.Element {
@@ -115,7 +115,8 @@ pub fn build(a: std.mem.Allocator, s: *SlidesState) !*ui.Element {
     });
     _ = try fx.presence(a, pop, &m.open, .flex, kit.panel_in);
     const wrap = try ui.div(a);
-    _ = wrap.absolute().left(0).bottom(8).z(30).flex().passThrough().children(&.{pop});
+    // Drops down under the button in the top bar (see `Anchor.below_in`).
+    _ = wrap.absolute().left(0).top(0).z(30).flex().passThrough().children(&.{pop});
     try m.anchor.bindMenu(a, wrap);
     return wrap;
 }
@@ -125,6 +126,7 @@ fn onToggle(ctx: ?*anyopaque) void {
     const m = &s.frame.export_menu;
     m.keep = true;
     s.frame.insert.shapes_open.set(false);
+    s.frame.layers.open.set(false);
     m.open.set(!m.open.get());
 }
 

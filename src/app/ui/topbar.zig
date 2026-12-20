@@ -67,6 +67,28 @@ pub const slides_side: SlidesSide = .left;
 /// Pause between the workspace standing still and its buttons popping in.
 const settle_delay_ns: i64 = 220 * std.time.ns_per_ms;
 
+/// The presentation's own pill (layers, background, play, undo, export)
+/// sits left of the window pill and always stays outside the chat sidebar:
+/// when the chat opens it is pushed left by the chat's edge and lands on a
+/// spring with a little overshoot; when the chat closes it glides back.
+/// While it flies it squeezes a little and lifts, so it feels alive.
+pub const deck_gap: f32 = 8;
+/// Space kept between the pill and the chat sidebar's edge.
+pub const deck_chat_room: f32 = 14;
+const bar_side: f32 = 8;
+const deck_out = motion.SpringConfig.of(0.52, 0.34).withRest(0.25, 2);
+const deck_back = motion.SpringConfig.of(0.46, 0.06).withRest(0.25, 2);
+/// Speed (px/s) at which the squeeze and the lift are at their fullest.
+const deck_fast: f32 = 2400;
+const deck_squeeze: f32 = 0.05;
+const deck_lift: f32 = 3;
+
+/// Where the deck pill rests (left edge, window px): next to the window pill,
+/// or left of the chat when that is further left.
+pub fn deckLeft(pill_left: f32, deck_w: f32, win_right: f32, chat_w: f32) f32 {
+    return @min(pill_left - deck_gap - deck_w, win_right - chat_w - deck_chat_room - deck_w);
+}
+
 pub const TopBar = struct {
     ready: bool = false,
     chat_shown: ui.Store(bool) = undefined,
@@ -80,6 +102,14 @@ pub const TopBar = struct {
     chat_panel: panel_anim.Panel = .{},
     chat_input: ?*ui.Element = null,
     strip_panel: panel_anim.Panel = .{},
+    bar_el: ?*ui.Element = null,
+    pill_el: ?*ui.Element = null,
+    deck_el: ?*ui.Element = null,
+    deck_motion: ui.Store(ui.Motion) = undefined,
+    deck_x: motion.Spring = motion.Spring.init(0, deck_out),
+    deck_placed: bool = false,
+    deck_last_ns: i64 = 0,
+    deck_applied: ui.Motion = .{},
 
     pub fn init(self: *TopBar, a: std.mem.Allocator) void {
         if (self.ready) return;
@@ -88,6 +118,7 @@ pub const TopBar = struct {
         self.ws_shown = ui.stores(bool, a, false);
         self.slides_on = ui.stores(bool, a, false);
         self.pages_on = ui.stores(bool, a, false);
+        self.deck_motion = ui.stores(ui.Motion, a, .{ .move = true });
         self.ready = true;
     }
 
@@ -98,6 +129,7 @@ pub const TopBar = struct {
         self.ws_shown.deinit();
         self.slides_on.deinit();
         self.pages_on.deinit();
+        self.deck_motion.deinit();
         self.ready = false;
     }
 
@@ -131,6 +163,52 @@ pub const TopBar = struct {
         if (!self.ready) return;
         self.chat_panel.step(self.chat_shown.get(), now_ns);
         self.strip_panel.step(self.strip_shown.get(), now_ns);
+        self.followChat(now_ns);
+    }
+
+    /// Keeps the deck pill outside the chat sidebar (see `deck_gap`).
+    fn followChat(self: *TopBar, now_ns: i64) void {
+        var dt: f32 = 0;
+        if (self.deck_last_ns != 0 and now_ns > self.deck_last_ns)
+            dt = @floatCast(@as(f64, @floatFromInt(now_ns - self.deck_last_ns)) / std.time.ns_per_s);
+        self.deck_last_ns = now_ns;
+        dt = @min(dt, 0.05);
+        const deck = self.deck_el orelse return;
+        const bar = self.bar_el orelse return;
+        const pill = self.pill_el orelse return;
+        const dr = deck.node.getRect();
+        const br = bar.node.getRect();
+        const pr = pill.node.getRect();
+        if (dr.w <= 0 or br.w <= 0 or pr.w <= 0) {
+            self.deck_placed = false;
+            return;
+        }
+        const win_right = br.x + br.w + bar_side;
+        const full = self.chat_panel.full_w;
+        const open_now = std.math.clamp(self.chat_panel.slide.value, 0, 1);
+        // Where the chat's edge is now caps the pill, so the chat never
+        // covers it; where the chat is going is where the spring heads.
+        const limit = deckLeft(pr.x, dr.w, win_right, open_now * full);
+        const target = deckLeft(pr.x, dr.w, win_right, self.chat_panel.goal * full);
+        if (!self.deck_placed) {
+            self.deck_x.snap(target);
+            self.deck_placed = true;
+        } else if (target != self.deck_x.target()) {
+            self.deck_x.setConfig(if (target < self.deck_x.value()) deck_out else deck_back);
+            self.deck_x.to(target);
+        }
+        _ = self.deck_x.step(dt);
+        const x = @min(self.deck_x.value(), limit);
+        const pace = std.math.clamp(@abs(self.deck_x.velocity()) / deck_fast, 0, 1);
+        const m = ui.Motion{
+            .move = true,
+            .x = @round((x - br.x) * 2) / 2,
+            .y = @round(-deck_lift * pace * 4) / 4,
+            .scale = 1 - deck_squeeze * pace,
+        };
+        if (m.x == self.deck_applied.x and m.y == self.deck_applied.y and m.scale == self.deck_applied.scale and self.deck_applied.move) return;
+        self.deck_applied = m;
+        self.deck_motion.set(m);
     }
 
     /// Runs every frame: which screen-specific buttons the bar shows now.
@@ -229,7 +307,11 @@ const pop_in: fx.PresenceOpts = .{ .from_scale = 0.6, .enter = motion.springs.bo
 /// stays still while screens slide. The window buttons are always there; the
 /// back arrow, chat, slides and pages buttons pop in only on the screens that
 /// use them (see `TopBar.sync`).
-pub fn buildTopBar(a: std.mem.Allocator, bar_state: *TopBar, pages: ?PillToggle, back: Action) !*ui.Element {
+///
+/// `deck` is the presentation's own pill (layers, background, play, undo,
+/// export): it pops in with the slides button and keeps itself outside the
+/// chat (see `TopBar.followChat`).
+pub fn buildTopBar(a: std.mem.Allocator, bar_state: *TopBar, pages: ?PillToggle, back: Action, deck: ?*ui.Element) !*ui.Element {
     bar_state.init(a);
     frame.setDragStrip(@intFromFloat(height));
 
@@ -279,12 +361,25 @@ pub fn buildTopBar(a: std.mem.Allocator, bar_state: *TopBar, pages: ?PillToggle,
     _ = try fx.presence(a, nav_pill, &bar_state.ws_shown, .flex, pop_in);
 
     const bar = try ui.div(a);
+    bar_state.bar_el = bar;
+    bar_state.pill_el = pill;
+    // Positioned by `TopBar.followChat`, out of the bar's row.
+    const deck_pos = try ui.div(a);
+    _ = deck_pos.absolute().left(0).top(0).flex().itemsCenter();
+    if (deck) |d| {
+        const deck_hold = try ui.div(a);
+        _ = deck_hold.flexShrink(0).flex().itemsCenter().children(&.{d});
+        _ = try fx.presence(a, deck_hold, &bar_state.slides_on, .flex, pop_in);
+        _ = deck_pos.children(&.{deck_hold});
+        try ui.motionStore(a, deck_pos, &bar_state.deck_motion);
+        bar_state.deck_el = deck_hold;
+    }
     switch (slides_side) {
         .right => {
             const spacer = try ui.div(a);
             _ = spacer.flex1().h(ui.px(1)).passThrough();
             _ = bar.absolute().top(bar_top).left(8).right(8).z(90).flex().itemsCenter().gap(8).passThrough()
-                .children(&.{ spacer, nav_pill, pill });
+                .children(&.{ spacer, nav_pill, pill, deck_pos });
             return bar;
         },
         .left => {
@@ -293,8 +388,15 @@ pub fn buildTopBar(a: std.mem.Allocator, bar_state: *TopBar, pages: ?PillToggle,
             // Spans the width only to push the chips apart: its empty middle
             // must not swallow clicks meant for what lies under it.
             _ = bar.absolute().top(bar_top).left(8).right(8).z(90).flex().itemsCenter().gap(8).passThrough()
-                .children(&.{ nav_pill, spacer, pill });
+                .children(&.{ nav_pill, spacer, pill, deck_pos });
             return bar;
         },
     }
+}
+
+test "the deck pill rests by the window pill and moves left of the chat" {
+    // Chat closed: right next to the window pill.
+    try std.testing.expectEqual(@as(f32, 1000 - deck_gap - 200), deckLeft(1000, 200, 1366, 0));
+    // Chat open (400 wide): left of the chat's edge, never under it.
+    try std.testing.expectEqual(@as(f32, 1366 - 400 - deck_chat_room - 200), deckLeft(1000, 200, 1366, 400));
 }

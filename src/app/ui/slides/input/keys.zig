@@ -9,6 +9,7 @@ const place = @import("../text_edit/place.zig");
 const geom = @import("geom.zig");
 const bar = @import("../toolbar/actions.zig");
 const clip = @import("clip.zig");
+const present = @import("../shell/present.zig");
 
 const SlidesState = state.SlidesState;
 const KeyEvent = motor.window.KeyEvent;
@@ -17,6 +18,7 @@ pub const vk_tab: u32 = 0x09;
 pub const vk_prior: u32 = 0x21;
 pub const vk_next: u32 = 0x22;
 pub const vk_f2: u32 = 0x71;
+pub const vk_f5: u32 = 0x74;
 pub const vk_open: u32 = 0xDB;
 pub const vk_close: u32 = 0xDD;
 
@@ -38,6 +40,7 @@ pub const Action = union(enum) {
     cycle: i8,
     style: u8,
     lock,
+    play,
 };
 
 pub fn map(k: KeyEvent) Action {
@@ -64,6 +67,7 @@ pub fn map(k: KeyEvent) Action {
         w.VK_BACK, w.VK_DELETE => .delete,
         w.VK_ESCAPE => .clear,
         w.VK_RETURN, vk_f2 => .edit,
+        vk_f5 => .play,
         w.VK_LEFT => .{ .nudge = .{ -step, 0 } },
         w.VK_RIGHT => .{ .nudge = .{ step, 0 } },
         w.VK_UP => .{ .nudge = .{ 0, -step } },
@@ -107,6 +111,7 @@ pub fn run(s: *SlidesState, act: Action) bool {
         },
         .cycle => |d| cycle(s, d),
         .lock => bar.toggleLock(s),
+        .play => present.start(s),
         .style => |i| switch (i) {
             0 => bar.onBold(s),
             1 => bar.onItalic(s),

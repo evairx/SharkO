@@ -60,6 +60,8 @@ pub const Tip = struct {
     open: ?*ui.Store(bool) = null,
     click: ?*const fn (?*anyopaque) void = null,
     click_ctx: ?*anyopaque = null,
+    /// Shown under the button (top bar buttons), not above it.
+    below: bool = false,
 };
 
 fn onTipHover(hovered: bool, ctx: ?*anyopaque) void {
@@ -74,8 +76,17 @@ fn onTipClick(ctx: ?*anyopaque) void {
 }
 
 pub fn tip(a: std.mem.Allocator, s: *SlidesState, el: *ui.Element, text: []const u8, open: ?*ui.Store(bool)) !*ui.Element {
+    return tipAt(a, s, el, text, open, false);
+}
+
+/// A tip that shows under its button, for the buttons in the top bar.
+pub fn tipBelow(a: std.mem.Allocator, s: *SlidesState, el: *ui.Element, text: []const u8, open: ?*ui.Store(bool)) !*ui.Element {
+    return tipAt(a, s, el, text, open, true);
+}
+
+fn tipAt(a: std.mem.Allocator, s: *SlidesState, el: *ui.Element, text: []const u8, open: ?*ui.Store(bool), below: bool) !*ui.Element {
     const t = try a.create(Tip);
-    t.* = .{ .s = s, .text = text, .el = el, .open = open, .click = el.on_click, .click_ctx = el.click_ctx };
+    t.* = .{ .s = s, .text = text, .el = el, .open = open, .click = el.on_click, .click_ctx = el.click_ctx, .below = below };
     if (el.on_click != null) _ = el.on_click_fn(onTipClick, t);
     return el.on_hover_fn(onTipHover, t);
 }
