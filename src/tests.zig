@@ -9,4 +9,5 @@ comptime {
     _ = @import("shark_outline.zig");
     _ = @import("window/pacing.zig");
     _ = @import("tests/deck_test.zig");
+    _ = @import("svg/raster.zig");
 }
