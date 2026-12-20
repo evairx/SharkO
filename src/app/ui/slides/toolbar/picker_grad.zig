@@ -106,7 +106,7 @@ pub fn applyGradient(s: *SlidesState, b: *BarState) void {
     var buf: [model.max_stops]model.Stop = undefined;
     const ss = sorted(&p.grad, &buf);
     @memcpy(g.stops[0..ss.len], ss);
-    actions.setFill(s, .{ .gradient = g });
+    @import("picker.zig").setFillOf(s, p.target, .{ .gradient = g });
 }
 
 pub fn fillBar(g: *G, gr: *const model.Gradient, x: f32, y: f32, w: f32, h: f32, r: f32) void {

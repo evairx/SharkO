@@ -64,6 +64,7 @@ pub const Layout = struct {
 };
 
 pub fn kindOf(s: *SlidesState) st.Kind {
+    if (s.sel.items.len == 0 and s.bg_open and s.editing == null and s.slide() != null) return .slide;
     if (s.sel.items.len != 1) return .none;
     const e = actions.single(s) orelse return .none;
     if (s.editing) |f| if (f.cell != null and e.body == .table) return .text;
@@ -79,8 +80,23 @@ pub fn kindOf(s: *SlidesState) st.Kind {
 pub fn layout(g: *G, s: *SlidesState, b: *BarState) Layout {
     var l: Layout = .{};
     const lw = items.layerWidth(g, s);
+    // A locked element shows only its lock (to unlock it) and the assistant.
+    if (b.kind != .none and b.kind != .slide and actions.lockedNow(s)) {
+        l.tail.add(.lock, theme.btn, 0);
+        l.tail.add(.none, theme.sep_w, 0);
+        l.tail.add(.ipc, theme.btn, 0);
+        l.w = 2 * theme.pad_x + l.tail.place();
+        return l;
+    }
     switch (b.kind) {
         .none => return l,
+        .slide => {
+            l.row.add(.slide_bg, 21 + 3 + theme.swatch_w, 0);
+            l.row.add(.slide_image, theme.btn, 0);
+            l.row.add(.slide_all, theme.btn, 0);
+            l.w = 2 * theme.pad_x + l.row.place();
+            return l;
+        },
         .text => if (b.link_mode) {
             l.row.add(.link, 20, 0);
             l.row.add(.link_input, 220, 0);
@@ -129,6 +145,7 @@ pub fn layout(g: *G, s: *SlidesState, b: *BarState) Layout {
         .other => {},
     }
     if (!l.text) l.tail.add(.layer, lw, 0);
+    l.tail.add(.lock, theme.btn, 0);
     l.tail.add(.none, theme.sep_w, 0);
     l.tail.add(.ipc, theme.btn, 0);
     l.tail.add(.remove, theme.btn, 0);
@@ -202,7 +219,8 @@ pub fn areas(s: *SlidesState, b: *BarState) void {
 
 pub fn place(s: *SlidesState, b: *BarState, w: f32) void {
     const sl = s.slide() orelse return;
-    const box = ops.bounds(sl, s.sel.items) orelse return;
+    const whole = ops.Box{ .x0 = 0, .y0 = 0, .x1 = s.doc.canvas_w, .y1 = s.doc.canvas_h };
+    const box = if (b.kind == .slide) whole else ops.bounds(sl, s.sel.items) orelse return;
     const v = &s.view;
     areas(s, b);
     const tl = v.toLocal(box.x0, box.y0);

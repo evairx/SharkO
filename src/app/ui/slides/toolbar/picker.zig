@@ -36,6 +36,7 @@ pub fn targetOf(id: Id) st.Target {
         .svg_bg => .svg_bg,
         .shape_bg => .shape_bg,
         .table_bg => .table_cell,
+        .slide_bg => .slide_bg,
         .border_color => .shape_border,
         else => .text,
     };
@@ -55,7 +56,21 @@ pub fn colorOf(s: *SlidesState, b: *const BarState, t: st.Target) u32 {
             break :blk if (l.visible()) l.color else 0xFF0F172A;
         },
         .table_cell => actions.cellFill(s),
+        .slide_bg => switch (actions.slideFill(s)) {
+            .none => 0xFFFFFFFF,
+            .solid => |c| c,
+            .gradient => |g| if (g.count > 0) g.stops[0].color else 0xFFFFFFFF,
+        },
     };
+}
+
+/// The fill the picker edits: the slide's background or the element's.
+pub fn fillOf(s: *SlidesState, t: st.Target) model.Fill {
+    return if (t == .slide_bg) actions.slideFill(s) else actions.fillNow(s);
+}
+
+pub fn setFillOf(s: *SlidesState, t: st.Target, fill: model.Fill) void {
+    if (t == .slide_bg) actions.setSlideFill(s, fill) else actions.setFill(s, fill);
 }
 
 pub fn open(s: *SlidesState, b: *BarState, trigger: u32) void {
@@ -72,13 +87,13 @@ pub fn open(s: *SlidesState, b: *BarState, trigger: u32) void {
     b.closeAll(b.now, keep);
     p.target = t;
     p.trigger = trigger;
-    p.allow_grad = t == .shape_bg or t == .svg_bg;
+    p.allow_grad = t == .shape_bg or t == .svg_bg or t == .slide_bg;
     p.editing_stop = null;
     p.active_stop = 0;
     const c = colorOf(s, b, t);
     setFrom(p, c, false);
     p.mode = .solid;
-    switch (actions.fillNow(s)) {
+    switch (fillOf(s, t)) {
         .gradient => |g| if (p.allow_grad and g.count >= 2) {
             p.mode = .gradient;
             p.grad = g;
@@ -121,6 +136,7 @@ pub fn apply(s: *SlidesState, b: *BarState) void {
             actions.setLine(s, side, l);
         },
         .table_cell => actions.setCellFill(s, c),
+        .slide_bg => actions.setSlideFill(s, .{ .solid = c }),
     }
 }
 

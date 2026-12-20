@@ -361,6 +361,16 @@ src/app/
                       a short note with the name. wire.Message owns its parts (deinit frees
                       them) and an image counts as a fixed 1500 tokens in the compaction estimate
     slides.zig, slides/   Presentaciones mode (state, paint, input, overlay, text edit, toolbar, shell)
+                          Background: a click on the empty slide or the "Fondo" button in the
+                          bottom bar sets `bg_open`, and the floating bar shows the background
+                          color/gradient picker, a picture from the PC and "all slides".
+                          Lock: the bar's lock button or Ctrl+Shift+L; a locked element can be
+                          selected (to unlock it) but not moved, resized, edited or deleted, and
+                          marquees skip it. Ctrl+V (`input/clip.zig`): the app's own copied
+                          elements while the Windows clipboard is unchanged, otherwise Explorer
+                          files, PNG, CF_DIBV5/CF_DIB (to PNG), SVG markup as an SVG element,
+                          plain text, or the first <img> of copied HTML (downloaded in the
+                          background).
       toolbar.zig, toolbar/  Floating element toolbar, painted immediate-mode on the canvas after the
                       overlay: bar.zig/bar_items.zig (rows per element kind, text paging), menus.zig
                       (font, list, align, layer), popovers.zig (border, radius), picker.zig and
@@ -564,3 +574,8 @@ the slide editor built); on Documento and Planificación Codex stays a plain cha
   units (`Deck.canvas_w/h`), origin top-left, y down; slide numbers are 1-based; colors are
   `#RRGGBB` or `#RRGGBBAA`. Every result is `{"ok":true,...}` or `{"ok":false,"error":"..."}`.
   To add a tool: add a `tools.Def`, a handler in `codex_deck_tools.table` and a test.
+- **Backgrounds and locks.** `set_slide_background` sets `Slide.bg` directly (color, `color2` +
+  `angle` gradient, `image_path` / `image_data_url` picture, `all_slides`); the prompt forbids
+  faking a background with a full-slide rectangle. `Element.locked` (Figma's lock) makes every
+  edit tool refuse the element (`Exec.editable`) unless `update_element` gets `locked:false` in
+  the same call; the add tools and `update_element` take `locked:true` to lock.

@@ -54,6 +54,8 @@ pub const Files = struct {
     pick_thread: ?std.Thread = null,
     pick_mutex: std.Thread.Mutex = .{},
     picked: ?Picked = null,
+    /// The picked picture becomes the slide's background.
+    pick_bg: bool = false,
     serial: u32 = 0,
 
     pub fn init(self: *Files, a: std.mem.Allocator) void {
@@ -335,18 +337,28 @@ fn saveDialog(a: std.mem.Allocator, owner: ?w.HWND, suggested: []const u8, forma
 }
 
 pub fn pickImage(s: *SlidesState) void {
+    startPick(s, false);
+}
+
+/// Opens the picture dialog; the picture becomes the current slide's
+/// background.
+pub fn pickBackground(s: *SlidesState) void {
+    startPick(s, true);
+}
+
+fn startPick(s: *SlidesState, as_bg: bool) void {
     const f = &s.frame.files;
     if (f.pick_busy.load(.acquire)) return;
     if (f.pick_thread) |t| t.join();
     f.pick_thread = null;
     f.pick_busy.store(true, .release);
-    f.pick_thread = std.Thread.spawn(.{}, pickRun, .{ f, picker.appWindow() }) catch {
+    f.pick_thread = std.Thread.spawn(.{}, pickRun, .{ f, picker.appWindow(), as_bg }) catch {
         f.pick_busy.store(false, .release);
         return;
     };
 }
 
-fn pickRun(f: *Files, owner: ?w.HWND) void {
+fn pickRun(f: *Files, owner: ?w.HWND, as_bg: bool) void {
     defer f.pick_busy.store(false, .release);
     defer w.trimHeaps();
     const com = w.Apartment.enter();
@@ -355,21 +367,7 @@ fn pickRun(f: *Files, owner: ?w.HWND) void {
     const path = picked orelse return;
     defer f.a.free(path);
     const bytes = picker.readAttachment(f.a, path) catch return;
-    const size = pptx.raster.imageSize(bytes) orelse {
-        f.a.free(bytes);
-        return;
-    };
-    const m = pptx.raster.mimeOf(bytes);
-    f.pick_mutex.lock();
-    defer f.pick_mutex.unlock();
-    if (f.picked) |old| f.a.free(old.bytes);
-    f.picked = .{
-        .bytes = bytes,
-        .w = @floatFromInt(size[0]),
-        .h = @floatFromInt(size[1]),
-        .mime = pptx.raster.mimeText(m),
-        .ext = pptx.raster.extOf(m),
-    };
+    deliver(f, bytes, as_bg);
 }
 
 pub fn takePicked(s: *SlidesState) bool {
@@ -380,20 +378,119 @@ pub fn takePicked(s: *SlidesState) bool {
         return false;
     };
     f.picked = null;
+    const as_bg = f.pick_bg;
+    f.pick_bg = false;
     f.pick_mutex.unlock();
     defer f.a.free(p.bytes);
-    if (!store.available()) return false;
-    var buf: [48]u8 = undefined;
+    return if (as_bg) setBackgroundImage(s, p.bytes, p.mime, p.ext) else addImage(s, p.bytes, p.w, p.h, p.mime, p.ext);
+}
+
+/// Stores the picture in this presentation's assets; its name, or null.
+fn storeImage(s: *SlidesState, bytes: []const u8, mime: []const u8, ext: []const u8, out: *[48]u8) ?[]const u8 {
+    if (!store.available()) return null;
     var idb: [40]u8 = undefined;
-    const id = newId(f, &idb);
-    const name = std.fmt.bufPrint(&buf, "img-{s}.{s}", .{ id[1..], p.ext }) catch return false;
-    store.putAsset(s.doc.id.slice(), name, p.mime, p.bytes) catch return false;
+    const id = newId(&s.frame.files, &idb);
+    const name = std.fmt.bufPrint(out, "img-{s}.{s}", .{ id[1..], ext }) catch return null;
+    store.putAsset(s.doc.id.slice(), name, mime, bytes) catch return null;
+    return name;
+}
+
+fn addImage(s: *SlidesState, bytes: []const u8, iw: f32, ih: f32, mime: []const u8, ext: []const u8) bool {
+    var buf: [48]u8 = undefined;
+    const name = storeImage(s, bytes, mime, ext, &buf) orelse return false;
     const sl = s.slide() orelse return false;
     s.record(0);
-    const el = ops.addImage(s.a, sl, name, p.w, p.h, s.doc.canvas_w, s.doc.canvas_h) catch return false;
+    const el = ops.addImage(s.a, sl, name, iw, ih, s.doc.canvas_w, s.doc.canvas_h) catch return false;
     s.selectOnly(el);
     s.changed();
     return true;
+}
+
+fn setBackgroundImage(s: *SlidesState, bytes: []const u8, mime: []const u8, ext: []const u8) bool {
+    var buf: [48]u8 = undefined;
+    const name = storeImage(s, bytes, mime, ext, &buf) orelse return false;
+    const sl = s.slide() orelse return false;
+    s.record(0);
+    sl.bg = .{ .image = model.AssetName.of(name) };
+    s.changed();
+    return true;
+}
+
+/// A picture as bytes the deck can hold (PNG, JPEG, GIF or BMP). Other
+/// formats GDI+ reads (TIFF, ICO...) become PNG. Owned by `a`.
+pub fn normalizeImage(a: std.mem.Allocator, bytes: []u8) ?[]u8 {
+    if (pptx.raster.mimeOf(bytes) != .unknown and pptx.raster.imageSize(bytes) != null) return bytes;
+    defer a.free(bytes);
+    const bmp = motor.media.decodeRasterImage(a, bytes) catch return null;
+    defer a.free(bmp.bgra);
+    if (bmp.w <= 0 or bmp.h <= 0) return null;
+    const px = bmp.bgra;
+    // GDI+ hands premultiplied BGRA; PNG wants straight RGBA.
+    var i: usize = 0;
+    while (i + 3 < px.len) : (i += 4) {
+        std.mem.swap(u8, &px[i], &px[i + 2]);
+        const al: u32 = px[i + 3];
+        if (al == 0 or al == 255) continue;
+        for (px[i .. i + 3]) |*c| c.* = @intCast(@min(255, (@as(u32, c.*) * 255 + al / 2) / al));
+    }
+    return pptx.raster.encodePng(a, px, @intCast(bmp.w), @intCast(bmp.h)) catch null;
+}
+
+/// Adds a picture (pasted or dropped) to the current slide, centered and
+/// selected. Takes the bytes in any format `normalizeImage` reads.
+pub fn insertImageBytes(s: *SlidesState, bytes: []u8) bool {
+    const owned = normalizeImage(s.a, bytes) orelse return false;
+    defer s.a.free(owned);
+    const size = pptx.raster.imageSize(owned) orelse return false;
+    const m = pptx.raster.mimeOf(owned);
+    return addImage(s, owned, @floatFromInt(size[0]), @floatFromInt(size[1]), pptx.raster.mimeText(m), pptx.raster.extOf(m));
+}
+
+/// Downloads a picture from the web (an <img> copied from a page) in the
+/// background; it lands on the slide as if picked from the PC.
+pub fn fetchImage(s: *SlidesState, url: []const u8) void {
+    const f = &s.frame.files;
+    if (f.pick_busy.load(.acquire)) return;
+    if (f.pick_thread) |t| t.join();
+    f.pick_thread = null;
+    const copy = f.a.dupe(u8, url) catch return;
+    f.pick_busy.store(true, .release);
+    f.pick_thread = std.Thread.spawn(.{}, fetchRun, .{ f, copy }) catch {
+        f.a.free(copy);
+        f.pick_busy.store(false, .release);
+        return;
+    };
+}
+
+fn fetchRun(f: *Files, url: []u8) void {
+    defer f.pick_busy.store(false, .release);
+    defer f.a.free(url);
+    const loaded = motor.media.loadBytes(f.a, url, null) catch return;
+    if (loaded.is_svg) {
+        f.a.free(loaded.data);
+        return;
+    }
+    deliver(f, loaded.data, false);
+}
+
+fn deliver(f: *Files, raw: []u8, as_bg: bool) void {
+    const bytes = normalizeImage(f.a, raw) orelse return;
+    const size = pptx.raster.imageSize(bytes) orelse {
+        f.a.free(bytes);
+        return;
+    };
+    const m = pptx.raster.mimeOf(bytes);
+    f.pick_mutex.lock();
+    defer f.pick_mutex.unlock();
+    if (f.picked) |old| f.a.free(old.bytes);
+    f.pick_bg = as_bg;
+    f.picked = .{
+        .bytes = bytes,
+        .w = @floatFromInt(size[0]),
+        .h = @floatFromInt(size[1]),
+        .mime = pptx.raster.mimeText(m),
+        .ext = pptx.raster.extOf(m),
+    };
 }
 
 const filter = std.unicode.utf8ToUtf16LeStringLiteral("Imágenes\x00*.png;*.jpg;*.jpeg;*.gif;*.bmp\x00\x00");

@@ -34,6 +34,7 @@ const underline_p = prop("underline", "boolean", "Underlined text.");
 const font_p = prop("font", "string", "Font family name. Default: Lato.");
 const align_p = choice("align", "\"left\",\"center\",\"right\",\"justify\"", "Horizontal text alignment.");
 const anchor_p = choice("anchor", "\"top\",\"middle\",\"bottom\"", "Vertical text alignment inside the box.");
+const locked_p = prop("locked", "boolean", "Lock the element so the user cannot move, resize or edit it by accident (a locked element cannot be changed until it is unlocked).");
 const shapes_list = "\"rect\",\"ellipse\",\"triangle\",\"right_triangle\",\"diamond\",\"pentagon\",\"hexagon\",\"octagon\",\"star\",\"arrow_right\",\"chevron\",\"heart\",\"line\"";
 
 pub const defs = [_]Def{
@@ -74,48 +75,53 @@ pub const defs = [_]Def{
     },
     .{
         .name = "set_slide_background",
-        .description = "Set the background color of a slide.",
-        .props = slide_p ++ "," ++ prop("color", "string", "#RRGGBB, or 'theme' to use the theme background."),
-        .required = "\"color\"",
+        .description = "Set a slide's background directly: a solid color, a two-color gradient or a picture. Never put a rectangle behind everything to fake a background.",
+        .props = slide_p ++ "," ++ prop("color", "string", "#RRGGBB, or 'theme' to use the theme background.") ++ "," ++
+            prop("color2", "string", "Second color as #RRGGBB: the background becomes a gradient from color to color2.") ++ "," ++
+            prop("angle", "number", "Gradient angle in degrees (90 = left to right, 180 = top to bottom). Default 90.") ++ "," ++
+            prop("image_path", "string", "Absolute path of a local picture (PNG, JPEG, GIF or BMP) to use as the background, covering the slide.") ++ "," ++
+            prop("image_data_url", "string", "data:image/png;base64,... picture to use as the background (used when image_path is missing).") ++ "," ++
+            prop("all_slides", "boolean", "Apply the same background to every slide (slide is then ignored)."),
     },
     .{
         .name = "add_text",
         .description = "Add a text box. The box hugs its text: its width is the longest line (up to w, where it wraps) and the height grows to fit. Separate paragraphs with a newline character.",
         .props = slide_p ++ "," ++ prop("text", "string", "The text.") ++ "," ++ x_p ++ "," ++ y_p ++ "," ++ w_p ++ "," ++
             size_p ++ "," ++ bold_p ++ "," ++ italic_p ++ "," ++ underline_p ++ "," ++ prop("color", "string", "Text color as #RRGGBB. Default: dark ink.") ++ "," ++
-            font_p ++ "," ++ align_p ++ "," ++ anchor_p ++ "," ++ fill_p,
+            font_p ++ "," ++ align_p ++ "," ++ anchor_p ++ "," ++ fill_p ++ "," ++ locked_p,
         .required = "\"text\"",
     },
     .{
         .name = "add_shape",
         .description = "Add a basic shape with a solid fill and an optional outline.",
         .props = slide_p ++ "," ++ choice("kind", shapes_list, "Shape type.") ++ "," ++ x_p ++ "," ++ y_p ++ "," ++ w_p ++ "," ++ h_p ++ "," ++
-            fill_p ++ "," ++ stroke_color_p ++ "," ++ stroke_width_p ++ "," ++ radius_p,
+            fill_p ++ "," ++ stroke_color_p ++ "," ++ stroke_width_p ++ "," ++ radius_p ++ "," ++ locked_p,
         .required = "\"kind\"",
     },
     .{
         .name = "add_svg",
         .description = "Add an SVG icon or illustration from inline markup. Use currentColor for fill or stroke where the color field should apply.",
         .props = slide_p ++ "," ++ prop("svg", "string", "Complete <svg ...> markup with a viewBox.") ++ "," ++ x_p ++ "," ++ y_p ++ "," ++ w_p ++ "," ++ h_p ++ "," ++
-            prop("color", "string", "Color used for currentColor, as #RRGGBB."),
+            prop("color", "string", "Color used for currentColor, as #RRGGBB.") ++ "," ++ locked_p,
         .required = "\"svg\"",
     },
     .{
         .name = "add_image",
         .description = "Add a picture (PNG, JPEG, GIF or BMP) from a local file path or a base64 data URL. It is centered unless x and y are given; give w or h to resize keeping the aspect ratio.",
         .props = slide_p ++ "," ++ prop("path", "string", "Absolute path of a local image file.") ++ "," ++
-            prop("data_url", "string", "data:image/png;base64,... URL (used when path is missing).") ++ "," ++ x_p ++ "," ++ y_p ++ "," ++ w_p ++ "," ++ h_p,
+            prop("data_url", "string", "data:image/png;base64,... URL (used when path is missing).") ++ "," ++ x_p ++ "," ++ y_p ++ "," ++ w_p ++ "," ++ h_p ++ "," ++ locked_p,
     },
     .{
         .name = "update_element",
-        .description = "Change an element. Only the given fields change. color is the text color of a text box, the color of an svg or the fill of a shape; fill is the box background.",
+        .description = "Change an element. Only the given fields change. color is the text color of a text box, the color of an svg or the fill of a shape; fill is the box background. A locked element (locked true in get_deck) refuses every change unless locked is false in the same call; set locked true or false to lock or unlock it.",
         .props = slide_p ++ "," ++ id_p ++ "," ++ prop("text", "string", "Replace the text of a text box (keeps its first style).") ++ "," ++
             x_p ++ "," ++ y_p ++ "," ++ w_p ++ "," ++ h_p ++ "," ++ prop("rot", "number", "Rotation in degrees.") ++ "," ++
             prop("opacity", "number", "0 to 1.") ++ "," ++ fill_p ++ "," ++ prop("color", "string", "#RRGGBB.") ++ "," ++ stroke_color_p ++ "," ++ stroke_width_p ++ "," ++
             radius_p ++ "," ++ size_p ++ "," ++ bold_p ++ "," ++ italic_p ++ "," ++ underline_p ++ "," ++ font_p ++ "," ++ align_p ++ "," ++ anchor_p ++ "," ++
             prop("line_height", "number", "Line height multiplier, for example 1.25.") ++ "," ++
             prop("svg", "string", "New <svg ...> markup for an svg element.") ++ "," ++
-            choice("fit", "\"cover\",\"contain\",\"stretch\"", "How an image fills its box."),
+            choice("fit", "\"cover\",\"contain\",\"stretch\"", "How an image fills its box.") ++ "," ++
+            prop("locked", "boolean", "true locks the element (it cannot be moved, resized or edited until unlocked); false unlocks it. Unlock only when the user asks to unlock or change it."),
         .required = "\"id\"",
     },
     .{

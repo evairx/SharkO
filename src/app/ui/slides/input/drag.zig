@@ -189,10 +189,24 @@ pub fn rotate(s: *SlidesState, x: f32, y: f32, shift: bool) void {
 pub fn marquee(s: *SlidesState, x: f32, y: f32) void {
     const sl = s.slide() orelse return;
     const d = dragOf(s);
+    if (!d.started) {
+        if (screenDist(d, x, y) < start_px) return;
+        d.started = true;
+        s.bg_open = false;
+    }
     const p = s.view.toSlide(x, y);
     d.marquee = geom.clampBox(geom.normBox(d.start, p), s.doc.canvas_w, s.doc.canvas_h);
     s.scratch.clearRetainingCapacity();
     ops.idsInBox(s.a, sl, d.marquee, &s.scratch) catch return;
+    // Locked elements are left out of a marquee, as in Figma.
+    var n: usize = 0;
+    for (s.scratch.items) |id| {
+        const e = sl.find(id) orelse continue;
+        if (e.locked) continue;
+        s.scratch.items[n] = id;
+        n += 1;
+    }
+    s.scratch.items.len = n;
     if (d.marquee_add) {
         for (d.base.items) |id| {
             if (std.mem.indexOfScalar(u32, s.scratch.items, id) == null) s.scratch.append(s.a, id) catch {};

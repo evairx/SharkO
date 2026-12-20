@@ -43,6 +43,12 @@ pub fn setOpacity(slide: *Slide, ids: Ids, opacity: f32) void {
     }
 }
 
+pub fn setLocked(slide: *Slide, ids: Ids, locked: bool) void {
+    for (slide.elements.items) |*e| {
+        if (inIds(ids, e.id)) e.locked = locked;
+    }
+}
+
 pub fn normalizeAngle(deg: f32) f32 {
     var r = @mod(deg, 360);
     if (r > 180) r -= 360;

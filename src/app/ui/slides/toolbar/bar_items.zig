@@ -194,6 +194,10 @@ fn draw(g: *G, s: *SlidesState, b: *BarState, it: bar.Item, x: f32, y: f32) void
             _ = wd.numField(g, b, hid(.table_minus, 0), hid(.table_count, 0), hid(.table_plus, 0), wd.fmtInt(&buf, @floatFromInt(b.table_count)), x + theme.btn + 2, y);
         },
         .table_bg => wd.swatch(g, b, hid(.table_bg, 0), x + 4, y + theme.btn / 2, theme.swatch, .{ .solid = actions.cellFill(s) }),
+        .slide_bg => bgGroup(g, b, .slide_bg, x, y, actions.slideFill(s)),
+        .slide_image => btn(g, b, .slide_image, .photo, x, y, actions.slideImage(s)),
+        .slide_all => btn(g, b, .slide_all, .stack, x, y, false),
+        .lock => btn(g, b, .lock, if (actions.lockedNow(s)) .lock else .lock_open, x, y, actions.lockedNow(s)),
         else => {},
     }
 }

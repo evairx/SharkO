@@ -42,7 +42,7 @@ fn hide(b: *BarState) void {
 fn refresh(s: *SlidesState, b: *BarState) void {
     const kind = bar.kindOf(s);
     if (kind == .none or dragging(s)) return hide(b);
-    const el = s.sel.items[0];
+    const el: u32 = if (kind == .slide) 0 else s.sel.items[0];
     const cell = s.editing != null and s.editing.?.cell != null;
     const was_hidden = !b.shown;
     const el_changed = el != b.el;

@@ -16,6 +16,9 @@ pub const InputState = struct {
     mouse: [2]f32 = .{ 0, 0 },
     drag: Drag = .{},
     pastes: u32 = 0,
+    /// The Windows clipboard's sequence number when the app copied its own
+    /// elements: once another app copies something, Ctrl+V pastes that.
+    copy_seq: u32 = 0,
 
     pub fn init(self: *InputState, a: std.mem.Allocator) !void {
         self.* = .{ .a = a };
@@ -77,4 +80,5 @@ test {
     _ = @import("input/snap.zig");
     _ = @import("input/keys.zig");
     _ = @import("input/pick.zig");
+    _ = @import("input/clip.zig");
 }

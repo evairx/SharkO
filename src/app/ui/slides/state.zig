@@ -61,6 +61,9 @@ pub const SlidesState = struct {
     current: usize = 0,
     sel: std.ArrayListUnmanaged(u32) = .{},
     editing: ?TextFocus = null,
+    /// The slide's background is the subject (a click on the empty slide or
+    /// the Fondo button): the floating bar shows the background controls.
+    bg_open: bool = false,
     hist: deck.history.History = undefined,
     revision: u64 = 0,
     dirty: bool = false,
@@ -112,6 +115,7 @@ pub const SlidesState = struct {
         self.current = 0;
         self.sel.clearRetainingCapacity();
         self.editing = null;
+        self.bg_open = false;
         self.hist.clear();
         self.dirty = false;
         self.revision +%= 1;
@@ -217,6 +221,7 @@ pub const SlidesState = struct {
         self.current = next;
         self.sel.clearRetainingCapacity();
         self.editing = null;
+        self.bg_open = false;
         self.selectionChanged();
     }
 
@@ -264,6 +269,7 @@ pub const SlidesState = struct {
     }
 
     pub fn selectionChanged(self: *SlidesState) void {
+        if (self.sel.items.len > 0) self.bg_open = false;
         toolbar.sync(self);
         self.touch();
     }

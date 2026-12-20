@@ -165,7 +165,9 @@ const deck_tools_text =
     \\- Every slide is 1280 x 720 units. The origin is the top-left corner, x grows to the right and y grows down. Slide numbers are 1-based. Keep elements inside the slide with a margin of at least 40 units and do not overlap them unless that is intended.
     \\- Colors are hex strings such as #1E88C8.
     \\- A new text box hugs its text: its width is the longest line, so a short title gets a narrow box. w in add_text is the widest it may grow; a longer text wraps at w and the box grows in height. Sizes: titles 44 to 60, body 24 to 32, never below 18. Giving w in update_element fixes that width.
-    \\- Keep text readable: strong contrast against the background (change it with set_slide_background).
+    \\- Keep text readable: strong contrast against the background.
+    \\- Slide backgrounds: use set_slide_background (a color, a two-color gradient with color2, or a picture with image_path or image_data_url; all_slides for every slide). Never add a full-slide rectangle or picture to fake a background.
+    \\- Locked elements ("locked":true in get_deck) were locked on purpose, like in Figma: leave them as they are. Unlock one (update_element with locked false) only when the user asks to unlock it or to change it, and say that you unlocked it. Lock an element (locked true) when the user asks.
     \\- For icons and illustrations use add_svg with simple inline SVG markup that has a viewBox and uses currentColor for fill or stroke, so the color field recolors it.
     \\- To change an element, use update_element with its id; only the fields you give change. To remove one, use delete_element.
     \\- When a tool answers with ok:false, read the error, fix the arguments and try again.

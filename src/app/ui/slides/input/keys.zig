@@ -8,6 +8,7 @@ const text_layout = @import("../text_layout.zig");
 const place = @import("../text_edit/place.zig");
 const geom = @import("geom.zig");
 const bar = @import("../toolbar/actions.zig");
+const clip = @import("clip.zig");
 
 const SlidesState = state.SlidesState;
 const KeyEvent = motor.window.KeyEvent;
@@ -36,6 +37,7 @@ pub const Action = union(enum) {
     slide: i8,
     cycle: i8,
     style: u8,
+    lock,
 };
 
 pub fn map(k: KeyEvent) Action {
@@ -52,6 +54,7 @@ pub fn map(k: KeyEvent) Action {
             'B' => .{ .style = 0 },
             'I' => .{ .style = 1 },
             'U' => .{ .style = 2 },
+            'L' => if (k.shift) .lock else .none,
             vk_close => .{ .order = if (k.shift) .front else .forward },
             vk_open => .{ .order = if (k.shift) .back else .backward },
             else => .none,
@@ -91,7 +94,10 @@ pub fn run(s: *SlidesState, act: Action) bool {
         .paste => paste(s),
         .duplicate => duplicate(s),
         .select_all => selectAll(s),
-        .clear => s.clearSelection(),
+        .clear => {
+            s.bg_open = false;
+            s.clearSelection();
+        },
         .edit => beginEdit(s),
         .order => |o| reorder(s, o),
         .slide => |d| {
@@ -100,6 +106,7 @@ pub fn run(s: *SlidesState, act: Action) bool {
             s.goTo(@intCast(next));
         },
         .cycle => |d| cycle(s, d),
+        .lock => bar.toggleLock(s),
         .style => |i| switch (i) {
             0 => bar.onBold(s),
             1 => bar.onItalic(s),
@@ -109,12 +116,25 @@ pub fn run(s: *SlidesState, act: Action) bool {
     return true;
 }
 
+/// Deletes the selected elements that are not locked (locked ones stay, as
+/// in Figma, until they are unlocked).
 fn deleteSelection(s: *SlidesState) void {
     const sl = s.slide() orelse return;
     if (s.sel.items.len == 0) return;
+    s.scratch.clearRetainingCapacity();
+    for (s.sel.items) |id| {
+        const e = sl.find(id) orelse continue;
+        if (!e.locked) s.scratch.append(s.a, id) catch return;
+    }
+    if (s.scratch.items.len == 0) return;
     s.record(state.editKey("delete", 0));
-    ops.removeIds(s.a, sl, s.sel.items);
-    s.sel.clearRetainingCapacity();
+    ops.removeIds(s.a, sl, s.scratch.items);
+    var i: usize = 0;
+    while (i < s.sel.items.len) {
+        if (sl.find(s.sel.items[i]) == null) {
+            _ = s.sel.orderedRemove(i);
+        } else i += 1;
+    }
     s.changed();
 }
 
@@ -142,12 +162,16 @@ fn copy(s: *SlidesState) void {
         return;
     };
     s.pointer.pastes = 0;
+    s.pointer.copy_seq = w.clipboardSequence();
 }
 
 fn paste(s: *SlidesState) void {
     const sl = s.slide() orelse return;
     s.scratch.clearRetainingCapacity();
-    if (s.clipboard.items.len > 0) {
+    // The app's own copied elements, unless another app copied something
+    // since (a picture from the browser, SVG code, text...).
+    const fresh = s.clipboard.items.len > 0 and w.clipboardSequence() == s.pointer.copy_seq;
+    if (fresh) {
         s.pointer.pastes += 1;
         const off = 16 * @as(f32, @floatFromInt(s.pointer.pastes));
         s.record(state.editKey("paste", 0));
@@ -156,19 +180,15 @@ fn paste(s: *SlidesState) void {
         s.changed();
         return;
     }
-    const text = w.getClipboardUtf8(s.a) orelse return;
-    defer s.a.free(text);
-    const clean = stripCarriage(text);
-    if (clean.len == 0) return;
-    s.record(state.editKey("paste", 0));
-    const id = ops.addText(s.a, sl, 80, 80, 480, clean, .{}) catch return;
-    if (id == 0) return;
-    if (sl.find(id)) |e| {
-        e.body.text.auto_width = true;
-        text_layout.fit(s, e);
+    if (clip.pasteSystem(s)) return;
+    if (s.clipboard.items.len > 0) {
+        s.pointer.pastes += 1;
+        const off = 16 * @as(f32, @floatFromInt(s.pointer.pastes));
+        s.record(state.editKey("paste", 0));
+        ops.pasteElements(s.a, sl, s.clipboard.items, off, off, &s.scratch) catch return;
+        s.selectMany(s.scratch.items);
+        s.changed();
     }
-    s.selectOnly(id);
-    s.changed();
 }
 
 pub fn stripCarriage(text: []u8) []u8 {
@@ -245,6 +265,8 @@ test "key mapping covers the shortcuts" {
     try t.expect(map(.{ .vk = vk_close, .ctrl = true }).order == .forward);
     try t.expect(map(.{ .vk = vk_open, .ctrl = true, .shift = true }).order == .back);
     try t.expect(map(.{ .vk = 'Q' }) == .none);
+    try t.expect(map(.{ .vk = 'L', .ctrl = true, .shift = true }) == .lock);
+    try t.expect(map(.{ .vk = 'L', .ctrl = true }) == .none);
 }
 
 test "arrows nudge by one or ten" {
