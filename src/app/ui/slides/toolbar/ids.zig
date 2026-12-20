@@ -79,6 +79,10 @@ pub const Id = enum(u8) {
     stop_del,
     stop_done,
     cell_del,
+    qr_body,
+    qr_bg,
+    qr_frame,
+    qr_ball,
 };
 
 pub fn hid(id: Id, i: usize) u32 {

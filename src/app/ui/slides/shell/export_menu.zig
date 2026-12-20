@@ -127,6 +127,7 @@ fn onToggle(ctx: ?*anyopaque) void {
     m.keep = true;
     s.frame.insert.shapes_open.set(false);
     s.frame.layers.open.set(false);
+    s.frame.qr.open.set(false);
     m.open.set(!m.open.get());
 }
 

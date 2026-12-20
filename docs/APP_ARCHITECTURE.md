@@ -464,7 +464,18 @@ src/app/
                           arrows/click go forward, only the bar's X or Esc leave), undo/redo
                           and Exportar. Its menus
                           live in a layer over the window (`Anchor.below_in`). The bottom bar
-                          keeps only text, shapes and image.
+                          keeps only text, shapes, image and QR.
+                          QR (`shell/qr.zig`, Tabler qrcode icon): a menu over the bar with one
+                          field (link, email, phone or text, told apart as typed by
+                          `motor.qr.content`; a chip shows the kind), module, eye frame and eye
+                          center shapes, colors through the same picker (`shell/qr_color.zig`,
+                          `SlidesState.qrbar`, gradient on the modules), no background, eyes in
+                          the body's color, and mirrored eyes. Drawn by our own encoder and
+                          styles (`motor.qr`, no internet); the first text puts a 300 px SVG
+                          element on the slide and every change after that redraws it (typing
+                          merges into one undo step). The SVG keeps settings and text in a
+                          `<!--sharko-qr:1;...-->` comment, so the menu opened on a selected QR
+                          edits it.
                           Background: only from the Fondo button (a click on the empty slide
                           shows no bar; `bg_open` stays false).
                           Lock: the bar's lock button or Ctrl+Shift+L; a locked element can be
@@ -529,6 +540,11 @@ src/                  The whole application: the Zig UI and rendering engine (im
   cpubackend.zig      Amortized DIB, damage diff, partial clip splitting, GDI blit
   d3d11_backend.zig   CPU-first Direct3D 11 backend; shaders embedded as bytecode by the build
   svg.zig             Pure-Zig SVG parser (paths, arcs, shapes, currentColor) and AA CPU rasterizer
+  qr.zig, qr/         QR codes from the public standard (ISO/IEC 18004): encode.zig (byte mode,
+                      versions 1 to 40, four levels, Reed-Solomon, masks; matches a reference
+                      library module for module), style.zig (our module and eye shapes, colors,
+                      gradient as bands of solid color, mirrored eyes, icons, the settings
+                      comment), content.zig (link, email, phone, Wi-Fi... and the scheme each gets)
   media.zig           Inline/file/base64/HTTPS loader (winhttp.dll) and GDI+ image decoder (gdiplus.dll)
   ui/
     ui.zig            Public chained API (div, textNode, textStore, button, svg, image, inputText, stores, window)

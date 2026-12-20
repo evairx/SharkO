@@ -21,6 +21,8 @@ const layers = @import("shell/layers.zig");
 const present = @import("shell/present.zig");
 const top = @import("shell/top.zig");
 const background = @import("shell/background.zig");
+const qr = @import("shell/qr.zig");
+const qr_color = @import("shell/qr_color.zig");
 const SlidesState = state.SlidesState;
 const AppState = app_state.AppState;
 
@@ -34,6 +36,8 @@ pub const ShellState = struct {
     export_menu: export_menu.ExportMenu = .{},
     layers: layers.Layers = .{},
     background: background.Background = .{},
+    qr: qr.Qr = .{},
+    qr_color: qr_color.QrColor = .{},
     present: present.Present = .{},
     seen_current: usize = std.math.maxInt(usize),
     seen_len: usize = std.math.maxInt(usize),
@@ -51,6 +55,8 @@ pub const ShellState = struct {
         self.export_menu.init(a);
         self.layers.init(a);
         self.background.init(a);
+        self.qr.init(a);
+        self.qr_color.init(a);
         self.present.init(a);
     }
 
@@ -60,6 +66,8 @@ pub const ShellState = struct {
         if (self.files.started) files.flush(s);
         self.files.deinit();
         self.present.deinit();
+        self.qr_color.deinit();
+        self.qr.deinit(self.a);
         self.background.deinit();
         self.layers.deinit();
         self.export_menu.deinit();
@@ -85,9 +93,12 @@ pub fn build(a: std.mem.Allocator, app: *AppState) !*ui.Element {
     _ = area.relative().wFull().flexGrow(0).flexShrink(1).minH(ui.px(0)).children(&.{
         canvas,
         try insert.buildShapes(a, s),
+        try qr.buildMenu(a, s),
+        try qr_color.build(a, s),
     });
     try ui.heightStore(a, area, &s.frame.group.height);
     s.frame.insert.anchor.area = area;
+    s.frame.qr.anchor.area = area;
     const stage = try ui.div(a);
     _ = stage.relative().flex1().hFull().minW(ui.px(0)).flexCol().justifyCenter().children(&.{
         area,
@@ -149,6 +160,8 @@ pub fn closeMenus(s: *SlidesState) bool {
     if (s.frame.export_menu.close()) any = true;
     if (s.frame.layers.close()) any = true;
     if (background.close(s)) any = true;
+    if (s.frame.qr.close()) any = true;
+    if (qr_color.close(s)) any = true;
     return any;
 }
 
@@ -159,6 +172,8 @@ pub fn tick(app: *AppState, now_ns: i64) void {
     tip_mod.tick(s, now_ns);
     sh.group.tick(s);
     sh.insert.anchor.tick();
+    sh.qr.anchor.tick();
+    qr_color.tick(s);
     sh.export_menu.anchor.tick();
     layers.tick(s);
     background.tick(s);
@@ -185,4 +200,5 @@ test {
     _ = @import("shell/present.zig");
     _ = @import("shell/background.zig");
     _ = @import("shell/anchor.zig");
+    _ = @import("shell/qr.zig");
 }

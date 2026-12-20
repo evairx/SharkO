@@ -158,6 +158,7 @@ fn onToggle(ctx: ?*anyopaque) void {
     const l = &s.frame.layers;
     l.keep = true;
     s.frame.insert.shapes_open.set(false);
+    s.frame.qr.open.set(false);
     s.frame.export_menu.open.set(false);
     l.scroll = 0;
     l.open.set(!l.open.get());

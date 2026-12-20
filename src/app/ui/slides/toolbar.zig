@@ -136,6 +136,14 @@ pub fn pointer(s: *SlidesState, kind: ui.TextPointerKind, x: f32, y: f32, shift:
         s.touch();
         return true;
     }
+    // So does the QR menu's.
+    if (kind == .down and s.qrbar.inited and s.qrbar.picker.eyedrop) {
+        if (input.sample(s, x, y)) |c| picker.pick(s, &s.qrbar, c);
+        s.qrbar.picker.eyedrop = false;
+        s.frame.qr.keep = true;
+        s.touch();
+        return true;
+    }
     if (kind == .down) s.bar.own_press_ns = s.bar.now;
     if (!s.bar.shown) return false;
     const used = input.pointer(s, &s.bar, kind, x, y, shift);
@@ -160,6 +168,18 @@ pub fn key(s: *SlidesState, k: motor.window.KeyEvent) bool {
         s.touch();
         return true;
     }
+    const qb = &s.qrbar;
+    if (qb.inited and qb.field.active()) {
+        qb.now = b.now;
+        if (fields.key(s, qb, k)) {
+            s.touch();
+            return true;
+        }
+    }
+    if (k.vk == w.VK_ESCAPE and qb.inited and input.escape(qb)) {
+        s.touch();
+        return true;
+    }
     if (fields.key(s, b, k)) {
         s.touch();
         return true;
@@ -181,6 +201,13 @@ pub fn char(s: *SlidesState, cp: u21) bool {
             return true;
         }
     }
+    if (s.qrbar.inited and s.qrbar.field.active()) {
+        s.qrbar.now = s.bar.now;
+        if (fields.char(s, &s.qrbar, cp)) {
+            s.touch();
+            return true;
+        }
+    }
     if (!fields.char(s, &s.bar, cp)) return false;
     s.touch();
     return true;
@@ -198,6 +225,7 @@ pub fn blur(s: *SlidesState) void {
     input.release(s, &s.bar);
     fields.commit(s, &s.bar);
     if (s.bgbar.inited) fields.commit(s, &s.bgbar);
+    if (s.qrbar.inited) fields.commit(s, &s.qrbar);
     tip.hide(&s.bar);
 }
 

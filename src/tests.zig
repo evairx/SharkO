@@ -10,4 +10,5 @@ comptime {
     _ = @import("window/pacing.zig");
     _ = @import("tests/deck_test.zig");
     _ = @import("svg/raster.zig");
+    _ = @import("qr.zig");
 }
