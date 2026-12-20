@@ -184,6 +184,11 @@ pub fn olderCount(count: usize) usize {
     return if (count > keep_groups + 1) count - keep_groups else 0;
 }
 
+/// "5 pasos" / "1 paso": a finished turn folds all its steps behind this.
+pub fn stepsLabel(buf: []u8, n: usize) []const u8 {
+    return std.fmt.bufPrint(buf, "{d} {s}", .{ n, if (n == 1) "paso" else "pasos" }) catch "Pasos";
+}
+
 /// "13 pasos anteriores" / "1 paso anterior".
 pub fn olderLabel(buf: []u8, n: usize) []const u8 {
     return std.fmt.bufPrint(buf, "{d} {s}", .{ n, if (n == 1) "paso anterior" else "pasos anteriores" }) catch "Pasos anteriores";
@@ -277,4 +282,6 @@ test "long turns fold their older steps and keep the last three" {
     var buf: [40]u8 = undefined;
     try testing.expectEqualStrings("13 pasos anteriores", olderLabel(&buf, 13));
     try testing.expectEqualStrings("1 paso anterior", olderLabel(&buf, 1));
+    try testing.expectEqualStrings("5 pasos", stepsLabel(&buf, 5));
+    try testing.expectEqualStrings("1 paso", stepsLabel(&buf, 1));
 }

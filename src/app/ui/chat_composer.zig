@@ -14,6 +14,8 @@ const chat = @import("chat.zig");
 const codex_chat = @import("codex_chat.zig");
 const cmdc_chat = @import("cmdc_chat.zig");
 const fx = @import("fx.zig");
+const chat_resize = @import("chat_resize.zig");
+const topbar = @import("topbar.zig");
 const ui = motor.ui;
 const AppState = app_state.AppState;
 
@@ -34,10 +36,11 @@ const idle_fg: u32 = 0xFF5A7F9C;
 const ready_bg: u32 = 0xFFE6F4FB;
 const ready_hover_bg: u32 = 0xFFFFFFFF;
 const ready_fg: u32 = 0xFF041524;
-/// While the agent works: a darker blue disc with a white square, and a
-/// light arc running round its border (developer, 2026-12-20).
-const stop_bg: u32 = 0xFF0C4470;
-const stop_hover_bg: u32 = 0xFF125488;
+/// While the agent works: a darker blue disc, a little see-through, with a
+/// big white square and a light arc running round its border (developer,
+/// 2026-12-20).
+const stop_bg: u32 = 0xB80C4470;
+const stop_hover_bg: u32 = 0xCC125488;
 const stop_fg: u32 = 0xFFFFFFFF;
 const ring_pad: f32 = 3;
 const ring_thick: f32 = 2;
@@ -49,9 +52,9 @@ const plus_svg =
 const arrow_up_svg =
     \\<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5l0 14" /><path d="M18 11l-6 -6" /><path d="M6 11l6 -6" /></svg>
 ;
-/// Tabler's player-stop-filled, a little smaller (Codex's stop square).
+/// Tabler's player-stop-filled, full size so the square reads at a glance.
 const stop_svg =
-    \\<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M16 6h-8a2 2 0 0 0 -2 2v8a2 2 0 0 0 2 2h8a2 2 0 0 0 2 -2v-8a2 2 0 0 0 -2 -2z" /></svg>
+    \\<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M17 4h-10a3 3 0 0 0 -3 3v10a3 3 0 0 0 3 3h10a3 3 0 0 0 3 -3v-10a3 3 0 0 0 -3 -3z" /></svg>
 ;
 
 const state_cfg = motion.SpringConfig.of(0.26, 0);
@@ -73,6 +76,10 @@ const Send = struct {
     primed: bool = false,
     /// The arc round the stop button shows while the agent works.
     ring_on: ui.Store(bool),
+    /// The box's fill: its own navy, or the top bar's darker navy while the
+    /// chat fills the window.
+    box: ui.Store(ui.Motion),
+    box_glass: f32 = -1,
 };
 
 var send: ?*Send = null;
@@ -150,7 +157,14 @@ fn stepFn(raw: *anyopaque, dt: f32, _: i64) bool {
     s.scale.to(if (pressed) 0.86 else if (hovered) 1.08 else 1);
     s.hover.to(if (hovered) 1 else 0);
 
-    var moving = s.ready.step(dt);
+    const g = chat_resize.glassAmount();
+    const box_moving = g != s.box_glass;
+    if (box_moving) {
+        s.box_glass = g;
+        s.box.set(.{ .bg = mix(box_bg, topbar.pill_bg, g) });
+    }
+
+    var moving = s.ready.step(dt) or box_moving;
     moving = s.working.step(dt) or moving;
     moving = s.hover.step(dt) or moving;
     moving = s.scale.step(dt) or moving;
@@ -213,6 +227,7 @@ pub fn build(a: std.mem.Allocator, state: *AppState, chips_row: *ui.Element, inp
         .arrow = ui.stores(ui.Motion, a, .{}),
         .stop = ui.stores(ui.Motion, a, .{ .opacity = 0, .scale = 0.55 }),
         .ring_on = ui.stores(bool, a, false),
+        .box = ui.stores(ui.Motion, a, .{ .bg = ui.rgba(box_bg) }),
     };
 
     const glyphs = try ui.div(a);
@@ -231,7 +246,7 @@ pub fn build(a: std.mem.Allocator, state: *AppState, chips_row: *ui.Element, inp
 
     const ring = try ui.canvas(a);
     _ = ring.absolute().left(-ring_pad).top(-ring_pad).w(ui.px(button_size + 2 * ring_pad)).h(ui.px(button_size + 2 * ring_pad))
-        .with(.{ .pointer = false })
+        .passThrough()
         .paintCanvas(paintRing, s, true);
     try ui.displayStore(a, ring, &s.ring_on, .block, .none);
     const btn_slot = try ui.div(a);
@@ -247,6 +262,7 @@ pub fn build(a: std.mem.Allocator, state: *AppState, chips_row: *ui.Element, inp
         .with(.{ .shadow = .{ .offset_x = 0, .offset_y = 10, .blur = 30, .spread = -8, .color = .{ .r = 0, .g = 0.02, .b = 0.06, .a = 0.45 } } })
         .focus_within_of(&.{.{ .border = ui.border(1, box_focus_border) }})
         .children(&.{ chips_row, input, row });
+    try ui.motionStore(a, box, &s.box);
     return box;
 }
 

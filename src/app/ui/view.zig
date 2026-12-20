@@ -389,11 +389,19 @@ pub fn buildWorkspaceView(a: std.mem.Allocator, state: *AppState) !*ui.Element {
 
     // Two backings under the chat: its solid color, and the frosted glass it
     // turns into when pulled to the whole window (the slide shows through,
-    // blurred, under the color at 20%).
-    const backing_glass = try ui.div(a);
-    _ = backing_glass.absolute().inset(0).bgColor(ui.rgba(chat_resize.glass_tint))
+    // blurred, under the darker color).
+    // The glass covers the chat's column only (its message box's width), so
+    // the ocean and its sharks show clear on each side (developer,
+    // 2026-12-20).
+    const glass_pane = try ui.div(a);
+    _ = glass_pane.wFull().maxW(ui.px(chat_content_max + 2 * chat_footer_side)).hFull()
+        .bgColor(ui.rgba(chat_resize.glass_tint))
         .with(.{ .glass = .{ .blur = chat_resize.glass_blur, .specular = chat_resize.glass_specular, .frost = chat_resize.glass_frost } })
         .with(.{ .pointer = false });
+    const backing_glass = try ui.div(a);
+    _ = backing_glass.absolute().inset(0).flex().justifyCenter().passThrough()
+        .with(.{ .pointer = false })
+        .children(&.{glass_pane});
     const backing_solid = try ui.div(a);
     _ = backing_solid.absolute().inset(0).bgColor(ui.rgba(chat_sidebar_bg)).with(.{ .pointer = false })
         .with(.{ .shadow = .{ .offset_x = -6, .offset_y = 0, .blur = 24, .spread = -4, .color = .{ .r = 0, .g = 0.02, .b = 0.05, .a = 0.3 } } });
@@ -414,8 +422,15 @@ pub fn buildWorkspaceView(a: std.mem.Allocator, state: *AppState) !*ui.Element {
     const sidebar_slot = try panel_anim.slot(a, &state.top_bar.chat_panel, sidebar, chat_resize.default_w, false, state.top_bar.chat_shown.get(), .{ .f = topbar.TopBar.closeChat, .ctx = &state.top_bar });
     try chat_fx.attachPanel(a, &state.top_bar.chat_panel, chat_footer);
 
+    // The modes share one layer that fades out under the glass chat, so only
+    // the ocean is behind it at the whole window.
+    const modes = try ui.div(a);
+    _ = modes.relative().flex1().hFull().minW(ui.px(0)).flex()
+        .children(&.{ editor, doc_view, board_view });
+    try chat_resize.attachModes(a, modes);
+
     _ = body.relative().wFull().flex1().minH(ui.px(0)).flex()
-        .children(&.{ editor, doc_view, board_view, sidebar_slot });
+        .children(&.{ modes, sidebar_slot });
 
     const view = try ui.div(a);
     _ = view.absolute().left(0).top(0).wFull().hFull().flexCol()
