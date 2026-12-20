@@ -232,12 +232,15 @@ src/app/
                       copy and undo under it: that row takes room only while it shows (its height
                       follows `Message.reveal`, a critically damped spring), so the reply below
                       glides down when it opens and back up when it hides. The agent's turn on
-                      the left reads like the Codex CLI's: its steps in order (`Message.steps`:
-                      notes it wrote before its tool calls, one row per tool call with a Tabler
-                      icon and a Spanish label from `agent_actions.zig`, shimmering while it
-                      runs and red with an X when it failed, and its plan with a circle, a dot or
-                      a check per item), then "Trabajó durante N s" with a thin line, then the
-                      answer, with copy, regenerate and the time under it. While it works the
+                      the left reads like the Codex CLI's: "Trabajó durante N s" with a thin
+                      line on top of the turn (it rises in on `Message.worked_in` when the turn
+                      ends, so the turn glides down under it), then its steps in order
+                      (`Message.steps`: notes it wrote before its tool calls, one row per tool
+                      call with a Tabler icon and a Spanish label from `agent_actions.zig`,
+                      shimmering while it runs and red with an X when it failed, and its plan
+                      with a circle, a dot or a check per item; question steps are kept but not
+                      drawn, the question card shows them), then the answer, with copy,
+                      regenerate and the time under it. While it works the
                       shimmering status sits last ("Pensando", "Editando" or the heading of the
                       model's reasoning summary) with the seconds since the turn started. Steps
                       are agent-agnostic data in `chat_log.zig`, so other agents fill the same
@@ -536,7 +539,9 @@ the slide editor built); on Documento and Planificación Codex stays a plain cha
 - **Edits.** `codex_deck_exec.Exec` runs one batch on `SlidesState`: the first mutating call records
   one undo snapshot (`SlidesState.record(0)`), edits go through `motor.deck.ops`, and the end of the
   batch calls `SlidesState.changed()` once (dirty flag, autosave, toolbar and strip sync, repaint). So
-  Ctrl+Z undoes a whole batch. Text boxes are refit with `text_layout.fitHeight`; images go to
+  Ctrl+Z undoes a whole batch. Text boxes are refit with `text_layout.fit` (a new box is auto width:
+  it hugs its longest line up to `w`, `Text.auto_width`; dragging its width or giving `w` in
+  `update_element` fixes the width); images go to
   `data\decks.db` through `store.putAsset` like the file picker.
 - **Questions.** `request_user_input` is the Codex CLI's question tool (same name and schema,
   up to five options; `src/app/ask.zig`, Apache-2.0 notice in `third_party/openai-codex/`), offered
@@ -547,7 +552,8 @@ the slide editor built); on Documento and Planificación Codex stays a plain cha
   `codex_chat.pump` takes a copy (`Ask.take`), shows it in `ui/agent_questions.zig` and opens the
   chat; the answer comes back with `Ask.complete` as the Codex CLI's result
   (`{"answers":{"<id>":{"answers":["<label>" | "user_note: <text>"]}}}`, empty lists when skipped)
-  and the step becomes "Preguntó «…» · Respondiste «…»". `stopTurn` calls `Ask.abort` and the card
+  and the step becomes "Preguntó «…» · Respondiste «…»" (kept in `Message.steps`, not drawn in the
+  chat list). `stopTurn` calls `Ask.abort` and the card
   leaves. A turn whose user message carries a `<selected_elements>` block never asks (the tool
   answers with an error) and may change only those existing elements: `Exec.scope`, filled by
   `chat_refs.turnScope`, makes `update_element`, `delete_element` and `reorder_element` refuse any
