@@ -374,6 +374,12 @@ fn sameName(entry: []const u16, name: []const u8) bool {
     return true;
 }
 
+pub const Next = union(enum) {
+    line: []const u8,
+    idle,
+    end,
+};
+
 pub const Lines = struct {
     handle: ?HANDLE,
     process: HANDLE,
@@ -391,22 +397,36 @@ pub const Lines = struct {
 
     pub fn next(self: *Lines, a: std.mem.Allocator) ?[]const u8 {
         while (true) {
-            if (std.mem.indexOfScalarPos(u8, self.pending.items, self.start, '\n')) |end| {
-                const line = self.pending.items[self.start..end];
-                self.start = end + 1;
-                return trimCarriage(line);
+            switch (self.poll(a, null)) {
+                .line => |line| return line,
+                .end => return null,
+                .idle => {},
             }
-            if (self.eof) {
-                if (self.start >= self.pending.items.len) return null;
-                const line = self.pending.items[self.start..];
-                self.start = self.pending.items.len;
-                return trimCarriage(line);
-            }
-            self.fill(a);
         }
     }
 
-    fn fill(self: *Lines, a: std.mem.Allocator) void {
+    /// The next whole line, the end of the output, or `.idle` once nothing
+    /// came for `idle_ns` (a line started but not ended stays pending).
+    pub fn poll(self: *Lines, a: std.mem.Allocator, idle_ns: ?u64) Next {
+        while (true) {
+            if (std.mem.indexOfScalarPos(u8, self.pending.items, self.start, '\n')) |end| {
+                const line = self.pending.items[self.start..end];
+                self.start = end + 1;
+                return .{ .line = trimCarriage(line) };
+            }
+            if (self.eof) {
+                if (self.start >= self.pending.items.len) return .end;
+                const line = self.pending.items[self.start..];
+                self.start = self.pending.items.len;
+                return .{ .line = trimCarriage(line) };
+            }
+            if (!self.fill(a, idle_ns)) return .idle;
+        }
+    }
+
+    /// Reads what the pipe has, waiting for it. False when `idle_ns` passed
+    /// with nothing to read.
+    fn fill(self: *Lines, a: std.mem.Allocator, idle_ns: ?u64) bool {
         if (self.start > 0) {
             const rest = self.pending.items.len - self.start;
             std.mem.copyForwards(u8, self.pending.items[0..rest], self.pending.items[self.start..]);
@@ -416,24 +436,29 @@ pub const Lines = struct {
         if (self.pending.items.len >= max_pending) self.pending.clearRetainingCapacity();
         const handle = self.handle orelse {
             self.eof = true;
-            return;
+            return true;
         };
+        var waited: u64 = 0;
         while (true) {
             const exited = w.WaitForSingleObject(self.process, 0) == 0;
             var available: u32 = 0;
             if (PeekNamedPipe(handle, null, 0, null, &available, null) == 0) {
                 self.eof = true;
-                return;
+                return true;
             }
             if (available > 0) {
                 self.read(a, handle, @min(@as(usize, available), chunk));
-                return;
+                return true;
             }
             if (exited) {
                 self.eof = true;
-                return;
+                return true;
+            }
+            if (idle_ns) |limit| {
+                if (waited >= limit) return false;
             }
             std.time.sleep(poll_ns);
+            waited += poll_ns;
         }
     }
 

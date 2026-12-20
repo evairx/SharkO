@@ -33,6 +33,9 @@ pub const Live = struct {
     revs: std.ArrayListUnmanaged(u32) = .{},
     heading: [codex.max_heading]u8 = undefined,
     heading_len: usize = 0,
+    /// The status shows under text already written (the agent went quiet
+    /// to work): how much text there was then. New text takes it away.
+    pause_at: ?usize = null,
 
     pub fn init(a: std.mem.Allocator) Live {
         return .{ .a = a };
@@ -74,6 +77,7 @@ pub fn start(state: *AppState) void {
     l.active = true;
     l.revs.clearRetainingCapacity();
     l.heading_len = 0;
+    l.pause_at = null;
     l.gen = state.codex_ui.engine.reply_gen;
     l.clock.reset();
     l.turn_started_ns = w.clockNow();
@@ -90,6 +94,18 @@ pub fn setStatus(state: *AppState, label: []const u8) void {
     l.status_on = true;
 }
 
+/// The agent went quiet after writing some text (it is preparing its next
+/// step): the status shows under that text until more text arrives, and the
+/// text keeps being typed in meanwhile.
+pub fn pauseStatus(state: *AppState, label: []const u8) void {
+    const l = live(state);
+    if (l.received.items.len == 0) return setStatus(state, label);
+    if (!l.status_on) l.started_ns = w.clockNow();
+    l.status.setLabel(label);
+    l.status_on = true;
+    l.pause_at = l.received.items.len;
+}
+
 pub fn showText(state: *AppState, text: []const u8) void {
     const l = live(state);
     l.status_on = false;
@@ -100,6 +116,7 @@ pub fn finish(state: *AppState, text: ?[]const u8) void {
     const l = live(state);
     const was_active = l.active;
     l.status_on = false;
+    l.pause_at = null;
     if (text) |t| chat.replaceLastChat(state, t);
     if (was_active) {
         if (state.chat_log.last()) |m| {
@@ -123,6 +140,7 @@ pub fn finish(state: *AppState, text: ?[]const u8) void {
 pub fn drop(state: *AppState) void {
     const l = live(state);
     l.status_on = false;
+    l.pause_at = null;
     l.active = false;
     l.received.clearRetainingCapacity();
     setLive(state, false);
@@ -192,6 +210,7 @@ pub fn sync(state: *AppState) void {
         l.received.clearRetainingCapacity();
         l.shown = 0;
         l.shown_bytes = 0;
+        l.pause_at = null;
         m.setText(state.a, "");
     }
     if (e.reply.items.len > l.received.items.len) l.received.appendSlice(l.a, e.reply.items[l.received.items.len..]) catch {};
@@ -211,8 +230,15 @@ pub fn frame(state: *AppState) void {
     if (!l.active) return;
     const now = w.clockNow();
     const dt = l.clock.tick(now);
-    if (l.status_on and l.received.items.len > 0) l.status_on = false;
-    if (l.status_on) return;
+    if (l.status_on and l.received.items.len > 0) {
+        if (l.pause_at) |at| {
+            if (l.received.items.len > at) {
+                l.status_on = false;
+                l.pause_at = null;
+            }
+        } else l.status_on = false;
+    }
+    if (l.status_on and l.pause_at == null) return;
     const total = l.received.items.len;
     if (l.shown_bytes < total) {
         l.shown = status_mod.revealStep(l.shown, @floatFromInt(total), dt);

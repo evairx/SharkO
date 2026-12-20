@@ -65,7 +65,18 @@ fn log(state: *AppState, label: []const u8, text: []const u8) void {
 
 fn logTurn(state: *AppState, with_slides: bool) void {
     log(state, "modelo: ", cmdc.model);
+    log(state, "esfuerzo de razonamiento: ", cmdc.effort);
     log(state, "herramientas de diapositivas: ", if (with_slides) "sí" else "no");
+}
+
+/// Everything the CLI wrote since the last frame (each stdout line of
+/// `cmdc -p --output-format json` and its stderr), as it came, so a turn
+/// can be studied afterwards from the dev console.
+fn logCapture(state: *AppState) void {
+    if (!build_options.devtools) return;
+    const text = state.cmdc_ui.engine.takeCapture(state.a) orelse return;
+    defer state.a.free(text);
+    state.console.write(text);
 }
 
 fn logFailure(state: *AppState) void {
@@ -228,6 +239,7 @@ pub fn pump(state: *AppState) void {
         .signed_out, .ready => c.label.set(label_select),
     }
     c.busy.set((c.waiting_choose and probe == .checking) or c.engine.loginBusy());
+    logCapture(state);
     logFailure(state);
 }
 

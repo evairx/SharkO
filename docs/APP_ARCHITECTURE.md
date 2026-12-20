@@ -626,7 +626,10 @@ the slide editor built); on Documento and Planificación Codex stays a plain cha
 ## CommandCode over its CLI
 
 CommandCode is the fourth card of the agent picker (`agents.zig`, index 3). It is not an API client:
-it runs the `cmdc` CLI headless, with model `deepseek/deepseek-v4.1-flash`. Three parts make it:
+it runs the `cmdc` CLI headless, always with model `deepseek/deepseek-v4.1-flash-1214`
+(DeepSeek V4.1 Flash 1214, the developer's pick, never changed) and `--effort low`. If the installed
+CLI refuses the model ("Unknown model") before doing anything, the turn runs again with
+`deepseek/deepseek-v4.1-flash` (the CLI's "latest"); if it refuses the effort, again without it. Three parts make it:
 `cmdc.zig` (`cmdc/`) runs the CLI, `mcp.zig` (`mcp/`) is the MCP server and `ui/cmdc_chat.zig` is
 the glue on the render thread.
 
@@ -639,8 +642,26 @@ the glue on the render thread.
   until it ends; a failure is written under the cards (`codex_chat.showCardError`).
 - **Turn.** `send` starts `node` on the CLI's `index.mjs` with `-p --output-format json`, from the
   workspace folder, and writes the prompt on stdin. The NDJSON events fill the shared
-  `codex.Codex` live state (text, notes, tool steps, plan, status), so `codex_chat.pump` draws the
-  turn like a Codex turn, questions and failures included. Each turn keeps its CLI session id:
+  `codex.Codex` live state (text, notes, plan, status), so `codex_chat.pump` draws the
+  turn like a Codex turn, questions and failures included. To feel like Codex:
+  - Text before a tool call, and text of an earlier round with the model (`message_start`,
+    `model_request_start`, `thinking_start`), becomes a note, so two rounds never glue together.
+  - The CLI does not stream a tool call while the model writes it: after 1.2 s with nothing on
+    stdout following text (`proc.Lines.poll`), the status ("Pensando" and its seconds) shows under
+    that text (`codex_live.pauseStatus`) until new text arrives. The text stays open, so a final
+    answer still ends the turn as the answer.
+  - The CLI's own tools (`codemode`, `search_tools`, reading files...) get no row in the chat; only
+    the slide tools (rows added by the MCP server) and the plan show. `todo_write` and
+    `update_plan` both set the plan; a turn that ends well shows every plan step completed.
+  - Slide edits keep Codex's beat (`codex_pace.zig`) also between MCP calls, which arrive one per
+    batch, and an edit for another slide first takes the editor there (`follow_ms`), so every
+    change lands in view.
+  - `AGENTS.md` (`cmdc/prompt.zig`) asks for one slide at a time, no codemode for the slides, a
+    short sentence before each group of edits, the plan updated after every step and no emoji.
+- **Dev console.** In dev builds every raw line the CLI writes during a turn (each stdout event
+  line and its stderr), the command line and the message sent are printed under `[commandcode]`
+  (`state.Capture`, drained on the render thread by `cmdc_chat.pump`); a line over 6000 bytes is
+  cut with the count of bytes left out. Each turn keeps its CLI session id:
   undo and regenerate resume it with `--resume` and `--fork-session` to cut the conversation back.
 - **Workspace.** `data\commandcode\` (under the build's data folder) holds the `AGENTS.md` the CLI
   reads and the `.mcp.json` that names the MCP server. The MCP token goes in the CLI's environment

@@ -13,10 +13,31 @@ const auth = @import("auth.zig");
 const w = motor.win32;
 const HANDLE = w.HANDLE;
 
-pub const model = "deepseek/deepseek-v4.1-flash";
+/// Always DeepSeek V4.1 Flash 1214 (commandcode.ai/models/deepseek-v4.1-flash-1214),
+/// the developer's pick; it is never changed.
+pub const model = "deepseek/deepseek-v4.1-flash-1214";
+/// The CLI's own name for DeepSeek V4.1 Flash (latest), used only when the
+/// installed CLI does not list the 1214 snapshot yet.
+pub const model_fallback = "deepseek/deepseek-v4.1-flash";
+/// Low reasoning effort: the first words come quickly, as with Codex.
+pub const effort = "low";
 const max_turns = "100";
-const base_args = [_][]const u8{ "-p", "--output-format", "json", "-m", model, "--yolo", "--trust", "--skip-onboarding", "--no-auto-update", "--max-turns", max_turns };
+const base_args = [_][]const u8{ "-p", "--output-format", "json", "--yolo", "--trust", "--skip-onboarding", "--no-auto-update", "--max-turns", max_turns };
 const stderr_chunk = 4096;
+/// Quiet this long after text means the model is writing a tool call.
+const idle_ns: u64 = 1200 * std.time.ns_per_ms;
+/// Tries after the first one: the model, then the effort, if the CLI
+/// refuses them.
+const max_retries = 2;
+const label_out = "[commandcode] salida: ";
+const label_err = "[commandcode] stderr: ";
+const label_run = "[commandcode] ";
+
+/// What a run asks of the CLI.
+pub const Launch = struct {
+    model: []const u8 = model,
+    effort: ?[]const u8 = effort,
+};
 
 pub const Job = struct {
     a: std.mem.Allocator,
@@ -35,6 +56,9 @@ pub const Job = struct {
     session: ?[]u8,
     port: u16,
     with_slides: bool,
+    /// The dev console's copy of everything the CLI writes (null when the
+    /// build has no dev tools).
+    capture: ?*state.Capture,
 
     pub fn deinit(self: *Job) void {
         self.install.deinit(self.a);
@@ -54,39 +78,82 @@ pub fn run(job: Job) void {
         finishEarly(owned.engine, outcome.msg_failed);
         return;
     };
-    if (owned.guard.isCanceled()) {
-        finishEarly(owned.engine, "");
-        return;
+    var launch_with = Launch{};
+    var attempt: usize = 0;
+    while (true) : (attempt += 1) {
+        if (owned.guard.isCanceled()) {
+            finishEarly(owned.engine, "");
+            return;
+        }
+        const input = prompt.compose(owned.a, owned.text, owned.refs, owned.with_slides) catch {
+            finishEarly(owned.engine, outcome.msg_failed);
+            return;
+        };
+        const args = argv(owned.a, owned.install.entry, owned.session, launch_with) catch {
+            owned.a.free(input);
+            finishEarly(owned.engine, outcome.msg_open);
+            return;
+        };
+        defer owned.a.free(args);
+        note(&owned, "comando:", args);
+        if (attempt == 0) capture(&owned, label_run ++ "mensaje: ", input);
+        var child = launch(&owned, args) catch {
+            owned.a.free(input);
+            finishEarly(owned.engine, outcome.msg_open);
+            return;
+        };
+        const retry = supervise(&owned, &child, input, launch_with, attempt < max_retries) orelse return;
+        launch_with = retry;
     }
-    const input = prompt.compose(owned.a, owned.text, owned.refs, owned.with_slides) catch {
-        finishEarly(owned.engine, outcome.msg_failed);
-        return;
-    };
-    const args = argv(owned.a, owned.install.entry, owned.session) catch {
-        owned.a.free(input);
-        finishEarly(owned.engine, outcome.msg_open);
-        return;
-    };
-    defer owned.a.free(args);
-    var child = launch(&owned, args) catch {
-        owned.a.free(input);
-        finishEarly(owned.engine, outcome.msg_open);
-        return;
-    };
-    supervise(&owned, &child, input);
 }
 
-pub fn argv(a: std.mem.Allocator, entry: []const u8, session: ?[]const u8) ![]const []const u8 {
+pub fn argv(a: std.mem.Allocator, entry: []const u8, session: ?[]const u8, with: Launch) ![]const []const u8 {
     var args: std.ArrayListUnmanaged([]const u8) = .{};
     errdefer args.deinit(a);
     try args.append(a, entry);
     try args.appendSlice(a, &base_args);
+    try args.append(a, "-m");
+    try args.append(a, with.model);
+    if (with.effort) |level| {
+        try args.append(a, "--effort");
+        try args.append(a, level);
+    }
     if (session) |id| {
         try args.append(a, "--resume");
         try args.append(a, id);
         try args.append(a, "--fork-session");
     }
     return args.toOwnedSlice(a);
+}
+
+/// What to try next when the CLI refused the run before doing anything:
+/// a model it does not list yet, or an effort the model does not take.
+pub fn retryWith(with: Launch, said: []const []const u8) ?Launch {
+    for (said) |text| {
+        if (std.ascii.indexOfIgnoreCase(text, "unknown model") != null and !std.mem.eql(u8, with.model, model_fallback)) {
+            return .{ .model = model_fallback, .effort = with.effort };
+        }
+    }
+    for (said) |text| {
+        const about_effort = std.ascii.indexOfIgnoreCase(text, "unknown effort") != null or
+            std.ascii.indexOfIgnoreCase(text, "reasoning effort") != null;
+        if (about_effort and with.effort != null) return .{ .model = with.model, .effort = null };
+    }
+    return null;
+}
+
+fn capture(job: *Job, label: []const u8, text: []const u8) void {
+    const c = job.capture orelse return;
+    c.line(job.a, label, text);
+}
+
+fn note(job: *Job, label: []const u8, args: []const []const u8) void {
+    const c = job.capture orelse return;
+    const line = proc.commandLine(job.a, "cmdc", args[1..]) catch return;
+    defer job.a.free(line);
+    var buf: [64]u8 = undefined;
+    const head = std.fmt.bufPrint(&buf, "{s}{s} ", .{ label_run, label }) catch return;
+    c.line(job.a, head, line);
 }
 
 fn launch(job: *Job, args: []const []const u8) !proc.Child {
@@ -109,33 +176,45 @@ fn launch(job: *Job, args: []const []const u8) !proc.Child {
     });
 }
 
-fn supervise(job: *Job, child: *proc.Child, input: []u8) void {
+/// Runs one CLI process to its end. Returns what to launch instead when the
+/// CLI refused the model or the effort before doing anything (and a retry is
+/// allowed); otherwise ends the turn and returns null.
+fn supervise(job: *Job, child: *proc.Child, input: []u8, with: Launch, may_retry: bool) ?Launch {
     if (child.job) |handle| job.guard.attach(handle);
     if (!child.start()) {
         job.a.free(input);
         abandon(job, child, outcome.msg_open);
-        return;
+        return null;
     }
     const stdin_handle = takeSlot(&child.stdin);
     const feeder = std.Thread.spawn(.{}, feedStdin, .{ job.a, stdin_handle, input }) catch {
         if (stdin_handle) |handle| _ = w.CloseHandle(handle);
         job.a.free(input);
         abandon(job, child, outcome.msg_failed);
-        return;
+        return null;
     };
     const stderr_handle = takeSlot(&child.stderr);
-    const drain = std.Thread.spawn(.{}, drainStderr, .{ stderr_handle, job.tail }) catch {
+    const drain = std.Thread.spawn(.{}, drainStderr, .{ job.a, stderr_handle, job.tail, job.capture }) catch {
         if (stderr_handle) |handle| _ = w.CloseHandle(handle);
         child.killTree();
         feeder.join();
         abandon(job, child, outcome.msg_failed);
-        return;
+        return null;
     };
     var parsed = events.EventState.init(job.a);
     defer parsed.deinit();
     var lines = proc.Lines.init(child.stdout, child.process);
     defer lines.deinit(job.a);
-    while (lines.next(job.a)) |line| events.apply(&parsed, job.engine, line);
+    while (true) {
+        switch (lines.poll(job.a, idle_ns)) {
+            .line => |line| {
+                capture(job, label_out, line);
+                events.apply(&parsed, job.engine, line);
+            },
+            .idle => events.idle(&parsed, job.engine),
+            .end => break,
+        }
+    }
     const code = child.exitCode();
     child.killTree();
     feeder.join();
@@ -145,7 +224,19 @@ fn supervise(job: *Job, child: *proc.Child, input: []u8) void {
     child.close();
     var stderr_buf: [state.tail_size]u8 = undefined;
     const stderr = job.tail.snapshot(&stderr_buf);
+    var code_buf: [48]u8 = undefined;
+    capture(job, label_run, std.fmt.bufPrint(&code_buf, "terminó con código {d}", .{code}) catch "terminó");
+    const failed = outcome.verdict(parsed.result.subtype, code, canceled) == .failed;
+    if (may_retry and failed and !events.hasOutput(job.engine)) {
+        const said = [_][]const u8{ parsed.result.error_text orelse "", parsed.result.run_error orelse "", stderr };
+        if (retryWith(with, &said)) |next| {
+            capture(job, label_run, if (!std.mem.eql(u8, next.model, with.model)) "el CLI no conoce el modelo 1214; uso DeepSeek V4.1 Flash (latest)" else "el modelo no acepta el esfuerzo de razonamiento; lo dejo por defecto");
+            job.tail.clear();
+            return next;
+        }
+    }
     conclude(job, &parsed.result, code, canceled, stderr);
+    return null;
 }
 
 fn conclude(job: *Job, result: *const events.Result, code: u32, canceled: bool, stderr: []const u8) void {
@@ -155,6 +246,7 @@ fn conclude(job: *Job, result: *const events.Result, code: u32, canceled: bool, 
             if (!events.hasOpenReply(engine)) {
                 if (result.final_text) |text| engine.appendReply(text);
             }
+            completePlan(job);
             recordSession(job, result.session_id);
             engine.finishTurn(null);
         },
@@ -177,6 +269,16 @@ fn conclude(job: *Job, result: *const events.Result, code: u32, canceled: bool, 
             engine.finishTurn(outcome.failureText(&message_buf, code, detail));
         },
     }
+}
+
+/// The turn ended well: its plan shows every step done, even when the model
+/// forgot to tick the last ones.
+fn completePlan(job: *Job) void {
+    const json = job.engine.copyPlan(job.a) orelse return;
+    defer job.a.free(json);
+    const done = events.completedPlan(job.a, json) orelse return;
+    defer job.a.free(done);
+    job.engine.setPlan(done);
 }
 
 fn recordSession(job: *Job, session_id: ?[]const u8) void {
@@ -221,35 +323,58 @@ fn feedStdin(a: std.mem.Allocator, handle: ?HANDLE, input: []u8) void {
     a.free(input);
 }
 
-fn drainStderr(handle: ?HANDLE, tail: *state.Tail) void {
+fn drainStderr(a: std.mem.Allocator, handle: ?HANDLE, tail: *state.Tail, cap: ?*state.Capture) void {
     const h = handle orelse return;
     var buf: [stderr_chunk]u8 = undefined;
     while (true) {
         var got: u32 = 0;
         if (w.ReadFile(h, &buf, stderr_chunk, &got, null) == 0 or got == 0) break;
         tail.append(buf[0..got]);
+        if (cap) |c| {
+            const text = std.mem.trimRight(u8, buf[0..got], " \t\r\n");
+            if (text.len > 0) c.line(a, label_err, text);
+        }
     }
     _ = w.CloseHandle(h);
 }
 
-test "the headless turn asks for one JSON stream in the workspace model" {
+test "the headless turn asks for one JSON stream with the pinned model and a low effort" {
     const a = std.testing.allocator;
-    const args = try argv(a, "C:\\cc\\index.mjs", "s-1");
+    const args = try argv(a, "C:\\cc\\index.mjs", "s-1", .{});
     defer a.free(args);
-    try std.testing.expectEqual(@as(usize, 15), args.len);
+    try std.testing.expectEqual(@as(usize, 17), args.len);
     try std.testing.expectEqualStrings("C:\\cc\\index.mjs", args[0]);
     try std.testing.expectEqualStrings("-p", args[1]);
-    try std.testing.expectEqualStrings(model, args[5]);
-    try std.testing.expectEqualStrings("--max-turns", args[10]);
-    try std.testing.expectEqualStrings("--resume", args[12]);
-    try std.testing.expectEqualStrings("s-1", args[13]);
-    try std.testing.expectEqualStrings("--fork-session", args[14]);
+    try std.testing.expectEqualStrings("--max-turns", args[8]);
+    try std.testing.expectEqualStrings("-m", args[10]);
+    try std.testing.expectEqualStrings("deepseek/deepseek-v4.1-flash-1214", args[11]);
+    try std.testing.expectEqualStrings("--effort", args[12]);
+    try std.testing.expectEqualStrings("low", args[13]);
+    try std.testing.expectEqualStrings("--resume", args[14]);
+    try std.testing.expectEqualStrings("s-1", args[15]);
+    try std.testing.expectEqualStrings("--fork-session", args[16]);
 }
 
 test "a new conversation starts without resuming" {
     const a = std.testing.allocator;
-    const args = try argv(a, "index.mjs", null);
+    const args = try argv(a, "index.mjs", null, .{ .effort = null });
     defer a.free(args);
     try std.testing.expectEqual(@as(usize, 12), args.len);
-    try std.testing.expectEqualStrings("100", args[11]);
+    try std.testing.expectEqualStrings("100", args[9]);
+    try std.testing.expectEqualStrings(model, args[11]);
+}
+
+test "a refused model falls back to the latest flash, and a refused effort is dropped" {
+    const first = Launch{};
+    const said_model = [_][]const u8{ "", "", "Error: Unknown model \"deepseek/deepseek-v4.1-flash-1214\". Known models include: ..." };
+    const next = retryWith(first, &said_model).?;
+    try std.testing.expectEqualStrings(model_fallback, next.model);
+    try std.testing.expectEqualStrings("low", next.effort.?);
+    try std.testing.expect(retryWith(next, &said_model) == null);
+    const said_effort = [_][]const u8{ "Unknown effort \"low\". Supported: high", "", "" };
+    const plain = retryWith(next, &said_effort).?;
+    try std.testing.expect(plain.effort == null);
+    try std.testing.expectEqualStrings(model_fallback, plain.model);
+    const other = [_][]const u8{ "network down", "", "" };
+    try std.testing.expect(retryWith(first, &other) == null);
 }
