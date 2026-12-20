@@ -116,6 +116,70 @@ pub fn onInputChange(state: *AppState, value: []const u8) void {
     }
 }
 
+/// An element deleted from its slide leaves the message box too: its chip
+/// goes (with the space after it) and the caret keeps its place. Cheap
+/// enough to run every frame (a few lookups while chips wait).
+pub fn prune(state: *AppState) void {
+    const refs = &state.chat_refs;
+    var gone = [_]bool{false} ** max_refs;
+    var any = false;
+    for (&refs.slots, 0..) |*s, i| {
+        if (!s.active or exists(state, s)) continue;
+        gone[i] = true;
+        any = true;
+    }
+    if (!any) return;
+    defer for (&refs.slots, 0..) |*s, i| {
+        if (gone[i]) s.release(state.a);
+    };
+    const input = state.sidebar_input orelse return;
+    const value = input.getValue();
+    const caret = @min(input.caretOffset() orelse value.len, value.len);
+    const kept = withoutChips(state.a, value, &gone, caret) orelse return;
+    defer state.a.free(kept.text);
+    _ = input.value(kept.text);
+    if (input.input_state) |is| {
+        is.caret = kept.caret;
+        is.anchor = kept.caret;
+    }
+}
+
+const Kept = struct { text: []u8, caret: usize };
+
+/// `value` without the chips marked in `gone` (each with the space after
+/// it), and where `caret` lands in it.
+fn withoutChips(a: std.mem.Allocator, value: []const u8, gone: *const [max_refs]bool, caret: usize) ?Kept {
+    var out = std.ArrayListUnmanaged(u8){};
+    errdefer out.deinit(a);
+    var removed: usize = 0;
+    var it = Atoms.init(value);
+    while (it.next()) |t| {
+        const at = it.i - t.text.len;
+        const slot = t.atom orelse {
+            out.appendSlice(a, t.text) catch return null;
+            continue;
+        };
+        if (slot >= max_refs or !gone[slot]) {
+            out.appendSlice(a, t.text) catch return null;
+            continue;
+        }
+        var span = t.text.len;
+        if (it.i < value.len and value[it.i] == ' ') {
+            it.i += 1;
+            span += 1;
+        }
+        if (caret >= at + span) removed += span else if (caret > at) removed += caret - at;
+    }
+    const text = out.toOwnedSlice(a) catch return null;
+    return .{ .text = text, .caret = @min(caret - removed, text.len) };
+}
+
+fn exists(state: *AppState, s: *const Slot) bool {
+    const slides = state.slides.doc.slides.items;
+    if (s.slide >= slides.len) return false;
+    return slides[s.slide].find(s.id) != null;
+}
+
 /// Walks a text as runs of plain text and single chip characters.
 const Atoms = struct {
     s: []const u8,
@@ -546,4 +610,25 @@ test "chips keep a space from the words around them" {
     const s = try o.done(a);
     defer a.free(s);
     try std.testing.expectEqualStrings("Hola, [A] lo edites", s);
+}
+
+test "a deleted element's chip leaves the text and the caret keeps its place" {
+    const a = std.testing.allocator;
+    var b0: [4]u8 = undefined;
+    var b1: [4]u8 = undefined;
+    const c0 = chat_chip.atom(&b0, 0);
+    const c1 = chat_chip.atom(&b1, 1);
+    const value = try std.mem.concat(a, u8, &.{ "hola ", c0, " y ", c1, " fin" });
+    defer a.free(value);
+    var gone = [_]bool{false} ** max_refs;
+    gone[0] = true;
+    const kept = withoutChips(a, value, &gone, value.len).?;
+    defer a.free(kept.text);
+    const want = try std.mem.concat(a, u8, &.{ "hola y ", c1, " fin" });
+    defer a.free(want);
+    try std.testing.expectEqualStrings(want, kept.text);
+    try std.testing.expectEqual(want.len, kept.caret);
+    const mid = withoutChips(a, value, &gone, 2).?;
+    defer a.free(mid.text);
+    try std.testing.expectEqual(@as(usize, 2), mid.caret);
 }

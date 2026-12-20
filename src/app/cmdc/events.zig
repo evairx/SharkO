@@ -126,8 +126,13 @@ fn applyEvent(state: *EventState, engine: *codex.Codex, event: std.json.ObjectMa
         // own, never glued to what comes next.
         pause(state, engine);
     } else if (std.mem.eql(u8, kind, "thinking_start")) {
+        // Only real reasoning says "Pensando", with this block's own heading.
         pause(state, engine);
         state.thinking.clearRetainingCapacity();
+        engine.setHeading("");
+        engine.setPhase(.thinking);
+    } else if (std.mem.eql(u8, kind, "thinking_end")) {
+        engine.setPhase(.working);
     } else if (std.mem.eql(u8, kind, "thinking_delta")) {
         const delta = textOf(event, "delta") orelse return;
         state.thinking.appendSlice(state.a, delta) catch return;
@@ -141,13 +146,14 @@ fn applyEvent(state: *EventState, engine: *codex.Codex, event: std.json.ObjectMa
 }
 
 /// The text being written ends here: it becomes a note and the status
-/// ("Pensando" and its seconds) shows until the model writes again.
+/// ("Trabajando" and its seconds) shows until the model writes again or
+/// starts to reason.
 pub fn pause(state: *EventState, engine: *codex.Codex) void {
     state.writing = false;
     if (hasOpenReply(engine)) engine.sealNote();
     switch (engine.phase.load(.acquire)) {
         .editing, .asking, .done, .failed => {},
-        else => engine.setPhase(.thinking),
+        else => engine.setPhase(.working),
     }
 }
 
@@ -158,7 +164,7 @@ pub fn pause(state: *EventState, engine: *codex.Codex) void {
 pub fn idle(state: *EventState, engine: *codex.Codex) void {
     if (!state.writing) return;
     state.writing = false;
-    engine.setPhase(.thinking);
+    engine.setPhase(.working);
 }
 
 /// The CLI's own tools (codemode, search_tools, reading files...) are how it
@@ -250,7 +256,7 @@ test "the CLI's own tools show no row, so codemode and search_tools stay out of 
     apply(&state, &engine, "{\"type\":\"event\",\"event\":{\"type\":\"tool_completed\",\"toolCallId\":\"c1\",\"toolName\":\"search_tools\",\"result\":\"ok\"}}");
     apply(&state, &engine, "{\"type\":\"event\",\"event\":{\"type\":\"tool_queued\",\"toolCallId\":\"c2\",\"toolName\":\"codemode\",\"input\":{\"code\":\"1\"}}}");
     try std.testing.expectEqual(@as(usize, 0), engine.steps.items.len);
-    try std.testing.expectEqual(codex.Phase.thinking, engine.phase.load(.acquire));
+    try std.testing.expectEqual(codex.Phase.working, engine.phase.load(.acquire));
 }
 
 test "a new round with the model starts a new paragraph" {
@@ -277,7 +283,7 @@ test "a silence after text shows the status and keeps the text open" {
     apply(&state, &engine, "{\"type\":\"event\",\"event\":{\"type\":\"text_delta\",\"delta\":\"Ahora la portada.\"}}");
     try std.testing.expectEqual(codex.Phase.streaming, engine.phase.load(.acquire));
     idle(&state, &engine);
-    try std.testing.expectEqual(codex.Phase.thinking, engine.phase.load(.acquire));
+    try std.testing.expectEqual(codex.Phase.working, engine.phase.load(.acquire));
     try std.testing.expectEqual(@as(usize, 0), engine.steps.items.len);
     try std.testing.expectEqualStrings("Ahora la portada.", engine.reply.items);
 }
@@ -354,4 +360,18 @@ test "the result line keeps the subtype, session, final text and error" {
     apply(&state, &engine, "{\"type\":\"result\",\"subtype\":\"error\",\"error\":{\"message\":\"boom\"}}");
     try std.testing.expectEqual(Subtype.failed, state.result.subtype);
     try std.testing.expectEqualStrings("boom", state.result.error_text.?);
+}
+
+test "only reasoning says Pensando" {
+    const a = std.testing.allocator;
+    var engine = codex.Codex.init(a);
+    defer engine.deinit();
+    var state = EventState.init(a);
+    defer state.deinit();
+    apply(&state, &engine, "{\"type\":\"event\",\"event\":{\"type\":\"model_request_start\"}}");
+    try std.testing.expectEqual(codex.Phase.working, engine.phase.load(.acquire));
+    apply(&state, &engine, "{\"type\":\"event\",\"event\":{\"type\":\"thinking_start\"}}");
+    try std.testing.expectEqual(codex.Phase.thinking, engine.phase.load(.acquire));
+    apply(&state, &engine, "{\"type\":\"event\",\"event\":{\"type\":\"thinking_end\"}}");
+    try std.testing.expectEqual(codex.Phase.working, engine.phase.load(.acquire));
 }

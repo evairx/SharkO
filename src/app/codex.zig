@@ -31,7 +31,9 @@ pub const send_failed = "Codex no pudo responder. Vuelve a intentarlo.";
 
 pub const LoginResult = enum(u8) { none, ok, canceled, failed };
 
-pub const Phase = enum(u8) { idle, thinking, compacting, streaming, done, failed, editing, asking };
+/// `thinking`: the model reasons (shown as "Pensando"); `working`: it is
+/// busy without reasoning, such as writing its next tool calls ("Trabajando").
+pub const Phase = enum(u8) { idle, thinking, compacting, streaming, done, failed, editing, asking, working };
 
 /// What the agent did during the turn, in order, as the chat shows it: a
 /// note it wrote before or between its tool calls, a tool call it made, or

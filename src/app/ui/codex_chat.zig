@@ -299,8 +299,9 @@ pub fn pump(state: *AppState) void {
         c.seen_seq = seq;
         codex_live.sync(state);
         switch (c.engine.phase.load(.acquire)) {
-            .idle, .streaming => {},
+            .idle, .streaming => codex_live.quietLabel(state, codex_status.label_working),
             .thinking => codex_live.pauseStatus(state, codex_live.heading(state) orelse codex_status.label_thinking),
+            .working => codex_live.pauseStatus(state, codex_status.label_working),
             .compacting => codex_live.setStatus(state, codex_status.label_compacting),
             .editing => codex_live.pauseStatus(state, codex_status.label_editing),
             .asking => codex_live.setStatus(state, codex_status.label_asking),

@@ -4,6 +4,7 @@ const motion = @import("../motion.zig");
 /// The longest status label kept, in bytes (a reasoning heading can be long).
 pub const max_label = 72;
 pub const label_thinking = "Pensando";
+pub const label_working = "Trabajando";
 pub const label_compacting = "Resumiendo";
 pub const label_editing = "Editando";
 pub const label_asking = "Esperando tu respuesta";

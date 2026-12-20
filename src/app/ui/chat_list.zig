@@ -56,7 +56,9 @@ const meta_color: u32 = 0xFF6F93AE;
 const icon_color: u32 = 0xFF9EC3DC;
 const btn_hover_bg: u32 = 0x2E8CC4EC;
 const chip_text: u32 = 0xFFD4EBF9;
-const bubble_chip: chat_chip.Colors = .{ .fill = 0x2EFFFFFF, .border = 0x47FFFFFF, .text = 0xFFF2FAFD };
+/// A chip inside the user's bubble: darker than the bubble, so it reads as
+/// a thing of its own among the words.
+const bubble_chip: chat_chip.Colors = .{ .fill = 0xFF072B40, .border = 0xFF155A80, .text = 0xFFE6F4FB };
 const action_text: u32 = 0xFFA9CDE6;
 const failed_text: u32 = 0xFFF0A8A8;
 const plan_text: u32 = 0xFFCFE6F5;
