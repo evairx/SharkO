@@ -18,13 +18,13 @@ const wire = @import("../codex/wire.zig");
 pub fn gapAfter(name: []const u8) i64 {
     if (std.mem.eql(u8, name, "get_deck")) return 0;
     if (std.mem.eql(u8, name, "add_slide") or std.mem.eql(u8, name, "duplicate_slide") or
-        std.mem.eql(u8, name, "select_slide")) return 420;
-    if (std.mem.eql(u8, name, "undo") or std.mem.eql(u8, name, "redo")) return 260;
-    return 230;
+        std.mem.eql(u8, name, "select_slide")) return 320;
+    if (std.mem.eql(u8, name, "undo") or std.mem.eql(u8, name, "redo")) return 200;
+    return 160;
 }
 
 /// The pause after the editor moved to another slide, before the edit there.
-pub const follow_ms: i64 = 380;
+pub const follow_ms: i64 = 260;
 
 /// The tools that edit one slide given by "slide" (the others move between
 /// slides themselves).
@@ -164,8 +164,8 @@ test "edits play a beat apart while reading the deck runs at once" {
     try std.testing.expectEqualStrings("add_text", p.due(t0).?.name);
     p.ran(try a.dupe(u8, "{\"ok\":true}"), t0);
     try std.testing.expect(p.due(t0 + 100 * ms) == null);
-    try std.testing.expectEqualStrings("add_slide", p.due(t0 + 230 * ms).?.name);
-    p.ran(try a.dupe(u8, "{\"ok\":true}"), t0 + 230 * ms);
+    try std.testing.expectEqualStrings("add_slide", p.due(t0 + 160 * ms).?.name);
+    p.ran(try a.dupe(u8, "{\"ok\":true}"), t0 + 160 * ms);
     try std.testing.expect(p.finished());
     const results = p.takeResults();
     defer {
@@ -204,10 +204,10 @@ test "calls sent one by one keep the beat between batches" {
     const two = [_]wire.Call{.{ .call_id = "2", .name = "add_shape", .arguments = "{}" }};
     try p.start(a, &two);
     try std.testing.expect(p.due(t0 + 10 * ms) == null);
-    try std.testing.expectEqualStrings("add_shape", p.due(t0 + 230 * ms).?.name);
-    p.holdFor(t0 + 230 * ms, follow_ms);
-    try std.testing.expect(p.due(t0 + 400 * ms) == null);
-    try std.testing.expectEqualStrings("add_shape", p.due(t0 + 230 * ms + follow_ms * ms).?.name);
+    try std.testing.expectEqualStrings("add_shape", p.due(t0 + 160 * ms).?.name);
+    p.holdFor(t0 + 160 * ms, follow_ms);
+    try std.testing.expect(p.due(t0 + 300 * ms) == null);
+    try std.testing.expectEqualStrings("add_shape", p.due(t0 + 160 * ms + follow_ms * ms).?.name);
 }
 
 test "the slide a call edits comes from its arguments" {

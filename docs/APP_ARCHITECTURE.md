@@ -653,15 +653,22 @@ the glue on the render thread.
   - The CLI's own tools (`codemode`, `search_tools`, reading files...) get no row in the chat; only
     the slide tools (rows added by the MCP server) and the plan show. `todo_write` and
     `update_plan` both set the plan; a turn that ends well shows every plan step completed.
-  - Slide edits keep Codex's beat (`codex_pace.zig`) also between MCP calls, which arrive one per
-    batch, and an edit for another slide first takes the editor there (`follow_ms`), so every
-    change lands in view.
-  - `AGENTS.md` (`cmdc/prompt.zig`) asks for one slide at a time, no codemode for the slides, a
-    short sentence before each group of edits, the plan updated after every step and no emoji.
+  - Slide edits keep Codex's beat (`codex_pace.zig`: 160 ms after an element edit, 320 ms after a
+    slide change) also between MCP calls, which arrive one per batch, and an edit for another
+    slide first takes the editor there (`follow_ms`, 260 ms), so every change lands in view.
+  - `AGENTS.md` (`cmdc/prompt.zig`) asks for one reply per slide with all of that slide's calls
+    together (each model round trip resends the whole conversation, so 80 single calls took most
+    of a turn), no codemode for the slides, a short sentence before each group of edits, the
+    plan updated at the start of every step and no emoji. The CLI runs a reply's calls at once;
+    the MCP server (`mcp/calls.zig` `Order`) runs them one at a time in JSON-RPC id order, which
+    is the order the model wrote them, so what sits behind is drawn first.
+  - If the installed CLI does not know `deepseek/deepseek-v4.1-flash-1214`, the first turn falls
+    back and the rest of the app run starts with the fallback (`Cmdc.model_missing`), without a
+    failed launch per turn.
 - **Dev console.** In dev builds every raw line the CLI writes during a turn (each stdout event
   line and its stderr), the command line and the message sent are printed under `[commandcode]`
-  (`state.Capture`, drained on the render thread by `cmdc_chat.pump`); a line over 6000 bytes is
-  cut with the count of bytes left out. Each turn keeps its CLI session id:
+  (`state.Capture`, drained on the render thread by `cmdc_chat.pump`), each with `[+N ms]` since
+  the turn started; a line over 6000 bytes is cut with the count of bytes left out. Each turn keeps its CLI session id:
   undo and regenerate resume it with `--resume` and `--fork-session` to cut the conversation back.
 - **Workspace.** `data\commandcode\` (under the build's data folder) holds the `AGENTS.md` the CLI
   reads and the `.mcp.json` that names the MCP server. The MCP token goes in the CLI's environment

@@ -124,6 +124,16 @@ pub const Capture = struct {
     mutex: std.Thread.Mutex = .{},
     buf: std.ArrayListUnmanaged(u8) = .{},
     dropped: usize = 0,
+    /// When the turn started (ms); each line then carries the time since,
+    /// so a turn can be timed afterwards. 0 = no time.
+    start_ms: i64 = 0,
+
+    /// A turn starts: the times count from now.
+    pub fn begin(self: *Capture) void {
+        self.mutex.lock();
+        defer self.mutex.unlock();
+        self.start_ms = std.time.milliTimestamp();
+    }
 
     pub fn deinit(self: *Capture, a: std.mem.Allocator) void {
         self.buf.deinit(a);
@@ -138,6 +148,7 @@ pub const Capture = struct {
             return;
         }
         const out = self.buf.writer(a);
+        if (self.start_ms != 0) out.print("[+{d} ms] ", .{std.time.milliTimestamp() - self.start_ms}) catch return;
         out.writeAll(label) catch return;
         writeClean(out, keep) catch return;
         if (keep.len < text.len) out.print(" … (+{d} bytes)", .{text.len - keep.len}) catch return;

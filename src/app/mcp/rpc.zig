@@ -127,7 +127,11 @@ fn toolsCall(a: std.mem.Allocator, id: std.json.Value, params: ?std.json.Value, 
     }
     const args_text = try argumentsJson(a, arguments);
     defer a.free(args_text);
-    const result = try gate.run(a, name, args_text);
+    const order: i64 = switch (id) {
+        .integer => |n| n,
+        else => calls.no_order,
+    };
+    const result = try gate.runOrdered(a, order, name, args_text);
     defer result.deinit(a);
     var out = std.ArrayListUnmanaged(u8){};
     errdefer out.deinit(a);

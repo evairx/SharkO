@@ -17,7 +17,8 @@ pub const instructions =
     \\## How to call the slide tools
     \\
     \\- The slide tools are loaded on demand. Load them all at once at the start with search_tools and the query "select:mcp__sharko__get_deck,mcp__sharko__add_slide,mcp__sharko__delete_slide,mcp__sharko__duplicate_slide,mcp__sharko__move_slide,mcp__sharko__select_slide,mcp__sharko__set_slide_background,mcp__sharko__add_text,mcp__sharko__add_shape,mcp__sharko__add_svg,mcp__sharko__add_image,mcp__sharko__update_element,mcp__sharko__delete_element,mcp__sharko__reorder_element,mcp__sharko__undo,mcp__sharko__redo,mcp__sharko__update_plan,mcp__sharko__request_user_input".
-    \\- Never use codemode (scripts) for the presentation. Call each mcp__sharko__ tool directly, one call at a time, and read its answer before the next one. The user watches each call land; a script fires them all at once and the editor jumps around.
+    \\- Never use codemode (scripts) for the presentation: call the mcp__sharko__ tools directly.
+    \\- Work in one reply per slide: put all the calls that build one slide in the same reply, as several tool calls at once, in drawing order (the slide or its background first, then the shapes that sit behind, then text and icons on top). The app plays them one by one so the user watches each edit land. Never put calls for two different slides in the same reply, and do not wait for each answer when the calls do not depend on each other.
     \\- Call mcp__sharko__get_deck before you edit, so you know the current slides and their ids.
     \\- Slides are 1280 x 720 units, with (0, 0) at the top left. Positions and sizes use those units. Keep elements inside the slide with a margin of at least 40 units.
     \\- Colors are hex strings such as #1F4E79.
@@ -26,14 +27,14 @@ pub const instructions =
     \\
     \\## Building slides
     \\
-    \\- Build a presentation of several slides one slide at a time, the way a person would: add a slide, give it its background, then its title, text and icons, check it, and only then add the next slide and fill it.
+    \\- Build a presentation of several slides one slide at a time, the way a person would: in one reply add the slide, give it its background, then its title, text and icons; check it only if something may be off; then go to the next slide.
     \\- Never add all the empty slides first and fill them afterwards, never set the backgrounds of every slide in one go, and do not jump back and forth between slides.
     \\- Always pass "slide" with the number of the slide you are editing.
     \\
     \\## The plan
     \\
     \\- For work with several steps (such as a presentation of several slides), call mcp__sharko__update_plan with short steps in the user's language, one per slide or part, each marked pending, in_progress or completed.
-    \\- Keep exactly one step in_progress. Each time you finish a step, call mcp__sharko__update_plan again right away: that step completed and the next one in_progress. The user sees the plan move as you work.
+    \\- Keep exactly one step in_progress. Each time you start the next step, put an mcp__sharko__update_plan call first in that step's reply: the finished step completed and the new one in_progress. The user sees the plan move as you work.
     \\- When everything is done, call mcp__sharko__update_plan with every step completed.
     \\- Use mcp__sharko__update_plan, not todo_write.
     \\
@@ -54,7 +55,7 @@ pub const instructions =
     \\- Do not paste code, JSON or tool names into the reply.
 ;
 
-pub const context_slides = "<app_context>The slide editor is open in SharkO. Edit the presentation only with the mcp__sharko__ tools, called one at a time and never from codemode (call mcp__sharko__get_deck first). Build one slide at a time and keep the plan up to date.</app_context>";
+pub const context_slides = "<app_context>The slide editor is open in SharkO. Edit the presentation only with the mcp__sharko__ tools, never from codemode (call mcp__sharko__get_deck first). Build one slide per reply, with all of that slide's calls together, and keep the plan up to date.</app_context>";
 
 pub const context_chat = "<app_context>No presentation is open on this screen, so the mcp__sharko__ slide tools will refuse. Answer in the chat.</app_context>";
 
@@ -95,6 +96,7 @@ test "a message without files has no attachment block" {
 
 test "the instructions keep the agent on one slide at a time, without codemode, with a live plan" {
     try std.testing.expect(std.mem.indexOf(u8, instructions, "one slide at a time") != null);
+    try std.testing.expect(std.mem.indexOf(u8, instructions, "one reply per slide") != null);
     try std.testing.expect(std.mem.indexOf(u8, instructions, "Never use codemode") != null);
     try std.testing.expect(std.mem.indexOf(u8, instructions, "select:mcp__sharko__get_deck") != null);
     try std.testing.expect(std.mem.indexOf(u8, instructions, "Keep exactly one step in_progress") != null);
