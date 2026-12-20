@@ -855,6 +855,70 @@ fn groupBlock(p: *P, c: Ctx, m: *Message, g: chat_steps.Group, running: bool, cw
     return @as(f32, @floatFromInt(head.para.lineCount())) * line_h;
 }
 
+/// Text of a plan step not started yet.
+const pending_text: u32 = 0xFF6F93B0;
+const pending_mark: u32 = 0xFF4F7594;
+
+/// The turn's plan, once the agent has made one: its steps are the turn's
+/// timeline (developer, 2026-12-20: the whole list shows at once, the step
+/// at work has the spinner, then a check, and on to the next).
+fn planOf(m: *Message) ?*chat_log.Step {
+    var i = m.steps.items.len;
+    while (i > 0) {
+        i -= 1;
+        const st = &m.steps.items[i];
+        if (st.kind == .plan and st.items.items.len > 0) return st;
+    }
+    return null;
+}
+
+fn planAtWork(plan: *const chat_log.Step) bool {
+    for (plan.items.items) |it| {
+        if (it.status == .in_progress) return true;
+    }
+    return false;
+}
+
+/// One step of the plan on the rail: a spinner and bold white text while it
+/// is at work, a check when done, a faint ring while it waits.
+fn planRow(p: *const P, c: Ctx, it: *chat_log.PlanItem, live: bool, cw: f32, y: f32, draw: bool, now: i64, cy: *f32) f32 {
+    const running = live and it.status == .in_progress;
+    const weight: u16 = if (running) 700 else 400;
+    it.para.layoutWeight(c.a, p.ts, cw - rail_text, text_size, weight);
+    cy.* = y + line_h / 2;
+    if (draw) {
+        switch (it.status) {
+            .completed => _ = railMark(p, .done, y, line_h, now),
+            .in_progress => if (running) {
+                _ = railMark(p, .running, y, line_h, now);
+            } else p.icon(.circle, pad_x, cy.* - rail_icon / 2, rail_icon, pending_mark, 1),
+            .pending => p.icon(.circle, pad_x, cy.* - rail_icon / 2, rail_icon, pending_mark, 1),
+        }
+        const color: u32 = if (running) 0xFF000000 | view.chat_bubble_text else if (it.status == .completed) step_done_text else pending_text;
+        const prev = p.ts.useWeight(weight);
+        defer p.ts.restoreFace(prev);
+        p.para(&it.para, pad_x + rail_text, y, text_size, line_h, color, 1);
+    }
+    return @as(f32, @floatFromInt(it.para.lineCount())) * line_h;
+}
+
+/// The plan's steps one under the other, joined by the rail. Returns their
+/// height; `prev_cy` carries the rail's last mark.
+fn planRows(p: *const P, c: Ctx, plan: *chat_log.Step, live: bool, cw: f32, y: f32, draw: bool, now: i64, prev_cy: *?f32) f32 {
+    var h: f32 = 0;
+    for (plan.items.items, 0..) |*it, k| {
+        if (k > 0) h += group_gap;
+        var cy: f32 = 0;
+        const rh = planRow(p, c, it, live, cw, y + h, draw, now, &cy);
+        if (draw) {
+            if (prev_cy.*) |pc| railLine(p, pc, cy);
+        }
+        prev_cy.* = cy;
+        h += rh;
+    }
+    return h;
+}
+
 fn agentBlock(p: *P, v: *View, c: Ctx, i: usize, m: *Message, cw: f32, y: f32, draw: bool, now: i64) f32 {
     var h: f32 = 0;
     // Something above needs a gap before the next piece.
@@ -888,13 +952,49 @@ fn agentBlock(p: *P, v: *View, c: Ctx, i: usize, m: *Message, cw: f32, y: f32, d
     // A plain answer (no step yet) types out as the answer itself, with no
     // spinner beside it: the agent is answering, not thinking (developer,
     // 2026-12-20). The status shows alone before its first word.
-    const live_text = live and m.str().len > 0 and groups.len > 0;
-    const status_row = live and (if (groups.len == 0) m.str().len == 0 else l.status_on);
+    // With a plan, its steps are the timeline: the notes stay out, the
+    // words it writes are the answer, and the status shows only while no
+    // step of the plan is at work.
+    const plan = planOf(m);
+    const live_text = plan == null and live and m.str().len > 0 and groups.len > 0;
+    const status_row = live and (if (plan) |ps| l.status_on and !planAtWork(ps) else if (groups.len == 0) m.str().len == 0 else l.status_on);
     var prev_cy: ?f32 = null;
+    if (plan) |ps| {
+        const base_alpha = p.alpha;
+        if (draw) p.alpha = base_alpha * stepAlpha(ps);
+        defer p.alpha = base_alpha;
+        if (live) {
+            h += planRows(p, c, ps, true, cw, y + h, draw, now, &prev_cy);
+            any = true;
+        } else {
+            // Done: every step folds behind "N pasos", which opens them.
+            var ob: [40]u8 = undefined;
+            prev_cy = y + h + fold_h / 2;
+            h += foldRow(p, v, i, older_key, chat_steps.stepsLabel(&ob, ps.items.items.len), m.older.value(), pad_x + rail_text, y + h, draw);
+            any = true;
+            const open = std.math.clamp(m.older.value(), 0, 1);
+            if (open > 0.001) {
+                var none: ?f32 = null;
+                const full = group_gap + planRows(p, c, ps, false, cw, y + h + group_gap, false, now, &none);
+                const shown = full * motion.ease(.power3_out, open);
+                if (draw) {
+                    const old_clip = p.clip[3];
+                    p.clip[3] = @min(old_clip, p.Y(y + h + shown));
+                    const a = p.alpha;
+                    p.alpha = a * std.math.clamp(open * 1.3, 0, 1);
+                    _ = planRows(p, c, ps, false, cw, y + h + group_gap, true, now, &prev_cy);
+                    p.alpha = a;
+                    p.clip[3] = old_clip;
+                    prev_cy = @min(prev_cy.?, y + h + shown - rail_icon / 2 - 4);
+                }
+                h += shown;
+            }
+        }
+    }
     // A finished turn folds all its steps behind one line, under the work
     // time; a long running one folds its older steps.
-    const older = if (m.live) chat_steps.olderCount(groups.len) else groups.len;
-    if (older > 0) {
+    const older = if (plan != null) groups.len else if (m.live) chat_steps.olderCount(groups.len) else groups.len;
+    if (plan == null and older > 0) {
         var ob: [40]u8 = undefined;
         const label = if (m.live) chat_steps.olderLabel(&ob, older) else chat_steps.stepsLabel(&ob, older);
         prev_cy = y + h + fold_h / 2;

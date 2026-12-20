@@ -264,8 +264,14 @@ src/app/
                       `Message.worked_in` when the turn ends), then its steps on a rail: each note
                       the agent wrote to the user is a step with a check (muted text) or, while it
                       is the step at work, a spinner and bold white text. Actions are never drawn
-                      (developer, 2026-12-20: "solo el círculo cargando"); the plan is a step with
-                      its items. While the turn runs, what the agent is writing is one more
+                      (developer, 2026-12-20: "solo el círculo cargando"). Once the agent has its
+                      plan (both prompts make it read the deck, plan the whole job and send the
+                      complete plan once before changing anything, then write nothing until the
+                      end), the plan's steps are the timeline: the whole list at once, the step
+                      at work with the spinner and bold text, done ones with a check, waiting
+                      ones with a faint ring; the notes stay out and the status shows only
+                      while no step is at work ("Pensando", then "Armando el plan" once it has
+                      read the deck). While the turn runs, what the agent is writing is one more
                       step (so it never reads as the end while the agent still works), and past
                       4 steps the older ones fold into "N pasos anteriores" (`Message.older`,
                       opens on a click; the line's only mark is its arrow, on the rail). When

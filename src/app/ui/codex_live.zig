@@ -182,7 +182,26 @@ pub fn drop(state: *AppState) void {
 pub fn hasActed(state: *AppState) bool {
     const m = turnMessage(state) orelse return false;
     for (m.steps.items) |st| {
-        if (st.kind == .action) return true;
+        if (st.kind == .action and st.icon != .read) return true;
+    }
+    return false;
+}
+
+/// The agent has read something (the deck) without changing anything yet:
+/// it is laying out its plan.
+pub fn hasRead(state: *AppState) bool {
+    const m = turnMessage(state) orelse return false;
+    for (m.steps.items) |st| {
+        if (st.kind == .action and st.icon == .read) return true;
+    }
+    return false;
+}
+
+/// The turn has its plan.
+pub fn hasPlan(state: *AppState) bool {
+    const m = turnMessage(state) orelse return false;
+    for (m.steps.items) |st| {
+        if (st.kind == .plan and st.items.items.len > 0) return true;
     }
     return false;
 }
