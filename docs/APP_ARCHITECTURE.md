@@ -27,22 +27,20 @@ CI's compile checks make such builds; nobody distributes them.
 
 ## One app per channel
 
-| Channel      | Branch       | Built as (`-Dname`, `-Dupdate_env`) | Data folder                    | Installed exe       | Old data folder (moved) | DevTools |
-|--------------|--------------|-------------------------------------|--------------------------------|---------------------|-------------------------|----------|
-| `canary`     | `canary`     | `SharkO-canary`, `canary`           | `%LOCALAPPDATA%\SharkO-canary` | `SharkO Canary.exe` | `app-html-canary`       | on       |
-| `rc`         | `rc`         | `SharkO-rc`, `rc`                   | `%LOCALAPPDATA%\SharkO-rc`     | `SharkO RC.exe`     | `app-html-rc`           | on       |
-| `production` | `production` | `SharkO`, `production`              | `%LOCALAPPDATA%\SharkO`        | `SharkO.exe`        | `app-html`              | off      |
+| Channel      | Branch       | Built as (`-Dname`, `-Dupdate_env`) | Data folder                    | Old data folder (moved) | DevTools |
+|--------------|--------------|-------------------------------------|--------------------------------|-------------------------|----------|
+| `canary`     | `canary`     | `SharkO-canary`, `canary`           | `%LOCALAPPDATA%\SharkO-canary` | `app-html-canary`       | on       |
+| `rc`         | `rc`         | `SharkO-rc`, `rc`                   | `%LOCALAPPDATA%\SharkO-rc`     | `app-html-rc`           | on       |
+| `production` | `production` | `SharkO`, `production`              | `%LOCALAPPDATA%\SharkO`        | `app-html`              | off      |
 
-The installed exe name and the old folder come from `-Dupdate_env` (`installedExe` and
-`legacyName` in `build.zig`, launcher options `exe_file` and `legacy_name`) and only act in builds
-with updates on (`-Dapp_version` other than `0.0.0`):
+The old folder comes from `-Dupdate_env` (`legacyName` in `build.zig`, launcher option
+`legacy_name`) and only acts in builds with updates on (`-Dapp_version` other than `0.0.0`):
 
-- **Fixed exe name.** A user downloads `SharkO-<version>-windows-x64.exe`. On start, before
-  anything else in `sets.init` (`src/launcher/sets.zig`), the exe renames its own file to the
-  channel's installed name in the same folder (replacing an older copy there). From then on
-  `exe_path` is that name, so an exe update (`latest\app.exe` copied over it) keeps the name and
-  shortcuts, taskbar pins and `--after` restarts keep working. If the rename fails it keeps running
-  under its download name.
+- **The exe keeps its download name.** A user downloads `SharkO-<version>-windows-x64.exe` and the
+  exe never renames itself (developer, 2026-12-20: renaming broke opening the same file again, above
+  all on a OneDrive Desktop). `exe_path` is wherever the file is; an exe update (`latest\app.exe`)
+  replaces that same file and `--after` restarts reopen it. 0.1.0-canary.18 to .31 renamed
+  themselves to `SharkO Canary.exe`, `SharkO RC.exe` or `SharkO.exe`; those files keep working.
 - **Moving the old data folder** (`src/launcher/migrate.zig`), before the new root is created: if
   `%LOCALAPPDATA%\<old name>` exists and the new root does not, the whole folder is renamed (five
   tries, 200 ms apart), so `data\decks.db`, `data\boards\`, `data\codex_auth.bin`, the cache and

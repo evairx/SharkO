@@ -61,9 +61,8 @@ Each release has four files:
 
 The user only downloads the exe of their system. Downloadable files are named
 `SharkO-<version>-<os>-<arch>.<ext>` (today `SharkO-0.1.0-canary.18-windows-x64.exe`; later also
-`.msi`, `-linux-x64.AppImage` and `-macos-arm64.dmg` with the same pattern). On its first start the
-exe renames itself to a fixed name per channel (`SharkO Canary.exe`, `SharkO RC.exe`,
-`SharkO.exe`), so shortcuts and taskbar pins keep working, then downloads the other three files;
+`.msi`, `-linux-x64.AppImage` and `-macos-arm64.dmg` with the same pattern). The exe keeps the name
+it was downloaded with; on its first start it downloads the other three files;
 after that the app updates itself, checking every file's size and SHA-256. Each channel installs
 into its own folder under `%LOCALAPPDATA%` (`SharkO-canary`, `SharkO-rc`, `SharkO`), so the three
 can live side by side. Architecture details: [`docs/APP_ARCHITECTURE.md`](docs/APP_ARCHITECTURE.md).

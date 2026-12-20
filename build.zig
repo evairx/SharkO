@@ -237,12 +237,6 @@ const d3d11_shader_parts = [_][]const u8{
 const app_src_dir = "src/app";
 const default_app_name = "SharkO";
 
-fn installedExe(env: []const u8) []const u8 {
-    if (std.mem.eql(u8, env, "canary")) return "SharkO Canary.exe";
-    if (std.mem.eql(u8, env, "rc")) return "SharkO RC.exe";
-    return "SharkO.exe";
-}
-
 fn legacyName(env: []const u8) []const u8 {
     if (std.mem.eql(u8, env, "canary")) return "app-html-canary";
     if (std.mem.eql(u8, env, "rc")) return "app-html-rc";
@@ -333,7 +327,6 @@ fn addLauncherApp(
     launcher_opts.addOption(i32, "window_height", window.height);
     launcher_opts.addOption([]const u8, "update_repo", update.repo);
     launcher_opts.addOption([]const u8, "update_env", update.env);
-    launcher_opts.addOption([]const u8, "exe_file", installedExe(update.env));
     launcher_opts.addOption([]const u8, "legacy_name", legacyName(update.env));
     launcher_opts.addOption(u16, "exe_contract", update.exe_contract);
     launcher_opts.addOption(u32, "cache_ttl_s", update.cache_ttl_s);
