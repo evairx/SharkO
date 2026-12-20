@@ -93,11 +93,12 @@ fn current(t: *const Tips) ?*const kit.Tip {
     return h;
 }
 
-pub fn spot(button: motor.layout.Rect, root: motor.layout.Rect, tw: f32) [2]f32 {
+pub fn spot(button: motor.layout.Rect, root: motor.layout.Rect, tw: f32, below: bool) [2]f32 {
     const cx = button.x - root.x + button.w / 2;
     var left = cx - tw / 2;
     left = std.math.clamp(left, edge, @max(edge, root.w - tw - edge));
-    return .{ left - (box_w - tw) / 2, button.y - root.y - gap - box_h };
+    const y = if (below) button.y - root.y + button.h + gap + 4 else button.y - root.y - gap - box_h;
+    return .{ left - (box_w - tw) / 2, y };
 }
 
 pub fn tick(s: *SlidesState, now: i64) void {
@@ -123,7 +124,7 @@ pub fn tick(s: *SlidesState, now: i64) void {
     const r = target.el.node.getRect();
     if (r.w <= 0) return;
     const tw = if (t.box) |b| b.node.getRect().w else 0;
-    const p = spot(r, root.node.getRect(), if (tw > 0) tw else box_w);
+    const p = spot(r, root.node.getRect(), if (tw > 0) tw else box_w, target.below);
     if (!t.shown) {
         if (anim.elapsed(now, t.since) < delay_ms) return;
         t.shown = true;
@@ -144,9 +145,9 @@ pub fn tick(s: *SlidesState, now: i64) void {
 }
 
 test "the tip sits above the button and stays inside the editor" {
-    const p = spot(.{ .x = 100, .y = 500, .w = 32, .h = 32 }, .{ .x = 0, .y = 0, .w = 800, .h = 600 }, 80);
+    const p = spot(.{ .x = 100, .y = 500, .w = 32, .h = 32 }, .{ .x = 0, .y = 0, .w = 800, .h = 600 }, 80, false);
     try std.testing.expectEqual(@as(f32, 500 - gap - box_h), p[1]);
     try std.testing.expectEqual(@as(f32, 116 - 40 - (box_w - 80) / 2), p[0]);
-    const q = spot(.{ .x = 0, .y = 500, .w = 32, .h = 32 }, .{ .x = 0, .y = 0, .w = 800, .h = 600 }, 80);
+    const q = spot(.{ .x = 0, .y = 500, .w = 32, .h = 32 }, .{ .x = 0, .y = 0, .w = 800, .h = 600 }, 80, false);
     try std.testing.expectEqual(@as(f32, edge - (box_w - 80) / 2), q[0]);
 }

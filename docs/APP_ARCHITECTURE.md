@@ -137,7 +137,7 @@ noted in `data\boards\migration.log`.
 A new core found at startup is applied in the same window (hot update). Exe and engine changes wait
 in `update\` for the next start.
 
-"Exportar" (slides bottom bar) opens a menu: file size (compressed or uncompressed) and format
+"Exportar" (the presentation's pill in the top bar) drops down a menu: file size (compressed or uncompressed) and format
 (PPTX or PDF). It writes nothing under `data\`: it opens the Windows save dialog
 (`GetSaveFileNameW`, on the export thread) and writes the file where the user chose. Compressed
 PPTX deflates its XML parts; uncompressed stores every ZIP entry as is. PDF pages are the slides
@@ -361,8 +361,16 @@ src/app/
                       a short note with the name. wire.Message owns its parts (deinit frees
                       them) and an image counts as a fixed 1500 tokens in the compaction estimate
     slides.zig, slides/   Presentaciones mode (state, paint, input, overlay, text edit, toolbar, shell)
+                          Top bar pill (`shell/top.zig`), left of the window pill and always
+                          outside the chat (`TopBar.followChat`: the chat's edge pushes it,
+                          then a spring lands it): layers (`shell/layers.zig`, the slide's
+                          elements front to back with a picture each; click selects, drag
+                          reorders, lock), background, play (`shell/present.zig`, F5: the deck
+                          fills the window, arrows/click/Esc), undo/redo and Exportar. Its menus
+                          live in a layer over the window (`Anchor.below_in`). The bottom bar
+                          keeps only text, shapes and image.
                           Background: a click on the empty slide or the "Fondo" button in the
-                          bottom bar sets `bg_open`, and the floating bar shows the background
+                          top bar pill sets `bg_open`, and the floating bar shows the background
                           color/gradient picker, a picture from the PC and "all slides".
                           Lock: the bar's lock button or Ctrl+Shift+L; a locked element can be
                           selected (to unlock it) but not moved, resized, edited or deleted, and

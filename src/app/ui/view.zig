@@ -226,29 +226,32 @@ pub fn buildUi(a: std.mem.Allocator, state: *AppState) !*ui.Element {
 
     // One bar, version and F1 HUD for the whole app, above every screen and
     // its transitions, so they never slide with a screen.
+    const deck_pill = try slides.buildTopPill(a, &state.slides);
     const top_bar = try topbar.buildTopBar(a, &state.top_bar, .{
         .on = &state.board.side_on,
         .f = board.onSide,
         .ctx = &state.board,
-    }, .{ .f = AppState.onBack, .ctx = state });
+    }, .{ .f = AppState.onBack, .ctx = state }, deck_pill);
+    const top_menus = try slides.buildTopMenus(a, &state.slides);
     const version_row = try buildVersion(a, state);
     ui.hud.version_text = motor.window.app_version;
     ui.hud.anchor_fn = scene.hudAnchor;
     ui.hud.anchor_ctx = state;
     const chrome = try ui.div(a);
     _ = chrome.absolute().left(0).top(0).wFull().hFull().z(110).passThrough()
-        .children(&.{ top_bar, version_row });
+        .children(&.{ top_bar, top_menus, version_row });
 
     const loader = try buildLoader(a, state);
 
     const back_cover = try back_fade.build(a, .{ .f = AppState.swapToFirstScreen, .ctx = state });
+    const presenter = try slides.buildPresenter(a, &state.slides);
 
     const root = try ui.div(a);
     _ = root.relative().wFull().hScreen().bg(0x031528).colorHex(0xF0F9FF)
         .on_pointer_move_fn(AppState.onStagePointerMove, state)
         .on_hover_fn(AppState.onStageHover, state)
         .on_click_fn(AppState.onStagePress, state)
-        .children(&.{ stage, back_cover, transition_canvas, chrome, loader });
+        .children(&.{ stage, back_cover, transition_canvas, chrome, presenter, loader });
     return root;
 }
 

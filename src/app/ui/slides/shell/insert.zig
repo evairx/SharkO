@@ -80,17 +80,6 @@ pub fn group(a: std.mem.Allocator, s: *SlidesState) !*ui.Element {
         try button(a, s, kit.svg_text, "Cuadro de texto", onText, null),
         try buttonAt(a, s, kit.svg_shapes, "Formas", onShapes, &ins.shapes_open, &ins.anchor.button),
         try button(a, s, kit.svg_image, "Imagen desde tu PC", onImage, null),
-        try button(a, s, kit.svg_table, "Tabla de 3 × 3", onTable, null),
-        try button(a, s, kit.svg_background, "Fondo de la diapositiva", onBackground, null),
-    });
-    return row;
-}
-
-pub fn history(a: std.mem.Allocator, s: *SlidesState) !*ui.Element {
-    const row = try ui.div(a);
-    _ = row.flex().itemsCenter().gap(2).children(&.{
-        try button(a, s, kit.svg_undo, "Deshacer (Ctrl+Z)", onUndo, null),
-        try button(a, s, kit.svg_redo, "Rehacer (Ctrl+Y)", onRedo, null),
     });
     return row;
 }
@@ -147,6 +136,7 @@ fn onShapes(ctx: ?*anyopaque) void {
     const open = &s.frame.insert.shapes_open;
     s.frame.insert.keep = true;
     s.frame.export_menu.open.set(false);
+    s.frame.layers.open.set(false);
     open.set(!open.get());
 }
 
@@ -171,22 +161,13 @@ fn onImage(ctx: ?*anyopaque) void {
     files.pickImage(s);
 }
 
-fn onTable(ctx: ?*anyopaque) void {
-    const s = of(ctx);
-    s.frame.insert.shapes_open.set(false);
-    const sl = s.slide() orelse return;
-    const c = center(s, 780, 300);
-    s.record(0);
-    const id = ops.addTable(s.a, sl, 3, 3, c[0], c[1], 780, 300) catch return;
-    s.selectOnly(id);
-    s.changed();
-}
-
 /// Opens the slide's background controls (color, gradient, picture) with
 /// the color picker already open, as a click on the empty slide does.
-fn onBackground(ctx: ?*anyopaque) void {
+pub fn openBackground(ctx: ?*anyopaque) void {
     const s = of(ctx);
     s.frame.insert.shapes_open.set(false);
+    s.frame.export_menu.open.set(false);
+    s.frame.layers.open.set(false);
     if (s.slide() == null) return;
     s.clearSelection();
     s.bg_open = true;
@@ -195,10 +176,8 @@ fn onBackground(ctx: ?*anyopaque) void {
     s.touch();
 }
 
-fn onUndo(ctx: ?*anyopaque) void {
-    of(ctx).undo();
-}
-
-fn onRedo(ctx: ?*anyopaque) void {
-    of(ctx).redo();
+/// The shape's name as the shapes menu shows it.
+pub fn shapeName(kind: model.ShapeKind) []const u8 {
+    for (shapes) |sh| if (sh.kind == kind) return sh.name;
+    return "Forma";
 }

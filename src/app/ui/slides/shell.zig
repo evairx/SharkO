@@ -17,6 +17,9 @@ const bottom = @import("shell/bottom.zig");
 const group = @import("shell/group.zig");
 const tip_mod = @import("shell/tip.zig");
 const export_menu = @import("shell/export_menu.zig");
+const layers = @import("shell/layers.zig");
+const present = @import("shell/present.zig");
+const top = @import("shell/top.zig");
 const SlidesState = state.SlidesState;
 const AppState = app_state.AppState;
 
@@ -25,10 +28,11 @@ pub const ShellState = struct {
     files: files.Files = .{},
     strip: strip.Strip = .{},
     insert: insert.Insert = .{},
-    bottom: bottom.Bottom = .{},
     group: group.Group = .{},
     tips: tip_mod.Tips = .{},
     export_menu: export_menu.ExportMenu = .{},
+    layers: layers.Layers = .{},
+    present: present.Present = .{},
     seen_current: usize = std.math.maxInt(usize),
     seen_len: usize = std.math.maxInt(usize),
     seen_id: [64]u8 = undefined,
@@ -40,10 +44,11 @@ pub const ShellState = struct {
         self.files.init(a);
         self.strip.init(a);
         self.insert.init(a);
-        self.bottom.init(a);
         self.group.init(a);
         self.tips.init(a);
         self.export_menu.init(a);
+        self.layers.init(a);
+        self.present.init(a);
     }
 
     pub fn deinit(self: *ShellState) void {
@@ -51,10 +56,11 @@ pub const ShellState = struct {
         const s: *SlidesState = @alignCast(@fieldParentPtr("frame", self));
         if (self.files.started) files.flush(s);
         self.files.deinit();
+        self.present.deinit();
+        self.layers.deinit();
         self.export_menu.deinit();
         self.tips.deinit();
         self.group.deinit();
-        self.bottom.deinit();
         self.insert.deinit();
         self.strip.deinit();
         self.inited = false;
@@ -75,11 +81,9 @@ pub fn build(a: std.mem.Allocator, app: *AppState) !*ui.Element {
     _ = area.relative().wFull().flexGrow(0).flexShrink(1).minH(ui.px(0)).children(&.{
         canvas,
         try insert.buildShapes(a, s),
-        try export_menu.build(a, s),
     });
     try ui.heightStore(a, area, &s.frame.group.height);
     s.frame.insert.anchor.area = area;
-    s.frame.export_menu.anchor.area = area;
     const stage = try ui.div(a);
     _ = stage.relative().flex1().hFull().minW(ui.px(0)).flexCol().justifyCenter().children(&.{
         area,
@@ -94,9 +98,35 @@ pub fn build(a: std.mem.Allocator, app: *AppState) !*ui.Element {
     return root;
 }
 
+/// The presentation's pill for the top bar (layers, background, play, undo,
+/// export). Build after `build`.
+pub fn buildTopPill(a: std.mem.Allocator, s: *SlidesState) !*ui.Element {
+    return top.build(a, s);
+}
+
+/// The menus that drop down from the top bar pill (export, layers), in a
+/// layer over the whole window, above every screen. Build after `build`.
+pub fn buildTopMenus(a: std.mem.Allocator, s: *SlidesState) !*ui.Element {
+    const layer = try ui.div(a);
+    _ = layer.absolute().inset(0).passThrough().children(&.{
+        try export_menu.build(a, s),
+        try layers.build(a, s),
+    });
+    const editor = s.frame.tips.root;
+    s.frame.export_menu.anchor.area = editor;
+    s.frame.export_menu.anchor.below_in = layer;
+    s.frame.layers.anchor.area = editor;
+    s.frame.layers.anchor.below_in = layer;
+    return layer;
+}
+
+/// Full-window presenting (Play), above the top bar.
+pub fn buildPresenter(a: std.mem.Allocator, s: *SlidesState) !*ui.Element {
+    return present.build(a, s);
+}
+
 pub fn onChange(s: *SlidesState) void {
     if (!s.frame.inited) return;
-    bottom.sync(s);
     strip.sync(s);
 }
 
@@ -110,6 +140,7 @@ pub fn closeMenus(s: *SlidesState) bool {
         any = true;
     }
     if (s.frame.export_menu.close()) any = true;
+    if (s.frame.layers.close()) any = true;
     return any;
 }
 
@@ -121,6 +152,7 @@ pub fn tick(app: *AppState, now_ns: i64) void {
     sh.group.tick(s);
     sh.insert.anchor.tick();
     sh.export_menu.anchor.tick();
+    layers.tick(s);
     if (!sh.files.started) files.start(s);
     if (files.takePicked(s)) s.touch();
     _ = files.autosave(s, now_ns);
@@ -134,11 +166,13 @@ pub fn tick(app: *AppState, now_ns: i64) void {
         }
         sh.seen_current = s.current;
         sh.seen_len = s.doc.slides.items.len;
-        bottom.sync(s);
         strip.sync(s);
     }
 }
 
 test {
     _ = @import("shell/group.zig");
+    _ = @import("shell/layers.zig");
+    _ = @import("shell/present.zig");
+    _ = @import("shell/anchor.zig");
 }

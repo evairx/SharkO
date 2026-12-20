@@ -6,6 +6,10 @@ pub const Anchor = struct {
     menu: ?*ui.Element = null,
     button: ?*ui.Element = null,
     area: ?*ui.Element = null,
+    /// Set for a menu that drops down below a button in the top bar: the
+    /// menu lives in this layer (above every screen), not in `area`, and
+    /// `area` only bounds it sideways.
+    below_in: ?*ui.Element = null,
     motion: ui.Store(ui.Motion) = undefined,
     x: f32 = -1,
     y: f32 = -1,
@@ -39,8 +43,13 @@ pub const Anchor = struct {
         const ar = area.node.getRect();
         const mr = menu.node.getRect();
         if (b.w <= 0 or ar.w <= 0 or mr.w <= 0) return;
-        const x = @round(place(b.x + b.w / 2 - ar.x, mr.w, ar.w) * 2) / 2;
-        const y = @round(@max(0, ar.h - mr.h - gap) * 2) / 2;
+        var x = @round(place(b.x + b.w / 2 - ar.x, mr.w, ar.w) * 2) / 2;
+        var y = @round(@max(0, ar.h - mr.h - gap) * 2) / 2;
+        if (self.below_in) |layer| {
+            const lr = layer.node.getRect();
+            x = @round((ar.x + x - lr.x) * 2) / 2;
+            y = @round((b.y + b.h + gap - lr.y) * 2) / 2;
+        }
         if (x == self.x and y == self.y) return;
         self.x = x;
         self.y = y;
