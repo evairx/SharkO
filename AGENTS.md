@@ -60,6 +60,14 @@ URLs or personal data:
   compaction everywhere except the Presentaciones screen, where Codex also gets function tools to
   edit the open presentation (slides, text, shapes, SVG, images, colors; see
   `docs/APP_ARCHITECTURE.md`). CommandCode runs through its CLI (`cmdc -p`, always model `deepseek/deepseek-v4.1-flash-1214` with low reasoning effort, never changed; `deepseek/deepseek-v4.1-flash` only if the installed CLI does not list it; kept updated silently) and reaches the slide tools over SharkO's MCP server (`src/app/mcp/`, HTTP on 127.0.0.1 with a per-run token), the same server the other CLI agents will use.
+- **Headless agents are locked (developer, 2026-12-20).** An agent run headless (Command Code today,
+  any other CLI harness later) gets SharkO's MCP tools and nothing else: no internet, no git or
+  clone, no shell, no file reads or writes. It is enforced in three layers, never by the prompt
+  alone: the harness's own permission config (only `mcp__sharko` allowed, everything else denied,
+  no bypass flag), the harness's pre-tool hook where it has one, and the OS job watch
+  (`src/app/cmdc/lock.zig`) that terminates any program the harness starts. Details in
+  `docs/APP_ARCHITECTURE.md`, "Agent lock". Never pass `--yolo` or an equivalent bypass flag. Agent
+  web access will come only from the app's own browser over MCP.
 - Three work modes on the second screen, next to the chat (right side):
   - **Presentaciones**: native slide editor (`src/app/ui/slides/`) over our own deck model
     (`src/deck/`), saved to `data\decks.db`, exported with our own PPTX compiler

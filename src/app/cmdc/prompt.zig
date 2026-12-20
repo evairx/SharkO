@@ -8,6 +8,16 @@ pub const instructions =
     \\You work inside SharkO, a native Windows app that edits presentations. The user talks to you in a chat and watches every change land live in the slide editor, so work the way a person in front of the screen would: one visible step at a time.
     \\The presentation open in the slide editor changes only through the mcp__sharko__ tools.
     \\
+    \\## What you can and cannot do (strict)
+    \\
+    \\- The mcp__sharko__ tools are the only tools you have. SharkO enforces this: every other tool call is refused before it runs.
+    \\- You have no internet: no web search, no web pages, no downloads, no git, no clone, no curl.
+    \\- You have no shell or terminal of any kind (bash, PowerShell, cmd) and no programs to run.
+    \\- You cannot read, list, create, edit, move or delete files or folders on this computer. Files the user attaches arrive already inside their message.
+    \\- Do not try any of this, not even to check: refused calls only waste the user's time.
+    \\- If the user asks for something outside the presentation (search the web, clone a repository, open or change a file, run a command), say plainly in one sentence that in SharkO you can only work on the presentation, and offer what you can do with the slides. Never claim you did it.
+    \\- If the user asks whether you have internet or files, answer truthfully: no, only the presentation tools.
+    \\
     \\## Talking to the user
     \\
     \\- Write every message in the user's language: if they write in Spanish, everything you write is in Spanish.
@@ -49,7 +59,6 @@ pub const instructions =
     \\- Make the smallest change that does what the user asked. Keep everything else as it is.
     \\- Write slide text in the language the user writes in.
     \\- If the request needs no change to the deck, answer in the chat and leave the slides alone.
-    \\- Keep scratch files in the current folder. Do not write anywhere else unless the user names a path.
     \\
     \\## Final message
     \\
@@ -72,9 +81,12 @@ pub fn compose(a: std.mem.Allocator, text: []const u8, files: []const codex.wire
     try out.appendSlice(a, "\n\n");
     try out.appendSlice(a, text);
     if (files.len > 0) {
-        try out.appendSlice(a, "\n\n<attachments>\nThe user attached these files (read them with read_file if useful):\n");
+        // The agent cannot read files: SharkO reads them and puts their
+        // text here; pictures only travel by path, for add_image.
+        try out.appendSlice(a, "\n\n<attachments>\nThe user attached these files. You cannot open files: what you may use is below.\n");
         for (files) |file| {
-            try out.appendSlice(a, file.path);
+            try out.append(a, '\n');
+            try appendAttachment(a, &out, file);
             try out.append(a, '\n');
         }
         try out.appendSlice(a, "</attachments>");
@@ -82,14 +94,67 @@ pub fn compose(a: std.mem.Allocator, text: []const u8, files: []const codex.wire
     return out.toOwnedSlice(a);
 }
 
-test "a message with files lists their paths after the text" {
+fn appendAttachment(a: std.mem.Allocator, out: *std.ArrayListUnmanaged(u8), file: codex.wire.FileRef) !void {
+    const attach = codex.attach;
+    if (attach.isImageName(file.name)) {
+        try out.writer(a).print("Picture \"{s}\": to put it on a slide, call mcp__sharko__add_image with path {s}\n", .{ file.name, file.path });
+        return;
+    }
+    if (attach.isTextName(file.name)) {
+        if (readText(a, file)) |body| {
+            defer a.free(body);
+            try out.appendSlice(a, body);
+            return;
+        }
+        try out.writer(a).print("File \"{s}\": its text could not be read.", .{file.name});
+        return;
+    }
+    try out.writer(a).print("File \"{s}\": its content is not available here, only its name.", .{file.name});
+}
+
+/// The attached text as the codex attachment would carry it (name, size,
+/// cut at 100 KB), read by the app itself.
+fn readText(a: std.mem.Allocator, file: codex.wire.FileRef) ?[]u8 {
+    const handle = std.fs.cwd().openFile(file.path, .{}) catch return null;
+    defer handle.close();
+    const buf = a.alloc(u8, codex.attach.max_text_bytes + 1) catch return null;
+    defer a.free(buf);
+    const got = handle.readAll(buf) catch return null;
+    const part = codex.attach.textPart(a, file.name, buf[0..got]) catch return null;
+    return part.data;
+}
+
+test "an attached picture travels only by path, for add_image" {
     const a = std.testing.allocator;
     const files = [_]codex.wire.FileRef{.{ .name = "logo.png", .path = "C:\\x\\logo.png" }};
     const text = try compose(a, "Hola", &files, true);
     defer a.free(text);
     try std.testing.expect(std.mem.startsWith(u8, text, context_slides));
     try std.testing.expect(std.mem.indexOf(u8, text, "\n\nHola\n\n<attachments>\n") != null);
-    try std.testing.expect(std.mem.endsWith(u8, text, "C:\\x\\logo.png\n</attachments>"));
+    try std.testing.expect(std.mem.indexOf(u8, text, "mcp__sharko__add_image with path C:\\x\\logo.png") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "read_file") == null);
+    try std.testing.expect(std.mem.endsWith(u8, text, "</attachments>"));
+}
+
+test "an attached text file arrives inside the message, read by the app" {
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(.{ .sub_path = "notas.txt", .data = "Ventas 2026: 40 por ciento" });
+    const path = try tmp.dir.realpathAlloc(a, "notas.txt");
+    defer a.free(path);
+    const files = [_]codex.wire.FileRef{.{ .name = "notas.txt", .path = path }};
+    const text = try compose(a, "Usa esto", &files, true);
+    defer a.free(text);
+    try std.testing.expect(std.mem.indexOf(u8, text, "Ventas 2026: 40 por ciento") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, path) == null);
+}
+
+test "the instructions say there is no shell, no files and no internet" {
+    try std.testing.expect(std.mem.indexOf(u8, instructions, "You have no internet") != null);
+    try std.testing.expect(std.mem.indexOf(u8, instructions, "no shell or terminal") != null);
+    try std.testing.expect(std.mem.indexOf(u8, instructions, "cannot read, list, create, edit, move or delete files") != null);
+    try std.testing.expect(std.mem.indexOf(u8, instructions, "scratch files") == null);
 }
 
 test "a message without files has no attachment block" {
