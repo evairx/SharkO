@@ -919,7 +919,13 @@ never calls Google's APIs and never changes or reads the CLI's code. `agy.zig` (
   bold title is the heading), `tool_call` seals the text as a note and marks an edit when its title
   names a SharkO slide tool, and `plan` entries become the chat's plan. When the model comes back
   after a round that edited, the plan moves one step, as with CommandCode.
-- **Pictures** (developer, 2026-12-21). The model makes pictures with Antigravity's own
+- **Pictures in layers** (developer, 2026-12-21). Every slide is built in layers so each piece stays
+  its own selectable element: the background is one solid color, never a picture or a gradient,
+  and each element (a shark, a diver, a coral...) is its own generated picture on that exact color,
+  placed back to front with smaller, fainter far layers (`agy/prompt.pictures`). A JPEG has no
+  transparency, so a picture never lies across another picture's subject; what crosses pictures
+  (bubbles, rays, sparkles) is native SVG. `set_slide_background` refuses a generated picture.
+  The model makes pictures with Antigravity's own
   `generate_image` (Nano Banana), which saves a JPEG in the CLI's
   `%USERPROFILE%\.gemini\antigravity-cli\brain\<conversation>\`. Each session SharkO uses adds that
   folder to `Agy.granted`, and `add_image` and `set_slide_background` also take a PNG or JPEG

@@ -104,6 +104,7 @@ pub fn setBackground(ex: *Exec, args: *Args) Fail!void {
         if (path != null or data_url != null) {
             const bytes = blk2: {
                 if (path) |p| {
+                    if (ex.isGenerated(p) and !ex.isUserAttached(p)) return ex.fail("a background is one solid color: place {s} as its own element with add_image", .{p});
                     if (!ex.isAttached(p)) return ex.fail("only pictures the user attached or your image tool made in this chat can be used, not {s}", .{p});
                     break :blk2 ex.hooks.read_file(ex.hooks.ctx, ex.a, p) orelse return ex.fail("the file could not be read: {s}", .{p});
                 }
