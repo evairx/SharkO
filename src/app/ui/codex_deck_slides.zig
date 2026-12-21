@@ -6,6 +6,7 @@ const exec = @import("codex_deck_exec.zig");
 const read = @import("codex_deck_read.zig");
 const args_mod = @import("codex_deck_args.zig");
 const elements = @import("codex_deck_elements.zig");
+const view = @import("codex_deck_view.zig");
 
 const Exec = exec.Exec;
 const Args = exec.Args;
@@ -19,6 +20,7 @@ pub fn getDeck(ex: *Exec, args: *Args) Fail!void {
     const number = try args.int("slide");
     const only: ?usize = if (number != null) try ex.slideIndex(number) else null;
     try read.writeDeck(&ex.out, ex.a, ex.deck, ex.current.*, only);
+    if (only == null) try view.writeFonts(ex);
 }
 
 pub fn addSlide(ex: *Exec, args: *Args) Fail!void {

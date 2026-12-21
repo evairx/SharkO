@@ -182,7 +182,20 @@ fn writeItem(out: *std.ArrayListUnmanaged(u8), a: std.mem.Allocator, m: Message)
             try out.appendSlice(a, "{\"type\":\"function_call_output\",\"call_id\":");
             try writeJsonString(out, a, m.call_id);
             try out.appendSlice(a, ",\"output\":");
-            try writeJsonString(out, a, m.text);
+            if (m.parts.len == 0) {
+                try writeJsonString(out, a, m.text);
+            } else {
+                try out.append(a, '[');
+                try writeTextPart(out, a, .user, m.text);
+                for (m.parts) |part| {
+                    try out.append(a, ',');
+                    switch (part.kind) {
+                        .image => try writeImagePart(out, a, part),
+                        .text => try writeTextPart(out, a, .user, part.data),
+                    }
+                }
+                try out.append(a, ']');
+            }
             try out.append(a, '}');
         },
     }

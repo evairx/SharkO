@@ -16,11 +16,6 @@ pub const EventState = struct {
     writing: bool = false,
     /// The model is reasoning (its thought chunks keep coming).
     thinking_now: bool = false,
-    /// A tool call came since the model last wrote or reasoned: the next
-    /// words or thoughts start a new round with the model.
-    after_tools: bool = false,
-    /// This round changed the presentation after its last update_plan.
-    edited: bool = false,
     thinking: std.ArrayListUnmanaged(u8) = .{},
     title_from: usize = 0,
 
@@ -41,19 +36,15 @@ pub fn apply(state: *EventState, engine: *codex.Codex, root: std.json.ObjectMap)
     const kind = rpc.textOf(update, "sessionUpdate") orelse return;
     if (std.mem.eql(u8, kind, "agent_message_chunk")) {
         const text = chunkText(update) orelse return;
-        newRound(state, engine);
         state.thinking_now = false;
         engine.appendReply(text);
         state.writing = true;
     } else if (std.mem.eql(u8, kind, "agent_thought_chunk")) {
         const text = chunkText(update) orelse return;
-        newRound(state, engine);
         thought(state, engine, text);
     } else if (std.mem.eql(u8, kind, "tool_call")) {
         state.thinking_now = false;
         pause(state, engine);
-        state.after_tools = true;
-        toolCall(state, update);
     } else if (std.mem.eql(u8, kind, "plan")) {
         const json = planJson(state.a, update) catch return;
         defer state.a.free(json);
@@ -95,30 +86,6 @@ pub fn idle(state: *EventState, engine: *codex.Codex) void {
     if (!state.writing and !state.thinking_now) return;
     state.writing = false;
     engine.setPhase(.composing);
-}
-
-/// The model came back after its tool calls: when that round changed the
-/// presentation, its step is done and the next one starts (SharkO ticks the
-/// plan by itself, as with Command Code).
-fn newRound(state: *EventState, engine: *codex.Codex) void {
-    if (!state.after_tools) return;
-    state.after_tools = false;
-    if (!state.edited) return;
-    state.edited = false;
-    const json = engine.copyPlan(state.a) orelse return;
-    defer state.a.free(json);
-    const next = cmdc_events.advancedPlan(state.a, json) orelse return;
-    defer state.a.free(next);
-    engine.setPlan(next);
-}
-
-fn toolCall(state: *EventState, update: std.json.ObjectMap) void {
-    const name = sharkoTool(update) orelse return;
-    if (std.mem.eql(u8, name, codex.tools.plan_tool)) {
-        state.edited = false;
-    } else if (codex.tools.isDeckTool(name) and !std.mem.eql(u8, name, "get_deck")) {
-        state.edited = true;
-    }
 }
 
 /// The SharkO tool a tool call runs, read from its title (mcp_sharko_<tool>
@@ -208,23 +175,21 @@ test "text before a tool call is sealed as a note" {
     try std.testing.expectEqual(codex.Phase.working, engine.phase.load(.acquire));
 }
 
-test "the step at work is ticked when the model comes back after editing" {
+test "the plan stays as the model left it while it builds and checks" {
     const a = std.testing.allocator;
     var engine = codex.Codex.init(a);
     defer engine.deinit();
     var state = EventState.init(a);
     defer state.deinit();
-    engine.setPlan("{\"plan\":[{\"step\":\"Portada\",\"status\":\"in_progress\"},{\"step\":\"Cierre\",\"status\":\"pending\"}]}");
-    try feed(&state, &engine, wrap("{\"sessionUpdate\":\"tool_call\",\"toolCallId\":\"t1\",\"title\":\"mcp_sharko_get_deck\",\"status\":\"pending\"}"));
-    try feed(&state, &engine, wrap("{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"Listo.\"}}"));
-    const read_only = engine.copyPlan(a).?;
-    defer a.free(read_only);
-    try std.testing.expect(std.mem.indexOf(u8, read_only, "\"Portada\",\"status\":\"in_progress\"") != null);
-    try feed(&state, &engine, wrap("{\"sessionUpdate\":\"tool_call\",\"toolCallId\":\"t2\",\"title\":\"mcp_sharko_add_text\",\"status\":\"pending\"}"));
+    const plan = "{\"plan\":[{\"step\":\"Portada\",\"status\":\"in_progress\"},{\"step\":\"Cierre\",\"status\":\"pending\"}]}";
+    engine.setPlan(plan);
+    try feed(&state, &engine, wrap("{\"sessionUpdate\":\"tool_call\",\"toolCallId\":\"t1\",\"title\":\"mcp_sharko_add_text\",\"status\":\"pending\"}"));
     try feed(&state, &engine, wrap("{\"sessionUpdate\":\"agent_thought_chunk\",\"content\":{\"type\":\"text\",\"text\":\"ok\"}}"));
-    const moved = engine.copyPlan(a).?;
-    defer a.free(moved);
-    try std.testing.expectEqualStrings("{\"plan\":[{\"step\":\"Portada\",\"status\":\"completed\"},{\"step\":\"Cierre\",\"status\":\"in_progress\"}]}", moved);
+    try feed(&state, &engine, wrap("{\"sessionUpdate\":\"tool_call\",\"toolCallId\":\"t2\",\"title\":\"mcp_sharko_get_slide_screenshot\",\"status\":\"pending\"}"));
+    try feed(&state, &engine, wrap("{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"Corrijo el título.\"}}"));
+    const kept = engine.copyPlan(a).?;
+    defer a.free(kept);
+    try std.testing.expectEqualStrings(plan, kept);
 }
 
 test "a silence after text shows the status" {

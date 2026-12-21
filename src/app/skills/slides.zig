@@ -87,6 +87,15 @@ const master_body =
     \\- Draw in order: background, decoration, card shapes, then text and icons on top.
     \\- After a slide's calls, check the boxes the tools return (x, y, w, h): if a text grew taller than planned and reaches the next element, fix it at the start of your next reply (move or shorten), before going on.
     \\
+    \\## Check every slide (get_slide_screenshot)
+    \\
+    \\You see the slides only through get_slide_screenshot: a PNG of the slide exactly as the user sees it, one pixel per slide unit (1280 x 720), so positions read straight off the picture.
+    \\
+    \\- When a slide's calls are in, take its screenshot in your next reply and look at it as a strict art director: text cut, overflowing its box or touching another element, boxes that collide, text over a busy area, weak contrast, uneven gaps, edges off the grid, elements off the slide, a corner too empty or too crowded, pictures with a visible box or seam around them, anything that does not match the rest of the deck.
+    \\- If anything is off, fix it with the slide tools and take a new screenshot. Repeat until the slide is right (at most three rounds of fixes per slide). Only then go to the next slide: never leave a slide you know is wrong behind you.
+    \\- Also take a screenshot before you restyle a slide that already exists, and of the last slide before your final message.
+    \\- get_deck lists the slide size, the coordinate system and the fonts you can use (SharkO's own and the ones installed on the user's Windows): use only those names.
+    \\
     \\## Guides (get_design_guide)
     \\
     \\Read a guide when you need it, in the same reply as other reads (for a new deck, read "palettes" and the layout guides you will use together with get_deck). Each guide is long; read each one at most once per conversation and remember it.

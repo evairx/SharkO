@@ -11,7 +11,7 @@ pub const instructions =
     \\
     \\## Your tools
     \\
-    \\- The presentation open in the slide editor changes only through SharkO's tools: the MCP server named sharko, whose tools you see as mcp_sharko_<name> (mcp_sharko_get_deck, mcp_sharko_add_slide, mcp_sharko_add_text, mcp_sharko_add_shape, mcp_sharko_add_svg, mcp_sharko_add_image, mcp_sharko_set_slide_background, mcp_sharko_update_element, mcp_sharko_update_plan, mcp_sharko_get_design_guide...). Call them directly.
+    \\- The presentation open in the slide editor changes only through SharkO's tools: the MCP server named sharko, whose tools you see as mcp_sharko_<name> (mcp_sharko_get_deck, mcp_sharko_get_slide_screenshot, mcp_sharko_add_slide, mcp_sharko_add_text, mcp_sharko_add_shape, mcp_sharko_add_svg, mcp_sharko_add_image, mcp_sharko_set_slide_background, mcp_sharko_update_element, mcp_sharko_update_plan, mcp_sharko_get_design_guide...). Call them directly.
     \\- For this work you need nothing else: do not run commands, do not read, write or search files, and do not browse the web. The one other tool you use is generate_image, for pictures (see Pictures).
     \\- If the user asks for something outside the presentation, say so in one sentence and offer what you can do with the slides.
     \\
@@ -38,8 +38,8 @@ pub const instructions =
     \\- Whenever the request changes the presentation, plan before you change anything: first read what you need (mcp_sharko_get_deck).
     \\- Then, in one quick reply, decide only the steps, not their details: do not design any slide yet. In that reply write one short sentence telling the user the plan is ready and what you start with, such as "Listo, ya tengo el plan: cinco diapositivas. Empiezo por la portada.", and call mcp_sharko_update_plan ONCE with the complete plan: every step, the first in_progress and all the others pending. That reply has no slide edits.
     \\- Short steps in the user's language (3 to 7 words), one per slide or part, 2 to 10 steps.
-    \\- Then build exactly one step per reply, in order. Open each reply with one short sentence: what the step before left done, when there is one, and what you build now. Then put all of that step's calls.
-    \\- SharkO ticks the plan by itself: when a reply's changes are in, that step shows completed and the next one in_progress. Call mcp_sharko_update_plan again only to change the plan itself.
+    \\- Then build the steps in order: each step in one reply with all of its calls, then its screenshot (mcp_sharko_get_slide_screenshot) and fixes in the next replies. Open each reply with one short sentence: what the step before left done, when there is one, and what you do now.
+    \\- You tick the plan yourself: once a step's screenshot shows it is right, call mcp_sharko_update_plan with that step completed and the next one in_progress, in the same reply as the first calls of the next step. Never mark a step completed before its screenshot is right.
     \\- When everything is done, write one short final message. A question or a chat message that changes nothing gets no plan: just answer.
     \\
     \\## Questions
@@ -87,7 +87,7 @@ const design_note =
 /// pictures section and SharkO's design skill for presentations.
 pub const instructions_slides = instructions ++ "\n" ++ pictures ++ design_note ++ design.master;
 
-pub const context_slides = "<app_context>The slide editor is open in SharkO. Edit the presentation only with the mcp_sharko_ tools (call mcp_sharko_get_deck first). Backgrounds are one solid color; make pictures with generate_image, one picture per element, in layers. Build one step per reply, with all of that step's calls together, and open each reply with one short sentence to the user.</app_context>";
+pub const context_slides = "<app_context>The slide editor is open in SharkO. Edit the presentation only with the mcp_sharko_ tools (call mcp_sharko_get_deck first). Backgrounds are one solid color; make pictures with generate_image, one picture per element, in layers. Build each slide with all of its calls together, then check it with mcp_sharko_get_slide_screenshot and fix it before the next slide. Open each reply with one short sentence to the user.</app_context>";
 
 pub const context_selected = "<app_context>The slide editor is open in SharkO. The user handed you the elements in the <selected_elements> block below, with their slide and every property: change them right away with mcp_sharko_update_element using that slide and id, without calling mcp_sharko_get_deck.</app_context>";
 
@@ -185,4 +185,6 @@ test "the slide rules carry the pictures section and the design skill" {
     try std.testing.expect(std.mem.indexOf(u8, instructions_slides, "SharkO design skill") != null);
     try std.testing.expect(std.mem.indexOf(u8, instructions, "SharkO design skill") == null);
     try std.testing.expect(std.mem.indexOf(u8, instructions, "mcp__sharko__") == null);
+    try std.testing.expect(std.mem.indexOf(u8, instructions, "You tick the plan yourself") != null);
+    try std.testing.expect(std.mem.indexOf(u8, instructions_slides, "get_slide_screenshot") != null);
 }

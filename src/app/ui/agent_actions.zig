@@ -128,6 +128,11 @@ pub fn describe(a: std.mem.Allocator, buf: []u8, name: []const u8, args: []const
         if (n) |k| return .{ .label = fmt(buf, "Revisó la diapositiva {d}", .{k}) catch "Revisó la diapositiva", .icon = .read };
         return .{ .label = "Revisó la presentación", .icon = .read };
     }
+    if (eq(u8, name, "get_slide_screenshot")) {
+        const n = if (obj) |o| num(o, "slide") else null;
+        if (n) |k| return .{ .label = fmt(buf, "Miró cómo quedó la diapositiva {d}", .{k}) catch "Miró cómo quedó la diapositiva", .icon = .photo };
+        return .{ .label = "Miró cómo quedó la diapositiva", .icon = .photo };
+    }
     if (eq(u8, name, "add_slide")) return .{ .label = "Agregó una diapositiva", .icon = .slide };
     if (eq(u8, name, "delete_slide")) return .{ .label = fmt(buf, "Eliminó{s}", .{if (slide.len > 0) slide[3..] else " una diapositiva"}) catch "Eliminó una diapositiva", .icon = .delete };
     if (eq(u8, name, "duplicate_slide")) return .{ .label = fmt(buf, "Duplicó{s}", .{if (slide.len > 0) slide[3..] else " una diapositiva"}) catch "Duplicó una diapositiva", .icon = .duplicate };
@@ -311,6 +316,7 @@ fn label(name: []const u8, args: []const u8) ![]const u8 {
 test "tool calls read like what a person did on the slide" {
     try testing.expectEqualStrings("Revisó la presentación", try label("get_deck", "{}"));
     try testing.expectEqualStrings("Revisó la diapositiva 2", try label("get_deck", "{\"slide\":2}"));
+    try testing.expectEqualStrings("Miró cómo quedó la diapositiva 3", try label("get_slide_screenshot", "{\"slide\":3}"));
     try testing.expectEqualStrings("Agregó el texto «Informe escolar» en la diapositiva 1", try label("add_text", "{\"text\":\"Informe escolar\",\"slide\":1}"));
     try testing.expectEqualStrings("Agregó una estrella en la diapositiva 3", try label("add_shape", "{\"kind\":\"star\",\"slide\":3}"));
     try testing.expectEqualStrings("Cambió el fondo en la diapositiva 2 a #0B2E49", try label("set_slide_background", "{\"slide\":2,\"color\":\"#0B2E49\"}"));

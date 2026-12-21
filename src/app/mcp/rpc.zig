@@ -6,7 +6,7 @@ pub const server_name = "sharko";
 const server_version = "1.0.0";
 const default_protocol = "2025-06-18";
 const supported_protocols = [_][]const u8{ "2025-06-18", "2025-03-26", "2024-11-05" };
-const instructions = "These tools edit the presentation open in SharkO. Call get_deck before editing. Slides are 1280x720 units. Use update_plan for multi-step work and request_user_input only for real ambiguity.";
+const instructions = "These tools edit the presentation open in SharkO. Call get_deck before editing: it gives the slide size, coordinates, fonts and every element. Slides are 1280x720 units. After each slide, look at it with get_slide_screenshot and fix it before the next one. Use update_plan for multi-step work and request_user_input only for real ambiguity.";
 const invalid_params = "Invalid params";
 
 const code_parse: i32 = -32700;
@@ -137,7 +137,16 @@ fn toolsCall(a: std.mem.Allocator, id: std.json.Value, params: ?std.json.Value, 
     errdefer out.deinit(a);
     try begin(&out, a, id);
     try out.appendSlice(a, "{\"content\":[{\"type\":\"text\",\"text\":");
-    try codex.wire.writeJsonString(&out, a, result.text);
+    if (codex.shot.split(result.text)) |picture| {
+        const body = try codex.shot.text(a, picture);
+        defer a.free(body);
+        try codex.wire.writeJsonString(&out, a, body);
+        try out.appendSlice(a, "},{\"type\":\"image\",\"mimeType\":\"" ++ codex.shot.mime ++ "\",\"data\":\"");
+        try out.appendSlice(a, picture.data);
+        try out.append(a, '"');
+    } else {
+        try codex.wire.writeJsonString(&out, a, result.text);
+    }
     try out.appendSlice(a, "}],\"isError\":");
     try out.appendSlice(a, if (result.is_error) "true}}" else "false}}");
     return out.toOwnedSlice(a);
@@ -197,14 +206,14 @@ fn objectOf(value: ?std.json.Value) ?std.json.ObjectMap {
 
 const testing = std.testing;
 
-test "tools/list offers the sixteen slide tools, update_plan, request_user_input and the design guides" {
+test "tools/list offers the seventeen slide tools, update_plan, request_user_input and the design guides" {
     const a = testing.allocator;
     const tools = try buildTools(a);
     defer a.free(tools);
     const parsed = try std.json.parseFromSlice(std.json.Value, a, tools, .{});
     defer parsed.deinit();
     const list = parsed.value.array.items;
-    try testing.expectEqual(@as(usize, 19), list.len);
+    try testing.expectEqual(@as(usize, 20), list.len);
     var add_text: ?std.json.Value = null;
     var names_plan = false;
     var names_ask = false;

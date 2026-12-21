@@ -27,9 +27,6 @@ pub const EventState = struct {
     /// The model is writing text the user sees (a pause then means it is
     /// writing a tool call, which the CLI does not stream).
     writing: bool = false,
-    /// This round with the model changed the presentation after its last
-    /// update_plan: the step at work is done once the next round starts.
-    edited: bool = false,
     thinking: std.ArrayListUnmanaged(u8) = .{},
     /// Where the search for the reasoning's next title starts.
     title_from: usize = 0,
@@ -95,19 +92,9 @@ pub fn planJson(a: std.mem.Allocator, input: ?std.json.Value) ![]u8 {
 
 /// The plan with every step completed (the turn ended well, so nothing it
 /// listed is still waiting or in progress). Null when `json` holds no steps.
+/// During the turn the model ticks its own steps with update_plan, once the
+/// slide's screenshot shows it is right (developer, 2026-12-21).
 pub fn completedPlan(a: std.mem.Allocator, json: []const u8) ?[]u8 {
-    return replan(a, json, .finish);
-}
-
-/// The plan one step further: the step in progress completed and the next
-/// waiting one in progress. Null when no step is in progress.
-pub fn advancedPlan(a: std.mem.Allocator, json: []const u8) ?[]u8 {
-    return replan(a, json, .advance);
-}
-
-const Replan = enum { finish, advance };
-
-fn replan(a: std.mem.Allocator, json: []const u8, how: Replan) ?[]u8 {
     const parsed = std.json.parseFromSlice(std.json.Value, a, json, .{}) catch return null;
     defer parsed.deinit();
     const root = objectOf(parsed.value) orelse return null;
@@ -118,54 +105,19 @@ fn replan(a: std.mem.Allocator, json: []const u8, how: Replan) ?[]u8 {
     var out: std.ArrayListUnmanaged(u8) = .{};
     defer out.deinit(a);
     var count: usize = 0;
-    var moved = false;
-    var next_up = false;
     out.appendSlice(a, "{\"plan\":[") catch return null;
     for (list) |item| {
         const obj = objectOf(item) orelse continue;
         const step = textOf(obj, "step") orelse continue;
-        const was = textOf(obj, "status") orelse "pending";
-        const status: []const u8 = switch (how) {
-            .finish => "completed",
-            .advance => blk: {
-                if (std.mem.eql(u8, was, "in_progress") and !moved) {
-                    moved = true;
-                    next_up = true;
-                    break :blk "completed";
-                }
-                if (next_up and std.mem.eql(u8, was, "pending")) {
-                    next_up = false;
-                    break :blk "in_progress";
-                }
-                break :blk was;
-            },
-        };
         if (count > 0) out.append(a, ',') catch return null;
         count += 1;
         out.appendSlice(a, "{\"step\":") catch return null;
         codex.wire.writeJsonString(&out, a, step) catch return null;
-        out.appendSlice(a, ",\"status\":") catch return null;
-        codex.wire.writeJsonString(&out, a, status) catch return null;
-        out.append(a, '}') catch return null;
+        out.appendSlice(a, ",\"status\":\"completed\"}") catch return null;
     }
     out.appendSlice(a, "]}") catch return null;
-    if (count == 0 or (how == .advance and !moved)) return null;
+    if (count == 0) return null;
     return out.toOwnedSlice(a) catch null;
-}
-
-/// A new round with the model began after a round that changed the
-/// presentation: that round was the step at work (the model builds one step
-/// per reply), so its check comes now, while the edits are fresh, and the
-/// next step spins while the model thinks it through. A model that ticks
-/// its plan itself after its edits leaves nothing to do here.
-fn advance(state: *EventState, engine: *codex.Codex) void {
-    if (!state.edited) return;
-    state.edited = false;
-    const json = engine.copyPlan(state.a) orelse return;
-    defer state.a.free(json);
-    const next = advancedPlan(state.a, json) orelse return;
-    defer state.a.free(next);
-    engine.setPlan(next);
 }
 
 fn applyEvent(state: *EventState, engine: *codex.Codex, event: std.json.ObjectMap) void {
@@ -180,7 +132,6 @@ fn applyEvent(state: *EventState, engine: *codex.Codex, event: std.json.ObjectMa
         pause(state, engine);
     } else if (std.mem.eql(u8, kind, "model_request_start")) {
         pause(state, engine);
-        advance(state, engine);
     } else if (std.mem.eql(u8, kind, "thinking_start")) {
         // Only real reasoning says "Pensando", with this block's own heading.
         pause(state, engine);
@@ -230,15 +181,7 @@ pub fn idle(state: *EventState, engine: *codex.Codex) void {
 fn toolQueued(state: *EventState, engine: *codex.Codex, event: std.json.ObjectMap) void {
     const name = textOf(event, "toolName") orelse return;
     pause(state, engine);
-    if (std.mem.startsWith(u8, name, sharko_prefix)) {
-        const tool = name[sharko_prefix.len..];
-        if (std.mem.eql(u8, tool, codex.tools.plan_tool)) {
-            state.edited = false;
-        } else if (!std.mem.eql(u8, tool, "get_deck") and !std.mem.eql(u8, tool, codex.tools.ask_tool) and !std.mem.eql(u8, tool, codex.tools.guide_tool)) {
-            state.edited = true;
-        }
-        return;
-    }
+    if (std.mem.startsWith(u8, name, sharko_prefix)) return;
     if (std.mem.eql(u8, name, todo_tool)) {
         const json = planJson(state.a, event.get("input")) catch return;
         defer state.a.free(json);
@@ -362,47 +305,17 @@ test "a finished turn marks every step of its plan completed" {
     try std.testing.expect(completedPlan(a, "nada") == null);
 }
 
-test "a plan moves one step: the one at work is done and the next waiting one starts" {
-    const a = std.testing.allocator;
-    const next = advancedPlan(a, "{\"plan\":[{\"step\":\"Portada\",\"status\":\"completed\"},{\"step\":\"Servicios\",\"status\":\"in_progress\"},{\"step\":\"Cierre\",\"status\":\"pending\"}]}").?;
-    defer a.free(next);
-    try std.testing.expectEqualStrings("{\"plan\":[{\"step\":\"Portada\",\"status\":\"completed\"},{\"step\":\"Servicios\",\"status\":\"completed\"},{\"step\":\"Cierre\",\"status\":\"in_progress\"}]}", next);
-    const last = advancedPlan(a, "{\"plan\":[{\"step\":\"Cierre\",\"status\":\"in_progress\"}]}").?;
-    defer a.free(last);
-    try std.testing.expectEqualStrings("{\"plan\":[{\"step\":\"Cierre\",\"status\":\"completed\"}]}", last);
-    try std.testing.expect(advancedPlan(a, "{\"plan\":[{\"step\":\"Cierre\",\"status\":\"completed\"}]}") == null);
-}
-
-test "the step at work is ticked when the model comes back after editing" {
+test "the plan stays as the model left it until the turn ends" {
     const a = std.testing.allocator;
     var engine = codex.Codex.init(a);
     defer engine.deinit();
     var state = EventState.init(a);
     defer state.deinit();
-    engine.setPlan("{\"plan\":[{\"step\":\"Portada\",\"status\":\"in_progress\"},{\"step\":\"Cierre\",\"status\":\"pending\"}]}");
-    apply(&state, &engine, "{\"type\":\"event\",\"event\":{\"type\":\"model_request_start\"}}");
-    apply(&state, &engine, "{\"type\":\"event\",\"event\":{\"type\":\"tool_queued\",\"toolCallId\":\"r\",\"toolName\":\"mcp__sharko__get_deck\",\"input\":{}}}");
-    apply(&state, &engine, "{\"type\":\"event\",\"event\":{\"type\":\"model_request_start\"}}");
-    const read_only = engine.copyPlan(a).?;
-    defer a.free(read_only);
-    try std.testing.expect(std.mem.indexOf(u8, read_only, "\"Portada\",\"status\":\"in_progress\"") != null);
+    const plan = "{\"plan\":[{\"step\":\"Portada\",\"status\":\"in_progress\"},{\"step\":\"Cierre\",\"status\":\"pending\"}]}";
+    engine.setPlan(plan);
     apply(&state, &engine, "{\"type\":\"event\",\"event\":{\"type\":\"tool_queued\",\"toolCallId\":\"e\",\"toolName\":\"mcp__sharko__add_text\",\"input\":{}}}");
     apply(&state, &engine, "{\"type\":\"event\",\"event\":{\"type\":\"model_request_start\"}}");
-    const moved = engine.copyPlan(a).?;
-    defer a.free(moved);
-    try std.testing.expectEqualStrings("{\"plan\":[{\"step\":\"Portada\",\"status\":\"completed\"},{\"step\":\"Cierre\",\"status\":\"in_progress\"}]}", moved);
-}
-
-test "a model that ticks its plan after its edits is left alone" {
-    const a = std.testing.allocator;
-    var engine = codex.Codex.init(a);
-    defer engine.deinit();
-    var state = EventState.init(a);
-    defer state.deinit();
-    const plan = "{\"plan\":[{\"step\":\"Portada\",\"status\":\"completed\"},{\"step\":\"Cierre\",\"status\":\"in_progress\"}]}";
-    engine.setPlan(plan);
-    apply(&state, &engine, "{\"type\":\"event\",\"event\":{\"type\":\"tool_queued\",\"toolCallId\":\"e\",\"toolName\":\"mcp__sharko__add_shape\",\"input\":{}}}");
-    apply(&state, &engine, "{\"type\":\"event\",\"event\":{\"type\":\"tool_queued\",\"toolCallId\":\"p\",\"toolName\":\"mcp__sharko__update_plan\",\"input\":{}}}");
+    apply(&state, &engine, "{\"type\":\"event\",\"event\":{\"type\":\"tool_queued\",\"toolCallId\":\"s\",\"toolName\":\"mcp__sharko__get_slide_screenshot\",\"input\":{}}}");
     apply(&state, &engine, "{\"type\":\"event\",\"event\":{\"type\":\"model_request_start\"}}");
     const kept = engine.copyPlan(a).?;
     defer a.free(kept);

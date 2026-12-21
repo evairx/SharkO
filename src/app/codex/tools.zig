@@ -44,8 +44,13 @@ const shapes_list = "\"rect\",\"ellipse\",\"triangle\",\"right_triangle\",\"diam
 pub const defs = [_]Def{
     .{
         .name = "get_deck",
-        .description = "Read the presentation: slides, background colors and every element with its id, type, position, size, text and colors. Slides are 1280 x 720 units, origin top-left.",
+        .description = "Read the presentation: the slide size and coordinate system, the fonts you can use (SharkO's own and the ones installed in Windows), the slides with their backgrounds and every element with its id, type, position, size, text and colors. Slides are 1280 x 720 units, origin top-left, x to the right and y down.",
         .props = prop("slide", "integer", "Only this 1-based slide. Default: all slides."),
+    },
+    .{
+        .name = screenshot_tool,
+        .description = "Take a picture of one slide exactly as the user sees it in the editor (PNG, one pixel per slide unit, 1280 x 720 for a standard slide). Use it after you build or change a slide to check it like an art director: text cut, overflowing or colliding, weak contrast, uneven gaps, elements off the slide, pictures with a visible box around them. Fix what is wrong and take another picture before you move on.",
+        .props = prop("slide", "integer", "1-based slide number. Default: the current slide."),
     },
     .{
         .name = "add_slide",
@@ -154,6 +159,9 @@ pub const defs = [_]Def{
 
 pub const plan_tool = "update_plan";
 
+/// The slide screenshot: its result carries a PNG (see `shot.zig`).
+pub const screenshot_tool = "get_slide_screenshot";
+
 /// The Codex CLI's plan tool (same name, description and schema): the chat
 /// shows the plan and ticks its steps as the work goes.
 const plan_json = "{\"type\":\"function\",\"name\":\"" ++ plan_tool ++ "\",\"description\":\"Updates the task plan.\\nProvide an optional explanation and a list of plan items, each with a step and status.\\nAt most one step can be in_progress at a time.\\n\"," ++
@@ -236,6 +244,7 @@ test "the tool list is valid json and every tool is a function with an object sc
     }
     try std.testing.expect(isDeckTool("add_text"));
     try std.testing.expect(!isDeckTool("rm_rf"));
+    try std.testing.expect(isDeckTool(screenshot_tool));
 }
 
 test {
