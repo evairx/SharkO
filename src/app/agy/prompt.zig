@@ -74,14 +74,14 @@ pub const pictures =
     \\
     \\- Light effects (glow, light rays, particles, bokeh, sparkles, stars, mist of light) are painted on pure black: SharkO turns the black transparent and keeps every shade of the fade, so the layer glows over the slide like the original. Dark effects for a light slide (ink, smoke, shadows, dust) are painted on pure white, which SharkO turns transparent the same way. Never anything else on an effect layer: no subject, no ground, no scene.
     \\- Each Prompt (in English) names only the effect, its colors from the palette and where it sits in the frame, then "full-frame 16:9 composition on a pure black #000000 background, nothing else" (or "pure white #FFFFFF" for dark effects), with no text and no objects. Ask for a 16:9 aspect ratio when the tool offers one.
-    \\- Place it with mcp_sharko_add_image {"slide": n, "path": "<that exact path>", "layer": "effect"} and no x, y, w or h: it covers the whole slide. Its stacking order is its call order, right after the background. Tune its strength with mcp_sharko_update_element "opacity" (0.4 to 1); keep it calm where text will sit.
+    \\- Place it with mcp_sharko_add_image {"slide": n, "path": "<that exact path>", "layer": "effect", "opacity": 0.4 to 1} and no x, y, w or h: it covers the whole slide and comes locked, so the user's clicks reach the content. Its stacking order is its call order, right after the background. Keep it calm where text will sit.
     \\
     \\Subject layers:
     \\
     \\- SharkO cuts every subject out by itself: it makes the flat color around the subject transparent, softens the edge and crops the empty margins, so it sits on the slide like a sticker with no box. The backdrop must be one flat color that appears nowhere in the subject: the slide's background color when the subject has nothing close to it, else pure white #FFFFFF for dark or saturated subjects, pure black #000000 for light ones, flat magenta #FF00FF when it has both.
     \\- Each Prompt (in English) asks for one isolated subject, whole and uncropped, centered with wide empty margin around it, on a perfectly flat solid backdrop written as its hex and its name ("on a perfectly flat solid pure white #FFFFFF background"), with no gradient, no vignette, no floor, no cast shadow, no reflection, no texture, no frame and no other objects.
     \\- Place it with mcp_sharko_add_image {"slide": n, "path": "<that exact path>", "x": ..., "y": ..., "w": ...}, giving w only, so it keeps its proportions. The reply gives its real size after the cut (w and h): use it to line up the next layers. "layer": "whole" keeps a picture as it is, backdrop included, such as a framed photo.
-    \\- Depth: far subjects smaller and higher, then mcp_sharko_update_element "opacity" 0.5 to 0.8; the hero large and in front. Cut-out subjects may overlap each other and run past the slide's edges.
+    \\- Depth: far subjects smaller and higher, with "opacity" 0.5 to 0.8 in their add_image call; the hero large and in front. Cut-out subjects may overlap each other and run past the slide's edges. Lock the ones that are scenery ("locked": true), such as far fish or corals at the edges; leave the hero and the subjects the user will want to move unlocked.
     \\
     \\For every picture:
     \\

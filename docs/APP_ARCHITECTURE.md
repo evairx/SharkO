@@ -989,7 +989,12 @@ never calls Google's APIs and never changes or reads the CLI's code. `agy.zig` (
   that backdrop, gives back its color (unmultiplying: for black, alpha is the brightest channel
   and the color is divided by it), less a noise floor of 10 for the JPEG's noise, so glows and
   haze keep every shade of their fade. The picture keeps its size, and without x, y, w and h it
-  is placed over the whole slide (fit cover).
+  is placed over the whole slide (fit cover) and locked unless the call says `"locked": false`.
+- **Layers and locks** (developer, 2026-12-21). The design skill (`skills/slides.zig`, "Layers
+  and locks"), shared by every agent, builds each slide as separate layers and creates the
+  scenery (effect layers, glows, decorative shapes and SVG art) locked, with its opacity, in the
+  same add call, so the user's clicks reach the content. `add_shape`, `add_svg` and `add_image`
+  take `opacity` and `locked`; `add_image` answers `"locked": true` when it locked the picture.
 - **Dev console.** Every line to and from `agy acp` and its stderr, with the time since the turn
   started, and the model and effort the turn asked for.
 

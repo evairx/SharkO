@@ -87,6 +87,12 @@ const master_body =
     \\- Draw in order: background, decoration, card shapes, then text and icons on top.
     \\- After a slide's calls, check the boxes the tools return (x, y, w, h): if a text grew taller than planned and reaches the next element, fix it at the start of your next reply (move or shorten), before going on.
     \\
+    \\## Layers and locks
+    \\
+    \\- Build every slide like a real PowerPoint file: each piece is its own element that the user can select, change or delete, never one flattened picture. Richness comes from many layers: background, then scenery (glows, light, particles, decorative shapes and SVG art), then content (titles, text, pictures of the subject, charts, icons).
+    \\- Scenery is created locked: pass "locked": true in the same add call, with its "opacity" (0 to 1) when it should be faint, so the user can click and drag the content without grabbing the scenery by accident. Content stays unlocked.
+    \\- A locked element refuses changes. To change one, pass "locked": false together with the change in update_element, then lock it again with "locked": true in a later call.
+    \\
     \\## Check every slide (get_slide_screenshot)
     \\
     \\You see the slides only through get_slide_screenshot: a PNG of the slide exactly as the user sees it, one pixel per slide unit (1280 x 720), so positions read straight off the picture.
