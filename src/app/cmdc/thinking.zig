@@ -14,12 +14,13 @@ pub fn nextTitle(text: []const u8, from: *usize) ?[]const u8 {
     while (true) {
         const open = std.mem.indexOfPos(u8, text, from.*, "**") orelse break;
         const close = std.mem.indexOfPos(u8, text, open + 2, "**") orelse break;
-        const inner = std.mem.trim(u8, text[open + 2 .. close], " \t\r\n");
-        if (std.mem.indexOfScalar(u8, inner, '\n') != null) {
+        const run = text[open + 2 .. close];
+        if (std.mem.indexOfScalar(u8, run, '\n') != null) {
             from.* = open + 2;
             continue;
         }
         from.* = close + 2;
+        const inner = std.mem.trim(u8, run, " \t\r");
         if (inner.len == 0 or inner.len > max_title) continue;
         found = inner;
     }
