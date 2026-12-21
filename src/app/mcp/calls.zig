@@ -10,7 +10,7 @@ pub const Result = struct {
     }
 };
 
-const Kind = enum { plan, ask, deck };
+const Kind = enum { plan, ask, deck, guide };
 
 const stopped = "{\"ok\":false,\"error\":\"The user stopped the turn.\"}";
 const refused = "{\"ok\":false,\"error\":\"SharkO is not running a turn for this agent right now.\"}";
@@ -119,6 +119,7 @@ pub const Gate = struct {
             .plan => runPlan(a, engine, arguments),
             .ask => runAsk(a, engine, arguments),
             .deck => runDeck(a, engine, name, arguments),
+            .guide => Result{ .text = try codex.tools.guideReply(a, arguments), .is_error = false },
         };
     }
 };
@@ -126,6 +127,7 @@ pub const Gate = struct {
 fn kindOf(name: []const u8) ?Kind {
     if (std.mem.eql(u8, name, codex.tools.plan_tool)) return .plan;
     if (std.mem.eql(u8, name, codex.tools.ask_tool)) return .ask;
+    if (std.mem.eql(u8, name, codex.tools.guide_tool)) return .guide;
     if (codex.tools.isDeckTool(name)) return .deck;
     return null;
 }

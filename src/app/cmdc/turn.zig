@@ -85,7 +85,7 @@ pub fn run(job: Job) void {
         return;
     };
     defer workspace.freePictures(owned.a, pictures);
-    workspace.prepare(owned.a, owned.dir, owned.port, pictures) catch {
+    workspace.prepare(owned.a, owned.dir, owned.port, pictures, owned.with_slides) catch {
         finishEarly(owned.engine, outcome.msg_failed);
         return;
     };

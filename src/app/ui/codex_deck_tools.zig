@@ -213,7 +213,7 @@ test "the model builds a slide edit by edit and every edit is its own undo step"
 
     const calls = [_]wire.Call{
         .{ .call_id = "1", .name = "set_slide_background", .arguments = "{\"color\":\"#0B2A44\"}" },
-        .{ .call_id = "2", .name = "add_text", .arguments = "{\"text\":\"Hola\\nmundo\",\"size\":48,\"bold\":true,\"color\":\"#FFFFFF\",\"align\":\"center\",\"x\":100,\"y\":50,\"w\":600}" },
+        .{ .call_id = "2", .name = "add_text", .arguments = "{\"text\":\"Hola\\nmundo\",\"size\":48,\"bold\":true,\"color\":\"#FFFFFF\",\"align\":\"center\",\"x\":100,\"y\":50,\"w\":600,\"line_height\":1.02}" },
         .{ .call_id = "3", .name = "add_shape", .arguments = "{\"kind\":\"star\",\"x\":900,\"y\":100,\"w\":120,\"h\":120,\"fill\":\"#FFC107\",\"stroke_color\":\"#000000\"}" },
         .{ .call_id = "4", .name = "get_deck", .arguments = "{}" },
     };
@@ -230,6 +230,7 @@ test "the model builds a slide edit by edit and every edit is its own undo step"
     const t = &sl.elements.items[0].body.text;
     try std.testing.expectEqualStrings("Hola\nmundo", t.str());
     try std.testing.expectEqual(model.Align.center, t.@"align");
+    try std.testing.expectEqual(@as(f32, 1.02), t.line_height);
     try std.testing.expectEqual(@as(f32, 48), ops.styleAt(t, 0).size);
     try std.testing.expect(ops.styleAt(t, 0).bold);
     try std.testing.expectEqual(@as(u32, 0xFFFFFFFF), ops.styleAt(t, 0).color);

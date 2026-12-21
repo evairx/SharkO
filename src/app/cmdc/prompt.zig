@@ -1,7 +1,9 @@
 const std = @import("std");
 const codex = @import("../codex.zig");
 const ask = @import("../ask.zig");
+const design = @import("../skills/slides.zig");
 
+/// The AGENTS.md of a chat with no presentation open.
 pub const instructions =
     \\# SharkO slide assistant
     \\
@@ -28,12 +30,12 @@ pub const instructions =
     \\
     \\## How to call the slide tools
     \\
-    \\- The slide tools are loaded on demand. Load them all at once at the start with search_tools and the query "select:mcp__sharko__get_deck,mcp__sharko__add_slide,mcp__sharko__delete_slide,mcp__sharko__duplicate_slide,mcp__sharko__move_slide,mcp__sharko__select_slide,mcp__sharko__set_slide_background,mcp__sharko__add_text,mcp__sharko__add_shape,mcp__sharko__add_svg,mcp__sharko__add_image,mcp__sharko__update_element,mcp__sharko__delete_element,mcp__sharko__reorder_element,mcp__sharko__undo,mcp__sharko__redo,mcp__sharko__update_plan,mcp__sharko__request_user_input".
+    \\- The slide tools are loaded on demand. Load them all at once at the start with search_tools and the query "select:mcp__sharko__get_deck,mcp__sharko__add_slide,mcp__sharko__delete_slide,mcp__sharko__duplicate_slide,mcp__sharko__move_slide,mcp__sharko__select_slide,mcp__sharko__set_slide_background,mcp__sharko__add_text,mcp__sharko__add_shape,mcp__sharko__add_svg,mcp__sharko__add_image,mcp__sharko__update_element,mcp__sharko__delete_element,mcp__sharko__reorder_element,mcp__sharko__undo,mcp__sharko__redo,mcp__sharko__update_plan,mcp__sharko__request_user_input,mcp__sharko__get_design_guide".
     \\- Never use codemode (scripts) for the presentation: call the mcp__sharko__ tools directly.
     \\- Work in one reply per slide: put all the calls that build one slide in the same reply, as several tool calls at once, in drawing order (the slide or its background first, then the shapes that sit behind, then text and icons on top). The app plays them one by one so the user watches each edit land. Never put calls for two different slides in the same reply, and do not wait for each answer when the calls do not depend on each other.
     \\- Call mcp__sharko__get_deck before you build or reorganize slides, so you know the current slides and their ids.
     \\- When the message has a <selected_elements> block, the user handed you those elements: the block already gives each one's slide and every property. Do not call mcp__sharko__get_deck and do not review the presentation: change them right away with mcp__sharko__update_element (or delete_element, reorder_element) using the slide and id given, in one reply. Where the user's words say [element N], they mean the element with "ref": N.
-    \\- Slides are 1280 x 720 units, with (0, 0) at the top left. Positions and sizes use those units. Keep elements inside the slide with a margin of at least 40 units.
+    \\- Slides are 1280 x 720 units, with (0, 0) at the top left. Positions and sizes use those units. Keep elements inside the slide with a margin of at least 40 units (only decoration may bleed past the edges).
     \\- Colors are hex strings such as #1F4E79.
     \\- Use the other mcp__sharko__ tools for every change to the slides: text, shapes, SVG, images, colors, backgrounds, undo and redo. Backgrounds always with mcp__sharko__set_slide_background, never a full-slide rectangle.
     \\- When a tool answers with ok:false, read the error, fix the arguments and try again.
@@ -70,6 +72,18 @@ pub const instructions =
     \\- Reply in plain text, in two or three sentences, saying what you changed.
     \\- Do not paste code, JSON or tool names into the reply.
 ;
+
+const design_note =
+    \\
+    \\The design skill below names the slide tools without their prefix: get_design_guide is mcp__sharko__get_design_guide, add_text is mcp__sharko__add_text, and so on.
+    \\
+    \\
+;
+
+/// The AGENTS.md with the slide editor open: the instructions plus SharkO's
+/// design skill for presentations (developer, 2026-12-21: only the screen's
+/// own skill goes to the agent).
+pub const instructions_slides = instructions ++ "\n" ++ design_note ++ design.master;
 
 pub const context_slides = "<app_context>The slide editor is open in SharkO. Edit the presentation only with the mcp__sharko__ tools, never from codemode (call mcp__sharko__get_deck first). Build one step per reply, with all of that step's calls together, and open each reply with one short sentence to the user.</app_context>";
 
@@ -198,4 +212,10 @@ test "a message with handed-over elements goes straight to them" {
     defer a.free(text);
     try std.testing.expect(std.mem.startsWith(u8, text, context_selected));
     try std.testing.expect(std.mem.indexOf(u8, instructions, "do not review the presentation") != null);
+}
+
+test "the design skill goes only to the slide editor's AGENTS.md" {
+    try std.testing.expect(std.mem.indexOf(u8, instructions_slides, "SharkO design skill") != null);
+    try std.testing.expect(std.mem.indexOf(u8, instructions_slides, "mcp__sharko__get_design_guide") != null);
+    try std.testing.expect(std.mem.indexOf(u8, instructions, "SharkO design skill") == null);
 }

@@ -197,24 +197,26 @@ fn objectOf(value: ?std.json.Value) ?std.json.ObjectMap {
 
 const testing = std.testing;
 
-test "tools/list offers the sixteen slide tools, update_plan and request_user_input" {
+test "tools/list offers the sixteen slide tools, update_plan, request_user_input and the design guides" {
     const a = testing.allocator;
     const tools = try buildTools(a);
     defer a.free(tools);
     const parsed = try std.json.parseFromSlice(std.json.Value, a, tools, .{});
     defer parsed.deinit();
     const list = parsed.value.array.items;
-    try testing.expectEqual(@as(usize, 18), list.len);
+    try testing.expectEqual(@as(usize, 19), list.len);
     var add_text: ?std.json.Value = null;
     var names_plan = false;
     var names_ask = false;
+    var names_guide = false;
     for (list) |item| {
         const name = item.object.get("name").?.string;
         if (std.mem.eql(u8, name, "add_text")) add_text = item.object.get("inputSchema").?;
         if (std.mem.eql(u8, name, codex.tools.plan_tool)) names_plan = true;
         if (std.mem.eql(u8, name, codex.tools.ask_tool)) names_ask = true;
+        if (std.mem.eql(u8, name, codex.tools.guide_tool)) names_guide = true;
     }
-    try testing.expect(names_plan and names_ask);
+    try testing.expect(names_plan and names_ask and names_guide);
     try testing.expectEqualStrings("object", add_text.?.object.get("type").?.string);
 }
 
@@ -260,4 +262,18 @@ test "tools/call runs update_plan in the open turn and answers with text content
     const bad = (try handle(a, ctx, "{\"id\":10,\"method\":\"tools/call\",\"params\":{\"arguments\":{}}}")).?;
     defer a.free(bad);
     try testing.expectEqualStrings("{\"jsonrpc\":\"2.0\",\"id\":10,\"error\":{\"code\":-32602,\"message\":\"Invalid params\"}}", bad);
+}
+
+test "tools/call answers get_design_guide with the guide's text" {
+    const a = testing.allocator;
+    var engine = codex.Codex.init(a);
+    defer engine.deinit();
+    engine.busy.store(true, .release);
+    var gate = calls.Gate{};
+    gate.setTarget(&engine);
+    const ctx = Context{ .tools = "[]", .gate = &gate };
+    const reply = (try handle(a, ctx, "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"get_design_guide\",\"arguments\":{\"topic\":\"palettes\"}}}")).?;
+    defer a.free(reply);
+    try testing.expect(std.mem.indexOf(u8, reply, "Guide: palettes") != null);
+    try testing.expect(std.mem.indexOf(u8, reply, "\"isError\":false") != null);
 }

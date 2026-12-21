@@ -492,6 +492,21 @@ src/app/
   cmdc.zig, cmdc/     CommandCode over its CLI: probe, login and turns (see "CommandCode over its CLI")
   mcp.zig, mcp/       SharkO's MCP server on 127.0.0.1 with a per-run token: the slide tools for the
                       CLI agents (see "CommandCode over its CLI")
+  skills/             SharkO's own design skills, written for the native tools (no HTML). slides.zig
+                      is the presentation skill: `master` (short: what the tools can do, the
+                      12-column grid, type scale, color, depth without shadows, composition,
+                      bans, working method) and seven guides in slides/ (covers, layouts, data,
+                      palettes, typography, decoration, icons) with exact coordinates and SVG
+                      markup that the tests parse. The master goes only to agents on the
+                      Presentaciones screen (developer, 2026-12-21): appended to `prompt.deck` for
+                      Codex (in `instructions`, so it is cached and survives compaction) and to
+                      the AGENTS.md CommandCode reads when the editor is open
+                      (`cmdc/prompt.instructions_slides`, picked by `workspace.prepare` from
+                      `with_slides`). The guides are read on demand with the `get_design_guide`
+                      tool (topic enum), answered at once by `skills/slides.reply` for Codex
+                      (`codex/turn.zig`) and over MCP (`mcp/calls.zig`, kind `guide`); reading
+                      a guide is not an edit (CommandCode's auto-tick ignores it). Documento and
+                      Planificación will get their own skill files here.
     slides.zig, slides/   Presentaciones mode (state, paint, input, overlay, text edit, toolbar, shell)
                           Top bar pill (`shell/top.zig`), left of the window pill and always
                           outside the chat (`TopBar.followChat`: the chat's edge pushes it,
@@ -675,7 +690,8 @@ the slide editor built); on Documento and Planificación Codex stays a plain cha
 
 - **Request.** `wire.Settings.tools` is the raw JSON array from `codex/tools.zig` (`tools_json`,
   built at compile time from `tools.defs`: `{"type":"function","name","description","strict":false,
-  "parameters"}`, plus the Codex CLI's `update_plan`), `instructions` becomes
+  "parameters"}`, plus the Codex CLI's `update_plan`, `request_user_input` and SharkO's
+  `get_design_guide`), `instructions` becomes
   `codex.instructions_deck`, and `parallel_tool_calls` stays false. Like the Codex CLI the request
   asks for reasoning summaries (`"reasoning":{"summary":"auto"}`) and the encrypted reasoning items
   (`"include":["reasoning.encrypted_content"]`); if the backend refuses that, the session asks
@@ -807,7 +823,7 @@ the glue on the render thread.
   the turn started; a line over 6000 bytes is cut with the count of bytes left out. Each turn keeps its CLI session id:
   undo and regenerate resume it with `--resume` and `--fork-session` to cut the conversation back.
 - **Workspace.** `data\commandcode\` (under the build's data folder) holds the `AGENTS.md` the CLI
-  reads, the `.mcp.json` that names the MCP server, `.commandcode\settings.json` (project settings
+  reads (with SharkO's design skill appended when the slide editor is open, see `skills/`), the `.mcp.json` that names the MCP server, `.commandcode\settings.json` (project settings
   that only runs in this folder read) and `.sharko\guard.ts` (the guard mod). The app rewrites them
   before every run. A message with `<selected_elements>` gets its own app context and AGENTS.md
   rule: edit those elements right away from the slide and data given, without `get_deck`. The MCP
@@ -845,7 +861,8 @@ the glue on the render thread.
 - **Process.** The CLI runs in a Windows job object, so it ends with the app.
 - **MCP server.** HTTP on `127.0.0.1`, on a port chosen at start, with a token per run. Slide tool
   calls go to `engine.bridge` and questions to `engine.questions`, and are answered on the render
-  thread as Codex's are. The turn gets the slide tools only on Presentaciones (`with_slides`).
+  thread as Codex's are; `get_design_guide` is answered on the request thread with the guide's
+  text. The turn gets the slide tools only on Presentaciones (`with_slides`).
   The CLI sends a reply's calls at once, one connection each, and every connection stays open
   while its call waits in `Order`: the server keeps up to `Order.max_waiting` (256) connections, each a
   thread that only waits its turn, and the listen backlog is Windows' largest (`SOMAXCONN`), so no
