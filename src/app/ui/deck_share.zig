@@ -34,9 +34,9 @@ pub fn promptAlloc(a: std.mem.Allocator, prompt: []const u8, view: View) ![]u8 {
     if (prompt.len > 0) try out.appendSlice(a, "\n\n");
     try w.print("<shared_presentation>\nThe presentation is open and shared: you and the user both see it and edit it at any time, and your slide tools work on it now. It has {d} slide(s). The user is looking at slide {d}", .{ view.count, view.slide });
     if (view.selected.len > 0) {
-        try out.appendSlice(a, " with element id(s) ");
+        try out.appendSlice(a, " where element id(s) ");
         try writeNumbers(&out, a, view.selected);
-        try out.appendSlice(a, " selected");
+        try out.appendSlice(a, " are selected");
     }
     try out.appendSlice(a, ".");
     if (view.many_changed) {
@@ -92,7 +92,7 @@ test "a message tells the agent where the user is and what they changed" {
     const text = try promptAlloc(a, "hazla igual con peces", .{ .slide = 2, .count = 4, .selected = &.{ 7, 9 }, .changed = &.{ 1, 2 } });
     defer a.free(text);
     try std.testing.expect(std.mem.startsWith(u8, text, "hazla igual con peces\n\n<shared_presentation>"));
-    try std.testing.expect(std.mem.indexOf(u8, text, "looking at slide 2 with element id(s) 7,9 selected.") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "looking at slide 2 where element id(s) 7,9 are selected.") != null);
     try std.testing.expect(std.mem.indexOf(u8, text, "since you last looked: 1,2.") != null);
 }
 

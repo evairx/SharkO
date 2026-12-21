@@ -205,6 +205,7 @@ pub fn following(s: *SlidesState) bool {
 /// Before a call: the slide the user stays on when they do not follow.
 fn beginCall(s: *SlidesState) ?model.SlideId {
     s.agent_acting = true;
+    s.user_edits.beforeAssistant(&s.doc);
     const len = s.doc.slides.items.len;
     if (len > 0 and s.agent >= len) s.agent = len - 1;
     if (following(s) or s.current >= len) return null;
@@ -220,6 +221,7 @@ fn endCall(s: *SlidesState, view: ?model.SlideId) void {
     }
     s.agent_seen = s.current;
     s.agent_acting = false;
+    s.user_edits.afterAssistant(&s.doc);
     holdAgentSlide(s);
 }
 
@@ -267,7 +269,10 @@ pub fn sharedReply(state: *AppState, a: std.mem.Allocator, name: []const u8, res
     const reading = std.mem.eql(u8, name, "get_deck");
     if (!reading and s.user_edits.isEmpty(&s.doc)) return result;
     var buf: [UserEdits.max]usize = undefined;
-    const out = deck_share.replyAlloc(a, result, shareView(s, &buf)) catch return result;
+    var view = shareView(s, &buf);
+    // Following the assistant, the selection is the one it made.
+    if (s.agent_follow) view.selected = &.{};
+    const out = deck_share.replyAlloc(a, result, view) catch return result;
     a.free(result);
     s.user_edits.seen(&s.doc);
     return out;

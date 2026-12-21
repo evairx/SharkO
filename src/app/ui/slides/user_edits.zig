@@ -12,6 +12,8 @@ pub const UserEdits = struct {
     many: bool = false,
     /// The slides in order as the assistant last left or saw them.
     order: u64 = 0,
+    /// The user added, removed or moved slides.
+    moved: bool = false,
 
     pub const max = 32;
 
@@ -28,7 +30,17 @@ pub const UserEdits = struct {
     }
 
     pub fn renumbered(self: *const UserEdits, deck: *const model.Deck) bool {
-        return self.order != orderOf(deck);
+        return self.moved or self.order != orderOf(deck);
+    }
+
+    /// The assistant is about to edit: a new order so far is the user's.
+    pub fn beforeAssistant(self: *UserEdits, deck: *const model.Deck) void {
+        self.moved = self.renumbered(deck);
+    }
+
+    /// The assistant edited: the order it left is not news to it.
+    pub fn afterAssistant(self: *UserEdits, deck: *const model.Deck) void {
+        self.order = orderOf(deck);
     }
 
     pub fn isEmpty(self: *const UserEdits, deck: *const model.Deck) bool {
@@ -39,6 +51,7 @@ pub const UserEdits = struct {
     pub fn seen(self: *UserEdits, deck: *const model.Deck) void {
         self.n = 0;
         self.many = false;
+        self.moved = false;
         self.order = orderOf(deck);
     }
 
@@ -82,6 +95,26 @@ test "each changed slide is told once, by its number now" {
     gone.deinit(a);
     try std.testing.expect(edits.renumbered(&deck));
     try std.testing.expectEqualSlices(usize, &.{2}, edits.numbers(&deck, &buf));
+    edits.seen(&deck);
+    try std.testing.expect(edits.isEmpty(&deck));
+}
+
+test "slides the assistant adds are not the user's, and the user's stay told" {
+    const a = std.testing.allocator;
+    var deck = model.Deck.init(a);
+    defer deck.deinit();
+    try deck.slides.append(a, .{ .id = deck.newSlideId() });
+    var edits = UserEdits{};
+    edits.seen(&deck);
+    edits.beforeAssistant(&deck);
+    try deck.slides.append(a, .{ .id = deck.newSlideId() });
+    edits.afterAssistant(&deck);
+    try std.testing.expect(edits.isEmpty(&deck));
+    try deck.slides.append(a, .{ .id = deck.newSlideId() });
+    edits.beforeAssistant(&deck);
+    try deck.slides.append(a, .{ .id = deck.newSlideId() });
+    edits.afterAssistant(&deck);
+    try std.testing.expect(edits.renumbered(&deck));
     edits.seen(&deck);
     try std.testing.expect(edits.isEmpty(&deck));
 }
