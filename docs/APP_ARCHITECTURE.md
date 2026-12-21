@@ -169,7 +169,10 @@ in `update\` for the next start.
 PPTX deflates its XML parts; uncompressed stores every ZIP entry as is. PDF pages are the slides
 rasterized by our own CPU renderer at 1920 px wide on the UI thread
 (`src/app/ui/slides/shell/pdf_pages.zig`), one image per page, written by `src/deck/pdf.zig`
-(Flate-compressed images, or raw RGB when uncompressed).
+(Flate-compressed images, or raw RGB when uncompressed). The PDF and the agents' screenshot share
+one off-screen path, `slides/shell/offscreen.zig`: it records a slide again until every picture is
+decoded and draws the last pass, and every pass gives its glyph uploads to the raster (a letter is
+uploaded only in the pass that first uses it, so a dropped pass is a slide without its text).
 
 ## Release pipeline
 
@@ -808,8 +811,8 @@ the slide editor built); on Documento and Planificación Codex stays a plain cha
   `windows_loading` while Windows' fonts are still being read). A text box draws any of those
   names; another name draws as Lato.
 - **Slide screenshot** (developer, 2026-12-21). `get_slide_screenshot` draws one slide off screen
-  exactly as the editor does, without selection or editing marks (`slides/shell/snapshot.zig`, the
-  PDF export's path: CPU raster, repeated until every picture is decoded), one pixel per slide
+  exactly as the editor does, without selection or editing marks (`slides/shell/snapshot.zig`, over
+  the PDF export's `offscreen.zig`), one pixel per slide
   unit up to 1280 wide, as a PNG (`pptx.raster.encodePng`). The result ends with the PNG in base64
   (`codex/shot.zig`, field `png_base64`): the MCP server sends the rest as text plus an `image`
   content block, and Codex keeps it in the history as a `function_call_output` whose output is an

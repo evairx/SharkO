@@ -1,17 +1,12 @@
 const std = @import("std");
 const motor = @import("motor");
-const ui = motor.ui;
-const gpu = motor.renderer;
-const raster = motor.raster;
 const pptx = motor.deck.pptx;
-const paint = @import("../paint.zig");
+const offscreen = @import("offscreen.zig");
 const state = @import("../state.zig");
 const SlidesState = state.SlidesState;
 
 /// The widest screenshot: one pixel per slide unit on a standard slide.
 pub const max_px: f32 = 1280;
-const max_passes: usize = 12;
-const white = gpu.Color{ .r = 1, .g = 1, .b = 1, .a = 1 };
 
 /// The screenshot's size in pixels: the slide's own units, at most
 /// `max_px` wide, keeping the slide's shape.
@@ -27,55 +22,16 @@ pub fn size(canvas_w: f32, canvas_h: f32) [2]i32 {
 /// selection or any editing marks (the same path as the PDF export). The
 /// caller frees it with `a`.
 pub fn png(a: std.mem.Allocator, s: *SlidesState, index: usize) ![]u8 {
-    const main_ts = s.ts orelse return error.NoFonts;
     if (index >= s.doc.slides.items.len) return error.NoSlide;
-    var ts = ui.Typesetter.init(a, main_ts.faces[0] orelse main_ts.font);
-    defer ts.deinit();
-    if (main_ts.faces[1]) |f| ts.setFace(.bold, f);
-    if (main_ts.faces[2]) |f| ts.setFace(.black, f);
-
     const px_size = size(s.doc.canvas_w, s.doc.canvas_h);
-    const pw = px_size[0];
-    const ph = px_size[1];
-    const count: usize = @intCast(pw * ph);
-    const px = try a.alloc(u32, count);
-    defer a.free(px);
-    var rr = gpu.Renderer.init(a);
-    defer rr.deinit();
-    var rs = raster.Raster.init(a);
-    defer rs.deinit();
-    rs.setTarget(px, pw, ph, pw);
-    var painter: paint.PaintState = .{};
-    try painter.init(a);
-    const saved = s.painter;
-    s.painter = painter;
-    defer {
-        painter = s.painter;
-        s.painter = saved;
-        s.ts = main_ts;
-        painter.deinit();
-    }
-
-    const fw: f32 = @floatFromInt(pw);
-    const fh: f32 = @floatFromInt(ph);
-    const full = [_]raster.irect{.{ .x0 = 0, .y0 = 0, .x1 = pw, .y1 = ph }};
-    var pass: usize = 0;
-    while (true) : (pass += 1) {
-        s.painter.tick(&rr);
-        rr.begin(pw, ph, 1);
-        rr.clearColor(white);
-        paint.thumbnail(&rr, &ts, s, index, 0, 0, fw, fh, 1, .{ .x0 = 0, .y0 = 0, .x1 = fw, .y1 = fh });
-        rr.flush();
-        if (!rr.want_redraw or pass + 1 >= max_passes) break;
-    }
-    @memset(px, 0xFFFFFFFF);
-    rs.imgs = rr.imgs.items;
-    rs.frame(white, rr.verts.items, rr.ops.items, rr.stage.items, &full);
-    rs.imgs = &.{};
-    const rgba = try a.alloc(u8, count * 4);
+    var canvas: offscreen.Canvas = undefined;
+    try canvas.init(a, s, px_size[0], px_size[1]);
+    defer canvas.deinit();
+    canvas.draw(index);
+    const rgba = try a.alloc(u8, canvas.px.len * 4);
     defer a.free(rgba);
-    toRgba(px, rgba);
-    return pptx.raster.encodePng(a, rgba, @intCast(pw), @intCast(ph));
+    toRgba(canvas.px, rgba);
+    return pptx.raster.encodePng(a, rgba, @intCast(px_size[0]), @intCast(px_size[1]));
 }
 
 /// Packed ARGB pixels to opaque RGBA bytes.
