@@ -1,8 +1,27 @@
 const std = @import("std");
 const w = @import("win32");
 const opts = @import("launcher_options");
+const files = @import("files");
 
 var out: ?w.HANDLE = null;
+
+/// Copy of the dev console in %LOCALAPPDATA%\<app>\logs\console.log, so the
+/// developer can send the whole run. The exe empties it on every start (after
+/// the single-instance check, so a second launch never wipes the running
+/// app's log) and keeps it on close. Every line is one WriteFile with append
+/// access: it is in the file the moment it is printed, so a crash keeps it.
+/// core.dll appends to the same file; it finds the path in the process
+/// environment variable below (see src/devtrace.zig).
+pub const log_env = "SHARKO_CONSOLE_LOG";
+pub const log_folder = "logs";
+pub const log_name = "console.log";
+var log_file: ?w.HANDLE = null;
+var log_path: files.Path = .{};
+/// Lines printed before the AppData folder is known (single instance, folder
+/// move), written to the file as soon as it opens.
+var early: [16 * 1024]u8 = undefined;
+var early_len: usize = 0;
+var log_lock: std.Thread.Mutex = .{};
 
 pub fn open() void {
     if (!opts.devtools) return;
@@ -43,7 +62,53 @@ pub fn engineLog(text: [*]const u8, len: usize) callconv(.c) void {
     line(buf[0 .. prefix.len + n + 1]);
 }
 
+/// Empties (or creates) logs\console.log under `root` and starts copying the
+/// console into it. Called once per start, as soon as the data folder exists.
+pub fn startLog(root: []const u16) void {
+    if (!opts.devtools) return;
+    log_path.set(root) catch return;
+    log_path.append("\\" ++ log_folder) catch return;
+    _ = files.makeDir(log_path.z());
+    log_path.append("\\" ++ log_name) catch return;
+    const raw = w.CreateFileW(log_path.z(), w.GENERIC_WRITE, w.FILE_SHARE_READ | w.FILE_SHARE_WRITE, null, w.CREATE_ALWAYS, w.FILE_ATTRIBUTE_NORMAL, null);
+    if (raw == w.INVALID_HANDLE_VALUE) return;
+    const h: w.HANDLE = @ptrFromInt(@as(usize, @bitCast(raw)));
+    _ = w.CloseHandle(h);
+    // Reopened with append access only, so every WriteFile (this exe's and
+    // core.dll's, each with its own handle) lands whole at the end, in order.
+    const app = w.CreateFileW(log_path.z(), w.FILE_APPEND_DATA, w.FILE_SHARE_READ | w.FILE_SHARE_WRITE, null, w.OPEN_ALWAYS, w.FILE_ATTRIBUTE_NORMAL, null);
+    if (app == w.INVALID_HANDLE_VALUE) return;
+    log_lock.lock();
+    log_file = @ptrFromInt(@as(usize, @bitCast(app)));
+    writeLog(early[0..early_len]);
+    early_len = 0;
+    log_lock.unlock();
+    _ = w.SetEnvironmentVariableW(std.unicode.utf8ToUtf16LeStringLiteral(log_env), log_path.z());
+}
+
+pub fn showLogPath(buf: []u8) ?[]const u8 {
+    if (log_file == null) return null;
+    return log_path.show(buf);
+}
+
+fn writeLog(text: []const u8) void {
+    const h = log_file orelse return;
+    if (text.len == 0) return;
+    var wrote: u32 = 0;
+    _ = w.WriteFile(h, text.ptr, @intCast(text.len), &wrote, null);
+}
+
+fn toLog(text: []const u8) void {
+    log_lock.lock();
+    defer log_lock.unlock();
+    if (log_file != null) return writeLog(text);
+    const n = @min(text.len, early.len - early_len);
+    @memcpy(early[early_len..][0..n], text[0..n]);
+    early_len += n;
+}
+
 fn line(text: []const u8) void {
+    toLog(text);
     const h = out orelse return;
     var wbuf: [2048]u16 = undefined;
     const n = std.unicode.wtf8ToWtf16Le(&wbuf, text) catch return;

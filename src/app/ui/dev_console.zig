@@ -72,8 +72,10 @@ pub const DevConsole = struct {
         var info: w.CONSOLE_SCREEN_BUFFER_INFO = undefined;
         if (w.GetConsoleScreenBufferInfo(out, &info) == 0) return;
         self.live_at = info.dwCursorPosition;
-        self.write("> ");
-        self.write(text);
+        // The live "> ..." line is redrawn on every key, so it stays out of
+        // the log file; the sent message is logged by `message`.
+        self.show("> ");
+        self.show(text);
     }
 
     fn clearLive(self: *DevConsole) void {
@@ -110,7 +112,15 @@ pub const DevConsole = struct {
         self.write("\n");
     }
 
+    /// Writes to the dev console and appends the same text to
+    /// logs\console.log (motor.devtrace.log).
     pub fn write(self: *const DevConsole, text: []const u8) void {
+        if (!dev_console) return;
+        motor.devtrace.log(text);
+        self.show(text);
+    }
+
+    fn show(self: *const DevConsole, text: []const u8) void {
         const out = self.out orelse return;
         var buf: [256]u16 = undefined;
         var len: usize = 0;
