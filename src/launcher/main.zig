@@ -58,8 +58,10 @@ pub fn main() void {
     single.claimOrFocus(sets.waitForParent());
     console.open();
     sets.init() catch |err| fail(err);
+    console.startLog(sets.root.slice());
     console.print("[launcher] {s} {d}.{d}.{d} (contrato de exe {d}): abro la ventana con el primer cuadro dibujado por CPU.", .{ opts.app_name, version.major, version.minor, version.patch, opts.exe_contract });
     console.print("[launcher] Los archivos de la app van en {s}", .{sets.showRoot()});
+    if (console.showLogPath(&show_buf)) |p| console.print("[launcher] Esta consola también se guarda en {s} (se vacía en cada inicio).", .{p});
     sets.deleteOldExe();
     sets.deleteOldLogs();
     sets.migrateFlat();

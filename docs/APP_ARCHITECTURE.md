@@ -116,6 +116,11 @@ user keeps it):
 latest\       The set in use: app.exe, core.dll, assets.pak, engine.dll, manifest
 old\          The previous set (one), kept for rollback
 update\       Hidden: a staged set (engine or exe changes) applied on the next start
+logs\
+  console.log Dev builds: a copy of everything the dev console prints (exe, engine.dll
+              through the exe's log callback, core.dll, CommandCode/Codex captures), in
+              order. The exe empties it on every start (after the single-instance check)
+              and it stays after closing, so the developer can send the last run.
 data\
   cache.db    Version cache (disposable, TTL 1 h)
   decks.db    The user's presentations (never deleted; additive migrations only)
@@ -124,6 +129,14 @@ data\
   boards\     Planificación boards: board-<n>.board (JSON), boards.json (file -> name
               shown in the app), last.txt, images\ (imported images by content hash)
 ```
+
+How `logs\console.log` is written: `src/launcher/console.zig` (`startLog`) creates it empty
+right after `sets.init`, writes the lines printed before that, and puts its full path in the
+process environment variable `SHARKO_CONSOLE_LOG`; core.dll (`devtrace.log`, called by
+`devtrace.mark` and `DevConsole.write`) opens the same file from that variable. Both open it with
+append access only and write each line with one `WriteFile`, so lines from both modules stay whole
+and in order, and a crash keeps every line already printed. The live "> ..." typing line of the
+chat is left out (it is redrawn on every key); the sent message is logged.
 
 Every file and folder name under this root is English. Spanish is only for text shown in the app
 (a board's name such as "Pizarra 1" lives inside `boards.json`, never in a file name). Versions up
