@@ -13,6 +13,7 @@ const app_state = @import("app_state.zig");
 const chat = @import("chat.zig");
 const codex_chat = @import("codex_chat.zig");
 const cmdc_chat = @import("cmdc_chat.zig");
+const agy_chat = @import("agy_chat.zig");
 const fx = @import("fx.zig");
 const ui = motor.ui;
 const AppState = app_state.AppState;
@@ -88,7 +89,7 @@ var send: ?*Send = null;
 /// The agent is writing a reply (or signing in to send one): the button
 /// stops it.
 pub fn working(state: *AppState) bool {
-    return state.codex_ui.live.active or codex_chat.blocksSend(state) or cmdc_chat.blocksSend(state);
+    return state.codex_ui.live.active or codex_chat.blocksSend(state) or cmdc_chat.blocksSend(state) or agy_chat.blocksSend(state);
 }
 
 /// There is something to send: words (chips count, they sit in the text)

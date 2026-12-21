@@ -12,6 +12,7 @@ const ui_file = @import("../ui.zig");
 const codex = @import("../codex.zig");
 const codex_chat = @import("codex_chat.zig");
 const cmdc_chat = @import("cmdc_chat.zig");
+const agy_chat = @import("agy_chat.zig");
 const ui = motor.ui;
 const w = motor.win32;
 const dev_console = build_options.devtools;
@@ -79,6 +80,7 @@ fn post(state: *AppState, c: *const chat_refs.Composed, files: []const codex.wir
     if (payload != null) chat_refs.logPayload(state, prompt);
     codex_chat.afterUserMessage(state, prompt, files);
     cmdc_chat.afterUserMessage(state, prompt, files);
+    agy_chat.afterUserMessage(state, prompt, files);
     return true;
 }
 
@@ -86,7 +88,13 @@ fn post(state: *AppState, c: *const chat_refs.Composed, files: []const codex.wir
 /// wrote and did stays in the chat, marked as stopped.
 pub fn stopReply(state: *AppState) void {
     if (dev_console) state.console.write("[chat] detenido por el usuario\n");
-    if (cmdc_chat.chosen(state)) cmdc_chat.stop(state) else codex_chat.stop(state);
+    if (agy_chat.chosen(state)) {
+        agy_chat.stop(state);
+    } else if (cmdc_chat.chosen(state)) {
+        cmdc_chat.stop(state);
+    } else {
+        codex_chat.stop(state);
+    }
 }
 
 pub fn sendChatMessage(state: *AppState, value: []const u8) void {
@@ -102,7 +110,7 @@ pub fn sendChatMessage(state: *AppState, value: []const u8) void {
         }
         return;
     }
-    if (codex_chat.blocksSend(state) or cmdc_chat.blocksSend(state)) return;
+    if (codex_chat.blocksSend(state) or cmdc_chat.blocksSend(state) or agy_chat.blocksSend(state)) return;
     var buf: [attachment_count]codex.wire.FileRef = undefined;
     const files = composerFiles(state, &buf);
     if (!post(state, &c, files, true)) return;

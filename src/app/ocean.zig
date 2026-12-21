@@ -504,4 +504,5 @@ test {
     _ = @import("ask.zig");
     _ = @import("mcp.zig");
     _ = @import("cmdc.zig");
+    _ = @import("agy.zig");
 }

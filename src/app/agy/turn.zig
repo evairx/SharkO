@@ -1,0 +1,323 @@
+const std = @import("std");
+const codex = @import("../codex.zig");
+const proc = @import("../cmdc/proc.zig");
+const state = @import("../cmdc/state.zig");
+const cmdc_events = @import("../cmdc/events.zig");
+const conn_mod = @import("conn.zig");
+const events = @import("events.zig");
+const granted_mod = @import("granted.zig");
+const outcome = @import("outcome.zig");
+const prompt = @import("prompt.zig");
+const rpc = @import("rpc.zig");
+const session = @import("session.zig");
+const workspace = @import("workspace.zig");
+
+const Conn = conn_mod.Conn;
+const label_run = "[antigravity] ";
+
+pub const Job = struct {
+    a: std.mem.Allocator,
+    engine: *codex.Codex,
+    conn: *Conn,
+    guard: *proc.Guard,
+    sessions: *state.Sessions,
+    granted: *granted_mod.Granted,
+    signed_out: *std.atomic.Value(bool),
+    running: *std.atomic.Value(bool),
+    exe: []u8,
+    dir: []u8,
+    version: []const u8,
+    text: []u8,
+    refs: []codex.wire.FileRef,
+    token: []u8,
+    session: ?[]u8,
+    port: u16,
+    with_slides: bool,
+
+    pub fn deinit(self: *Job) void {
+        self.a.free(self.exe);
+        self.a.free(self.dir);
+        self.a.free(self.text);
+        codex.attach.freeRefs(self.a, self.refs);
+        self.a.free(self.token);
+        if (self.session) |id| self.a.free(id);
+    }
+};
+
+pub fn run(job: Job) void {
+    var owned = job;
+    defer owned.running.store(false, .release);
+    defer owned.deinit();
+    workspace.prepare(owned.a, owned.dir, owned.port, owned.token, owned.with_slides) catch {
+        finishEarly(owned.engine, outcome.msg_failed);
+        return;
+    };
+    owned.conn.ensure(owned.exe, owned.dir, owned.version) catch {
+        finishEarly(owned.engine, outcome.msg_open);
+        return;
+    };
+    if (owned.conn.job()) |handle| owned.guard.attach(handle);
+    defer owned.guard.release();
+    const id = openSession(&owned) catch |err| {
+        endOnError(&owned, err);
+        return;
+    };
+    defer owned.a.free(id);
+    grant(&owned, id);
+    const text = prompt.compose(owned.a, owned.text, owned.refs, owned.with_slides) catch {
+        finishEarly(owned.engine, outcome.msg_failed);
+        return;
+    };
+    defer owned.a.free(text);
+    const params = prompt.promptParams(owned.a, id, text, owned.refs) catch {
+        finishEarly(owned.engine, outcome.msg_failed);
+        return;
+    };
+    defer owned.a.free(params);
+    var parsed_events = events.EventState.init(owned.a);
+    defer parsed_events.deinit();
+    var sink_ctx = SinkCtx{ .events = &parsed_events, .engine = owned.engine };
+    owned.conn.setSink(.{ .ctx = &sink_ctx, .message = SinkCtx.message, .idle = SinkCtx.idle });
+    const reply = owned.conn.request("session/prompt", params);
+    owned.conn.setSink(null);
+    const line = reply catch {
+        concludeClosed(&owned, id);
+        return;
+    };
+    defer owned.a.free(line);
+    conclude(&owned, id, line);
+}
+
+const SinkCtx = struct {
+    events: *events.EventState,
+    engine: *codex.Codex,
+
+    fn message(ctx: *anyopaque, root: std.json.ObjectMap) void {
+        const self: *SinkCtx = @ptrCast(@alignCast(ctx));
+        events.apply(self.events, self.engine, root);
+    }
+
+    fn idle(ctx: *anyopaque) void {
+        const self: *SinkCtx = @ptrCast(@alignCast(ctx));
+        events.idle(self.events, self.engine);
+    }
+};
+
+/// The session this turn talks in: a fork of the last turn's session (so a
+/// regenerated or undone message starts from the turn before), that same
+/// session reloaded when the agent cannot fork, or a new one. Then Gemini
+/// Helium with the xhigh effort is set on it.
+fn openSession(job: *Job) ![]u8 {
+    const cwd_part = try cwdParams(job.a, job.dir);
+    defer job.a.free(cwd_part);
+    if (job.session) |top| {
+        if (job.conn.can_fork) {
+            if (try tryOpen(job, "session/fork", top, cwd_part)) |id| return id;
+        }
+        if (job.conn.can_load) {
+            if (try tryOpen(job, "session/load", top, cwd_part)) |id| return id;
+        }
+    }
+    const params = try std.fmt.allocPrint(job.a, "{{{s}}}", .{cwd_part});
+    defer job.a.free(params);
+    const line = try job.conn.request("session/new", params);
+    defer job.a.free(line);
+    return (try sessionFrom(job, line, null)) orelse return error.BadReply;
+}
+
+/// One fork or load of `top`; null when the agent refused it (the turn then
+/// starts a new session).
+fn tryOpen(job: *Job, method: []const u8, top: []const u8, cwd_part: []const u8) !?[]u8 {
+    var params: std.ArrayListUnmanaged(u8) = .{};
+    defer params.deinit(job.a);
+    try params.appendSlice(job.a, "{\"sessionId\":");
+    try codex.wire.writeJsonString(&params, job.a, top);
+    try params.append(job.a, ',');
+    try params.appendSlice(job.a, cwd_part);
+    try params.append(job.a, '}');
+    const line = try job.conn.request(method, params.items);
+    defer job.a.free(line);
+    return sessionFrom(job, line, top) catch |err| switch (err) {
+        error.SignedOut => return err,
+        else => null,
+    };
+}
+
+fn cwdParams(a: std.mem.Allocator, dir: []const u8) ![]u8 {
+    var out: std.ArrayListUnmanaged(u8) = .{};
+    errdefer out.deinit(a);
+    try out.appendSlice(a, "\"cwd\":");
+    try codex.wire.writeJsonString(&out, a, dir);
+    try out.appendSlice(a, ",\"mcpServers\":[]");
+    return out.toOwnedSlice(a);
+}
+
+/// The session id of a session/new, fork or load answer (`fallback` when the
+/// answer names none, as a load does), after setting the model on it.
+fn sessionFrom(job: *Job, line: []const u8, fallback: ?[]const u8) !?[]u8 {
+    const parsed = try std.json.parseFromSlice(std.json.Value, job.a, line, .{});
+    defer parsed.deinit();
+    const root = rpc.objectOf(parsed.value) orelse return error.BadReply;
+    if (rpc.failureOf(root)) |failure| {
+        if (rpc.isAuthFailure(failure)) return error.SignedOut;
+        note(job, "no se pudo abrir la sesión: ", failure.message);
+        return error.BadReply;
+    }
+    const result = rpc.childObject(root, "result") orelse return error.BadReply;
+    const id_text = rpc.textOf(result, "sessionId") orelse fallback orelse return error.BadReply;
+    const id = try job.a.dupe(u8, id_text);
+    errdefer job.a.free(id);
+    configure(job, id, result);
+    return id;
+}
+
+/// Gemini Helium with the xhigh effort (Extra), set through the session
+/// options the agent offers; whatever the agent lacks stays at its default.
+fn configure(job: *Job, id: []const u8, result: std.json.ObjectMap) void {
+    if (session.pickModel(result)) |choice| {
+        if (setOption(job, id, choice)) |line| {
+            defer job.a.free(line);
+            const parsed = std.json.parseFromSlice(std.json.Value, job.a, line, .{}) catch return;
+            defer parsed.deinit();
+            const root = rpc.objectOf(parsed.value) orelse return;
+            const after = rpc.childObject(root, "result") orelse return;
+            if (session.pickEffort(after)) |effort| freeLine(job, setOption(job, id, effort));
+            return;
+        }
+    } else if (session.pickLegacyModel(result)) |choice| {
+        const params = session.setModelParams(job.a, id, choice) catch return;
+        defer job.a.free(params);
+        note(job, "modelo: ", choice.name);
+        freeLine(job, job.conn.request("session/set_model", params) catch null);
+    }
+    if (session.pickEffort(result)) |effort| freeLine(job, setOption(job, id, effort));
+}
+
+fn setOption(job: *Job, id: []const u8, choice: session.Choice) ?[]u8 {
+    const params = session.setOptionParams(job.a, id, choice) catch return null;
+    defer job.a.free(params);
+    note(job, if (std.mem.eql(u8, choice.config_id, "model")) "modelo: " else "esfuerzo de razonamiento: ", choice.name);
+    return job.conn.request("session/set_config_option", params) catch null;
+}
+
+fn freeLine(job: *Job, line: ?[]u8) void {
+    if (line) |bytes| job.a.free(bytes);
+}
+
+fn grant(job: *Job, id: []const u8) void {
+    const home = granted_mod.userHome(job.a) orelse return;
+    defer job.a.free(home);
+    const dir = (granted_mod.brainDir(job.a, home, id) catch return) orelse return;
+    defer job.a.free(dir);
+    job.granted.add(dir) catch {};
+}
+
+fn conclude(job: *Job, id: []const u8, line: []const u8) void {
+    const engine = job.engine;
+    const parsed = std.json.parseFromSlice(std.json.Value, job.a, line, .{}) catch {
+        concludeClosed(job, id);
+        return;
+    };
+    defer parsed.deinit();
+    const root = rpc.objectOf(parsed.value) orelse return concludeClosed(job, id);
+    if (rpc.failureOf(root)) |failure| {
+        if (rpc.isAuthFailure(failure)) {
+            job.signed_out.store(true, .release);
+            keepOrDrop(job, id);
+            engine.finishTurn(outcome.msg_signed_out);
+            return;
+        }
+        keepOrDrop(job, id);
+        var buf: [outcome.max_message]u8 = undefined;
+        engine.finishTurn(outcome.failureText(&buf, failure.message));
+        return;
+    }
+    const result = rpc.childObject(root, "result") orelse return concludeClosed(job, id);
+    const reason = rpc.textOf(result, "stopReason") orelse "end_turn";
+    switch (outcome.stopOf(reason)) {
+        .done => {
+            completePlan(job);
+            job.sessions.push(id) catch {};
+            engine.finishTurn(null);
+        },
+        .limit => {
+            if (cmdc_events.hasOpenReply(engine)) engine.appendReply("\n\n");
+            engine.appendReply(outcome.msg_max_turns);
+            job.sessions.push(id) catch {};
+            engine.finishTurn(null);
+        },
+        .stopped => {
+            keepOrDrop(job, id);
+            engine.finishTurn("");
+        },
+        .refused => {
+            keepOrDrop(job, id);
+            engine.finishTurn(outcome.msg_refused);
+        },
+    }
+}
+
+/// The process ended before answering: the user stopped the turn (its job
+/// was ended), or the CLI closed.
+fn concludeClosed(job: *Job, id: []const u8) void {
+    keepOrDrop(job, id);
+    if (job.guard.isCanceled()) {
+        job.engine.finishTurn("");
+        return;
+    }
+    var tail_buf: [state.tail_size]u8 = undefined;
+    const stderr = job.conn.tail.snapshot(&tail_buf);
+    var buf: [outcome.max_message]u8 = undefined;
+    job.engine.finishTurn(outcome.failureText(&buf, outcome.lastLine(stderr)));
+}
+
+fn endOnError(job: *Job, err: anyerror) void {
+    if (err == error.SignedOut) {
+        job.signed_out.store(true, .release);
+        finishEarly(job.engine, outcome.msg_signed_out);
+        return;
+    }
+    if (job.guard.isCanceled()) {
+        finishEarly(job.engine, "");
+        return;
+    }
+    finishEarly(job.engine, outcome.msg_failed);
+}
+
+/// The turn ended well: its plan shows every step done.
+fn completePlan(job: *Job) void {
+    const json = job.engine.copyPlan(job.a) orelse return;
+    defer job.a.free(json);
+    const done = cmdc_events.completedPlan(job.a, json) orelse return;
+    defer job.a.free(done);
+    job.engine.setPlan(done);
+}
+
+/// A turn that showed something keeps its session (what it did stays in
+/// the conversation); one that showed nothing is dropped with its message.
+fn keepOrDrop(job: *Job, id: []const u8) void {
+    if (cmdc_events.hasOutput(job.engine)) {
+        job.sessions.push(id) catch {};
+        return;
+    }
+    job.engine.turn_dropped_user = true;
+}
+
+fn finishEarly(engine: *codex.Codex, message: []const u8) void {
+    engine.turn_dropped_user = true;
+    engine.finishTurn(message);
+}
+
+fn note(job: *Job, label: []const u8, text: []const u8) void {
+    const c = job.conn.captureOf() orelse return;
+    var buf: [64]u8 = undefined;
+    const head = std.fmt.bufPrint(&buf, "{s}{s}", .{ label_run, label }) catch return;
+    c.line(job.a, head, text);
+}
+
+test "the session params name the folder and no MCP servers of their own" {
+    const a = std.testing.allocator;
+    const part = try cwdParams(a, "C:\\Data\\antigravity");
+    defer a.free(part);
+    try std.testing.expectEqualStrings("\"cwd\":\"C:\\\\Data\\\\antigravity\",\"mcpServers\":[]", part);
+}

@@ -76,6 +76,14 @@ URLs or personal data:
   own slide tools read a picture by path only if the user attached it in the chat. Details in
   `docs/APP_ARCHITECTURE.md`, "Agent lock". Never pass `--yolo` or an equivalent bypass flag. Agent
   web access will come only from the app's own browser over MCP.
+- **Antigravity runs over ACP, without the lock (developer, 2026-12-21).** SharkO runs the official
+  Antigravity CLI unmodified as `agy acp` and speaks its documented Agent Client Protocol, with the
+  user's own Antigravity account and settings, always Gemini Helium with the xhigh effort. SharkO
+  adds only what the CLI documents (rules in its folder's `AGENTS.md`, its MCP server in
+  `.agents\mcp_config.json`) and no hook or guard. Stay inside Antigravity's terms: never use the
+  CLI's credentials outside it, never call Google's APIs directly, never modify or bypass the CLI.
+  The model makes slide pictures with its own `generate_image`, with SVG as the fallback. Details in
+  `docs/APP_ARCHITECTURE.md`, "Antigravity over ACP".
 - Three work modes on the second screen, next to the chat (right side):
   - **Presentaciones**: native slide editor (`src/app/ui/slides/`) over our own deck model
     (`src/deck/`), saved to `data\decks.db`, exported with our own PPTX compiler

@@ -18,6 +18,7 @@ const chat_scroll = @import("chat_scroll.zig");
 const codex = @import("../codex.zig");
 const codex_chat = @import("codex_chat.zig");
 const cmdc_chat = @import("cmdc_chat.zig");
+const agy_chat = @import("agy_chat.zig");
 const picker = @import("picker.zig");
 const ui = motor.ui;
 const w = motor.win32;
@@ -38,7 +39,13 @@ fn takePaths(state: *AppState, m: *const chat_log.Message, out: *[chat_log.max_f
 }
 
 fn cutHistory(state: *AppState, turns: usize) void {
-    if (cmdc_chat.chosen(state)) cmdc_chat.cutHistory(state, turns) else codex_chat.cutHistory(state, turns);
+    if (agy_chat.chosen(state)) {
+        agy_chat.cutHistory(state, turns);
+    } else if (cmdc_chat.chosen(state)) {
+        cmdc_chat.cutHistory(state, turns);
+    } else {
+        codex_chat.cutHistory(state, turns);
+    }
 }
 
 pub fn undo(state: *AppState, index: usize) void {
@@ -70,7 +77,7 @@ pub fn undo(state: *AppState, index: usize) void {
 pub fn regenerate(state: *AppState, index: usize) void {
     const log = &state.chat_log;
     if (index >= log.len() or !log.at(index).agent) return;
-    if (!codex_chat.codexChosen(state) and !cmdc_chat.chosen(state)) return;
+    if (!codex_chat.codexChosen(state) and !cmdc_chat.chosen(state) and !agy_chat.chosen(state)) return;
     var ask: ?usize = null;
     var i = index;
     while (i > 0) {
@@ -98,4 +105,5 @@ pub fn regenerate(state: *AppState, index: usize) void {
     chat_scroll.pin();
     codex_chat.afterUserMessage(state, prompt, files[0..n]);
     cmdc_chat.afterUserMessage(state, prompt, files[0..n]);
+    agy_chat.afterUserMessage(state, prompt, files[0..n]);
 }
