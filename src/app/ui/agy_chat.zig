@@ -21,7 +21,9 @@ const label_select = "Seleccionar";
 const label_install = "Instalar";
 const text_busy = "Antigravity todavía está respondiendo.";
 const text_refused = "No se pudo abrir Antigravity. Revisa que la CLI de Antigravity (agy) esté instalada.";
-const text_login_failed = "No se pudo iniciar sesión en Antigravity. Vuelve a intentarlo.";
+/// A CLI that has not answered by now does not hold the picker back: the
+/// chat shows whatever goes wrong.
+const check_limit_ns: i64 = 20 * std.time.ns_per_s;
 const text_install_failed = "No se pudo abrir la página de instalación de Antigravity.";
 
 const ShellExecute = *const fn (?*anyopaque, [*:0]const u16, [*:0]const u16, ?[*:0]const u16, ?[*:0]const u16, i32) callconv(.winapi) usize;
@@ -34,6 +36,11 @@ pub const AgyUi = struct {
     installed: bool = false,
     checked: bool = false,
     failure_logged: bool = false,
+    /// The card was pressed and waits for the sign-in check.
+    waiting_choose: bool = false,
+    check_started_ns: i64 = 0,
+    /// The window that says how to sign in (agy_sign_in.zig).
+    sign_in_shown: ui.Store(bool),
 
     pub fn init(a: std.mem.Allocator) AgyUi {
         return .{
@@ -41,6 +48,7 @@ pub const AgyUi = struct {
             .mcp = mcp.Server.init(a),
             .label = ui.stores([]const u8, a, label_select),
             .busy = ui.stores(bool, a, false),
+            .sign_in_shown = ui.stores(bool, a, false),
         };
     }
 
@@ -49,6 +57,7 @@ pub const AgyUi = struct {
         self.mcp.deinit();
         self.label.deinit();
         self.busy.deinit();
+        self.sign_in_shown.deinit();
     }
 };
 
@@ -101,32 +110,56 @@ fn openUrl(a: std.mem.Allocator, url: []const u8) bool {
     return shell_execute(null, w.utf16z("open"), wide.ptr, null, null, 1) > 32;
 }
 
-/// The Antigravity card: with the CLI installed it is chosen at once (the
-/// sign-in, when needed, comes with the first message); without it, its
-/// install page opens.
+/// The Antigravity card: with the CLI installed its sign-in is checked
+/// first (a spinner on the button) and the card is chosen once it has one;
+/// without one, a window says how to sign in. Without the CLI, its install
+/// page opens.
 pub fn select(state: *AppState, index: usize) bool {
     const g = &state.agy_ui;
     if (index != agy_index) {
-        g.engine.cancelLogin();
+        g.waiting_choose = false;
+        g.engine.cancelCheck();
         return true;
     }
     codex_chat.showCardError(state, "");
     g.installed = g.engine.installed();
     g.checked = true;
-    if (g.installed) return true;
+    if (g.installed) {
+        if (g.waiting_choose) return false;
+        if (!g.engine.startCheck()) {
+            codex_chat.showCardError(state, text_refused);
+            return false;
+        }
+        g.waiting_choose = true;
+        g.check_started_ns = w.clockNow();
+        return false;
+    }
     if (!openUrl(state.a, agy.install_url)) codex_chat.showCardError(state, text_install_failed);
     return false;
 }
 
-/// Signing in: nothing can be sent until it ends.
-pub fn signingIn(state: *AppState) bool {
-    return chosen(state) and state.agy_ui.engine.loginBusy();
+/// The sign-in check of a pressed card, once it ends.
+fn checkDone(state: *AppState) void {
+    const g = &state.agy_ui;
+    if (!g.waiting_choose) return;
+    if (g.engine.checking()) {
+        if (w.clockNow() - g.check_started_ns >= check_limit_ns) g.engine.cancelCheck();
+        return;
+    }
+    g.waiting_choose = false;
+    const found = g.engine.takeCheck();
+    log(state, "sesión de la CLI: ", @tagName(found));
+    switch (found) {
+        .signed_out => g.sign_in_shown.set(true),
+        .unopened => codex_chat.showCardError(state, text_refused),
+        .ready, .unknown, .none => agents.choose(state, agy_index),
+    }
 }
 
 pub fn blocksSend(state: *AppState) bool {
     if (!chosen(state)) return false;
     const g = &state.agy_ui;
-    return g.engine.isBusy() or state.codex_ui.engine.isBusy() or g.engine.loginBusy();
+    return g.engine.isBusy() or state.codex_ui.engine.isBusy();
 }
 
 pub fn restart(state: *AppState) void {
@@ -166,19 +199,14 @@ pub fn afterUserMessage(state: *AppState, text: []const u8, files: []const codex
 
 pub fn pump(state: *AppState) void {
     const g = &state.agy_ui;
-    if (g.engine.takeSignedOut() and !g.engine.loginBusy()) {
-        if (!g.engine.startLogin()) log(state, "", "no se pudo abrir el inicio de sesión");
-    }
-    switch (g.engine.takeLoginResult()) {
-        .none, .ok => {},
-        .failed => if (chosen(state)) codex_chat.showCardError(state, text_login_failed),
-    }
+    if (g.engine.takeSignedOut()) g.sign_in_shown.set(true);
+    checkDone(state);
     if (!g.checked) {
         g.installed = g.engine.installed();
         g.checked = true;
     }
     g.label.set(if (g.installed) label_select else label_install);
-    g.busy.set(g.engine.loginBusy());
+    g.busy.set(g.waiting_choose);
     logCapture(state);
     logFailure(state);
 }
