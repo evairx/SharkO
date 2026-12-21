@@ -14,6 +14,18 @@ pub fn requestLine(a: std.mem.Allocator, id: i64, method: []const u8, params: []
     return out.toOwnedSlice(a);
 }
 
+/// One JSON-RPC 2.0 notification line (no id, no answer).
+pub fn notificationLine(a: std.mem.Allocator, method: []const u8, params: []const u8) ![]u8 {
+    var out: std.ArrayListUnmanaged(u8) = .{};
+    errdefer out.deinit(a);
+    try out.appendSlice(a, "{\"jsonrpc\":\"2.0\",\"method\":");
+    try wire.writeJsonString(&out, a, method);
+    try out.appendSlice(a, ",\"params\":");
+    try out.appendSlice(a, params);
+    try out.appendSlice(a, "}\n");
+    return out.toOwnedSlice(a);
+}
+
 /// The answer to one of the agent's own requests: `id` is its id as JSON,
 /// `result` a JSON value.
 pub fn resultLine(a: std.mem.Allocator, id: []const u8, result: []const u8) ![]u8 {
@@ -112,6 +124,13 @@ test "requests are one JSON-RPC line with the id, method and params" {
     try std.testing.expectEqualStrings("{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"session/new\",\"params\":{\"cwd\":\"C:\\\\d\",\"mcpServers\":[]}}\n", line);
     const parsed = try std.json.parseFromSlice(std.json.Value, a, line, .{});
     defer parsed.deinit();
+}
+
+test "a notification line has a method and params but no id" {
+    const a = std.testing.allocator;
+    const line = try notificationLine(a, "session/cancel", "{\"sessionId\":\"s\"}");
+    defer a.free(line);
+    try std.testing.expectEqualStrings("{\"jsonrpc\":\"2.0\",\"method\":\"session/cancel\",\"params\":{\"sessionId\":\"s\"}}\n", line);
 }
 
 test "lines from the agent are responses, requests or notifications" {

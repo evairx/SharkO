@@ -78,7 +78,8 @@ URLs or personal data:
   web access will come only from the app's own browser over MCP.
 - **Antigravity runs over ACP, without the lock (developer, 2026-12-21).** SharkO runs the official
   Antigravity CLI unmodified as `agy acp` and speaks its documented Agent Client Protocol, with the
-  user's own Antigravity account and settings, always Gemini Helium with the xhigh effort. SharkO
+  user's own Antigravity account and settings, always Gemini Helium with the deepest effort the CLI offers (Max, else Extra/xhigh), all of a
+  chat in one ACP session (no fork, no new session per message). SharkO
   adds only what the CLI documents (rules in its folder's `AGENTS.md`, its MCP server in
   `.agents\mcp_config.json`) and no hook or guard. Stay inside Antigravity's terms: never use the
   CLI's credentials outside it, never call Google's APIs directly, never modify or bypass the CLI.
