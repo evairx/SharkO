@@ -29,7 +29,7 @@ pub const follow_ms: i64 = 260;
 /// The tools that edit one slide given by "slide" (the others move between
 /// slides themselves).
 pub fn editsOneSlide(name: []const u8) bool {
-    const names = [_][]const u8{ "add_text", "add_shape", "add_svg", "add_image", "update_element", "delete_element", "reorder_element", "set_slide_background" };
+    const names = [_][]const u8{ "add_text", "add_shape", "add_svg", "add_image", "copy_element", "update_element", "delete_element", "reorder_element", "set_slide_background" };
     for (names) |n| if (std.mem.eql(u8, n, name)) return true;
     return false;
 }

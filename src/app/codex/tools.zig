@@ -136,6 +136,17 @@ pub const defs = [_]Def{
         .required = "\"id\"",
     },
     .{
+        .name = "copy_element",
+        .description = "Copy an element that is already on a slide (a picture, an SVG, a shape, a text) to another place of the same slide or to another slide, with its own size, turn and opacity. Use it for everything that repeats or looks alike (bubbles, fish, leaves, stars, an effect layer): make the piece once, then copy it smaller, bigger, turned or fainter. A copy costs nothing, so never generate or draw the same thing twice. The copy sits right above its original, or on top when it goes to another slide.",
+        .props = id_p ++ "," ++ prop("from_slide", "integer", "1-based slide where the original is. Default: slide.") ++ "," ++
+            prop("slide", "integer", "1-based slide where the copy goes. Default: the current slide.") ++ "," ++ x_p ++ "," ++ y_p ++ "," ++
+            prop("w", "number", "Width of the copy in slide units; with w or h alone it keeps its proportions. Default: the original's size.") ++ "," ++ h_p ++ "," ++
+            prop("rot", "number", "Rotation in degrees. Default: the original's.") ++ "," ++
+            prop("opacity", "number", "0 to 1. Default: the original's.") ++ "," ++
+            prop("locked", "boolean", "Lock the copy. Default: as the original."),
+        .required = "\"id\"",
+    },
+    .{
         .name = "delete_element",
         .description = "Delete an element from a slide.",
         .props = slide_p ++ "," ++ id_p,

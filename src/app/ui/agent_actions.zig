@@ -160,6 +160,7 @@ pub fn describe(a: std.mem.Allocator, buf: []u8, name: []const u8, args: []const
     }
     if (eq(u8, name, "add_svg")) return .{ .label = fmt(buf, "Agregó un ícono{s}", .{slide}) catch "Agregó un ícono", .icon = .vector };
     if (eq(u8, name, "add_image")) return .{ .label = fmt(buf, "Agregó una imagen{s}", .{slide}) catch "Agregó una imagen", .icon = .photo };
+    if (eq(u8, name, "copy_element")) return .{ .label = fmt(buf, "Copió un elemento{s}", .{slide}) catch "Copió un elemento", .icon = .duplicate };
     if (eq(u8, name, "update_element")) {
         const o = obj orelse return .{ .label = "Editó un elemento", .icon = .edit };
         if (str(o, "text")) |text| return .{ .label = fmt(buf, "Cambió el texto a «{s}»{s}", .{ quote(&qb, text), slide }) catch "Cambió un texto", .icon = .text };

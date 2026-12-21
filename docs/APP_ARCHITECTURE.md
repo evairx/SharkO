@@ -793,13 +793,14 @@ the slide editor built); on Documento and Planificación Codex stays a plain cha
   (`{"answers":{"<id>":{"answers":["<label>" | "user_note: <text>"]}}}`, empty lists when skipped)
   and the step becomes "Preguntó «…» · Respondiste «…»" (kept in `Message.steps`, not drawn in the
   chat list). `stopTurn` calls `Ask.abort` and the card
-  leaves. A turn whose user message carries a `<selected_elements>` block never asks (the tool
-  answers with an error) and may change only those existing elements: `Exec.scope`, filled by
+  leaves. Every agent may ask in any turn. A turn whose user message carries a
+  `<selected_elements>` block may change only those existing elements: `Exec.scope`, filled by
   `chat_refs.turnScope`, makes `update_element`, `delete_element` and `reorder_element` refuse any
   other element.
 - **Tools.** `get_deck`, `get_slide_screenshot`, `add_slide`, `delete_slide`, `duplicate_slide`,
   `move_slide`, `select_slide`, `set_slide_background`, `add_text`, `add_shape`, `add_svg`,
-  `add_image` (local path or `data:` URL), `update_element`, `delete_element`, `reorder_element`,
+  `add_image` (local path or `data:` URL), `copy_element`, `update_element`, `delete_element`,
+  `reorder_element`,
   `undo`, `redo`. Slides are 1280 x 720 units (`Deck.canvas_w/h`), origin top-left, y down; slide
   numbers are 1-based; colors are `#RRGGBB` or `#RRGGBBAA`. Every result is `{"ok":true,...}` or
   `{"ok":false,"error":"..."}`. To add a tool: add a `tools.Def`, a handler in
@@ -1015,8 +1016,19 @@ never calls Google's APIs and never changes or reads the CLI's code. `agy.zig` (
   `generate_image` (Nano Banana), which saves a JPEG in the CLI's
   `%USERPROFILE%\.gemini\antigravity-cli\brain\<conversation>\`. Each session SharkO uses adds that
   folder to `Agy.granted`, and `add_image` and `set_slide_background` also take a PNG or JPEG
-  straight inside one of those folders (`Exec.generated`, `Exec.isGenerated`). When
-  `generate_image` fails, `AGENTS.md` tells the model to draw an SVG illustration instead.
+  straight inside one of those folders (`Exec.generated`, `Exec.isGenerated`).
+- **Pictures are spared** (developer, 2026-12-21: the image quota ran out on repeated bubbles).
+  `copy_element` copies any element (its picture asset is shared, nothing is generated or stored
+  again) to the same slide, right above its original, or to another one (`from_slide` to `slide`),
+  with its own position, size, turn, opacity and lock. The design skill ("Make it once, copy the
+  rest"), shared by every agent, and Antigravity's pictures section ask for one piece of
+  everything that repeats or looks alike and copies of it, effect layers made once per deck, and
+  always SVG for silhouettes, bubbles and simple drawings.
+- **No SVG in place of a picture unasked** (developer, 2026-12-21). When `generate_image` fails or
+  its quota ran out, the model leaves the slide as it is and asks with `request_user_input`
+  whether to draw an SVG or leave it, also when the message hands over selected elements. Skipping
+  the question means leaving it. The rule is in the shared design skill ("Ask the user"), so every
+  agent follows it for anything it cannot do as asked.
 - **Cut-out pictures** (developer, 2026-12-21). A JPEG has no transparency and the generator never
   paints the exact backdrop hex, so `add_image` cuts every generated picture out before it stores
   it (`Hooks.cut_out`, `codex_deck_host.cutOut`, `ui/picture_cutout.zig`): GDI+ decodes it (at

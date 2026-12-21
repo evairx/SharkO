@@ -85,6 +85,11 @@ URLs or personal data:
   CLI's credentials outside it, never call Google's APIs directly, never modify or bypass the CLI.
   The model makes slide pictures with its own `generate_image`, with SVG as the fallback. Details in
   `docs/APP_ARCHITECTURE.md`, "Antigravity over ACP".
+- **The chat is the same for every agent (developer, 2026-12-21).** Questions to the user, the plan,
+  messages while the agent works, the slide tools and the design rules work the same for Codex,
+  Command Code, Antigravity and every provider added later (Claude Code is next). Build them in the
+  shared code (`src/app/codex.zig`, `src/app/ask.zig`, `src/app/mcp/`) and the shared skill
+  (`src/app/skills/`); an agent's own file holds only what that agent alone has.
 - Three work modes on the second screen, next to the chat (right side):
   - **Presentaciones**: native slide editor (`src/app/ui/slides/`) over our own deck model
     (`src/deck/`), saved to `data\decks.db`, exported with our own PPTX compiler
