@@ -136,7 +136,7 @@ fn connect(job: *Job) ![]u8 {
 const Waiter = struct {
     job: *Job,
 
-    fn stopped(self: Waiter) bool {
+    pub fn stopped(self: Waiter) bool {
         return self.job.guard.isCanceled() or !self.job.conn.isAlive();
     }
 };
