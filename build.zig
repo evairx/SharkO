@@ -391,6 +391,7 @@ fn addLauncherApp(
     exe.root_module.addImport("launcher_options", launcher_opts_mod);
     exe.root_module.addImport("engine_api", api_mod);
     exe.root_module.addImport("files", files_mod);
+    exe.root_module.addImport("console_out", b.createModule(.{ .root_source_file = b.path("src/console_out.zig"), .target = target, .optimize = optimize }));
     exe.root_module.addImport("engine_net", b.createModule(.{ .root_source_file = b.path("src/engine/net.zig"), .target = target, .optimize = optimize }));
     const feed_mod = b.createModule(.{ .root_source_file = b.path("src/engine/feed.zig"), .target = target, .optimize = optimize });
     feed_mod.addImport("engine_api", api_mod);

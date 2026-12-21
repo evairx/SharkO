@@ -17,16 +17,13 @@ pub fn mark(comptime fmt: []const u8, args: anytype) void {
     if (!build_options.devtools) return;
     var buf: [512]u8 = undefined;
     const text = std.fmt.bufPrint(&buf, "[+{d} ms] [core] " ++ fmt ++ "\n", .{sinceStartMs()} ++ args) catch return;
-    var wbuf: [512]u16 = undefined;
-    const n = std.unicode.wtf8ToWtf16Le(&wbuf, text) catch return;
-    const raw = w.CreateFileW(w.utf16z("CONOUT$"), w.GENERIC_READ | w.GENERIC_WRITE, w.FILE_SHARE_READ | w.FILE_SHARE_WRITE, null, w.OPEN_EXISTING, 0, null);
-    if (raw != w.INVALID_HANDLE_VALUE) {
-        const h: w.HANDLE = @ptrFromInt(@as(usize, @bitCast(raw)));
-        defer _ = w.CloseHandle(h);
-        _ = w.WriteConsoleW(h, &wbuf, @intCast(n), null, null);
-    }
+    console.write(text);
     log(text);
 }
+
+/// core.dll's side of the dev console: callers never wait for it (see
+/// src/console_out.zig).
+pub const console = @import("console_out.zig").Console(w);
 
 /// Name of the process environment variable where the exe leaves the full
 /// path of %LOCALAPPDATA%\<app>\logs\console.log (src/launcher/console.zig,

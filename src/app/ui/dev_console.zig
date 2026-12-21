@@ -15,15 +15,13 @@ pub fn devPanic(msg: []const u8, first_trace_addr: ?usize) noreturn {
 }
 
 pub const DevConsole = struct {
-    out: ?w.HANDLE = null,
     allocated: bool = false,
-    live_at: ?w.COORD = null,
+
+    const out = motor.devtrace.console;
 
     pub fn open(self: *DevConsole) void {
         if (!dev_console) return;
         self.allocated = w.AllocConsole() != 0;
-        const raw = w.CreateFileW(w.utf16z("CONOUT$"), w.GENERIC_READ | w.GENERIC_WRITE, w.FILE_SHARE_READ | w.FILE_SHARE_WRITE, null, w.OPEN_EXISTING, 0, null);
-        if (raw != w.INVALID_HANDLE_VALUE) self.out = @ptrFromInt(@as(usize, @bitCast(raw)));
         if (!self.allocated) return;
         _ = w.SetConsoleTitleW(w.utf16z("SharkO · consola dev"));
         _ = w.SetConsoleCtrlHandler(null, 1);
@@ -40,8 +38,9 @@ pub const DevConsole = struct {
     }
 
     pub fn waitForEnter(self: *const DevConsole) void {
-        if (self.out == null) return;
+        if (!dev_console) return;
         self.write("Presiona Enter para cerrar esta ventana.\n");
+        out.flush(2000);
         const raw = w.CreateFileW(w.utf16z("CONIN$"), w.GENERIC_READ | w.GENERIC_WRITE, w.FILE_SHARE_READ | w.FILE_SHARE_WRITE, null, w.OPEN_EXISTING, 0, null);
         if (raw == w.INVALID_HANDLE_VALUE) return;
         const in: w.HANDLE = @ptrFromInt(@as(usize, @bitCast(raw)));
@@ -53,8 +52,6 @@ pub const DevConsole = struct {
 
     pub fn close(self: *DevConsole) void {
         if (!dev_console) return;
-        if (self.out) |out| _ = w.CloseHandle(out);
-        self.out = null;
         if (self.allocated) _ = w.FreeConsole();
         self.allocated = false;
     }
@@ -65,37 +62,17 @@ pub const DevConsole = struct {
         self.write(text);
     }
 
+    /// The live "> ..." line, redrawn on every key, stays out of the log
+    /// file; the sent message is logged by `message`.
     pub fn typing(self: *DevConsole, text: []const u8) void {
-        const out = self.out orelse return;
-        self.clearLive();
-        if (text.len == 0) return;
-        var info: w.CONSOLE_SCREEN_BUFFER_INFO = undefined;
-        if (w.GetConsoleScreenBufferInfo(out, &info) == 0) return;
-        self.live_at = info.dwCursorPosition;
-        // The live "> ..." line is redrawn on every key, so it stays out of
-        // the log file; the sent message is logged by `message`.
-        self.show("> ");
-        self.show(text);
-    }
-
-    fn clearLive(self: *DevConsole) void {
-        const out = self.out orelse return;
-        const at = self.live_at orelse return;
-        self.live_at = null;
-        var info: w.CONSOLE_SCREEN_BUFFER_INFO = undefined;
-        if (w.GetConsoleScreenBufferInfo(out, &info) == 0) return;
-        const width: i32 = info.dwSize.X;
-        const cur = info.dwCursorPosition;
-        const cells = (@as(i32, cur.Y) - at.Y) * width + (@as(i32, cur.X) - at.X);
-        if (cells > 0) {
-            var filled: u32 = 0;
-            _ = w.FillConsoleOutputCharacterW(out, ' ', @intCast(cells), at, &filled);
-        }
-        _ = w.SetConsoleCursorPosition(out, at);
+        _ = self;
+        if (!dev_console) return;
+        out.live(text);
     }
 
     pub fn attachment(self: *DevConsole, name: []const u8, path: []const u8) void {
-        self.clearLive();
+        if (!dev_console) return;
+        out.live("");
         self.write("[");
         self.write(name);
         self.write("](");
@@ -104,7 +81,8 @@ pub const DevConsole = struct {
     }
 
     pub fn message(self: *DevConsole, text: []const u8) void {
-        self.clearLive();
+        if (!dev_console) return;
+        out.live("");
         if (text.len > 0) {
             self.write(text);
             self.write("\n");
@@ -113,34 +91,12 @@ pub const DevConsole = struct {
     }
 
     /// Writes to the dev console and appends the same text to
-    /// logs\console.log (motor.devtrace.log).
+    /// logs\console.log (motor.devtrace.log). Never waits for the console.
     pub fn write(self: *const DevConsole, text: []const u8) void {
+        _ = self;
         if (!dev_console) return;
         motor.devtrace.log(text);
-        self.show(text);
-    }
-
-    fn show(self: *const DevConsole, text: []const u8) void {
-        const out = self.out orelse return;
-        var buf: [256]u16 = undefined;
-        var len: usize = 0;
-        var it = (std.unicode.Utf8View.init(text) catch return).iterator();
-        while (it.nextCodepoint()) |cp| {
-            if (len + 2 > buf.len) {
-                _ = w.WriteConsoleW(out, &buf, @intCast(len), null, null);
-                len = 0;
-            }
-            if (cp < 0x10000) {
-                buf[len] = @intCast(cp);
-                len += 1;
-            } else {
-                const v: u32 = cp - 0x10000;
-                buf[len] = @intCast(0xD800 + (v >> 10));
-                buf[len + 1] = @intCast(0xDC00 + (v & 0x3FF));
-                len += 2;
-            }
-        }
-        if (len > 0) _ = w.WriteConsoleW(out, &buf, @intCast(len), null, null);
+        out.write(text);
     }
 };
 
