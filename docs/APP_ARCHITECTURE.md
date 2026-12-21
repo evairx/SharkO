@@ -294,8 +294,13 @@ src/app/
                       (they stay there once they become a note), and under them the status
                       ("Trabajando", "Pensando", "Editando") always shimmers, from the moment
                       the list shows (it used to wait for the edits); the status gets a row of its own
-                      only while no step is at work ("Pensando" until it has its plan or changes
-                      something; "Armando el plan" was dropped, developer felt it odd). The
+                      only while no step is at work. The label says where the turn stands
+                      (`codex_chat.thinkingLabel` / `composingLabel`): "Armando el plan" while it
+                      reasons with the deck read and no plan, "Diseñando: <step>" while it
+                      reasons on a step, "Preparando los cambios" while it writes a step's
+                      calls; the reasoning's own newest bold title wins over them. A new label
+                      rises in over the old one, which rises away as it fades (`Status.blend`,
+                      320 ms, power3 out). The
                       final message (every step done) or the words of a turn that ended are the
                       answer. The notes it writes
                       before its plan or its first change (reading aside) are the turn's opening
@@ -454,8 +459,8 @@ src/app/
                       2"), with its icon, from the tool name and JSON arguments; and update_plan's
                       arguments as plan items
     codex_status.zig  The "Pensando" / "Resumiendo" status: a light band sweeps across the letters
-                      (per-letter opacity eased with motion.zig, painted by chat_list.zig) next to
-                      the seconds elapsed
+                      (per-letter opacity eased with motion.zig, painted by chat_list.zig); a new
+                      label rises in over the one before (`setLabel`, `blend`, `settle`)
   codex.zig, codex/   Codex over ChatGPT OAuth, like the Codex CLI and openclaude. oauth.zig (PKCE,
                       authorize URL, code exchange and refresh at auth.openai.com, client
                       app_EMoamEEZ73f0CkXaXp7hrann, account id from the JWT), loopback.zig (ws2_32
@@ -761,11 +766,16 @@ the glue on the render thread.
   turn like a Codex turn, questions and failures included. To feel like Codex:
   - Text before a tool call, and text of an earlier round with the model (`message_start`,
     `model_request_start`, `thinking_start`), becomes a note, so two rounds never glue together.
-  - The status says what the model really does: "Pensando" (or its reasoning's heading) only
-    between `thinking_start` and `thinking_end`, "Trabajando" (`Phase.working`) while it is busy
-    without reasoning (the turn starting, a new round, writing its tool calls), "Editando" while
-    the slide edits land. The CLI does not stream a tool call while the model writes it: after
-    1.2 s with nothing on stdout following text (`proc.Lines.poll`) the phase is `working`, and
+  - The status says what the model really does: "Pensando" (or its reasoning's title, or "Armando
+    el plan" / "Diseñando: <step>") only between `thinking_start` and `thinking_end`,
+    "Trabajando" (`Phase.working`) while it is busy without reasoning (the turn starting, a new
+    round), "Preparando los cambios" (`Phase.composing`) while it writes its tool calls after its
+    reasoning, "Editando" while the slide edits land. The prompt asks DeepSeek to open its
+    reasoning and each new idea with a short bold title in the user's language
+    (**Eligiendo la paleta**); `cmdc/thinking.zig` takes the newest finished one as it streams and
+    the chat shows it live; the rest of the reasoning is never shown. The CLI does not stream a
+    tool call while the model writes it: after 1.2 s with nothing on stdout following text
+    (`proc.Lines.poll`) the phase is `composing`, and
     for every agent `codex_live.frame` brings the status back under text that has been typed out
     and still for 0.9 s while the turn runs, so the chat never sits still. The text stays open,
     so a final answer still ends the turn as the answer.
