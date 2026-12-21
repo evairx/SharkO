@@ -33,6 +33,7 @@ const table = [_]Entry{
     .{ .name = "add_svg", .run = elements.addSvg },
     .{ .name = "add_image", .run = elements.addImage },
     .{ .name = "update_element", .run = elements.updateElement },
+    .{ .name = "copy_element", .run = elements.copyElement },
     .{ .name = "delete_element", .run = elements.deleteElement },
     .{ .name = "reorder_element", .run = elements.reorderElement },
     .{ .name = "undo", .run = slides.undo },

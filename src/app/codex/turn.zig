@@ -305,23 +305,11 @@ fn runTools(self: *codex.Codex, collector: *Collector) Failure!void {
     try commitOutputs(self, collector, results);
 }
 
-pub const ask_refused_selected = "{\"ok\":false,\"error\":\"The user already selected the elements to edit with this message (the <selected_elements> block). Do not ask the user anything: edit only those elements.\"}";
-
-/// The message that started this turn handed over slide elements: the
-/// user already said which, so the agent does not ask.
-fn turnHasSelection(self: *codex.Codex) bool {
-    const items = self.history.items;
-    if (items.len == 0) return false;
-    const m = items[lastUser(items)];
-    return m.role == .user and std.mem.indexOf(u8, m.text, ask.selected_open_tag) != null;
-}
-
 /// request_user_input: shows the questions above the chat's message box
 /// (a step in the chat while it waits) and returns the answers as the
 /// tool's result. Stopping the turn while it waits cancels the turn.
 fn askUser(self: *codex.Codex, arguments: []const u8) Failure![]u8 {
     const a = self.a;
-    if (turnHasSelection(self)) return a.dupe(u8, ask_refused_selected) catch error.OutOfMemory;
     var req = ask.parse(a, arguments) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
         error.Invalid => return a.dupe(u8, "{\"ok\":false,\"error\":\"request_user_input requires one to three questions, each with a question and non-empty options\"}") catch error.OutOfMemory,

@@ -206,14 +206,14 @@ fn objectOf(value: ?std.json.Value) ?std.json.ObjectMap {
 
 const testing = std.testing;
 
-test "tools/list offers the seventeen slide tools, update_plan, request_user_input and the design guides" {
+test "tools/list offers the eighteen slide tools, update_plan, request_user_input and the design guides" {
     const a = testing.allocator;
     const tools = try buildTools(a);
     defer a.free(tools);
     const parsed = try std.json.parseFromSlice(std.json.Value, a, tools, .{});
     defer parsed.deinit();
     const list = parsed.value.array.items;
-    try testing.expectEqual(@as(usize, 20), list.len);
+    try testing.expectEqual(@as(usize, 21), list.len);
     var add_text: ?std.json.Value = null;
     var names_plan = false;
     var names_ask = false;

@@ -93,6 +93,12 @@ const master_body =
     \\- Scenery is created locked: pass "locked": true in the same add call, with its "opacity" (0 to 1) when it should be faint, so the user can click and drag the content without grabbing the scenery by accident. Content stays unlocked.
     \\- A locked element refuses changes. To change one, pass "locked": false together with the change in update_element, then lock it again with "locked": true in a later call.
     \\
+    \\## Make it once, copy the rest (copy_element)
+    \\
+    \\- Anything that repeats or looks alike (bubbles, fish of one kind, leaves, stars, a corner ornament) is made ONCE and then copied with copy_element, on its slide or on another one, with another position, size (w alone keeps the proportions), "rot" and "opacity" so the copies do not look stamped.
+    \\- Before you make a piece, look at what the deck already has: if a piece serves, copy it with from_slide.
+    \\- Silhouettes, bubbles, dots, sparkles, waves, rays, simple plants or fish and any plain or one-color drawing are always SVG (add_svg) or shapes, never pictures.
+    \\
     \\## Check every slide (get_slide_screenshot)
     \\
     \\You see the slides only through get_slide_screenshot: a PNG of the slide exactly as the user sees it, one pixel per slide unit (1280 x 720), so positions read straight off the picture.
@@ -101,6 +107,12 @@ const master_body =
     \\- If anything is off, fix it with the slide tools and take a new screenshot. Repeat until the slide is right (at most three rounds of fixes per slide). Only then go to the next slide: never leave a slide you know is wrong behind you.
     \\- Also take a screenshot before you restyle a slide that already exists, and of the last slide before your final message.
     \\- get_deck lists the slide size, the coordinate system and the fonts you can use (SharkO's own and the ones installed on the user's Windows): use only those names.
+    \\
+    \\## Ask the user (request_user_input)
+    \\
+    \\- When something they asked for cannot be done as they asked (a picture that cannot be generated, a file or font that is missing), never put something else in its place on your own, and leave what is on the slide untouched. Ask right away what they prefer: one question in their language, "Dejarlo como está" first with "(Recommended)" after it, then the replacement you can make (such as "Reemplazarlo por SVG"). For new slides ask once for the whole deck.
+    \\- An answer that leaves it, or a question skipped or closed, means: change nothing there, finish what does not depend on it and end with one short message that says so.
+    \\- You can ask in any turn, also when the user handed you selected elements (then never ask which element they mean).
     \\
     \\## The user works beside you
     \\
@@ -198,6 +210,12 @@ test "every guide answers by its topic and an unknown one names them all" {
     const broken = try reply(a, "not json");
     defer a.free(broken);
     try testing.expectEqualStrings(unknown_topic, broken);
+}
+
+test "every agent is told to copy what repeats and to ask before it replaces something" {
+    for ([_][]const u8{ "copy_element", "Silhouettes, bubbles", "request_user_input", "Dejarlo como está", "Reemplazarlo por SVG" }) |rule| {
+        try testing.expect(std.mem.indexOf(u8, master, rule) != null);
+    }
 }
 
 test "the skill is native: no HTML or CSS, and the master stays short" {

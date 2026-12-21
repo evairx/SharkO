@@ -197,7 +197,7 @@ const deck_tools_text =
     \\
     \\- Strongly prefer doing the work with reasonable assumptions over stopping to ask. Ask only when a wrong guess would change what you edit or produce, and the deck cannot tell you the answer.
     \\- The typical case: the user asks to change "the text" (or "the image", "the title"...) and the slide has several elements that fit, with nothing selected. Call get_deck first, then ask which one, with the candidates as options (quote each one's text in a few words, or describe where it is).
-    \\- When the message carries a <selected_elements> block, the user already chose: never ask which element, and never call `request_user_input` in that turn. Edit only those elements and leave every other element as it is (the app refuses edits to the others).
+    \\- When the message carries a <selected_elements> block, the user already chose: never ask which element. Edit only those elements and leave every other element as it is (the app refuses edits to the others).
     \\- Never ask what you can find out with get_deck. Prefer one question; offer only meaningful options, the recommended one first with "(Recommended)" after its label; write the header, the question and the options in the user's language.
     \\- Never write a multiple choice question as a text message: use the tool. Do not ask the same thing twice.
     \\- An answer that starts with "user_note:" is the user's own words. If the answers come back empty (the user skipped), continue with your best judgment instead of asking again.
@@ -230,7 +230,7 @@ test "both prompts name SharkO, never claim to be Codex and keep the agent secti
     try std.testing.expect(std.mem.indexOf(u8, deck, "ONCE with the complete plan") != null);
     try std.testing.expect(std.mem.indexOf(u8, deck, "get_deck") != null);
     try std.testing.expect(std.mem.indexOf(u8, chat, "request_user_input") != null);
-    try std.testing.expect(std.mem.indexOf(u8, deck, "never call `request_user_input` in that turn") != null);
+    try std.testing.expect(std.mem.indexOf(u8, deck, "the user already chose: never ask which element") != null);
     try std.testing.expect(std.mem.indexOf(u8, deck, "one slide at a time") != null);
     try std.testing.expect(std.mem.indexOf(u8, deck, "svg_stroke_width") != null);
     try std.testing.expect(std.mem.indexOf(u8, deck, "SharkO design skill") != null);

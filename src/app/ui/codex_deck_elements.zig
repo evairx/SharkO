@@ -320,6 +320,64 @@ pub fn updateElement(ex: *Exec, args: *Args) Fail!void {
     try report(ex, e);
 }
 
+/// copy_element: a piece already in the deck used again, on its slide or on
+/// another one. The original is only read, so any element can be copied, a
+/// locked one or one outside the user's selection too.
+pub fn copyElement(ex: *Exec, args: *Args) Fail!void {
+    const id = (try args.int("id")) orelse return ex.fail("id is required", .{});
+    const target = try ex.slideIndex(try args.int("slide"));
+    const from = if (try args.int("from_slide")) |n| try ex.slideIndex(n) else target;
+    const x = try args.num("x");
+    const y = try args.num("y");
+    const w = try args.num("w");
+    const h = try args.num("h");
+    const rot = try args.num("rot");
+    const opacity = try args.num("opacity");
+    const locked = try args.flag("locked");
+    const source = if (id < 0 or id > std.math.maxInt(u32)) null else ex.deck.slides.items[from].find(@intCast(id));
+    const original = source orelse return ex.fail("element {d} does not exist on slide {d}; give from_slide, or call get_deck for the ids", .{ id, from + 1 });
+    const sl = try ex.slideAt(args);
+    // Cloned before the list grows: growing it can move the original.
+    var copy = original.clone(ex.a) catch return error.OutOfMemory;
+    sl.elements.ensureUnusedCapacity(ex.a, 1) catch {
+        copy.deinit(ex.a);
+        return error.OutOfMemory;
+    };
+    ex.touch();
+    copy.id = sl.newId();
+    const flows = copy.kind() == .text or copy.kind() == .table;
+    const ratio = if (copy.w > 0) copy.h / copy.w else 1;
+    if (w) |v| {
+        copy.w = @max(v, 1);
+        if (h == null and !flows) copy.h = @max(copy.w * ratio, 1);
+    }
+    if (h) |v| {
+        copy.h = @max(v, 1);
+        if (w == null and !flows and ratio > 0) copy.w = @max(copy.h / ratio, 1);
+    }
+    if (x) |v| copy.x = v;
+    if (y) |v| copy.y = v;
+    if (copy.body == .text) {
+        if (w != null) copy.body.text.auto_width = false;
+        if (h != null) copy.body.text.auto_height = false;
+    }
+    settle(&copy, opacity, locked orelse copy.locked);
+    const ids = [_]u32{copy.id};
+    if (from == target) {
+        const at = for (sl.elements.items, 0..) |*e, i| {
+            if (e.id == @as(u32, @intCast(id))) break i + 1;
+        } else sl.elements.items.len;
+        sl.elements.insertAssumeCapacity(at, copy);
+    } else sl.elements.appendAssumeCapacity(copy);
+    if (rot) |v| ops.setRotation(sl, &ids, v);
+    const e = sl.find(ids[0]).?;
+    if (flows) ex.hooks.fit(ex.hooks.ctx, e);
+    ex.hooks.select(ex.hooks.ctx, e.id);
+    ex.hooks.appeared(ex.hooks.ctx, e.id);
+    try report(ex, e);
+    if (e.locked) try ex.out.appendSlice(ex.a, ",\"locked\":true");
+}
+
 pub fn deleteElement(ex: *Exec, args: *Args) Fail!void {
     const sl = try ex.slideAt(args);
     const e = try ex.element(sl, args);
@@ -442,4 +500,48 @@ test "a generated picture becomes a cut-out subject or a full-slide effect layer
     defer a.free(wrong);
     try std.testing.expect(std.mem.indexOf(u8, wrong, "\"ok\":false") != null);
     try std.testing.expectEqual(@as(usize, 4), deck.slides.items[0].elements.items.len);
+}
+
+test "copy_element uses a piece again on its slide and on another one" {
+    const tools = @import("codex_deck_tools.zig");
+    const a = std.testing.allocator;
+    var deck = model.Deck.init(a);
+    defer deck.deinit();
+    _ = try ops.addSlide(a, &deck, null);
+    _ = try ops.addSlide(a, &deck, null);
+    const first = &deck.slides.items[0];
+    const id = try ops.addImage(a, first, "img-bubble.png", 200, 100, deck.canvas_w, deck.canvas_h);
+    first.find(id).?.locked = true;
+    _ = try ops.addShape(a, first, .rect, 0, 0, 10, 10, .none);
+    var pic = Picture{};
+    const scope = [_]exec.Scoped{.{ .slide = 1, .id = 99 }};
+    var ex = Exec{ .a = a, .deck = &deck, .current = &pic.current, .hooks = pic.hooks(), .scope = &scope };
+    defer ex.deinit();
+    var buf: [160]u8 = undefined;
+
+    const near = try tools.run(&ex, "copy_element", try std.fmt.bufPrint(&buf, "{{\"slide\":1,\"id\":{d},\"x\":30,\"y\":40,\"w\":50,\"opacity\":0.5,\"rot\":90}}", .{id}));
+    defer a.free(near);
+    try std.testing.expect(std.mem.indexOf(u8, near, "\"ok\":true") != null);
+    const items = deck.slides.items[0].elements.items;
+    try std.testing.expectEqual(@as(usize, 3), items.len);
+    const copy = items[1];
+    try std.testing.expect(copy.id != id);
+    try std.testing.expectEqual([4]f32{ 30, 40, 50, 25 }, [4]f32{ copy.x, copy.y, copy.w, copy.h });
+    try std.testing.expectEqual(@as(f32, 0.5), copy.opacity);
+    try std.testing.expectEqual(@as(f32, 90), copy.rot);
+    try std.testing.expect(copy.locked);
+    try std.testing.expectEqualStrings("img-bubble.png", copy.body.image.asset.slice());
+
+    const far = try tools.run(&ex, "copy_element", try std.fmt.bufPrint(&buf, "{{\"from_slide\":1,\"slide\":2,\"id\":{d},\"locked\":false}}", .{id}));
+    defer a.free(far);
+    try std.testing.expectEqual(@as(usize, 1), deck.slides.items[1].elements.items.len);
+    const there = deck.slides.items[1].elements.items[0];
+    try std.testing.expect(!there.locked);
+    try std.testing.expectEqual(items[0].w, there.w);
+    try std.testing.expectEqualStrings("img-bubble.png", there.body.image.asset.slice());
+
+    const missing = try tools.run(&ex, "copy_element", "{\"slide\":2,\"id\":77}");
+    defer a.free(missing);
+    try std.testing.expect(std.mem.indexOf(u8, missing, "from_slide") != null);
+    try std.testing.expectEqual(@as(usize, 1), deck.slides.items[1].elements.items.len);
 }

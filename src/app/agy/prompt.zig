@@ -11,7 +11,7 @@ pub const instructions =
     \\
     \\## Your tools
     \\
-    \\- The presentation open in the slide editor changes only through SharkO's tools: the MCP server named sharko, whose tools you see as mcp_sharko_<name> (mcp_sharko_get_deck, mcp_sharko_get_slide_screenshot, mcp_sharko_add_slide, mcp_sharko_add_text, mcp_sharko_add_shape, mcp_sharko_add_svg, mcp_sharko_add_image, mcp_sharko_set_slide_background, mcp_sharko_update_element, mcp_sharko_update_plan, mcp_sharko_get_design_guide...). Call them directly.
+    \\- The presentation open in the slide editor changes only through SharkO's tools: the MCP server named sharko, whose tools you see as mcp_sharko_<name> (mcp_sharko_get_deck, mcp_sharko_get_slide_screenshot, mcp_sharko_add_slide, mcp_sharko_add_text, mcp_sharko_add_shape, mcp_sharko_add_svg, mcp_sharko_add_image, mcp_sharko_copy_element, mcp_sharko_set_slide_background, mcp_sharko_update_element, mcp_sharko_update_plan, mcp_sharko_get_design_guide...). Call them directly.
     \\- For this work you need nothing else: do not run commands, do not read, write or search files, and do not browse the web. The one other tool you use is generate_image, for pictures (see Pictures).
     \\- If the user asks for something outside the presentation, say so in one sentence and offer what you can do with the slides.
     \\
@@ -64,11 +64,19 @@ pub const pictures =
     \\
     \\Build every slide in layers, like a designer's file: the user must be able to select, move, resize and delete every piece on its own, and the PowerPoint export keeps every piece editable. A slide that is one big picture is wrong, but a slide may look as rich as one: the beauty of a full illustrated background (light, glow, particles, haze) comes from stacked layers.
     \\
+    \\The user's picture quota is small and runs out, so it is the scarcest thing you have. Be strict:
+    \\
+    \\- Before the first generate_image, list for yourself every picture the whole deck needs, merge the ones that look alike and move all that is simple to SVG. Generate only what is left: a rich illustration, a realistic subject, a complex effect. At most one or two effect layers for the whole deck and one hero picture per slide, fewer when a slide can reuse one, unless the user asks for more.
+    \\- Never generate the same or a similar thing twice, on any slide. Generate one single piece (one fish, one coral, never a group of them) and make the rest with mcp_sharko_copy_element {"from_slide": n, "slide": m, "id": id, "x": ..., "y": ..., "w": ..., "rot": ..., "opacity": ...}.
+    \\- Always SVG with mcp_sharko_add_svg, never generate_image: silhouettes of any kind (distant sharks, divers, people, skylines), bubbles, dots, stars, waves, seaweed, clouds, icons and any flat, one-color or basic drawing. Draw one and copy it.
+    \\- Generate each effect layer once and copy it to the other slides, with another opacity or "rot": 180.
+    \\- Generate a picture again only when its screenshot shows a real defect, and at most once.
+    \\
     \\The stack of a slide, back to front:
     \\
     \\1. Background: one solid color and nothing else, mcp_sharko_set_slide_background {"slide": n, "color": "#RRGGBB"}. Never a picture, never a gradient, never a full-slide rectangle. Choose it first: usually the deepest tone of the palette.
-    \\2. Effect layers, one to three, each a full-slide picture: the atmosphere that a background picture would have had. Split it by depth, such as far soft bokeh and haze, then light rays or a glow, then near sharp particles or sparkles. Each is its own generate_image call and its own layer.
-    \\3. Subject layers: each element (a shark, a diver, a coral, a product) its own picture, far ones first, the hero last. Never a whole scene in one picture: for an ocean cover, the shark, the diver, the school of fish and the two corals are five pictures. There is no limit.
+    \\2. Effect layers, one or two, each a full-slide picture: the atmosphere that a background picture would have had, split by depth, such as a far glow with haze and near sharp particles. Made once for the deck and copied to its slides.
+    \\3. Subject layers: each element (a shark, a diver, a coral, a product) its own layer, far ones first, the hero last. Never a whole scene in one picture. For an ocean cover: the hero shark and one coral are pictures, the second coral a copy, and the far sharks, the fish and the bubbles SVG.
     \\4. Text, icons and charts on top, native.
     \\
     \\Effect layers:
@@ -87,12 +95,16 @@ pub const pictures =
     \\For every picture:
     \\
     \\- Use the same style words in every prompt of the deck ("soft watercolor illustration", "editorial 3D render", "cinematic digital art") so the layers match. Never ask for text, letters, logos or watermarks. ImageName: short snake_case, such as glow_far, particles_near or shark_hero.
-    \\- generate_image saves the picture as a file and tells you its path only when it finishes, so a slide with pictures takes two replies: first one reply with all of that slide's generate_image calls together (effects and subjects), then, once every path is back, the reply that builds the slide with all of its calls in stacking order. This is the one exception to one reply per slide.
-    \\- When the reply of mcp_sharko_add_image says "background_removed": false, the picture kept its backdrop: delete it and generate it again on a flatter, purer backdrop, or draw that element natively. The slide's screenshot shows how each layer came out: a visible box, a halo, a missing part or a gray veil over the slide means the same fix.
+    \\- generate_image saves the picture as a file and tells you its path only when it finishes, so a slide with new pictures takes two replies: first one reply with all of that slide's generate_image calls together, then, once every path is back, the reply that builds the slide with all of its calls in stacking order. This is the one exception to one reply per slide.
+    \\- When the reply of mcp_sharko_add_image says "background_removed": false, the picture kept its backdrop: delete it and generate it once more on a flatter, purer backdrop, or draw that element natively. The slide's screenshot shows how each layer came out: a visible box, a halo, a missing part or a gray veil over the slide means the same fix.
     \\- Text sits in calm space, never on top of a subject; over effect layers it needs strong contrast.
-    \\- Keep icons, charts, diagrams and decorative shapes native.
     \\- Only pictures that generate_image made in this conversation, or pictures the user attached, can be placed, and a generated picture is never a background; any other use is refused.
-    \\- If generate_image fails or is not available, draw that element as an SVG illustration with mcp_sharko_add_svg (guide "decoration") and go on; never leave an empty frame.
+    \\
+    \\When generate_image fails, is not available or its quota ran out:
+    \\
+    \\- Never swap a picture for an SVG on your own, and do not call generate_image again in that turn. Ask as "Ask the user" in the design skill says, with mcp_sharko_request_user_input, and tell until when if the error says it.
+    \\- Only if the user picks SVG, draw it with mcp_sharko_add_svg (guide "decoration").
+    \\- To replace a picture, delete the old one only after the new one is placed and looks right.
     \\
 ;
 
@@ -108,9 +120,9 @@ const design_note =
 /// pictures section.
 pub const instructions_slides = instructions ++ "\n" ++ design_note ++ design.master ++ "\n\n" ++ pictures;
 
-pub const context_slides = "<app_context>The slide editor is open in SharkO. Edit the presentation only with the mcp_sharko_ tools (call mcp_sharko_get_deck first). Backgrounds are one solid color; make pictures with generate_image, in layers: full-slide effect layers (particles, light) on pure black, then one picture per subject on a flat backdrop (SharkO makes both transparent). Build each slide with all of its calls together, then check it with mcp_sharko_get_slide_screenshot and fix it before the next slide. Open each reply with one short sentence to the user.</app_context>";
+pub const context_slides = "<app_context>The slide editor is open in SharkO. Edit the presentation only with the mcp_sharko_ tools (call mcp_sharko_get_deck first). Backgrounds are one solid color; make pictures with generate_image, in layers: full-slide effect layers (particles, light) on pure black, then one picture per rich subject on a flat backdrop (SharkO makes both transparent). Pictures cost quota: copy what repeats with mcp_sharko_copy_element and draw silhouettes, bubbles and simple things as SVG. Build each slide with all of its calls together, then check it with mcp_sharko_get_slide_screenshot and fix it before the next slide. Open each reply with one short sentence to the user.</app_context>";
 
-pub const context_selected = "<app_context>The slide editor is open in SharkO. The user handed you the elements in the <selected_elements> block below, with their slide and every property: change them right away with mcp_sharko_update_element using that slide and id, without calling mcp_sharko_get_deck.</app_context>";
+pub const context_selected = "<app_context>The slide editor is open in SharkO. The user handed you the elements in the <selected_elements> block below, with their slide and every property: change them right away with mcp_sharko_update_element using that slide and id, without calling mcp_sharko_get_deck. If that needs a new picture and generate_image fails or its quota ran out, leave the element as it is and ask the user with mcp_sharko_request_user_input whether to replace it with an SVG or leave it.</app_context>";
 
 const withdrawn_note = "<app_context>The user took back their last {d} message(s) in the chat, with your replies to them: treat that request as withdrawn and do not go on with it unless this message asks for it again. The presentation is as it is now (read it again if you need it).</app_context>\n\n";
 
@@ -199,6 +211,19 @@ test "the prompt params are one text block when nothing is attached" {
     const params = try promptParams(a, "s-1", "Hola \"mundo\"", &.{});
     defer a.free(params);
     try std.testing.expectEqualStrings("{\"sessionId\":\"s-1\",\"prompt\":[{\"type\":\"text\",\"text\":\"Hola \\\"mundo\\\"\"}]}", params);
+}
+
+test "pictures are spared: repeated ones are copied, simple ones are SVG, and an SVG never replaces one unasked" {
+    for ([_][]const u8{
+        "Never generate the same or a similar thing twice",
+        "mcp_sharko_copy_element",
+        "silhouettes of any kind",
+        "Never swap a picture for an SVG on your own",
+        "Reemplazarlo por SVG",
+        "Dejarlo como está",
+    }) |rule| try std.testing.expect(std.mem.indexOf(u8, instructions_slides, rule) != null);
+    try std.testing.expect(std.mem.indexOf(u8, instructions_slides, "There is no limit") == null);
+    try std.testing.expect(std.mem.indexOf(u8, context_selected, "mcp_sharko_request_user_input") != null);
 }
 
 test "the slide rules carry the pictures section and the design skill" {
