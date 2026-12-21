@@ -102,12 +102,16 @@ pub fn execute(state: *AppState, calls: []const wire.Call, scope: []const tools.
     if (!s.frame.files.started) files.start(s);
     const attached = try chat_refs.attachedPaths(state, state.a);
     defer state.a.free(attached);
+    var arena = std.heap.ArenaAllocator.init(state.a);
+    defer arena.deinit();
+    const generated = try state.agy_ui.engine.granted.copy(arena.allocator());
     var ex = tools.Exec{
         .a = state.a,
         .deck = &s.doc,
         .current = &s.current,
         .scope = scope,
         .attached = attached,
+        .generated = generated,
         .hooks = hooks(s),
     };
     defer ex.deinit();
@@ -120,12 +124,16 @@ pub fn executeOne(state: *AppState, call: wire.Call, scope: []const tools.Scoped
     if (!s.frame.files.started) files.start(s);
     const attached = try chat_refs.attachedPaths(state, state.a);
     defer state.a.free(attached);
+    var arena = std.heap.ArenaAllocator.init(state.a);
+    defer arena.deinit();
+    const generated = try state.agy_ui.engine.granted.copy(arena.allocator());
     var ex = tools.Exec{
         .a = state.a,
         .deck = &s.doc,
         .current = &s.current,
         .scope = scope,
         .attached = attached,
+        .generated = generated,
         .hooks = hooks(s),
     };
     defer ex.deinit();

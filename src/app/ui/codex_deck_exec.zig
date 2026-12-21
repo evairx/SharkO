@@ -59,6 +59,10 @@ pub const Exec = struct {
     /// The files the user attached in this chat: the only files a tool may
     /// read by path (a picture for a slide). Agents reach no other file.
     attached: []const []const u8 = &.{},
+    /// The folders where the agent's own image tool saved this chat's
+    /// pictures (Antigravity's generate_image): a picture file straight
+    /// inside one of them may be placed too.
+    generated: []const []const u8 = &.{},
 
     pub fn deinit(self: *Exec) void {
         self.out.deinit(self.a);
@@ -69,6 +73,17 @@ pub const Exec = struct {
     pub fn isAttached(self: *const Exec, path: []const u8) bool {
         for (self.attached) |file| {
             if (samePath(file, path)) return true;
+        }
+        return self.isGenerated(path);
+    }
+
+    /// True for a picture file (PNG or JPEG) right inside one of the
+    /// folders of `generated`.
+    pub fn isGenerated(self: *const Exec, path: []const u8) bool {
+        if (!isPictureName(path)) return false;
+        const dir = std.fs.path.dirnameWindows(path) orelse return false;
+        for (self.generated) |folder| {
+            if (samePath(std.mem.trimRight(u8, folder, "\\/"), dir)) return true;
         }
         return false;
     }
@@ -152,6 +167,14 @@ pub const Exec = struct {
     }
 };
 
+fn isPictureName(path: []const u8) bool {
+    const ext = std.fs.path.extension(path);
+    for ([_][]const u8{ ".png", ".jpg", ".jpeg" }) |want| {
+        if (std.ascii.eqlIgnoreCase(ext, want)) return true;
+    }
+    return false;
+}
+
 fn samePath(a: []const u8, b: []const u8) bool {
     if (a.len != b.len or a.len == 0) return false;
     for (a, b) |x, y| {
@@ -170,4 +193,14 @@ test "only a file the user attached counts, whatever its case or slashes" {
     try std.testing.expect(!ex.isAttached(""));
     ex.attached = &.{};
     try std.testing.expect(!ex.isAttached("C:\\Users\\x\\Logo.png"));
+}
+
+test "a picture the agent generated counts only straight inside its folder" {
+    const folders = [_][]const u8{"C:\\Users\\x\\.gemini\\antigravity-cli\\brain\\abc"};
+    const ex = Exec{ .a = std.testing.allocator, .deck = undefined, .current = undefined, .hooks = undefined, .generated = &folders };
+    try std.testing.expect(ex.isAttached("C:\\Users\\x\\.gemini\\antigravity-cli\\brain\\abc\\cover_team_1796.jpg"));
+    try std.testing.expect(ex.isAttached("c:/users/x/.gemini/antigravity-cli/brain/abc/photo.PNG"));
+    try std.testing.expect(!ex.isAttached("C:\\Users\\x\\.gemini\\antigravity-cli\\brain\\abc\\notes.md"));
+    try std.testing.expect(!ex.isAttached("C:\\Users\\x\\.gemini\\antigravity-cli\\brain\\abc\\..\\other\\a.jpg"));
+    try std.testing.expect(!ex.isAttached("C:\\Users\\x\\.gemini\\antigravity-cli\\brain\\other\\a.jpg"));
 }

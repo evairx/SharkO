@@ -11,6 +11,7 @@ const topbar = @import("topbar.zig");
 const back_fade = @import("back_fade.zig");
 const codex_chat = @import("codex_chat.zig");
 const cmdc_chat = @import("cmdc_chat.zig");
+const agy_chat = @import("agy_chat.zig");
 const chat_log = @import("chat_log.zig");
 const chat_list = @import("chat_list.zig");
 const chat_refs = @import("chat_refs.zig");
@@ -143,8 +144,10 @@ pub const AppState = struct {
     agent_dot_motion: [agents.page_count]ui.Store(ui.Motion),
     codex_ui: codex_chat.CodexUi,
     cmdc_ui: cmdc_chat.CmdcUi,
+    agy_ui: agy_chat.AgyUi,
 
     pub fn deinit(self: *AppState) void {
+        self.agy_ui.deinit();
         self.cmdc_ui.deinit();
         self.codex_ui.deinit();
         self.top_bar.deinit();
@@ -294,6 +297,7 @@ pub const AppState = struct {
         const trimmed = std.mem.trim(u8, value, " \t\r\n");
         codex_chat.restart(self);
         cmdc_chat.restart(self);
+        agy_chat.restart(self);
         chat.sendFromHome(self, trimmed);
 
         self.menu_open.set(false);

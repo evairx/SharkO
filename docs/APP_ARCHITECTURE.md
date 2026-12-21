@@ -416,6 +416,9 @@ src/app/
                       system prompt, the tool list, every tool call with its result and every
                       error to the dev console. `pump` also answers the tool batches of the worker
                       thread (see "Codex tools on Presentaciones" below)
+    agy_chat.zig      Antigravity glue on the render thread (see "Antigravity over ACP"): the
+                      "Seleccionar" or "Instalar" label and the sign-in spinner on its card, and
+                      its turns, which render through the same live state and `codex_chat.pump`
     cmdc_chat.zig     CommandCode glue on the render thread (see "CommandCode over its CLI"): the
                       "Seleccionar" or "Instalar" label and the spinner on its card, the sign-in
                       with `cmdc login`, and its turns, which render through the same live state
@@ -489,6 +492,8 @@ src/app/
                       json, code...) as an extra input_text part capped at 100 KB, other files as
                       a short note with the name. wire.Message owns its parts (deinit frees
                       them) and an image counts as a fixed 1500 tokens in the compaction estimate
+  agy.zig, agy/       Antigravity over ACP: `agy acp` kept alive, sessions, sign-in and turns (see
+                      "Antigravity over ACP")
   cmdc.zig, cmdc/     CommandCode over its CLI: probe, login and turns (see "CommandCode over its CLI")
   mcp.zig, mcp/       SharkO's MCP server on 127.0.0.1 with a per-run token: the slide tools for the
                       CLI agents (see "CommandCode over its CLI")
@@ -855,9 +860,9 @@ the glue on the render thread.
   vision model gets the image itself, see commandcode.ai/docs/vision); `dont-ask` refuses any
   read outside the CLI's folder and the guard allows only those copies. `add_image` gets the
   original path. `AGENTS.md` (`prompt.zig`) also tells the model it has no internet, shell or
-  files. Every future headless harness (Claude Code, Copilot CLI, Antigravity...) gets the same
-  lock through what that harness documents: its own deny/allow config with only SharkO's MCP
-  allowed, and its own pre-tool hook if it has one.
+  files. Every future headless harness (Claude Code, Copilot CLI...) gets the same lock through
+  what that harness documents: its own deny/allow config with only SharkO's MCP allowed, and its
+  own pre-tool hook if it has one. Antigravity is the exception (see "Antigravity over ACP").
 - **Process.** The CLI runs in a Windows job object, so it ends with the app.
 - **MCP server.** HTTP on `127.0.0.1`, on a port chosen at start, with a token per run. Slide tool
   calls go to `engine.bridge` and questions to `engine.questions`, and are answered on the render
@@ -867,3 +872,59 @@ the glue on the render thread.
   while its call waits in `Order`: the server keeps up to `Order.max_waiting` (256) connections, each a
   thread that only waits its turn, and the listen backlog is Windows' largest (`SOMAXCONN`), so no
   headless agent's CLI is held back (with 16, a reply of 25 edits lost 9 of them as "fetch failed").
+
+## Antigravity over ACP
+
+Antigravity is the first card of the agent picker (`agents.zig`, index 0). SharkO runs the official
+Antigravity CLI (`agy`, found at `%LOCALAPPDATA%\agy\bin\agy.exe` or on `PATH`) unmodified as
+`agy acp` and speaks its documented Agent Client Protocol (JSON-RPC lines on stdin and stdout,
+protocol version 1), with the user's own Antigravity account and settings. Antigravity's terms allow
+exactly this ("wrapping it with a third-party user interface (e.g., via agent client protocol)" and
+configuring it through MCP servers and rules); SharkO never uses the CLI's credentials itself,
+never calls Google's APIs and never changes or reads the CLI's code. `agy.zig` (`agy/`) runs it and
+`ui/agy_chat.zig` is the glue on the render thread.
+
+- **Card.** "Seleccionar" chooses the card when `agy.exe` exists; without it the card reads
+  "Instalar" and opens `agy.install_url`.
+- **Sign-in.** It comes with the first message: when ACP answers "Authentication required" (or a
+  session fails for it), the turn ends with "Inicia sesión en Antigravity: se abrió el navegador..."
+  and the app runs `agy acp --login` (the CLI's own Google sign-in, documented), with a spinner on
+  the card. `agy acp` then reuses the CLI's saved sign-in.
+- **Process** (`agy/conn.zig`). One `agy acp` process, started on the first turn in
+  `data\antigravity` and kept alive between turns, in a Windows job object (it ends with the app).
+  A reader thread takes every line: answers wake the waiting request, `session/update`
+  notifications go to the running turn (`agy/events.zig`), and the agent's
+  `session/request_permission` is answered with its allow-once option. The client offers no files
+  and no terminal (`clientCapabilities`), so any other request gets "Method not found". The stop
+  button ends the process (its job); the next message starts it again.
+- **No lock (developer, 2026-12-21).** Antigravity runs with the user's own Antigravity permissions;
+  SharkO adds no hook or guard for it and grants every permission request. `AGENTS.md` asks the
+  model to work only through SharkO's tools and `generate_image`.
+- **Workspace** (`agy/workspace.zig`, rewritten before every turn). `AGENTS.md`: the rules the CLI
+  loads from its working folder (`agy/prompt.zig`; with the slide editor open, the pictures section
+  and SharkO's design skill are appended). `.agents\mcp_config.json`: SharkO's MCP server for this
+  run (`serverUrl` on 127.0.0.1, `Authorization: Bearer <token>`, `timeoutSeconds` 3600) with every
+  tool set `eager`, so the model sees them as `mcp_sharko_<tool>` with their schemas. The agent's
+  `initialize` reply offers no MCP capability, so `session/new` sends `mcpServers: []`.
+- **Turn** (`agy/turn.zig`). The session is a `session/fork` of the last turn's session (so undo and
+  regenerate start from the turn before, as with CommandCode's `--fork-session`), else
+  `session/load` of it, else `session/new`. On it the app sets Gemini Helium with the xhigh effort
+  (developer's pick, 2026-12-21): through the session's `model` option (the Helium variant with
+  xhigh or Extra in its name) and its `thought_level` option (xhigh, which ACP shows as Extra), or
+  `session/set_model` on the older model list (`agy/session.zig`). Then `session/prompt` carries
+  the app context and the message, attached pictures as image blocks and attached text as text
+  blocks. `stopReason` ends the turn (`end_turn`, `max_tokens`/`max_turn_requests`, `cancelled`,
+  `refusal`).
+- **Events.** `agent_message_chunk` is the reply, `agent_thought_chunk` the reasoning (its newest
+  bold title is the heading), `tool_call` seals the text as a note and marks an edit when its title
+  names a SharkO slide tool, and `plan` entries become the chat's plan. When the model comes back
+  after a round that edited, the plan moves one step, as with CommandCode.
+- **Pictures** (developer, 2026-12-21). The model makes pictures with Antigravity's own
+  `generate_image` (Nano Banana), which saves a JPEG in the CLI's
+  `%USERPROFILE%\.gemini\antigravity-cli\brain\<conversation>\`. Each session SharkO uses adds that
+  folder to `Agy.granted`, and `add_image` and `set_slide_background` also take a PNG or JPEG
+  straight inside one of those folders (`Exec.generated`, `Exec.isGenerated`). When
+  `generate_image` fails, `AGENTS.md` tells the model to draw an SVG illustration instead.
+- **Dev console.** Every line to and from `agy acp` and its stderr, with the time since the turn
+  started, and the model and effort the turn asked for.
+
