@@ -31,7 +31,7 @@ pub const Order = struct {
     busy: bool = false,
     settle_ns: u64 = 20 * std.time.ns_per_ms,
 
-    const max_waiting = 64;
+    pub const max_waiting = 64;
     const step_ns: u64 = 4 * std.time.ns_per_ms;
 
     pub fn enter(self: *Order, id: i64) void {

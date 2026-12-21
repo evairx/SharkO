@@ -5,7 +5,10 @@ const http = @import("http.zig");
 const rpc = @import("rpc.zig");
 const calls = @import("calls.zig");
 
-const max_conns = 16;
+/// One model reply sends all its calls at once, each on its own connection
+/// that stays open while the call waits its turn (calls.Order): a reply of 25
+/// edits must not find the door shut (16 refused 9 of them as "fetch failed").
+const max_conns = calls.Order.max_waiting;
 const accept_wait_us: i32 = 200_000;
 
 const Conn = struct {
