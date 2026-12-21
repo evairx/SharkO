@@ -200,7 +200,7 @@ test "the instructions keep the agent on one step per reply, without codemode, t
     try std.testing.expect(std.mem.indexOf(u8, instructions, "Never use codemode") != null);
     try std.testing.expect(std.mem.indexOf(u8, instructions, "select:mcp__sharko__get_deck") != null);
     try std.testing.expect(std.mem.indexOf(u8, instructions, "ONCE with the complete plan") != null);
-    try std.testing.expect(std.mem.indexOf(u8, instructions, "build exactly one step per reply") != null);
+    try std.testing.expect(std.mem.indexOf(u8, instructions, "each step in one reply with all of its calls") != null);
     try std.testing.expect(std.mem.indexOf(u8, instructions, "You tick the plan yourself") != null);
     try std.testing.expect(std.mem.indexOf(u8, instructions, "mcp__sharko__get_slide_screenshot") != null);
     try std.testing.expect(std.mem.indexOf(u8, instructions, "do not design any slide yet") != null);
