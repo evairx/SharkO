@@ -332,9 +332,13 @@ pub const Codex = struct {
         return a.dupe(u8, self.failure_buf[0..self.failure_len]) catch null;
     }
 
+    /// Text the agent writes. The blank lines a model opens its text with
+    /// (Antigravity starts the answer after its tools with "\n\n") are
+    /// dropped, so no empty space shows above the words.
     pub fn appendReply(self: *Codex, bytes: []const u8) void {
         self.mutex.lock();
-        self.reply.appendSlice(self.a, bytes) catch {};
+        const text = if (self.reply.items.len == 0) std.mem.trimLeft(u8, bytes, " \t\r\n") else bytes;
+        self.reply.appendSlice(self.a, text) catch {};
         self.mutex.unlock();
         self.phase.store(.streaming, .release);
         _ = self.reply_seq.fetchAdd(1, .acq_rel);
@@ -526,6 +530,15 @@ test "a note seals the text being written and the next one starts empty" {
     try std.testing.expect(std.mem.indexOf(u8, c.steps.items[2].text, "pending") != null);
     c.setHeading("Planning the slides");
     try std.testing.expectEqualStrings("Planning the slides", c.heading[0..c.heading_len]);
+}
+
+test "the blank lines that open an answer are dropped and the rest is kept" {
+    var c = Codex.init(std.testing.allocator);
+    defer c.deinit();
+    c.appendReply("\n\n");
+    c.appendReply("\n  Listo, ya quité la etiqueta.");
+    c.appendReply("\n\nTodo quedó igual.");
+    try std.testing.expectEqualStrings("Listo, ya quité la etiqueta.\n\nTodo quedó igual.", c.reply.items);
 }
 
 test "session ids are version 4 uuids" {
