@@ -88,6 +88,16 @@ pub const SlidesState = struct {
     frame: shell.ShellState = .{},
     /// Elements the assistant just added, fading in.
     appear: appear_mod.Appear = .{},
+    /// The slide the assistant is working on, apart from `current` (the one
+    /// the user looks at): the user may edit other slides while it works.
+    agent: usize = 0,
+    /// The user goes along with the assistant: the view, the selection and
+    /// text editing follow its edits. Off once the user moves to another
+    /// slide, on again when they come back to the assistant's.
+    agent_follow: bool = true,
+    /// `current` as the assistant's side last saw it: a different value
+    /// means the user moved.
+    agent_seen: usize = 0,
 
     pub fn init(self: *SlidesState, a: std.mem.Allocator) !void {
         self.* = .{ .a = a };
@@ -125,6 +135,9 @@ pub const SlidesState = struct {
         self.doc.deinit();
         self.doc = next;
         self.current = 0;
+        self.agent = 0;
+        self.agent_seen = 0;
+        self.agent_follow = true;
         self.sel.clearRetainingCapacity();
         self.editing = null;
         self.bg_open = false;
@@ -253,21 +266,39 @@ pub const SlidesState = struct {
     }
 
     pub fn undo(self: *SlidesState) void {
-        const recent = self.doc.recent_colors;
-        if (self.hist.undo(&self.doc, &self.current)) {
-            self.doc.recent_colors = recent;
-            self.editing = null;
-            self.changed();
-        }
+        _ = self.historyStep(false, &self.current);
     }
 
     pub fn redo(self: *SlidesState) void {
+        _ = self.historyStep(true, &self.current);
+    }
+
+    /// One step of the history; `at` receives the slide the step happened
+    /// on (the user's view, or the assistant's slide for its own undo).
+    pub fn historyStep(self: *SlidesState, forward: bool, at: *usize) bool {
         const recent = self.doc.recent_colors;
-        if (self.hist.redo(&self.doc, &self.current)) {
-            self.doc.recent_colors = recent;
-            self.editing = null;
-            self.changed();
+        const ok = if (forward) self.hist.redo(&self.doc, at) else self.hist.undo(&self.doc, at);
+        if (!ok) return false;
+        self.doc.recent_colors = recent;
+        self.editing = null;
+        self.changed();
+        return true;
+    }
+
+    /// Keeps the user on the slide with this id after the assistant added,
+    /// moved or deleted slides; a deleted one gives way to its neighbour.
+    pub fn keepView(self: *SlidesState, id: model.SlideId) void {
+        const len = self.doc.slides.items.len;
+        if (len == 0) return;
+        if (self.doc.slideIndex(id.slice())) |i| {
+            self.current = i;
+            return;
         }
+        self.current = @min(self.current, len - 1);
+        self.sel.clearRetainingCapacity();
+        self.editing = null;
+        self.bg_open = false;
+        self.selectionChanged();
     }
 
     /// Adds a color to this presentation's recent colors (saved with the deck).

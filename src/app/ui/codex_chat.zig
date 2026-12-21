@@ -12,6 +12,7 @@ const codex_live = @import("codex_live.zig");
 const codex_status = @import("codex_status.zig");
 const deck_host = @import("codex_deck_host.zig");
 const codex_pace = @import("codex_pace.zig");
+const chat_steer = @import("chat_steer.zig");
 const ui = motor.ui;
 const AppState = app_state.AppState;
 
@@ -34,6 +35,9 @@ pub const CodexUi = struct {
     pending_files: []codex.wire.FileRef = &.{},
     /// The assistant's batch of edits playing out one by one in the editor.
     pace: codex_pace.Pace = .{},
+    /// What the user sent while any agent was working (all three reach the
+    /// slides through this engine's bridge).
+    steer: chat_steer.Inbox,
 
     pub fn init(a: std.mem.Allocator) CodexUi {
         return .{
@@ -42,10 +46,12 @@ pub const CodexUi = struct {
             .login_error = ui.stores([]const u8, a, ""),
             .error_shown = ui.stores(bool, a, false),
             .live = codex_live.Live.init(a),
+            .steer = chat_steer.Inbox.init(a),
         };
     }
 
     pub fn deinit(self: *CodexUi) void {
+        self.steer.deinit();
         self.pace.drop();
         self.engine.deinit();
         self.dropPending();
@@ -142,8 +148,9 @@ fn drainTools(state: *AppState) void {
             engine.bridge.abort();
             return;
         };
-        logCall(state, call, result);
-        pace.ran(result, now);
+        const reply = handOver(state, result);
+        logCall(state, call, reply);
+        pace.ran(reply, now);
     }
     if (pace.finished()) {
         const results = pace.takeResults();
@@ -151,14 +158,28 @@ fn drainTools(state: *AppState) void {
     }
 }
 
-/// An edit for a slide the user is not looking at takes the editor there
-/// first, so the change lands in view (true when it moved).
+/// The messages the user sent while the agent worked go to it with this
+/// reply (see chat_steer.zig).
+fn handOver(state: *AppState, result: []u8) []u8 {
+    const box = &state.codex_ui.steer;
+    if (box.isEmpty()) return result;
+    const out = box.deliverInto(result, deck_host.userSlide(state)) catch return result;
+    chat.markHandedOver(state);
+    return out;
+}
+
+/// While the user watches the assistant's slide, an edit for another slide
+/// takes the editor there first, so the change lands in view (true when it
+/// moved). A user working on another slide stays there.
 fn followSlide(state: *AppState, call: codex.wire.Call) bool {
     if (!deck_host.available(state)) return false;
     const target = codex_pace.targetSlide(state.a, call) orelse return false;
     const s = &state.slides;
-    if (target >= s.doc.slides.items.len or target == s.current) return false;
+    if (target >= s.doc.slides.items.len or target == s.agent) return false;
+    if (!deck_host.following(s)) return false;
     s.goTo(target);
+    s.agent = target;
+    s.agent_seen = target;
     return true;
 }
 
@@ -190,6 +211,11 @@ pub fn select(state: *AppState, index: usize) bool {
     motor.devtrace.mark("codex: abro el navegador para iniciar sesión.", .{});
     c.login_busy.set(true);
     return false;
+}
+
+/// Signing in: nothing can be sent until it ends.
+pub fn signingIn(state: *AppState) bool {
+    return codexChosen(state) and state.codex_ui.engine.loginBusy();
 }
 
 pub fn blocksSend(state: *AppState) bool {

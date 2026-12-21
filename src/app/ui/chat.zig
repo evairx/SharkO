@@ -13,6 +13,7 @@ const codex = @import("../codex.zig");
 const codex_chat = @import("codex_chat.zig");
 const cmdc_chat = @import("cmdc_chat.zig");
 const agy_chat = @import("agy_chat.zig");
+const deck_host = @import("codex_deck_host.zig");
 const ui = motor.ui;
 const w = motor.win32;
 const dev_console = build_options.devtools;
@@ -53,8 +54,19 @@ fn homeFiles(state: *AppState, out: *[attachment_count]codex.wire.FileRef) []con
     return out[0..count];
 }
 
+/// The agent's turn is running (or its reply is still being typed out).
+pub fn agentWorking(state: *AppState) bool {
+    return state.codex_ui.live.active or codex_chat.blocksSend(state) or cmdc_chat.blocksSend(state) or agy_chat.blocksSend(state);
+}
+
+fn signingIn(state: *AppState) bool {
+    return codex_chat.signingIn(state) or cmdc_chat.signingIn(state) or agy_chat.signingIn(state);
+}
+
 /// Adds the user's message with its files and chips, and hands it to the
-/// assistant. Returns false when nothing was sent.
+/// assistant: a new turn, or, while the agent works, the turn running (the
+/// message shows above it and reaches the agent with its next slide tool
+/// reply, chat_steer.zig). Returns false when nothing was sent.
 fn post(state: *AppState, c: *const chat_refs.Composed, files: []const codex.wire.FileRef, with_refs: bool) bool {
     const payload = if (with_refs) chat_refs.payloadAlloc(state, c) else null;
     if (c.bubble.len == 0 and files.len == 0 and payload == null) return false;
@@ -62,11 +74,16 @@ fn post(state: *AppState, c: *const chat_refs.Composed, files: []const codex.wir
         for (files) |f| state.console.attachment(f.name, f.path);
         state.console.message(c.readable);
     }
-    const index = state.chat_log.push(false, c.bubble, w.clockNow()) orelse {
+    const mid_turn = agentWorking(state);
+    const now = w.clockNow();
+    const placed = if (mid_turn) state.chat_log.insertBeforeLast(false, c.bubble, now) else state.chat_log.push(false, c.bubble, now);
+    const index = placed orelse {
         if (payload) |p| state.a.free(p);
         return false;
     };
     const m = state.chat_log.at(index);
+    m.starts_turn = !mid_turn;
+    m.waiting = mid_turn;
     for (files) |f| {
         const kind = attachments.attachmentType(f.name);
         const is_image = if (kind) |t| t.kind == .image or t.kind == .svg else false;
@@ -78,10 +95,47 @@ fn post(state: *AppState, c: *const chat_refs.Composed, files: []const codex.wir
     const prompt = promptAlloc(state.a, c.ai, payload) orelse return true;
     defer state.a.free(prompt);
     if (payload != null) chat_refs.logPayload(state, prompt);
+    if (mid_turn) {
+        state.codex_ui.steer.add(prompt, files) catch {
+            m.waiting = false;
+        };
+        if (dev_console) state.console.write("[chat] mensaje durante el turno: el agente lo recibe con su próxima herramienta\n");
+        return true;
+    }
+    startTurn(state, prompt, files);
+    return true;
+}
+
+fn startTurn(state: *AppState, prompt: []const u8, files: []const codex.wire.FileRef) void {
+    deck_host.startTurn(state);
     codex_chat.afterUserMessage(state, prompt, files);
     cmdc_chat.afterUserMessage(state, prompt, files);
     agy_chat.afterUserMessage(state, prompt, files);
-    return true;
+}
+
+/// The waiting messages reached the agent inside its turn.
+pub fn markHandedOver(state: *AppState) void {
+    for (0..state.chat_log.len()) |i| state.chat_log.at(i).waiting = false;
+}
+
+/// A turn that ended before the agent called another tool: what the user
+/// sent meanwhile goes now, as the next message, in the same conversation.
+pub fn pump(state: *AppState) void {
+    const box = &state.codex_ui.steer;
+    if (box.isEmpty() or agentWorking(state) or signingIn(state)) return;
+    const all = box.takeAll() catch return;
+    defer state.a.free(all.text);
+    defer codex.attach.freeRefs(state.a, all.files);
+    var first = true;
+    for (0..state.chat_log.len()) |i| {
+        const m = state.chat_log.at(i);
+        if (!m.waiting) continue;
+        m.waiting = false;
+        m.starts_turn = first;
+        first = false;
+    }
+    if (dev_console) state.console.write("[chat] el turno terminó: envío ahora lo que escribiste mientras trabajaba\n");
+    startTurn(state, all.text, all.files);
 }
 
 /// The stop button: the agent's turn ends where it is. What it already
@@ -110,7 +164,7 @@ pub fn sendChatMessage(state: *AppState, value: []const u8) void {
         }
         return;
     }
-    if (codex_chat.blocksSend(state) or cmdc_chat.blocksSend(state) or agy_chat.blocksSend(state)) return;
+    if (signingIn(state)) return;
     var buf: [attachment_count]codex.wire.FileRef = undefined;
     const files = composerFiles(state, &buf);
     if (!post(state, &c, files, true)) return;
