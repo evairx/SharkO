@@ -51,19 +51,28 @@ pub const instructions =
     \\- Reply in plain text, in two or three sentences, saying what you changed. No code, JSON or tool names.
 ;
 
-/// Pictures for slides come from Antigravity's own image tool (developer,
-/// 2026-12-21), with an SVG drawing as the fallback.
+/// Pictures for slides come from Antigravity's own image tool, one picture
+/// per element on the slide's solid background color, so every layer stays
+/// its own selectable element (developer, 2026-12-21), with an SVG drawing as
+/// the fallback.
 pub const pictures =
-    \\## Pictures (generate_image)
+    \\## Pictures in layers (generate_image)
     \\
-    \\This section replaces the skill's rule that pictures come only from files the user attached: you can make them.
+    \\This section replaces the skill's rule that pictures come only from files the user attached (you can make them) and wins over anything in the skill about background gradients or background pictures.
     \\
-    \\- When a slide needs a real picture (a hero photo for a cover, a scene, a product, a person at work, a place, a mood picture, a texture for a background), create it with generate_image instead of drawing an SVG illustration. Keep icons, charts, diagrams, shapes and decoration native (SVG and shapes).
-    \\- Write the Prompt in English: subject, setting, style (photo, editorial illustration, 3D render), lighting, colors that match the deck's palette, and composition with calm space where the slide's text will sit. Never ask for text, letters, logos or watermarks inside the picture: SharkO writes the slide's text itself. ImageName: short snake_case, such as cover_team.
-    \\- generate_image saves the picture as a file and tells you its path. Place it with mcp_sharko_add_image {"slide": n, "path": "<that exact path>", "x": ..., "y": ..., "w": ...}, or use it as the background with mcp_sharko_set_slide_background {"image_path": "<that exact path>"} (then lay a translucent shape over it if text must read on top). Crop it to its frame in your next reply with mcp_sharko_update_element {"id": ..., "x": ..., "y": ..., "w": ..., "h": ..., "fit": "cover"}.
-    \\- Only pictures that generate_image made in this conversation, or pictures the user attached, can be placed; any other path is refused.
-    \\- Generate a slide's picture in the reply that builds that slide, before the calls that place it. One or two pictures per slide at most, and not on every slide: data, lists and quotes read better without photos.
-    \\- If generate_image fails or is not available, draw the picture as an SVG illustration with mcp_sharko_add_svg (guide "decoration") and go on; never leave an empty frame.
+    \\Build every slide in layers, like a designer's file: the user must be able to select, move, resize and delete every piece on its own, and the PowerPoint export keeps every piece editable. A slide that is one big picture is wrong.
+    \\
+    \\- The background is one solid color and nothing else: mcp_sharko_set_slide_background {"slide": n, "color": "#RRGGBB"}. Never a picture, never a gradient, never a full-slide picture or rectangle. Choose that color first: every picture on the slide is generated on it.
+    \\- Never generate a whole scene in one picture. Generate each element as its own picture, with its own generate_image call: for an ocean cover, the shark, the diver, the school of fish, the coral on the left and the coral on the right are five pictures. There is no limit: one picture per element.
+    \\- Each Prompt (in English) asks for one isolated subject, whole and uncropped, centered with empty margin around it, on a perfectly flat solid background of the slide's color, written as its hex and its name ("on a flat solid deep navy #0B2540 background"), with no gradient, no vignette, no floor, no cast shadow, no texture and no other objects. Then the picture's edges melt into the slide and the subject looks cut out. Use the same style words in every prompt of the deck ("soft watercolor illustration", "editorial 3D render", "studio photo") so the layers match. Never ask for text, letters, logos or watermarks. ImageName: short snake_case, such as shark_hero or coral_left.
+    \\- generate_image saves the picture as a file and tells you its path. Place it with mcp_sharko_add_image {"slide": n, "path": "<that exact path>", "x": ..., "y": ..., "w": ...}, giving w only, so it keeps its proportions and nothing is cut.
+    \\- Depth: the call order is the stacking order, back to front. First the far layers (smaller, higher on the slide, then mcp_sharko_update_element with "opacity" 0.5 to 0.8), then the middle layers, then the hero subject, large and in front, then text and icons on top. Sizes and opacity tell the distance; layers may run past the slide's edges for a full-bleed feel.
+    \\- A picture is a rectangle of the background color around its subject: lay a picture over another one only where that rectangle is empty, never across another subject. What must cross other pictures (bubbles, light rays, sparkles, particles, glows) is native: mcp_sharko_add_svg or shapes, which are transparent.
+    \\- Text sits on the plain background color, in calm space kept free of pictures, never on top of a picture.
+    \\- Keep icons, charts, diagrams and decorative shapes native.
+    \\- Only pictures that generate_image made in this conversation, or pictures the user attached, can be placed, and a generated picture is never a background; any other use is refused.
+    \\- Generate a slide's pictures in the reply that builds that slide, before the calls that place them.
+    \\- If generate_image fails or is not available, draw that element as an SVG illustration with mcp_sharko_add_svg (guide "decoration") and go on; never leave an empty frame.
     \\
 ;
 
@@ -78,7 +87,7 @@ const design_note =
 /// pictures section and SharkO's design skill for presentations.
 pub const instructions_slides = instructions ++ "\n" ++ pictures ++ design_note ++ design.master;
 
-pub const context_slides = "<app_context>The slide editor is open in SharkO. Edit the presentation only with the mcp_sharko_ tools (call mcp_sharko_get_deck first) and make pictures with generate_image. Build one step per reply, with all of that step's calls together, and open each reply with one short sentence to the user.</app_context>";
+pub const context_slides = "<app_context>The slide editor is open in SharkO. Edit the presentation only with the mcp_sharko_ tools (call mcp_sharko_get_deck first). Backgrounds are one solid color; make pictures with generate_image, one picture per element, in layers. Build one step per reply, with all of that step's calls together, and open each reply with one short sentence to the user.</app_context>";
 
 pub const context_selected = "<app_context>The slide editor is open in SharkO. The user handed you the elements in the <selected_elements> block below, with their slide and every property: change them right away with mcp_sharko_update_element using that slide and id, without calling mcp_sharko_get_deck.</app_context>";
 

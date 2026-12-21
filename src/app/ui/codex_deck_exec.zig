@@ -71,10 +71,15 @@ pub const Exec = struct {
     /// True when the user attached this file in the chat (same path, case
     /// and slash direction ignored, as Windows does).
     pub fn isAttached(self: *const Exec, path: []const u8) bool {
+        return self.isUserAttached(path) or self.isGenerated(path);
+    }
+
+    /// True for a file the user attached in this chat.
+    pub fn isUserAttached(self: *const Exec, path: []const u8) bool {
         for (self.attached) |file| {
             if (samePath(file, path)) return true;
         }
-        return self.isGenerated(path);
+        return false;
     }
 
     /// True for a picture file (PNG or JPEG) right inside one of the
@@ -203,4 +208,5 @@ test "a picture the agent generated counts only straight inside its folder" {
     try std.testing.expect(!ex.isAttached("C:\\Users\\x\\.gemini\\antigravity-cli\\brain\\abc\\notes.md"));
     try std.testing.expect(!ex.isAttached("C:\\Users\\x\\.gemini\\antigravity-cli\\brain\\abc\\..\\other\\a.jpg"));
     try std.testing.expect(!ex.isAttached("C:\\Users\\x\\.gemini\\antigravity-cli\\brain\\other\\a.jpg"));
+    try std.testing.expect(!ex.isUserAttached("C:\\Users\\x\\.gemini\\antigravity-cli\\brain\\abc\\cover_team_1796.jpg"));
 }
