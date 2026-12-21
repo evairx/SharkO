@@ -186,6 +186,11 @@ pub fn select(state: *AppState, index: usize) bool {
     }
 }
 
+/// Signing in: nothing can be sent until it ends.
+pub fn signingIn(state: *AppState) bool {
+    return chosen(state) and state.cmdc_ui.engine.loginBusy();
+}
+
 pub fn blocksSend(state: *AppState) bool {
     if (!chosen(state)) return false;
     const c = &state.cmdc_ui;

@@ -4,16 +4,16 @@
 //! the left and one round button on the right. That button sends (an arrow,
 //! dimmed and inert while there is nothing to send) and becomes a stop
 //! button (a square) while the agent works; a click on it stops the turn.
-//! The arrow and the square cross on springs, the color follows the state.
+//! While the agent works and the user has written something, it sends again
+//! (the message joins the running turn, chat_steer.zig), with the arc still
+//! running round it. The arrow and the square cross on springs, the color
+//! follows the state.
 
 const std = @import("std");
 const motor = @import("motor");
 const motion = @import("../motion.zig");
 const app_state = @import("app_state.zig");
 const chat = @import("chat.zig");
-const codex_chat = @import("codex_chat.zig");
-const cmdc_chat = @import("cmdc_chat.zig");
-const agy_chat = @import("agy_chat.zig");
 const fx = @import("fx.zig");
 const ui = motor.ui;
 const AppState = app_state.AppState;
@@ -76,6 +76,8 @@ const Send = struct {
     ready: motion.Spring = motion.Spring.init(0, state_cfg),
     /// 0..1: the arrow .. the stop square.
     working: motion.Spring = motion.Spring.init(0, cross_cfg),
+    /// 0..1: the arc round the button (the agent works).
+    spin: motion.Spring = motion.Spring.init(0, cross_cfg),
     hover: motion.Spring = motion.Spring.init(0, motion.springs.color),
     scale: motion.Spring = motion.Spring.init(1, motion.springs.snappy),
     was_pressed: bool = false,
@@ -89,7 +91,12 @@ var send: ?*Send = null;
 /// The agent is writing a reply (or signing in to send one): the button
 /// stops it.
 pub fn working(state: *AppState) bool {
-    return state.codex_ui.live.active or codex_chat.blocksSend(state) or cmdc_chat.blocksSend(state) or agy_chat.blocksSend(state);
+    return chat.agentWorking(state);
+}
+
+/// The button stops the agent: it works and nothing is written.
+fn stops(state: *AppState) bool {
+    return working(state) and !canSend(state);
 }
 
 /// There is something to send: words (chips count, they sit in the text)
@@ -118,7 +125,7 @@ fn blend(a: ui.Rgba, b: anytype, t: f32) ui.Rgba {
 /// A light arc running round the stop button's border, fading in with it.
 fn paintRing(rr: *motor.renderer.Renderer, x: f32, y: f32, width: f32, height: f32, k: f32, raw: ?*anyopaque) void {
     const s: *Send = @ptrCast(@alignCast(raw.?));
-    const fade = motion.ease(.power2_out, std.math.clamp(s.working.value(), 0, 1));
+    const fade = motion.ease(.power2_out, std.math.clamp(s.spin.value(), 0, 1));
     if (fade < 0.01) return;
     const size = @min(width, height);
     const thick = ring_thick * k;
@@ -149,7 +156,8 @@ fn stepFn(raw: *anyopaque, dt: f32, _: i64) bool {
     const busy = working(s.state);
     const ready = busy or canSend(s.state);
     s.ready.to(if (ready) 1 else 0);
-    s.working.to(if (busy) 1 else 0);
+    s.working.to(if (stops(s.state)) 1 else 0);
+    s.spin.to(if (busy) 1 else 0);
     const hovered = s.btn.hovered and ready;
     const pressed = s.btn.pressed and hovered;
     if (pressed != s.was_pressed) {
@@ -161,13 +169,14 @@ fn stepFn(raw: *anyopaque, dt: f32, _: i64) bool {
 
     var moving = s.ready.step(dt);
     moving = s.working.step(dt) or moving;
+    moving = s.spin.step(dt) or moving;
     moving = s.hover.step(dt) or moving;
     moving = s.scale.step(dt) or moving;
     if (!moving and s.primed) return false;
     s.primed = true;
     const r = s.ready.value();
     const wk = std.math.clamp(s.working.value(), 0, 1);
-    s.ring_on.set(wk > 0.01);
+    s.ring_on.set(s.spin.value() > 0.01);
     const base = mix(idle_bg, ready_bg, r);
     const hov = mix(ready_bg, ready_hover_bg, s.hover.value());
     const send_bg: ui.Rgba = if (r > 0.999) hov else base;
@@ -188,7 +197,7 @@ fn cursorAt(_: f32, _: f32, ctx: ?*anyopaque) motor.renderer.Cursor {
 
 fn onClick(ctx: ?*anyopaque) void {
     const state: *AppState = @ptrCast(@alignCast(ctx.?));
-    if (working(state)) {
+    if (stops(state)) {
         chat.stopReply(state);
         return;
     }

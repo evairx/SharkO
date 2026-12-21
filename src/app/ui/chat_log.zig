@@ -61,6 +61,11 @@ pub const Message = struct {
     /// The message is part of Codex's conversation (undo and regenerate
     /// count these to cut it at the same turn).
     in_history: bool = false,
+    /// The message began a turn of its own. One sent while the agent was
+    /// working joins that turn instead (false).
+    starts_turn: bool = true,
+    /// Sent while the agent was working and not yet handed to it.
+    waiting: bool = false,
     /// Seconds the reply took, shown above it once it is done (-1: none).
     worked_s: i64 = -1,
     /// The reply is still being written.
@@ -420,6 +425,15 @@ pub const Log = struct {
         return self.items.items.len - 1;
     }
 
+    /// Adds a message just before the last one (the agent's turn being
+    /// written stays last). Returns its index, or null when memory ran out.
+    pub fn insertBeforeLast(self: *Log, agent: bool, text: []const u8, now_ns: i64) ?usize {
+        const end = self.push(agent, text, now_ns) orelse return null;
+        if (end == 0) return end;
+        std.mem.swap(Message, &self.items.items[end - 1], &self.items.items[end]);
+        return end - 1;
+    }
+
     /// Removes the message at `from` and every one after it.
     pub fn truncate(self: *Log, from: usize) void {
         if (from >= self.items.items.len) return;
@@ -526,4 +540,15 @@ test "the log keeps the newest messages and counts history turns" {
     try testing.expectEqual(@as(usize, 2), log.historyTurnsFrom(log.len() - 3));
     log.truncate(log.len() - 3);
     try testing.expectEqual(@as(usize, max_messages - 3), log.len());
+}
+
+test "a message sent while the agent works goes above its turn" {
+    var log = Log.init(testing.allocator);
+    defer log.deinit();
+    _ = log.push(false, "haz 5 diapositivas", 0);
+    _ = log.push(true, "", 0);
+    const i = log.insertBeforeLast(false, "cambia esta imagen", 0).?;
+    try testing.expectEqual(@as(usize, 1), i);
+    try testing.expectEqualStrings("cambia esta imagen", log.at(1).str());
+    try testing.expect(log.last().?.agent);
 }

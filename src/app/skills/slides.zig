@@ -102,6 +102,12 @@ const master_body =
     \\- Also take a screenshot before you restyle a slide that already exists, and of the last slide before your final message.
     \\- get_deck lists the slide size, the coordinate system and the fonts you can use (SharkO's own and the ones installed on the user's Windows): use only those names.
     \\
+    \\## The user works beside you
+    \\
+    \\- The user can look at and edit any slide while you work, and can write to you at any moment. Pass "slide" in every call that edits a slide: the slide the user looks at is not always yours.
+    \\- A tool reply may carry "new_user_message": what the user wrote in the chat while you worked, with user_slide (the slide they are looking at) and any files they attached. Read it at once and do what it asks first, even on a slide you already finished; then go back to the work you were doing and finish it, unless the message tells you to stop or to change the plan. It belongs to this same conversation: never start over.
+    \\- Before you change a slide you finished earlier, call get_deck for it: the user may have changed it.
+    \\
     \\## Guides (get_design_guide)
     \\
     \\Read a guide when you need it, in the same reply as other reads (for a new deck, read "palettes" and the layout guides you will use together with get_deck). Each guide is long; read each one at most once per conversation and remember it.

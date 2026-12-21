@@ -26,8 +26,8 @@ fn of(ctx: ?*anyopaque) *SlidesState {
 
 fn record(ctx: ?*anyopaque) void {
     const s = of(ctx);
-    s.stopEditing();
-    s.record(0);
+    if (s.agent_follow) s.stopEditing();
+    s.hist.record(&s.doc, s.agent, 0, motor.win32.clockNow()) catch {};
 }
 
 fn changed(ctx: ?*anyopaque) void {
@@ -43,18 +43,21 @@ fn fitWithin(ctx: ?*anyopaque, e: *model.Element, max_w: f32) bool {
 }
 
 fn goTo(ctx: ?*anyopaque, index: usize) void {
-    of(ctx).goTo(index);
+    const s = of(ctx);
+    if (s.agent_follow) s.goTo(index);
 }
 
 fn deselect(ctx: ?*anyopaque) void {
     const s = of(ctx);
+    if (!s.agent_follow) return;
     s.sel.clearRetainingCapacity();
     s.editing = null;
     s.selectionChanged();
 }
 
 fn select(ctx: ?*anyopaque, id: u32) void {
-    of(ctx).selectOnly(id);
+    const s = of(ctx);
+    if (s.agent_follow) s.selectOnly(id);
 }
 
 fn readFile(_: ?*anyopaque, a: std.mem.Allocator, path: []const u8) ?[]u8 {
@@ -91,24 +94,25 @@ fn cutOut(_: ?*anyopaque, a: std.mem.Allocator, bytes: []const u8, how: tools.Cu
 }
 
 fn undoStep(ctx: ?*anyopaque) bool {
-    const s = of(ctx);
-    if (!s.hist.canUndo()) return false;
-    s.stopEditing();
-    s.undo();
-    return true;
+    return historyStep(of(ctx), false);
 }
 
 fn redoStep(ctx: ?*anyopaque) bool {
-    const s = of(ctx);
-    if (!s.hist.canRedo()) return false;
+    return historyStep(of(ctx), true);
+}
+
+fn historyStep(s: *SlidesState, forward: bool) bool {
+    if (!(if (forward) s.hist.canRedo() else s.hist.canUndo())) return false;
+    if (!s.agent_follow) return s.historyStep(forward, &s.agent);
     s.stopEditing();
-    s.redo();
+    _ = s.historyStep(forward, &s.current);
+    s.agent = s.current;
     return true;
 }
 
 fn appeared(ctx: ?*anyopaque, id: u32) void {
     const s = of(ctx);
-    s.appear.add(s.current, id, motor.win32.clockNow());
+    s.appear.add(s.agent, id, motor.win32.clockNow());
     s.touch();
 }
 
@@ -146,13 +150,15 @@ pub fn execute(state: *AppState, calls: []const wire.Call, scope: []const tools.
     var ex = tools.Exec{
         .a = state.a,
         .deck = &s.doc,
-        .current = &s.current,
+        .current = &s.agent,
         .scope = scope,
         .attached = attached,
         .generated = generated,
         .hooks = hooks(s),
     };
     defer ex.deinit();
+    const view = beginCall(s);
+    defer endCall(s, view);
     return tools.runBatch(&ex, calls);
 }
 
@@ -168,16 +174,62 @@ pub fn executeOne(state: *AppState, call: wire.Call, scope: []const tools.Scoped
     var ex = tools.Exec{
         .a = state.a,
         .deck = &s.doc,
-        .current = &s.current,
+        .current = &s.agent,
         .scope = scope,
         .attached = attached,
         .generated = generated,
         .hooks = hooks(s),
     };
     defer ex.deinit();
+    const view = beginCall(s);
+    defer endCall(s, view);
     const reply = try tools.run(&ex, call.name, call.arguments);
     ex.finish();
     return reply;
+}
+
+/// Whether the user goes along with the assistant: decided again only when
+/// the user moved since the last look (to the assistant's slide: yes; to
+/// another one: no).
+pub fn following(s: *SlidesState) bool {
+    if (s.current != s.agent_seen) {
+        s.agent_follow = s.current == s.agent;
+        s.agent_seen = s.current;
+    }
+    return s.agent_follow;
+}
+
+/// Before a call: the slide the user stays on when they do not follow.
+fn beginCall(s: *SlidesState) ?model.SlideId {
+    const len = s.doc.slides.items.len;
+    if (len > 0 and s.agent >= len) s.agent = len - 1;
+    if (following(s) or s.current >= len) return null;
+    return s.doc.slides.items[s.current].id;
+}
+
+/// After a call: a user away from the assistant stays on their slide; text
+/// they were typing on a slide the assistant just changed is closed.
+fn endCall(s: *SlidesState, view: ?model.SlideId) void {
+    if (view) |id| {
+        s.keepView(id);
+        if (s.current == s.agent) s.stopEditing();
+    }
+    s.agent_seen = s.current;
+}
+
+/// A new turn starts on the slide the user is looking at.
+pub fn startTurn(state: *AppState) void {
+    const s = &state.slides;
+    if (!s.inited) return;
+    s.agent = s.current;
+    s.agent_seen = s.current;
+    s.agent_follow = true;
+}
+
+/// The slide the user is looking at, 1-based (0 without the editor).
+pub fn userSlide(state: *AppState) usize {
+    if (!available(state)) return 0;
+    return state.slides.current + 1;
 }
 
 fn hooks(s: *SlidesState) tools.Hooks {

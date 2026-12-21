@@ -173,6 +173,7 @@ pub const Exec = struct {
     }
 
     pub fn show(self: *Exec, index: usize) void {
+        if (index != self.current.*) self.hooks.go_to(self.hooks.ctx, index);
         self.current.* = index;
         self.hooks.deselect(self.hooks.ctx);
     }

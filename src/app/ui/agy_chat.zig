@@ -118,6 +118,11 @@ pub fn select(state: *AppState, index: usize) bool {
     return false;
 }
 
+/// Signing in: nothing can be sent until it ends.
+pub fn signingIn(state: *AppState) bool {
+    return chosen(state) and state.agy_ui.engine.loginBusy();
+}
+
 pub fn blocksSend(state: *AppState) bool {
     if (!chosen(state)) return false;
     const g = &state.agy_ui;

@@ -559,19 +559,25 @@ fn rewrite(a: std.mem.Allocator, m: *const chat_log.Message, how: enum { label, 
     return out.toOwnedSlice(a) catch null;
 }
 
-/// The elements handed over with the message that started the turn now
-/// running (the last message the user sent): the turn may change only
-/// these existing elements. Empty when that message had none.
+/// The elements handed over with the turn now running: the message that
+/// started it and those the user sent while it ran. The turn may change only
+/// these existing elements. Empty (no limit) when one of those messages
+/// handed none, or when they hand over more than fit.
 pub fn turnScope(state: *AppState, out: *[max_refs]deck_tools.Scoped) []const deck_tools.Scoped {
+    var n: usize = 0;
     var i = state.chat_log.len();
     while (i > 0) {
         i -= 1;
         const m = state.chat_log.at(i);
         if (m.agent) continue;
-        for (m.refs[0..m.ref_count], 0..) |r, k| out[k] = .{ .slide = r.slide, .id = r.id };
-        return out[0..m.ref_count];
+        if (m.ref_count == 0 or n + m.ref_count > out.len) return out[0..0];
+        for (m.refs[0..m.ref_count]) |r| {
+            out[n] = .{ .slide = r.slide, .id = r.id };
+            n += 1;
+        }
+        if (m.starts_turn) break;
     }
-    return out[0..0];
+    return out[0..n];
 }
 
 /// Every file the user attached in this chat, newest first: the only files

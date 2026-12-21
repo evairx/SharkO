@@ -362,9 +362,33 @@ src/app/
                       with nothing to send) and turns into stop while the agent works (a white
                       square on a see-through dark blue disc with a light arc running round its
                       border; the arc lets the pointer through, so the hand shows on it);
-                      stop ends the turn where it is (`chat.stopReply`, Codex and CommandCode). The
+                      stop ends the turn where it is (`chat.stopReply`, Codex and CommandCode).
+                      While the agent works and the user has written something, the button sends
+                      again (arrow, arc still running): see `chat_steer.zig`. The
                       sidebar opens with the workspace (closing the slide strip). In dev builds
                       the dev console prints the RAM at each startup stage (`devtrace.ram`)
+    chat_steer.zig    The user never waits for the agent (developer, 2026-12-21), with Codex,
+                      CommandCode and Antigravity alike. A message sent while a turn runs shows
+                      at once above the agent's live turn (`Log.insertBeforeLast`, marked
+                      `waiting`, `starts_turn = false`) and goes into `CodexUi.steer`. All three
+                      agents reach the slides through Codex's bridge (`codex_chat.drainTools`),
+                      so the next slide tool reply of any of them carries it as
+                      "new_user_message" (the prompts, the attached files, `user_slide`, and a
+                      note: do it first, then finish the work, same conversation); the skill's
+                      "The user works beside you" says the same. A turn that ends before another
+                      tool call sends the waiting messages as the next message of the same
+                      conversation (`chat.pump`). The turn's element scope
+                      (`chat_refs.turnScope`) is the union of the refs of the message that
+                      started it and those sent during it, and no limit once one of them has none.
+                      The editor keeps two slides: `SlidesState.current` (the user's view) and
+                      `SlidesState.agent` (where the tools act, `Exec.current`). The view follows
+                      the agent (`agent_follow`) only while the user stays with it: moving to
+                      another slide turns following off, coming back to the agent's slide turns
+                      it on (`codex_deck_host.following`). A user who does not follow keeps
+                      their slide (found again by id after the agent adds, moves or deletes
+                      slides), their selection and their text editing; only text being typed on
+                      a slide the agent just changed is closed. History steps of the agent's
+                      edits are recorded on the agent's slide.
     chat_refs.zig     "Asistente" on a slide element's bar: every selected element becomes a chip
                       INSIDE the message text, at the caret ("hazlo como [Título] con la
                       [Imagen 1]"). A chip is one Private Use character (U+E000 + slot): the
