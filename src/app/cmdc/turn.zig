@@ -292,7 +292,7 @@ fn completePlan(job: *Job) void {
     defer job.a.free(json);
     const done = events.completedPlan(job.a, json) orelse return;
     defer job.a.free(done);
-    job.engine.setPlan(done);
+    _ = job.engine.setPlan(done);
 }
 
 fn recordSession(job: *Job, session_id: ?[]const u8) void {

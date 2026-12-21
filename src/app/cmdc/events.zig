@@ -185,7 +185,7 @@ fn toolQueued(state: *EventState, engine: *codex.Codex, event: std.json.ObjectMa
     if (std.mem.eql(u8, name, todo_tool)) {
         const json = planJson(state.a, event.get("input")) catch return;
         defer state.a.free(json);
-        engine.setPlan(json);
+        engine.offerPlan(json);
     }
 }
 
@@ -312,7 +312,7 @@ test "the plan stays as the model left it until the turn ends" {
     var state = EventState.init(a);
     defer state.deinit();
     const plan = "{\"plan\":[{\"step\":\"Portada\",\"status\":\"in_progress\"},{\"step\":\"Cierre\",\"status\":\"pending\"}]}";
-    engine.setPlan(plan);
+    _ = engine.setPlan(plan);
     apply(&state, &engine, "{\"type\":\"event\",\"event\":{\"type\":\"tool_queued\",\"toolCallId\":\"e\",\"toolName\":\"mcp__sharko__add_text\",\"input\":{}}}");
     apply(&state, &engine, "{\"type\":\"event\",\"event\":{\"type\":\"model_request_start\"}}");
     apply(&state, &engine, "{\"type\":\"event\",\"event\":{\"type\":\"tool_queued\",\"toolCallId\":\"s\",\"toolName\":\"mcp__sharko__get_slide_screenshot\",\"input\":{}}}");

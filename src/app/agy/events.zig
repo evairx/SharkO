@@ -48,7 +48,7 @@ pub fn apply(state: *EventState, engine: *codex.Codex, root: std.json.ObjectMap)
     } else if (std.mem.eql(u8, kind, "plan")) {
         const json = planJson(state.a, update) catch return;
         defer state.a.free(json);
-        engine.setPlan(json);
+        engine.offerPlan(json);
     }
 }
 
@@ -116,7 +116,8 @@ fn chunkText(update: std.json.ObjectMap) ?[]const u8 {
     return rpc.textOf(content, "text");
 }
 
-/// The agent's own plan (ACP plan entries) as the chat's plan.
+/// The agent's own plan (ACP plan entries) as the chat's plan, which it is
+/// only until the agent gives one with update_plan.
 pub fn planJson(a: std.mem.Allocator, update: std.json.ObjectMap) ![]u8 {
     var out: std.ArrayListUnmanaged(u8) = .{};
     errdefer out.deinit(a);
@@ -182,7 +183,7 @@ test "the plan stays as the model left it while it builds and checks" {
     var state = EventState.init(a);
     defer state.deinit();
     const plan = "{\"plan\":[{\"step\":\"Portada\",\"status\":\"in_progress\"},{\"step\":\"Cierre\",\"status\":\"pending\"}]}";
-    engine.setPlan(plan);
+    _ = engine.setPlan(plan);
     try feed(&state, &engine, wrap("{\"sessionUpdate\":\"tool_call\",\"toolCallId\":\"t1\",\"title\":\"mcp_sharko_add_text\",\"status\":\"pending\"}"));
     try feed(&state, &engine, wrap("{\"sessionUpdate\":\"agent_thought_chunk\",\"content\":{\"type\":\"text\",\"text\":\"ok\"}}"));
     try feed(&state, &engine, wrap("{\"sessionUpdate\":\"tool_call\",\"toolCallId\":\"t2\",\"title\":\"mcp_sharko_get_slide_screenshot\",\"status\":\"pending\"}"));

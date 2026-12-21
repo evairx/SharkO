@@ -6,6 +6,7 @@ pub const compact = @import("codex/compact.zig");
 pub const attach = @import("codex/attach.zig");
 pub const vault = @import("codex/vault.zig");
 pub const tools = @import("codex/tools.zig");
+pub const plan = @import("codex/plan.zig");
 pub const bridge = @import("codex/bridge.zig");
 pub const shot = @import("codex/shot.zig");
 pub const prompt = @import("codex/prompt.zig");
@@ -22,8 +23,8 @@ pub const max_output_tokens: u64 = 128_000;
 pub const instructions = prompt.chat;
 pub const instructions_deck = prompt.deck;
 
-pub fn modelForPlan(plan: ?[]const u8) []const u8 {
-    const name = plan orelse return model_free;
+pub fn modelForPlan(account: ?[]const u8) []const u8 {
+    const name = account orelse return model_free;
     if (name.len == 0 or std.mem.eql(u8, name, "free") or std.mem.eql(u8, name, "go")) return model_free;
     return model_paid;
 }
@@ -50,6 +51,9 @@ pub const Step = struct {
     text: []u8,
     /// action: the tool's arguments (JSON).
     args: []u8 = &.{},
+    /// plan: it came through update_plan, so the agent's own list of tasks
+    /// no longer changes it.
+    given: bool = false,
     /// Raised whenever the step changes.
     rev: u32 = 1,
 
@@ -199,9 +203,9 @@ pub const Codex = struct {
     }
 
     pub fn currentModel(self: *Codex) []const u8 {
-        const plan = self.planName(self.a);
-        defer if (plan) |p| self.a.free(p);
-        return modelForPlan(plan);
+        const account = self.planName(self.a);
+        defer if (account) |p| self.a.free(p);
+        return modelForPlan(account);
     }
 
     pub fn isBusy(self: *Codex) bool {
@@ -423,40 +427,59 @@ pub const Codex = struct {
         self.bump();
     }
 
-    /// update_plan: the turn keeps one plan, replaced by each call.
-    pub fn setPlan(self: *Codex, args: []const u8) void {
+    /// update_plan: the turn keeps one plan, brought up to date by each call
+    /// (see `codex/plan.zig`). A call it cannot read changes nothing.
+    pub fn setPlan(self: *Codex, args: []const u8) plan.Result {
+        return self.putPlan(args, true);
+    }
+
+    /// The agent's own list of tasks (ACP plan entries, todo_write): the
+    /// turn's plan only until update_plan gives one, and only as a list.
+    pub fn offerPlan(self: *Codex, args: []const u8) void {
+        if ((plan.count(self.a, args) catch 0) < 2) return;
+        _ = self.putPlan(args, false);
+    }
+
+    fn putPlan(self: *Codex, args: []const u8, given: bool) plan.Result {
         self.mutex.lock();
         defer self.mutex.unlock();
-        const copy = self.a.dupe(u8, args) catch return;
+        const at = self.planStep();
+        if (at) |st| {
+            if (st.given and !given) return .partial;
+        }
+        const text = switch (plan.next(self.a, if (at) |st| st.text else null, args) catch return .empty) {
+            .plan => |text| text,
+            .empty => return .empty,
+            .partial => return .partial,
+        };
+        if (at) |st| {
+            self.a.free(st.text);
+            st.text = text;
+            st.given = given;
+            st.rev +%= 1;
+        } else self.steps.append(self.a, .{ .kind = .plan, .text = text, .given = given }) catch {
+            self.a.free(text);
+            return .empty;
+        };
+        self.bump();
+        return if ((plan.count(self.a, text) catch 0) == 1) .single else .ok;
+    }
+
+    fn planStep(self: *Codex) ?*Step {
         var i = self.steps.items.len;
         while (i > 0) {
             i -= 1;
-            const st = &self.steps.items[i];
-            if (st.kind != .plan) continue;
-            self.a.free(st.text);
-            st.text = copy;
-            st.rev +%= 1;
-            self.bump();
-            return;
+            if (self.steps.items[i].kind == .plan) return &self.steps.items[i];
         }
-        self.steps.append(self.a, .{ .kind = .plan, .text = copy }) catch {
-            self.a.free(copy);
-            return;
-        };
-        self.bump();
+        return null;
     }
 
     /// A copy of the newest plan's JSON, or null when the turn has none.
     pub fn copyPlan(self: *Codex, a: std.mem.Allocator) ?[]u8 {
         self.mutex.lock();
         defer self.mutex.unlock();
-        var i = self.steps.items.len;
-        while (i > 0) {
-            i -= 1;
-            const st = self.steps.items[i];
-            if (st.kind == .plan) return a.dupe(u8, st.text) catch null;
-        }
-        return null;
+        const st = self.planStep() orelse return null;
+        return a.dupe(u8, st.text) catch null;
     }
 
     pub fn setHeading(self: *Codex, text: []const u8) void {
@@ -525,12 +548,29 @@ test "a note seals the text being written and the next one starts empty" {
     try std.testing.expectEqual(StepState.running, c.steps.items[at].state);
     c.finishAction(at, false);
     try std.testing.expectEqual(StepState.failed, c.steps.items[at].state);
-    c.setPlan("{\"plan\":[]}");
-    c.setPlan("{\"plan\":[{\"step\":\"a\",\"status\":\"pending\"}]}");
+    try std.testing.expectEqual(plan.Result.empty, c.setPlan("{\"plan\":[]}"));
+    try std.testing.expectEqual(@as(usize, 2), c.steps.items.len);
+    try std.testing.expectEqual(plan.Result.single, c.setPlan("{\"plan\":[{\"step\":\"a\",\"status\":\"pending\"}]}"));
     try std.testing.expectEqual(@as(usize, 3), c.steps.items.len);
-    try std.testing.expect(std.mem.indexOf(u8, c.steps.items[2].text, "pending") != null);
+    try std.testing.expect(std.mem.indexOf(u8, c.steps.items[2].text, "in_progress") != null);
     c.setHeading("Planning the slides");
     try std.testing.expectEqualStrings("Planning the slides", c.heading[0..c.heading_len]);
+}
+
+test "the plan given with update_plan stays whole over the agent's own task list" {
+    const a = std.testing.allocator;
+    var c = Codex.init(a);
+    defer c.deinit();
+    c.offerPlan("{\"plan\":[{\"step\":\"Genero la luz\",\"status\":\"completed\"}]}");
+    try std.testing.expectEqual(@as(usize, 0), c.steps.items.len);
+    c.offerPlan("{\"plan\":[{\"step\":\"Leer\",\"status\":\"in_progress\"},{\"step\":\"Hacer\",\"status\":\"pending\"}]}");
+    try std.testing.expectEqual(@as(usize, 1), c.steps.items.len);
+    try std.testing.expectEqual(plan.Result.ok, c.setPlan(plan.example));
+    c.offerPlan("{\"plan\":[{\"step\":\"Leer\",\"status\":\"completed\"},{\"step\":\"Hacer\",\"status\":\"completed\"}]}");
+    try std.testing.expectEqual(plan.Result.empty, c.setPlan("{\"plan\":[]}"));
+    const kept = c.copyPlan(a).?;
+    defer a.free(kept);
+    try std.testing.expectEqualStrings(plan.example, kept);
 }
 
 test "the blank lines that open an answer are dropped and the rest is kept" {
