@@ -1,12 +1,34 @@
 const std = @import("std");
 const rpc = @import("rpc.zig");
 
-/// Always Gemini Helium with its deepest documented reasoning, xhigh (ACP
-/// calls it Extra), the developer's pick (2026-12-21).
+/// Always Gemini Helium with the deepest reasoning the CLI offers (developer,
+/// 2026-12-21): Max when there is one, else Extra (xhigh), else the last,
+/// highest level of the list.
 pub const model_word = "helium";
-pub const effort_words = [_][]const u8{ "xhigh", "extra" };
 pub const model_label = "Gemini Helium";
-pub const effort_label = "xhigh";
+pub const effort_label = "el máximo que ofrece la CLI (Max, Extra o xhigh)";
+
+const Level = struct { word: []const u8, rank: u8 };
+
+/// Effort words, deepest first; a name gets the rank of its deepest word.
+const levels = [_]Level{
+    .{ .word = "max", .rank = 6 },
+    .{ .word = "xhigh", .rank = 5 },
+    .{ .word = "extra", .rank = 5 },
+    .{ .word = "ultra", .rank = 5 },
+    .{ .word = "high", .rank = 4 },
+    .{ .word = "medium", .rank = 3 },
+    .{ .word = "low", .rank = 2 },
+    .{ .word = "minimal", .rank = 1 },
+};
+
+pub fn effortRank(text: []const u8) u8 {
+    var best: u8 = 0;
+    for (levels) |level| {
+        if (level.rank > best and contains(text, level.word)) best = level.rank;
+    }
+    return best;
+}
 
 /// One value to set on a session option (session/set_config_option).
 pub const Choice = struct {
@@ -16,7 +38,7 @@ pub const Choice = struct {
 };
 
 /// The session's model option set to Gemini Helium: the variant with the
-/// xhigh effort in its name when the model list has effort variants, else
+/// deepest effort in its name when the model list has effort variants, else
 /// plain Helium. Null when the option is missing, has no Helium, or
 /// already holds the pick.
 pub fn pickModel(result: std.json.ObjectMap) ?Choice {
@@ -38,19 +60,29 @@ pub fn pickModel(result: std.json.ObjectMap) ?Choice {
     return pick;
 }
 
-/// The session's reasoning option set to xhigh (Extra). Null when the model
-/// has no such option or it already holds it.
+/// The session's reasoning option set to its deepest level: the value whose
+/// name ranks highest, or the last one when no name says its depth. Null
+/// when the model has no such option or it already holds it.
 pub fn pickEffort(result: std.json.ObjectMap) ?Choice {
     const option = findOption(result, "thought_level") orelse return null;
+    var best: ?Choice = null;
+    var best_rank: u8 = 0;
+    var last: ?Choice = null;
     var it = Values.init(option.values);
     while (it.next()) |value| {
-        if (!hasEffort(value.value) and !hasEffort(value.name)) continue;
-        if (option.current) |current| {
-            if (std.mem.eql(u8, current, value.value)) return null;
+        const choice = Choice{ .config_id = option.id, .value = value.value, .name = value.name };
+        last = choice;
+        const rank = @max(effortRank(value.value), effortRank(value.name));
+        if (rank > best_rank) {
+            best_rank = rank;
+            best = choice;
         }
-        return .{ .config_id = option.id, .value = value.value, .name = value.name };
     }
-    return null;
+    const pick = best orelse last orelse return null;
+    if (option.current) |current| {
+        if (std.mem.eql(u8, current, pick.value)) return null;
+    }
+    return pick;
 }
 
 /// The model of the older ACP model list (models.availableModels), for
@@ -80,14 +112,7 @@ pub fn pickLegacyModel(result: std.json.ObjectMap) ?Choice {
 fn modelRank(value: []const u8, name: []const u8) u8 {
     const helium = contains(value, model_word) or contains(name, model_word);
     if (!helium) return 0;
-    return if (hasEffort(value) or hasEffort(name)) 2 else 1;
-}
-
-fn hasEffort(text: []const u8) bool {
-    for (effort_words) |word| {
-        if (contains(text, word)) return true;
-    }
-    return false;
+    return 1 + @max(effortRank(value), effortRank(name));
 }
 
 fn contains(text: []const u8, word: []const u8) bool {
@@ -192,7 +217,7 @@ const sample =
     \\{"id":"thought_level","name":"Thinking","category":"thought_level","type":"select","currentValue":"high","options":[{"value":"low","name":"Low"},{"value":"high","name":"High"},{"value":"extra","name":"Extra"}]}]}
 ;
 
-test "the model option picks Gemini Helium with the xhigh effort" {
+test "the model option picks Gemini Helium with its deepest effort" {
     const a = std.testing.allocator;
     const parsed = try std.json.parseFromSlice(std.json.Value, a, sample, .{});
     defer parsed.deinit();
@@ -217,6 +242,26 @@ test "nothing is set when the session already runs the pick" {
     defer parsed.deinit();
     try std.testing.expect(pickModel(parsed.value.object) == null);
     try std.testing.expect(pickEffort(parsed.value.object) == null);
+}
+
+test "the deepest level wins: Max over Extra, else the last of the list" {
+    const a = std.testing.allocator;
+    const json =
+        \\{"configOptions":[{"id":"model","currentValue":"x","options":[{"value":"gemini-helium-high","name":"Gemini Helium (High)"},{"value":"gemini-helium-max","name":"Gemini Helium (Max)"},{"value":"gemini-helium-xhigh","name":"Gemini Helium (Extra High)"}]},
+        \\{"id":"thought_level","currentValue":"low","options":[{"value":"low","name":"Low"},{"value":"extra","name":"Extra"},{"value":"max","name":"Max"},{"value":"high","name":"High"}]}]}
+    ;
+    const parsed = try std.json.parseFromSlice(std.json.Value, a, json, .{});
+    defer parsed.deinit();
+    try std.testing.expectEqualStrings("gemini-helium-max", pickModel(parsed.value.object).?.value);
+    try std.testing.expectEqualStrings("max", pickEffort(parsed.value.object).?.value);
+    const unnamed =
+        \\{"configOptions":[{"id":"thought_level","currentValue":"1","options":[{"value":"1","name":"1"},{"value":"2","name":"2"},{"value":"3","name":"3"}]}]}
+    ;
+    const plain = try std.json.parseFromSlice(std.json.Value, a, unnamed, .{});
+    defer plain.deinit();
+    try std.testing.expectEqualStrings("3", pickEffort(plain.value.object).?.value);
+    try std.testing.expectEqual(@as(u8, 5), effortRank("Extra High"));
+    try std.testing.expectEqual(@as(u8, 4), effortRank("high"));
 }
 
 test "the older model list is read too" {

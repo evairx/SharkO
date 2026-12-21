@@ -895,8 +895,7 @@ never calls Google's APIs and never changes or reads the CLI's code. `agy.zig` (
   A reader thread takes every line: answers wake the waiting request, `session/update`
   notifications go to the running turn (`agy/events.zig`), and the agent's
   `session/request_permission` is answered with its allow-once option. The client offers no files
-  and no terminal (`clientCapabilities`), so any other request gets "Method not found". The stop
-  button ends the process (its job); the next message starts it again.
+  and no terminal (`clientCapabilities`), so any other request gets "Method not found".
 - **No lock (developer, 2026-12-21).** Antigravity runs with the user's own Antigravity permissions;
   SharkO adds no hook or guard for it and grants every permission request. `AGENTS.md` asks the
   model to work only through SharkO's tools and `generate_image`.
@@ -906,15 +905,26 @@ never calls Google's APIs and never changes or reads the CLI's code. `agy.zig` (
   run (`serverUrl` on 127.0.0.1, `Authorization: Bearer <token>`, `timeoutSeconds` 3600) with every
   tool set `eager`, so the model sees them as `mcp_sharko_<tool>` with their schemas. The agent's
   `initialize` reply offers no MCP capability, so `session/new` sends `mcpServers: []`.
-- **Turn** (`agy/turn.zig`). The session is a `session/fork` of the last turn's session (so undo and
-  regenerate start from the turn before, as with CommandCode's `--fork-session`), else
-  `session/load` of it, else `session/new`. On it the app sets Gemini Helium with the xhigh effort
-  (developer's pick, 2026-12-21): through the session's `model` option (the Helium variant with
-  xhigh or Extra in its name) and its `thought_level` option (xhigh, which ACP shows as Extra), or
-  `session/set_model` on the older model list (`agy/session.zig`). Then `session/prompt` carries
-  the app context and the message, attached pictures as image blocks and attached text as text
-  blocks. `stopReason` ends the turn (`end_turn`, `max_tokens`/`max_turn_requests`, `cancelled`,
-  `refusal`).
+- **One session per chat** (developer, 2026-12-21; `agy/conversation.zig`). Every message of a
+  chat goes on in the same ACP session: no `session/fork`, no new session per message. The process
+  that opened it keeps prompting it as it is; when the process was restarted (`Conn.generation`
+  changed), the turn sends `session/load` of it first. Only a new chat (`Agy.reset`), or an agent
+  that cannot load it, starts a `session/new`. Undo, edit and regenerate leave the session as it
+  is and the next message opens with a note that the user took back their last N messages; a
+  turn that showed nothing counts as taken back too.
+- **Stop.** The stop button sends ACP's `session/cancel` notification: the agent ends the running
+  prompt with `stopReason` `cancelled` and the process and the session stay, so the next message
+  goes on in the same conversation. A turn still opening its session, or an agent that does not
+  end the prompt within 3 s, has its process ended instead (its job object); the next message
+  loads the same session again.
+- **Turn** (`agy/turn.zig`). On a session it opens or loads, the app sets Gemini Helium with the
+  deepest reasoning the CLI offers (developer, 2026-12-21: always the maximum): through the
+  session's `model` option (the Helium variant whose name ranks deepest: Max, then Extra or xhigh,
+  then High...) and its `thought_level` option (the deepest named level, else the last of the
+  list), or `session/set_model` on the older model list (`agy/session.zig`). The dev console logs
+  the model and level it set. Then `session/prompt` carries the app context and the message,
+  attached pictures as image blocks and attached text as text blocks. `stopReason` ends the turn
+  (`end_turn`, `max_tokens`/`max_turn_requests`, `cancelled`, `refusal`).
 - **Events.** `agent_message_chunk` is the reply, `agent_thought_chunk` the reasoning (its newest
   bold title is the heading), `tool_call` seals the text as a note and marks an edit when its title
   names a SharkO slide tool, and `plan` entries become the chat's plan. When the model comes back

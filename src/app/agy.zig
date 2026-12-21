@@ -9,10 +9,10 @@ const build_options = @import("build_options");
 const motor = @import("motor");
 const codex = @import("codex.zig");
 const proc = @import("cmdc/proc.zig");
-const state = @import("cmdc/state.zig");
 const locate = @import("agy/locate.zig");
 const auth = @import("agy/auth.zig");
 const conn_mod = @import("agy/conn.zig");
+const conversation_mod = @import("agy/conversation.zig");
 const granted_mod = @import("agy/granted.zig");
 const session = @import("agy/session.zig");
 const turn = @import("agy/turn.zig");
@@ -22,6 +22,11 @@ pub const install_url = "https://antigravity.google/docs/cli/acp";
 pub const model_label = session.model_label;
 pub const effort_label = session.effort_label;
 pub const LoginResult = auth.LoginResult;
+
+/// How long the stop button waits for the agent to end a cancelled prompt
+/// before it ends the process instead.
+const cancel_wait_ms: i64 = 3000;
+const cancel_tick_ns: u64 = 10 * std.time.ns_per_ms;
 
 pub const Mcp = struct {
     port: u16,
@@ -38,9 +43,12 @@ pub const Agy = struct {
     turn_thread: ?std.Thread = null,
     turn_guard: proc.Guard = .{},
     turn_running: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
+    /// The turn's session/prompt is out: a stop cancels it over ACP.
+    prompting: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
     /// A turn found the account signed out: the chat starts the sign-in.
     signed_out: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
-    sessions: state.Sessions,
+    /// The chat's one Antigravity session (agy/conversation.zig).
+    conversation: conversation_mod.Conversation,
     /// Where generate_image saved this chat's pictures.
     granted: granted_mod.Granted,
 
@@ -48,7 +56,7 @@ pub const Agy = struct {
         return .{
             .a = a,
             .conn = conn_mod.Conn.init(a, build_options.devtools),
-            .sessions = state.Sessions.init(a),
+            .conversation = conversation_mod.Conversation.init(a),
             .granted = granted_mod.Granted.init(a),
         };
     }
@@ -59,7 +67,7 @@ pub const Agy = struct {
         self.login_guard.cancel();
         self.joinLogin();
         self.conn.deinit();
-        self.sessions.deinit();
+        self.conversation.deinit();
         self.granted.deinit();
     }
 
@@ -149,31 +157,52 @@ pub const Agy = struct {
         return true;
     }
 
-    /// The stop button: the turn's `agy acp` process is ended where it is
-    /// (the next message starts it again and goes on from the last turn).
+    /// The stop button: ACP's session/cancel ends the running prompt and the
+    /// process and the session stay, so the next message goes on in the same
+    /// conversation. A turn still opening its session, or an agent that does
+    /// not end the prompt in time, has its process ended instead; the next
+    /// message loads the same session again.
     pub fn stopTurn(self: *Agy, engine: *codex.Codex) void {
-        self.turn_guard.cancel();
+        if (self.isBusy()) {
+            engine.bridge.abort();
+            engine.questions.abort();
+            if (!self.cancelPrompt() or !self.waitIdle()) self.turn_guard.cancel();
+        }
         engine.bridge.abort();
         engine.questions.abort();
         self.joinTurn();
     }
 
+    fn cancelPrompt(self: *Agy) bool {
+        if (!self.prompting.load(.acquire)) return false;
+        var buf: [128]u8 = undefined;
+        const id = self.conversation.idInto(&buf) orelse return false;
+        return self.conn.cancel(id);
+    }
+
+    fn waitIdle(self: *Agy) bool {
+        const started = std.time.milliTimestamp();
+        while (self.isBusy()) {
+            if (std.time.milliTimestamp() - started >= cancel_wait_ms) return false;
+            std.time.sleep(cancel_tick_ns);
+        }
+        return true;
+    }
+
+    /// A new chat: a new session on the next message.
     pub fn reset(self: *Agy, engine: *codex.Codex) void {
         self.stopTurn(engine);
-        self.sessions.clear();
+        self.conversation.clear();
         self.granted.clear();
         engine.reset();
     }
 
+    /// Undo, edit or regenerate took back the user's last messages: the
+    /// session stays, and the next message tells the agent they are withdrawn.
     pub fn dropLastUserTurns(self: *Agy, engine: *codex.Codex, turns: usize) void {
         if (turns == 0) return;
-        const was_busy = self.isBusy();
-        const before = self.sessions.count();
         self.stopTurn(engine);
-        const pushed = self.sessions.count() > before;
-        var left = turns;
-        if (was_busy and !pushed and left > 0) left -= 1;
-        self.sessions.pop(left);
+        self.conversation.withdraw(turns);
         engine.setPhase(.idle);
     }
 
@@ -188,13 +217,15 @@ pub const Agy = struct {
         errdefer codex.attach.freeRefs(self.a, refs);
         const token = try self.a.dupe(u8, mcp.token);
         errdefer self.a.free(token);
-        const top = try self.sessions.copyTop();
+        const open = try self.conversation.copy();
+        errdefer if (open) |o| self.a.free(o.id);
         return .{
             .a = self.a,
             .engine = engine,
             .conn = &self.conn,
             .guard = &self.turn_guard,
-            .sessions = &self.sessions,
+            .conversation = &self.conversation,
+            .prompting = &self.prompting,
             .granted = &self.granted,
             .signed_out = &self.signed_out,
             .running = &self.turn_running,
@@ -204,7 +235,7 @@ pub const Agy = struct {
             .text = owned_text,
             .refs = refs,
             .token = token,
-            .session = top,
+            .session = open,
             .port = mcp.port,
             .with_slides = with_slides,
         };
@@ -223,19 +254,36 @@ pub const Agy = struct {
     }
 };
 
-test "a fresh engine is idle and remembers no sessions or pictures" {
+test "a fresh engine is idle and remembers no session or pictures" {
     var g = Agy.init(std.testing.allocator);
     defer g.deinit();
     try std.testing.expect(!g.isBusy());
     try std.testing.expect(!g.loginBusy());
     try std.testing.expect(!g.takeSignedOut());
-    try std.testing.expectEqual(@as(usize, 0), g.sessions.count());
+    try std.testing.expect((try g.conversation.copy()) == null);
+}
+
+test "taking messages back keeps the session and is told once" {
+    const a = std.testing.allocator;
+    var engine = codex.Codex.init(a);
+    defer engine.deinit();
+    var g = Agy.init(a);
+    defer g.deinit();
+    try g.conversation.set("s-1", 1);
+    g.dropLastUserTurns(&engine, 2);
+    const open = (try g.conversation.copy()).?;
+    defer a.free(open.id);
+    try std.testing.expectEqualStrings("s-1", open.id);
+    try std.testing.expectEqual(@as(usize, 2), g.conversation.takeWithdrawn());
+    g.reset(&engine);
+    try std.testing.expect((try g.conversation.copy()) == null);
 }
 
 test {
     _ = locate;
     _ = auth;
     _ = conn_mod;
+    _ = conversation_mod;
     _ = granted_mod;
     _ = session;
     _ = turn;

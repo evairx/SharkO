@@ -91,17 +91,22 @@ pub const context_slides = "<app_context>The slide editor is open in SharkO. Edi
 
 pub const context_selected = "<app_context>The slide editor is open in SharkO. The user handed you the elements in the <selected_elements> block below, with their slide and every property: change them right away with mcp_sharko_update_element using that slide and id, without calling mcp_sharko_get_deck.</app_context>";
 
+const withdrawn_note = "<app_context>The user took back their last {d} message(s) in the chat, with your replies to them: treat that request as withdrawn and do not go on with it unless this message asks for it again. The presentation is as it is now (read it again if you need it).</app_context>\n\n";
+
 pub const context_chat = "<app_context>No presentation is open on this screen, so the mcp_sharko_ slide tools will refuse. Answer in the chat.</app_context>";
 
-/// The text of the user's message for the agent, with the app's context
-/// and the paths of attached pictures (they also travel as images).
-pub fn compose(a: std.mem.Allocator, text: []const u8, files: []const codex.wire.FileRef, with_slides: bool) ![]u8 {
+/// The text of the user's message for the agent, with the app's context,
+/// a note when the user took back earlier messages (`withdrawn`, the session
+/// keeps them) and the paths of attached pictures (they also travel as
+/// images).
+pub fn compose(a: std.mem.Allocator, text: []const u8, files: []const codex.wire.FileRef, with_slides: bool, withdrawn: usize) ![]u8 {
     const selected = std.mem.indexOf(u8, text, ask.selected_open_tag) != null;
     const context: []const u8 = if (!with_slides) context_chat else if (selected) context_selected else context_slides;
     var out: std.ArrayListUnmanaged(u8) = .{};
     errdefer out.deinit(a);
     try out.appendSlice(a, context);
     try out.appendSlice(a, "\n\n");
+    if (withdrawn > 0) try out.writer(a).print(withdrawn_note, .{withdrawn});
     try out.appendSlice(a, text);
     var first = true;
     for (files) |file| {
@@ -155,13 +160,17 @@ pub fn promptParams(a: std.mem.Allocator, session_id: []const u8, text: []const 
 test "a message carries the app's context and the paths of attached pictures" {
     const a = std.testing.allocator;
     const files = [_]codex.wire.FileRef{.{ .name = "logo.png", .path = "C:\\x\\logo.png" }};
-    const text = try compose(a, "Hola", &files, true);
+    const text = try compose(a, "Hola", &files, true, 0);
     defer a.free(text);
     try std.testing.expect(std.mem.startsWith(u8, text, context_slides));
     try std.testing.expect(std.mem.indexOf(u8, text, "mcp_sharko_add_image with path C:\\x\\logo.png") != null);
-    const plain = try compose(a, "Hola", &.{}, false);
+    const plain = try compose(a, "Hola", &.{}, false, 0);
     defer a.free(plain);
     try std.testing.expectEqualStrings(context_chat ++ "\n\nHola", plain);
+    const after_undo = try compose(a, "Otra cosa", &.{}, false, 2);
+    defer a.free(after_undo);
+    try std.testing.expect(std.mem.indexOf(u8, after_undo, "took back their last 2 message(s)") != null);
+    try std.testing.expect(std.mem.endsWith(u8, after_undo, "Otra cosa"));
 }
 
 test "the prompt params are one text block when nothing is attached" {

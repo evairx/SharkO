@@ -3,6 +3,7 @@ const motor = @import("motor");
 const proc = @import("../cmdc/proc.zig");
 const state = @import("../cmdc/state.zig");
 const rpc = @import("rpc.zig");
+const wire = @import("../codex/wire.zig");
 
 const w = motor.win32;
 const HANDLE = w.HANDLE;
@@ -54,8 +55,10 @@ pub const Conn = struct {
     write_mutex: std.Thread.Mutex = .{},
     sink_mutex: std.Thread.Mutex = .{},
     sink: ?Sink = null,
-    can_fork: bool = false,
     can_load: bool = false,
+    /// Counts the processes started: a session opened in an earlier one must
+    /// be loaded again (agy/conversation.zig).
+    generation: u64 = 0,
 
     pub fn init(a: std.mem.Allocator, keep_capture: bool) Conn {
         return .{ .a = a, .keep_capture = keep_capture };
@@ -86,8 +89,8 @@ pub const Conn = struct {
     pub fn ensure(self: *Conn, exe: []const u8, dir: []const u8, version: []const u8) !void {
         if (self.isAlive()) return;
         self.stop();
-        self.can_fork = false;
         self.can_load = false;
+        self.generation += 1;
         try self.start(exe, dir);
         errdefer self.stop();
         const params = try std.fmt.allocPrint(self.a, "{{\"protocolVersion\":1,\"clientCapabilities\":{{\"fs\":{{\"readTextFile\":false,\"writeTextFile\":false}},\"terminal\":false}},\"clientInfo\":{{\"name\":\"SharkO\",\"version\":\"{s}\"}}}}", .{version});
@@ -104,7 +107,6 @@ pub const Conn = struct {
             .bool => |flag| flag,
             else => false,
         };
-        if (rpc.childObject(caps, "sessionCapabilities")) |sessions| self.can_fork = sessions.get("fork") != null;
     }
 
     fn start(self: *Conn, exe: []const u8, dir: []const u8) !void {
@@ -192,6 +194,23 @@ pub const Conn = struct {
         self.reply = null;
         self.waiting = 0;
         return got;
+    }
+
+    /// ACP's stop: the agent ends the session's running prompt with the
+    /// stopReason "cancelled" and keeps the process and the session alive.
+    /// False when no process runs or the line could not be built.
+    pub fn cancel(self: *Conn, session_id: []const u8) bool {
+        if (!self.isAlive()) return false;
+        var params: std.ArrayListUnmanaged(u8) = .{};
+        defer params.deinit(self.a);
+        params.appendSlice(self.a, "{\"sessionId\":") catch return false;
+        wire.writeJsonString(&params, self.a, session_id) catch return false;
+        params.append(self.a, '}') catch return false;
+        const line = rpc.notificationLine(self.a, "session/cancel", params.items) catch return false;
+        defer self.a.free(line);
+        self.note(label_in, line);
+        self.write(line);
+        return true;
     }
 
     fn write(self: *Conn, bytes: []const u8) void {
@@ -309,7 +328,7 @@ pub fn permissionResult(a: std.mem.Allocator, root: std.json.ObjectMap) ![]u8 {
     var out: std.ArrayListUnmanaged(u8) = .{};
     errdefer out.deinit(a);
     try out.appendSlice(a, "{\"outcome\":{\"outcome\":\"selected\",\"optionId\":");
-    try @import("../codex/wire.zig").writeJsonString(&out, a, chosen);
+    try wire.writeJsonString(&out, a, chosen);
     try out.appendSlice(a, "}}");
     return out.toOwnedSlice(a);
 }
