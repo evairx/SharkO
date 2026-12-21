@@ -12,6 +12,7 @@ const outcome = @import("cmdc/outcome.zig");
 const prompt = @import("cmdc/prompt.zig");
 
 pub const model = turn.model;
+pub const model_label = turn.model_label;
 pub const effort = turn.effort;
 pub const install_url = "https://commandcode.ai/docs/quickstart";
 pub const Probe = auth.Probe;

@@ -14,6 +14,8 @@ const session = @import("session.zig");
 const ToolsWait = @import("tools_wait.zig").ToolsWait;
 const workspace = @import("workspace.zig");
 
+const ModelName = @import("model_name.zig").ModelName;
+
 const Conn = conn_mod.Conn;
 const label_run = "[antigravity] ";
 
@@ -26,6 +28,7 @@ pub const Job = struct {
     prompting: *std.atomic.Value(bool),
     granted: *granted_mod.Granted,
     signed_out: *std.atomic.Value(bool),
+    model: *ModelName,
     running: *std.atomic.Value(bool),
     exe: []u8,
     dir: []u8,
@@ -278,13 +281,18 @@ fn sessionFrom(job: *Job, line: []const u8, fallback: ?[]const u8) !?[]u8 {
 /// Gemini Helium with its deepest effort, set through the session options
 /// the agent offers; whatever the agent lacks stays at its default.
 fn configure(job: *Job, id: []const u8, result: std.json.ObjectMap) void {
+    var name = session.currentName(result);
     if (session.pickModel(result)) |choice| {
         if (setOption(job, id, choice)) |line| {
             defer job.a.free(line);
             const parsed = std.json.parseFromSlice(std.json.Value, job.a, line, .{}) catch return;
             defer parsed.deinit();
             const root = rpc.objectOf(parsed.value) orelse return;
-            const after = rpc.childObject(root, "result") orelse return;
+            const after = rpc.childObject(root, "result") orelse {
+                if (name) |text| job.model.set(text);
+                return;
+            };
+            job.model.set(session.currentName(after) orelse choice.name);
             if (session.pickEffort(after)) |effort| freeLine(job, setOption(job, id, effort));
             return;
         }
@@ -292,9 +300,20 @@ fn configure(job: *Job, id: []const u8, result: std.json.ObjectMap) void {
         const params = session.setModelParams(job.a, id, choice) catch return;
         defer job.a.free(params);
         note(job, "modelo: ", choice.name);
-        freeLine(job, job.conn.request("session/set_model", params) catch null);
+        if (job.conn.request("session/set_model", params) catch null) |line| {
+            defer job.a.free(line);
+            if (accepted(job.a, line)) name = choice.name;
+        }
     }
+    if (name) |text| job.model.set(text);
     if (session.pickEffort(result)) |effort| freeLine(job, setOption(job, id, effort));
+}
+
+fn accepted(a: std.mem.Allocator, line: []const u8) bool {
+    const parsed = std.json.parseFromSlice(std.json.Value, a, line, .{}) catch return false;
+    defer parsed.deinit();
+    const root = rpc.objectOf(parsed.value) orelse return false;
+    return rpc.failureOf(root) == null;
 }
 
 fn setOption(job: *Job, id: []const u8, choice: session.Choice) ?[]u8 {

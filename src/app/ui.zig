@@ -15,6 +15,7 @@ const agents = @import("ui/agents.zig");
 const codex_chat = @import("ui/codex_chat.zig");
 const cmdc_chat = @import("ui/cmdc_chat.zig");
 const agy_chat = @import("ui/agy_chat.zig");
+const agent_badge = @import("ui/agent_badge.zig");
 const w = motor.win32;
 const ui = motor.ui;
 
@@ -175,6 +176,7 @@ fn runApp(console: DevConsole) !void {
         .codex_ui = codex_chat.CodexUi.init(a),
         .cmdc_ui = cmdc_chat.CmdcUi.init(a),
         .agy_ui = agy_chat.AgyUi.init(a),
+        .agent_badge = agent_badge.Badge.init(a),
     };
     for (&state.attachment_names) |*name| name.* = ui.stores([]const u8, a, "");
     for (&state.attachment_visible) |*visible| visible.* = ui.stores(bool, a, false);

@@ -15,6 +15,7 @@ const conn_mod = @import("agy/conn.zig");
 const conversation_mod = @import("agy/conversation.zig");
 const granted_mod = @import("agy/granted.zig");
 const session = @import("agy/session.zig");
+const model_name = @import("agy/model_name.zig");
 const turn = @import("agy/turn.zig");
 const workspace = @import("agy/workspace.zig");
 
@@ -22,6 +23,7 @@ pub const install_url = "https://antigravity.google/docs/cli/acp";
 pub const model_label = session.model_label;
 pub const effort_label = session.effort_label;
 pub const Check = auth.Check;
+pub const model_name_len = model_name.max_len;
 
 /// How long the stop button waits for the agent to end a cancelled prompt
 /// before it ends the process instead.
@@ -50,6 +52,8 @@ pub const Agy = struct {
     prompting: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
     /// A turn found the account signed out: the chat says how to sign in.
     signed_out: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
+    /// The model the session runs on (agy/model_name.zig).
+    model: model_name.ModelName = .{},
     /// The chat's one Antigravity session (agy/conversation.zig).
     conversation: conversation_mod.Conversation,
     /// Where generate_image saved this chat's pictures.
@@ -234,6 +238,7 @@ pub const Agy = struct {
             .prompting = &self.prompting,
             .granted = &self.granted,
             .signed_out = &self.signed_out,
+            .model = &self.model,
             .running = &self.turn_running,
             .exe = exe,
             .dir = dir,
@@ -289,6 +294,7 @@ test "taking messages back keeps the session and is told once" {
 
 test {
     _ = locate;
+    _ = model_name;
     _ = auth;
     _ = conn_mod;
     _ = conversation_mod;

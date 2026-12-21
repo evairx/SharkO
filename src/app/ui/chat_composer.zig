@@ -1,7 +1,8 @@
 //! The chat's message box, true to the Codex desktop app's (developer,
-//! 2026-12-20), in SharkO's ocean colors, with no agent or model shown: one
-//! rounded box with the text on top and a row under it with "+" (attach) on
-//! the left and one round button on the right. That button sends (an arrow,
+//! 2026-12-20), in SharkO's ocean colors: one rounded box with the text on
+//! top and a row under it with "+" (attach) on the left and, on the right,
+//! the agent's logo with its model (agent_badge.zig, developer, 2026-12-21)
+//! and one round button. That button sends (an arrow,
 //! dimmed and inert while there is nothing to send) and becomes a stop
 //! button (a square) while the agent works; a click on it stops the turn.
 //! While the agent works and the user has written something, it sends again
@@ -13,6 +14,7 @@ const std = @import("std");
 const motor = @import("motor");
 const motion = @import("../motion.zig");
 const app_state = @import("app_state.zig");
+const agent_badge = @import("agent_badge.zig");
 const chat = @import("chat.zig");
 const fx = @import("fx.zig");
 const ui = motor.ui;
@@ -255,8 +257,10 @@ pub fn build(a: std.mem.Allocator, state: *AppState, chips_row: *ui.Element, inp
     const btn_slot = try ui.div(a);
     _ = btn_slot.relative().w(ui.px(button_size)).h(ui.px(button_size)).flexShrink(0).children(&.{ btn, ring });
 
+    const right = try ui.div(a);
+    _ = right.flexShrink(0).flex().itemsCenter().gap(11).children(&.{ try agent_badge.build(a, state, 1), btn_slot });
     const row = try ui.div(a);
-    _ = row.wFull().flex().itemsCenter().with(.{ .justify = .space_between }).children(&.{ plus, btn_slot });
+    _ = row.wFull().flex().itemsCenter().with(.{ .justify = .space_between }).children(&.{ plus, right });
 
     _ = input.px(6);
     // Codex-tall: room between the words and the buttons.

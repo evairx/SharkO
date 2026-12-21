@@ -109,6 +109,27 @@ pub fn pickLegacyModel(result: std.json.ObjectMap) ?Choice {
     return pick;
 }
 
+/// The name of the model a session answer says it runs on, from the model
+/// option or the older model list. Null when it does not say.
+pub fn currentName(result: std.json.ObjectMap) ?[]const u8 {
+    if (findOption(result, "model")) |option| {
+        const current = option.current orelse return null;
+        var it = Values.init(option.values);
+        while (it.next()) |value| {
+            if (std.mem.eql(u8, value.value, current)) return value.name;
+        }
+        return null;
+    }
+    const models = rpc.childObject(result, "models") orelse return null;
+    const current = rpc.textOf(models, "currentModelId") orelse return null;
+    for (rpc.arrayOf(models, "availableModels")) |item| {
+        const model = rpc.objectOf(item) orelse continue;
+        const id = rpc.textOf(model, "modelId") orelse continue;
+        if (std.mem.eql(u8, id, current)) return rpc.textOf(model, "name");
+    }
+    return null;
+}
+
 fn modelRank(value: []const u8, name: []const u8) u8 {
     const helium = contains(value, model_word) or contains(name, model_word);
     if (!helium) return 0;
@@ -272,4 +293,21 @@ test "the older model list is read too" {
     const parsed = try std.json.parseFromSlice(std.json.Value, a, json, .{});
     defer parsed.deinit();
     try std.testing.expectEqualStrings("helium-x", pickLegacyModel(parsed.value.object).?.value);
+}
+
+test "the session's own answer names the model it runs on" {
+    const a = std.testing.allocator;
+    const options = try std.json.parseFromSlice(std.json.Value, a,
+        \\{"configOptions":[{"id":"model","currentValue":"flash","options":[{"value":"helium","name":"Gemini Helium (Max)"},{"value":"flash","name":"Gemini Flash"}]}]}
+    , .{});
+    defer options.deinit();
+    try std.testing.expectEqualStrings("Gemini Flash", currentName(options.value.object).?);
+    const legacy = try std.json.parseFromSlice(std.json.Value, a,
+        \\{"models":{"currentModelId":"helium","availableModels":[{"modelId":"helium","name":"Gemini Helium"}]}}
+    , .{});
+    defer legacy.deinit();
+    try std.testing.expectEqualStrings("Gemini Helium", currentName(legacy.value.object).?);
+    const silent = try std.json.parseFromSlice(std.json.Value, a, "{\"sessionId\":\"s\"}", .{});
+    defer silent.deinit();
+    try std.testing.expect(currentName(silent.value.object) == null);
 }
