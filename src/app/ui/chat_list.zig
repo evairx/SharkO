@@ -435,16 +435,30 @@ const P = struct {
     /// A shimmering label (the status while the agent works), letter by
     /// letter, whole characters only. Returns where it ends.
     fn shimmer(p: *const P, label: []const u8, x: f32, y: f32, h: f32, size: f32, weight: u16, argb: u32, t: f32) f32 {
+        return p.shimmerFaded(label, x, y, h, size, weight, argb, t, 1);
+    }
+
+    fn shimmerFaded(p: *const P, label: []const u8, x: f32, y: f32, h: f32, size: f32, weight: u16, argb: u32, t: f32, fade: f32) f32 {
         const n = std.unicode.utf8CountCodepoints(label) catch label.len;
         var pen = x;
         var at: usize = 0;
         var i: usize = 0;
         while (at < label.len) : (i += 1) {
             const len = @min(std.unicode.utf8ByteSequenceLength(label[at]) catch 1, label.len - at);
-            pen = p.text(label[at .. at + len], pen, y, h, size, weight, argb, status_mod.letterOpacity(i, n, t));
+            pen = p.text(label[at .. at + len], pen, y, h, size, weight, argb, fade * status_mod.letterOpacity(i, n, t));
             at += len;
         }
         return pen;
+    }
+
+    /// The live status: a new label rises into place over the one before,
+    /// which rises away as it fades (developer, 2026-12-20: "que sea
+    /// hermoso").
+    fn status(p: *const P, st: *const status_mod.Status, x: f32, y: f32, h: f32, size: f32, weight: u16, t: f32, now: i64) void {
+        const b = st.blend(now);
+        const rise = h * 0.5;
+        if (b < 1) _ = p.shimmerFaded(st.previous(), x, y - b * rise, h, size, weight, status_mod.status_color, t, 1 - b);
+        _ = p.shimmerFaded(st.text(), x, y + (1 - b) * rise, h, size, weight, status_mod.status_color, t, b);
     }
 };
 
@@ -977,7 +991,7 @@ fn planTalk(p: *const P, c: Ctx, m: *Message, k: usize, at_work: bool, cw: f32, 
         h += @as(f32, @floatFromInt(@max(m.lines.items.len, 1))) * line_h;
     }
     h += talk_gap;
-    if (draw) _ = p.shimmer(c.live.status.text(), tx, y + h, small_line_h, small_size, 400, status_mod.status_color, c.live.workSeconds(now));
+    if (draw) p.status(&c.live.status, tx, y + h, small_line_h, small_size, 400, c.live.workSeconds(now), now);
     return h + small_line_h;
 }
 
@@ -1146,7 +1160,7 @@ fn agentBlock(p: *P, v: *View, c: Ctx, i: usize, m: *Message, cw: f32, y: f32, d
             const cy = railMark(p, .running, y + h, status_h, now);
             if (prev_cy) |pc| railLine(p, pc, cy);
             // The status alone, no seconds beside it (developer, 2026-12-20).
-            _ = p.shimmer(l.status.text(), pad_x + rail_text, y + h, status_h, text_size, 700, status_mod.status_color, l.statusSeconds(now));
+            p.status(&l.status, pad_x + rail_text, y + h, status_h, text_size, 700, l.statusSeconds(now), now);
         }
         h += status_h;
         any = true;

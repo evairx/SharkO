@@ -273,6 +273,7 @@ test {
     _ = locate;
     _ = state;
     _ = events;
+    _ = @import("cmdc/thinking.zig");
     _ = outcome;
     _ = prompt;
     _ = workspace;

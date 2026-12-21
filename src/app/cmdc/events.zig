@@ -1,5 +1,6 @@
 const std = @import("std");
 const codex = @import("../codex.zig");
+const titles = @import("thinking.zig");
 
 const sharko_prefix = "mcp__sharko__";
 const todo_tool = "todo_write";
@@ -30,6 +31,8 @@ pub const EventState = struct {
     /// update_plan: the step at work is done once the next round starts.
     edited: bool = false,
     thinking: std.ArrayListUnmanaged(u8) = .{},
+    /// Where the search for the reasoning's next title starts.
+    title_from: usize = 0,
     result: Result = .{},
 
     pub fn init(a: std.mem.Allocator) EventState {
@@ -182,14 +185,15 @@ fn applyEvent(state: *EventState, engine: *codex.Codex, event: std.json.ObjectMa
         // Only real reasoning says "Pensando", with this block's own heading.
         pause(state, engine);
         state.thinking.clearRetainingCapacity();
+        state.title_from = 0;
         engine.setHeading("");
         engine.setPhase(.thinking);
     } else if (std.mem.eql(u8, kind, "thinking_end")) {
-        engine.setPhase(.working);
+        engine.setPhase(.composing);
     } else if (std.mem.eql(u8, kind, "thinking_delta")) {
         const delta = textOf(event, "delta") orelse return;
         state.thinking.appendSlice(state.a, delta) catch return;
-        if (codex.wire.firstBold(state.thinking.items)) |heading| engine.setHeading(heading);
+        if (titles.nextTitle(state.thinking.items, &state.title_from)) |title| engine.setHeading(title);
     } else if (std.mem.eql(u8, kind, "tool_queued")) {
         toolQueued(state, engine, event);
     } else if (std.mem.eql(u8, kind, "run_error")) {
@@ -217,7 +221,7 @@ pub fn pause(state: *EventState, engine: *codex.Codex) void {
 pub fn idle(state: *EventState, engine: *codex.Codex) void {
     if (!state.writing) return;
     state.writing = false;
-    engine.setPhase(.working);
+    engine.setPhase(.composing);
 }
 
 /// The CLI's own tools (codemode, search_tools, reading files...) are how it
@@ -344,7 +348,7 @@ test "a silence after text shows the status and keeps the text open" {
     apply(&state, &engine, "{\"type\":\"event\",\"event\":{\"type\":\"text_delta\",\"delta\":\"Ahora la portada.\"}}");
     try std.testing.expectEqual(codex.Phase.streaming, engine.phase.load(.acquire));
     idle(&state, &engine);
-    try std.testing.expectEqual(codex.Phase.working, engine.phase.load(.acquire));
+    try std.testing.expectEqual(codex.Phase.composing, engine.phase.load(.acquire));
     try std.testing.expectEqual(@as(usize, 0), engine.steps.items.len);
     try std.testing.expectEqualStrings("Ahora la portada.", engine.reply.items);
 }
@@ -481,5 +485,5 @@ test "only reasoning says Pensando" {
     apply(&state, &engine, "{\"type\":\"event\",\"event\":{\"type\":\"thinking_start\"}}");
     try std.testing.expectEqual(codex.Phase.thinking, engine.phase.load(.acquire));
     apply(&state, &engine, "{\"type\":\"event\",\"event\":{\"type\":\"thinking_end\"}}");
-    try std.testing.expectEqual(codex.Phase.working, engine.phase.load(.acquire));
+    try std.testing.expectEqual(codex.Phase.composing, engine.phase.load(.acquire));
 }

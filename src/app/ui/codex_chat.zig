@@ -312,13 +312,15 @@ pub fn pump(state: *AppState) void {
     if (seq != c.seen_seq) {
         c.seen_seq = seq;
         codex_live.sync(state);
+        var label_buf: [codex_status.max_label]u8 = undefined;
         switch (c.engine.phase.load(.acquire)) {
             // Until the agent shows anything (its first words or step), it is
             // thinking (developer, 2026-12-20: the first message said
             // "Trabajando").
             .idle, .streaming => codex_live.quietLabel(state, workingLabel(state)),
-            .thinking => codex_live.pauseStatus(state, codex_live.heading(state) orelse codex_status.label_thinking),
+            .thinking => codex_live.pauseStatus(state, codex_live.heading(state) orelse thinkingLabel(state, &label_buf)),
             .working => codex_live.pauseStatus(state, workingLabel(state)),
+            .composing => codex_live.pauseStatus(state, composingLabel(state)),
             .compacting => codex_live.setStatus(state, codex_status.label_compacting),
             .editing => codex_live.pauseStatus(state, codex_status.label_editing),
             .asking => codex_live.setStatus(state, codex_status.label_asking),
@@ -345,6 +347,22 @@ pub fn pump(state: *AppState) void {
 fn workingLabel(state: *AppState) []const u8 {
     if (codex_live.hasActed(state) or codex_live.hasPlan(state)) return codex_status.label_working;
     return codex_status.label_thinking;
+}
+
+/// What its reasoning is about, from where the turn stands (the reasoning's
+/// own heading wins when it has one): the plan, once it has read the deck
+/// and has none; the step at work ("Diseñando: Portada"), once it has one.
+fn thinkingLabel(state: *AppState, buf: *[codex_status.max_label]u8) []const u8 {
+    if (codex_live.planStepNow(state)) |step| return codex_status.designing(buf, step);
+    if (codex_live.hasRead(state) and !codex_live.hasPlan(state)) return codex_status.label_planning;
+    return codex_status.label_thinking;
+}
+
+/// What the calls it is writing are for: the plan, or a step's edits.
+fn composingLabel(state: *AppState) []const u8 {
+    if (codex_live.planStepNow(state) != null) return codex_status.label_composing;
+    if (codex_live.hasRead(state) and !codex_live.hasPlan(state)) return codex_status.label_planning;
+    return workingLabel(state);
 }
 
 fn loginDone(state: *AppState, result: codex.LoginResult) void {

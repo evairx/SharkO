@@ -99,8 +99,12 @@ pub fn start(state: *AppState) void {
 pub fn setStatus(state: *AppState, label: []const u8) void {
     const l = live(state);
     if (l.received.items.len > 0) return;
-    if (!l.status_on) l.started_ns = w.clockNow();
-    l.status.setLabel(label);
+    const now = w.clockNow();
+    l.status.setLabel(label, now);
+    if (!l.status_on) {
+        l.started_ns = now;
+        l.status.settle();
+    }
     l.status_on = true;
 }
 
@@ -110,8 +114,12 @@ pub fn setStatus(state: *AppState, label: []const u8) void {
 pub fn pauseStatus(state: *AppState, label: []const u8) void {
     const l = live(state);
     if (l.received.items.len == 0) return setStatus(state, label);
-    if (!l.status_on) l.started_ns = w.clockNow();
-    l.status.setLabel(label);
+    const now = w.clockNow();
+    l.status.setLabel(label, now);
+    if (!l.status_on) {
+        l.started_ns = now;
+        l.status.settle();
+    }
     l.status_on = true;
     l.pause_at = l.received.items.len;
 }
@@ -121,7 +129,8 @@ pub fn pauseStatus(state: *AppState, label: []const u8) void {
 pub fn quietLabel(state: *AppState, label: []const u8) void {
     const l = live(state);
     if (l.status_on) return;
-    l.status.setLabel(label);
+    l.status.setLabel(label, w.clockNow());
+    l.status.settle();
 }
 
 pub fn showText(state: *AppState, text: []const u8) void {
@@ -205,6 +214,21 @@ pub fn hasPlan(state: *AppState) bool {
         if (st.kind == .plan and st.items.items.len > 0) return true;
     }
     return false;
+}
+
+/// The name of the turn's plan step at work, if one is.
+pub fn planStepNow(state: *AppState) ?[]const u8 {
+    const m = turnMessage(state) orelse return null;
+    const plan = chat_steps.planItemNow(m.steps.items) orelse return null;
+    var i = m.steps.items.len;
+    while (i > 0) {
+        i -= 1;
+        const st = &m.steps.items[i];
+        if (st.kind != .plan or st.items.items.len <= plan) continue;
+        const it = &st.items.items[plan];
+        return if (it.status == .in_progress) it.para.str() else null;
+    }
+    return null;
 }
 
 /// The turn has shown nothing yet: no words and no step.
