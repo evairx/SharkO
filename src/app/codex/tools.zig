@@ -116,9 +116,10 @@ pub const defs = [_]Def{
     },
     .{
         .name = "add_image",
-        .description = "Add a picture (PNG, JPEG, GIF or BMP) the user attached in this chat or one your own image tool generated in this chat (by its path), or from a base64 data URL. It is centered unless x and y are given; give w or h to resize keeping the aspect ratio.",
+        .description = "Add a picture (PNG, JPEG, GIF or BMP) the user attached in this chat or one your own image tool generated in this chat (by its path), or from a base64 data URL. It is centered unless x and y are given; give w or h to resize keeping the aspect ratio. A picture your image tool generated loses its flat backdrop (the color of its border) and the empty margins around the subject, so it blends into the slide; the reply gives its new size and background_removed.",
         .props = slide_p ++ "," ++ prop("path", "string", "Path of a picture the user attached in this chat, or one your own image tool generated in this chat. Other files are refused.") ++ "," ++
-            prop("data_url", "string", "data:image/png;base64,... URL (used when path is missing).") ++ "," ++ x_p ++ "," ++ y_p ++ "," ++ w_p ++ "," ++ h_p ++ "," ++ locked_p,
+            prop("data_url", "string", "data:image/png;base64,... URL (used when path is missing).") ++ "," ++ x_p ++ "," ++ y_p ++ "," ++ w_p ++ "," ++ h_p ++ "," ++ locked_p ++ "," ++
+            prop("remove_background", "boolean", "Generated pictures only: false keeps the picture whole, backdrop included (a full-bleed photo or a framed scene). Default true."),
     },
     .{
         .name = "update_element",
