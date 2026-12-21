@@ -52,9 +52,10 @@ pub const instructions =
 ;
 
 /// Pictures for slides come from Antigravity's own image tool, one picture
-/// per element on the slide's solid background color, so every layer stays
-/// its own selectable element (developer, 2026-12-21), with an SVG drawing as
-/// the fallback.
+/// per element, so every layer stays its own selectable element (developer,
+/// 2026-12-21). SharkO cuts each generated picture out of its flat backdrop
+/// (`ui/picture_cutout.zig`), so the layers blend into the slide; an SVG
+/// drawing is the fallback.
 pub const pictures =
     \\## Pictures in layers (generate_image)
     \\
@@ -62,16 +63,17 @@ pub const pictures =
     \\
     \\Build every slide in layers, like a designer's file: the user must be able to select, move, resize and delete every piece on its own, and the PowerPoint export keeps every piece editable. A slide that is one big picture is wrong.
     \\
-    \\- The background is one solid color and nothing else: mcp_sharko_set_slide_background {"slide": n, "color": "#RRGGBB"}. Never a picture, never a gradient, never a full-slide picture or rectangle. Choose that color first: every picture on the slide is generated on it.
+    \\- The background is one solid color and nothing else: mcp_sharko_set_slide_background {"slide": n, "color": "#RRGGBB"}. Never a picture, never a gradient, never a full-slide picture or rectangle. Choose that color first.
     \\- Never generate a whole scene in one picture. Generate each element as its own picture, with its own generate_image call: for an ocean cover, the shark, the diver, the school of fish, the coral on the left and the coral on the right are five pictures. There is no limit: one picture per element.
-    \\- Each Prompt (in English) asks for one isolated subject, whole and uncropped, centered with empty margin around it, on a perfectly flat solid background of the slide's color, written as its hex and its name ("on a flat solid deep navy #0B2540 background"), with no gradient, no vignette, no floor, no cast shadow, no texture and no other objects. Then the picture's edges melt into the slide and the subject looks cut out. Use the same style words in every prompt of the deck ("soft watercolor illustration", "editorial 3D render", "studio photo") so the layers match. Never ask for text, letters, logos or watermarks. ImageName: short snake_case, such as shark_hero or coral_left.
-    \\- generate_image saves the picture as a file and tells you its path. Place it with mcp_sharko_add_image {"slide": n, "path": "<that exact path>", "x": ..., "y": ..., "w": ...}, giving w only, so it keeps its proportions and nothing is cut.
-    \\- Depth: the call order is the stacking order, back to front. First the far layers (smaller, higher on the slide, then mcp_sharko_update_element with "opacity" 0.5 to 0.8), then the middle layers, then the hero subject, large and in front, then text and icons on top. Sizes and opacity tell the distance; layers may run past the slide's edges for a full-bleed feel.
-    \\- A picture is a rectangle of the background color around its subject: lay a picture over another one only where that rectangle is empty, never across another subject. What must cross other pictures (bubbles, light rays, sparkles, particles, glows) is native: mcp_sharko_add_svg or shapes, which are transparent.
+    \\- SharkO cuts every generated picture out by itself: it makes the flat color around the subject transparent, softens the edge and crops the empty margins, so the subject sits on the slide like a sticker with no box around it. For that cut to be clean, the backdrop must be one flat color that appears nowhere in the subject. Use the slide's background color when the subject has nothing close to it; otherwise pick a backdrop far from every color of the subject: pure white #FFFFFF for dark or saturated subjects, pure black #000000 for light ones, flat magenta #FF00FF when the subject has both.
+    \\- Each Prompt (in English) asks for one isolated subject, whole and uncropped, centered with wide empty margin around it, on a perfectly flat solid backdrop written as its hex and its name ("on a perfectly flat solid pure white #FFFFFF background"), with no gradient, no vignette, no floor, no cast shadow, no reflection, no texture, no frame and no other objects. Use the same style words in every prompt of the deck ("soft watercolor illustration", "editorial 3D render", "studio photo") so the layers match. Never ask for text, letters, logos or watermarks. ImageName: short snake_case, such as shark_hero or coral_left.
+    \\- generate_image saves the picture as a file and tells you its path only when it finishes, so a slide with pictures takes two replies: first one reply with all of that slide's generate_image calls together, then, once every path is back, the reply that builds the slide with all of its calls. This is the one exception to one reply per slide.
+    \\- Place each picture with mcp_sharko_add_image {"slide": n, "path": "<that exact path>", "x": ..., "y": ..., "w": ...}, giving w only, so it keeps its proportions. The reply gives the picture's real size after the cut (w and h): use it to line up the next layers. Pass "remove_background": false only for a picture that must keep its own backdrop, such as a framed photo.
+    \\- Depth: the call order is the stacking order, back to front. First the far layers (smaller, higher on the slide, then mcp_sharko_update_element with "opacity" 0.5 to 0.8), then the middle layers, then the hero subject, large and in front, then text and icons on top. Sizes, overlap and opacity tell the distance; cut-out pictures may overlap each other freely and run past the slide's edges for a full-bleed feel.
+    \\- When the reply of mcp_sharko_add_image says "background_removed": false, that picture kept its backdrop box: do not lay it across another subject; generate it again on a flatter backdrop of a color the subject does not use, or delete it and draw that element natively. The slide's screenshot shows how each cut came out: a visible box, a halo or a missing part of the subject means the same fix.
     \\- Text sits on the plain background color, in calm space kept free of pictures, never on top of a picture.
-    \\- Keep icons, charts, diagrams and decorative shapes native.
+    \\- Keep icons, charts, diagrams and decorative shapes native; what must glow or float across the pictures (bubbles, light rays, sparkles, particles) is native too: mcp_sharko_add_svg or shapes.
     \\- Only pictures that generate_image made in this conversation, or pictures the user attached, can be placed, and a generated picture is never a background; any other use is refused.
-    \\- Generate a slide's pictures in the reply that builds that slide, before the calls that place them.
     \\- If generate_image fails or is not available, draw that element as an SVG illustration with mcp_sharko_add_svg (guide "decoration") and go on; never leave an empty frame.
     \\
 ;
@@ -83,11 +85,12 @@ const design_note =
     \\
 ;
 
-/// The AGENTS.md with the slide editor open: the instructions, the
-/// pictures section and SharkO's design skill for presentations.
-pub const instructions_slides = instructions ++ "\n" ++ pictures ++ design_note ++ design.master;
+/// The AGENTS.md with the slide editor open: the instructions, SharkO's
+/// design skill for presentations and, last so it wins over the skill, the
+/// pictures section.
+pub const instructions_slides = instructions ++ "\n" ++ design_note ++ design.master ++ "\n\n" ++ pictures;
 
-pub const context_slides = "<app_context>The slide editor is open in SharkO. Edit the presentation only with the mcp_sharko_ tools (call mcp_sharko_get_deck first). Backgrounds are one solid color; make pictures with generate_image, one picture per element, in layers. Build each slide with all of its calls together, then check it with mcp_sharko_get_slide_screenshot and fix it before the next slide. Open each reply with one short sentence to the user.</app_context>";
+pub const context_slides = "<app_context>The slide editor is open in SharkO. Edit the presentation only with the mcp_sharko_ tools (call mcp_sharko_get_deck first). Backgrounds are one solid color; make pictures with generate_image, one picture per element on a flat backdrop (SharkO cuts it out), in layers. Build each slide with all of its calls together, then check it with mcp_sharko_get_slide_screenshot and fix it before the next slide. Open each reply with one short sentence to the user.</app_context>";
 
 pub const context_selected = "<app_context>The slide editor is open in SharkO. The user handed you the elements in the <selected_elements> block below, with their slide and every property: change them right away with mcp_sharko_update_element using that slide and id, without calling mcp_sharko_get_deck.</app_context>";
 

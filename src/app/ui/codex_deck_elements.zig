@@ -166,6 +166,7 @@ pub fn addImage(ex: *Exec, args: *Args) Fail!void {
     const want_x = try args.num("x");
     const want_y = try args.num("y");
     const locked = (try args.flag("locked")) orelse false;
+    const remove_background = (try args.flag("remove_background")) orelse true;
     const bytes = blk: {
         if (path) |p| {
             if (!ex.isAttached(p)) return ex.fail("only pictures the user attached or your image tool made in this chat can be used, not {s}", .{p});
@@ -175,7 +176,10 @@ pub fn addImage(ex: *Exec, args: *Args) Fail!void {
         return ex.fail("path or data_url is required", .{});
     };
     defer ex.a.free(bytes);
-    const asset = ex.hooks.put_image(ex.hooks.ctx, bytes) orelse return ex.fail("the image was not added: use a PNG, JPEG, GIF or BMP file", .{});
+    const generated = if (path) |p| ex.isGenerated(p) and !ex.isUserAttached(p) else false;
+    const cut = if (generated and remove_background) ex.hooks.cut_out(ex.hooks.ctx, ex.a, bytes) else null;
+    defer if (cut) |c| ex.a.free(c);
+    const asset = ex.hooks.put_image(ex.hooks.ctx, cut orelse bytes) orelse return ex.fail("the image was not added: use a PNG, JPEG, GIF or BMP file", .{});
     const sl = try ex.slideAt(args);
     ex.touch();
     const id = ops.addImage(ex.a, sl, asset.name.slice(), asset.w, asset.h, ex.deck.canvas_w, ex.deck.canvas_h) catch return error.OutOfMemory;
@@ -194,6 +198,7 @@ pub fn addImage(ex: *Exec, args: *Args) Fail!void {
     ex.hooks.select(ex.hooks.ctx, id);
     ex.hooks.appeared(ex.hooks.ctx, id);
     try report(ex, e);
+    if (generated) try ex.out.writer(ex.a).print(",\"background_removed\":{}", .{cut != null});
 }
 
 pub fn updateElement(ex: *Exec, args: *Args) Fail!void {
@@ -306,4 +311,87 @@ pub fn reorderElement(ex: *Exec, args: *Args) Fail!void {
     ex.touch();
     ops.reorder(sl, &ids, order);
     try report(ex, e);
+}
+
+const Picture = struct {
+    cuts: usize = 0,
+    placed: usize = 0,
+    current: usize = 0,
+
+    fn of(ctx: ?*anyopaque) *Picture {
+        return @ptrCast(@alignCast(ctx.?));
+    }
+
+    fn none(_: ?*anyopaque) void {}
+
+    fn noFit(_: ?*anyopaque, _: *model.Element) void {}
+
+    fn noFitWithin(_: ?*anyopaque, _: *model.Element, _: f32) bool {
+        return false;
+    }
+
+    fn noGo(_: ?*anyopaque, _: usize) void {}
+
+    fn noSelect(_: ?*anyopaque, _: u32) void {}
+
+    fn readFile(_: ?*anyopaque, a: std.mem.Allocator, _: []const u8) ?[]u8 {
+        return a.dupe(u8, "jpeg bytes of a generated picture") catch null;
+    }
+
+    fn putImage(ctx: ?*anyopaque, bytes: []const u8) ?exec.ImageAsset {
+        const p = of(ctx);
+        p.placed = bytes.len;
+        return .{ .name = model.AssetName.of("img-test.png"), .w = 300, .h = 150 };
+    }
+
+    fn cutOut(ctx: ?*anyopaque, a: std.mem.Allocator, _: []const u8) ?[]u8 {
+        of(ctx).cuts += 1;
+        return a.dupe(u8, "cut png") catch null;
+    }
+
+    fn hooks(self: *Picture) exec.Hooks {
+        return .{
+            .ctx = self,
+            .record = none,
+            .changed = none,
+            .fit = noFit,
+            .fit_within = noFitWithin,
+            .go_to = noGo,
+            .deselect = none,
+            .select = noSelect,
+            .read_file = readFile,
+            .put_image = putImage,
+            .cut_out = cutOut,
+        };
+    }
+};
+
+test "a generated picture loses its backdrop unless asked, an attached one never does" {
+    const tools = @import("codex_deck_tools.zig");
+    const a = std.testing.allocator;
+    var deck = model.Deck.init(a);
+    defer deck.deinit();
+    _ = try ops.addSlide(a, &deck, null);
+    var pic = Picture{};
+    const attached = [_][]const u8{"C:\\fotos\\logo.png"};
+    const folders = [_][]const u8{"C:\\brain\\abc"};
+    var ex = Exec{ .a = a, .deck = &deck, .current = &pic.current, .hooks = pic.hooks(), .attached = &attached, .generated = &folders };
+    defer ex.deinit();
+
+    const generated = try tools.run(&ex, "add_image", "{\"path\":\"C:\\\\brain\\\\abc\\\\shark.jpg\"}");
+    defer a.free(generated);
+    try std.testing.expect(std.mem.indexOf(u8, generated, "\"background_removed\":true") != null);
+    try std.testing.expectEqual(@as(usize, 1), pic.cuts);
+    try std.testing.expectEqual("cut png".len, pic.placed);
+
+    const whole = try tools.run(&ex, "add_image", "{\"path\":\"C:\\\\brain\\\\abc\\\\scene.png\",\"remove_background\":false}");
+    defer a.free(whole);
+    try std.testing.expect(std.mem.indexOf(u8, whole, "\"background_removed\":false") != null);
+    try std.testing.expectEqual(@as(usize, 1), pic.cuts);
+
+    const own = try tools.run(&ex, "add_image", "{\"path\":\"C:\\\\fotos\\\\logo.png\"}");
+    defer a.free(own);
+    try std.testing.expect(std.mem.indexOf(u8, own, "background_removed") == null);
+    try std.testing.expectEqual(@as(usize, 1), pic.cuts);
+    try std.testing.expectEqual(@as(usize, 3), deck.slides.items[0].elements.items.len);
 }

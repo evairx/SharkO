@@ -424,14 +424,17 @@ src/app/
                       with `cmdc login`, and its turns, which render through the same live state
                       and `codex_chat.pump` as Codex's
     codex_deck_host.zig, codex_deck_tools.zig, codex_deck_exec.zig, codex_deck_slides.zig,
-    codex_deck_elements.zig, codex_deck_read.zig, codex_deck_args.zig, codex_deck_view.zig
+    codex_deck_elements.zig, codex_deck_read.zig, codex_deck_args.zig, codex_deck_view.zig,
+    picture_cutout.zig
                       Codex's hands on the slide editor. host binds the tool executor to
                       `SlidesState` (undo record, repaint through `changed()`, text refit,
-                      selection, image store, slide screenshot, Windows font list); tools is the
-                      dispatcher and the tests over an in-memory deck; exec holds `Exec` (one
-                      batch) and `Hooks`; slides and elements are the tool bodies; read writes
-                      `get_deck`; view answers `get_slide_screenshot` and writes get_deck's
-                      fonts; args types the JSON arguments and parses colors
+                      selection, image store, slide screenshot, Windows font list, picture
+                      cut-out); tools is the dispatcher and the tests over an in-memory deck; exec
+                      holds `Exec` (one batch) and `Hooks`; slides and elements are the tool
+                      bodies; read writes `get_deck`; view answers `get_slide_screenshot` and
+                      writes get_deck's fonts; args types the JSON arguments and parses colors;
+                      picture_cutout makes the flat backdrop of a generated picture transparent
+                      (see "Cut-out pictures")
     codex_live.zig    The turn being run: copies the engine's steps (new ones and changed ones, by
                       revision) into the message, resets the open text when the engine sealed it
                       as a note (`reply_gen`), shows the status row while nothing is being
@@ -951,16 +954,32 @@ never calls Google's APIs and never changes or reads the CLI's code. `agy.zig` (
   plan with `update_plan` once a slide's screenshot is right.
 - **Pictures in layers** (developer, 2026-12-21). Every slide is built in layers so each piece stays
   its own selectable element: the background is one solid color, never a picture or a gradient,
-  and each element (a shark, a diver, a coral...) is its own generated picture on that exact color,
-  placed back to front with smaller, fainter far layers (`agy/prompt.pictures`). A JPEG has no
-  transparency, so a picture never lies across another picture's subject; what crosses pictures
-  (bubbles, rays, sparkles) is native SVG. `set_slide_background` refuses a generated picture.
+  and each element (a shark, a diver, a coral...) is its own generated picture on a flat backdrop,
+  placed back to front with smaller, fainter far layers (`agy/prompt.pictures`, placed after the
+  design skill so it wins over it). The backdrop is the slide's color when the subject has nothing
+  close to it, else pure white, pure black or magenta, whichever the subject does not use. A slide
+  with pictures takes two replies: the `generate_image` calls first, then the slide's calls with
+  the paths they returned. `set_slide_background` refuses a generated picture.
   The model makes pictures with Antigravity's own
   `generate_image` (Nano Banana), which saves a JPEG in the CLI's
   `%USERPROFILE%\.gemini\antigravity-cli\brain\<conversation>\`. Each session SharkO uses adds that
   folder to `Agy.granted`, and `add_image` and `set_slide_background` also take a PNG or JPEG
   straight inside one of those folders (`Exec.generated`, `Exec.isGenerated`). When
   `generate_image` fails, `AGENTS.md` tells the model to draw an SVG illustration instead.
+- **Cut-out pictures** (developer, 2026-12-21). A JPEG has no transparency and the generator never
+  paints the exact backdrop hex, so `add_image` cuts every generated picture out before it stores
+  it (`Hooks.cut_out`, `codex_deck_host.cutOut`, `ui/picture_cutout.zig`): GDI+ decodes it (at
+  most 2048 px on its long side), the backdrop is the per-channel median of the border pixels, and
+  the cut only runs when at least 60 % of the border is that color and the border is still opaque.
+  Everything of that color reached from the border, plus enclosed patches of it larger than
+  1/500 of the picture (the hole of a ring), becomes transparent; colors between `clear` and
+  `solid` (RMS distance 24 and 64) fade. The pixels up to two away from the cut are then read as a
+  mix of the backdrop and the most distinct solid color within three pixels, which sets their
+  alpha, and every partly transparent pixel loses the backdrop's tint (unmixing), so no pale or
+  dark halo stays. The empty margins are cropped and the result is stored as PNG. It changes
+  nothing (and stores the original) when the picture has no flat backdrop, would lose under 1 %
+  or all of it. The reply adds `background_removed`; `"remove_background": false` keeps a picture
+  whole. Pictures the user attached are never cut.
 - **Dev console.** Every line to and from `agy acp` and its stderr, with the time since the turn
   started, and the model and effort the turn asked for.
 

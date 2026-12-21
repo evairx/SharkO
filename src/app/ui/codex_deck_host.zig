@@ -12,6 +12,7 @@ const text_layout = @import("slides/text_layout.zig");
 const files = @import("slides/shell/files.zig");
 const snapshot_mod = @import("slides/shell/snapshot.zig");
 const slides_state = @import("slides/state.zig");
+const cutout = @import("picture_cutout.zig");
 
 const AppState = app_state.AppState;
 const SlidesState = slides_state.SlidesState;
@@ -70,6 +71,18 @@ fn putImage(ctx: ?*anyopaque, bytes: []const u8) ?tools.ImageAsset {
     const name = std.fmt.bufPrint(&name_buf, "img-{s}.{s}", .{ id[1..], pptx.raster.extOf(mime) }) catch return null;
     store.putAsset(s.doc.id.slice(), name, pptx.raster.mimeText(mime), bytes) catch return null;
     return .{ .name = model.AssetName.of(name), .w = @floatFromInt(size[0]), .h = @floatFromInt(size[1]) };
+}
+
+fn cutOut(_: ?*anyopaque, a: std.mem.Allocator, bytes: []const u8) ?[]u8 {
+    const bmp = motor.media.decodeRasterFit(a, bytes, cutout.max_side) catch return null;
+    defer a.free(bmp.bgra);
+    if (bmp.w <= 0 or bmp.h <= 0) return null;
+    cutout.fromPremultipliedBgra(bmp.bgra);
+    const img = cutout.Image{ .w = @intCast(bmp.w), .h = @intCast(bmp.h), .rgba = bmp.bgra };
+    const box = (cutout.cut(a, img, .{}) catch return null) orelse return null;
+    const rgba = cutout.crop(a, img, box) catch return null;
+    defer a.free(rgba);
+    return pptx.raster.encodePng(a, rgba, box.w, box.h) catch null;
 }
 
 fn undoStep(ctx: ?*anyopaque) bool {
@@ -179,6 +192,7 @@ fn hooks(s: *SlidesState) tools.Hooks {
         .appeared = appeared,
         .snapshot = snapshot,
         .write_fonts = writeFonts,
+        .cut_out = cutOut,
     };
 }
 
