@@ -15,7 +15,7 @@ const so_rcvtimeo: i32 = 0x1006;
 const so_sndtimeo: i32 = 0x1005;
 const recv_timeout_ms: i32 = 250;
 const send_timeout_ms: i32 = 10_000;
-const backlog: i32 = 8;
+const backlog: i32 = 64;
 const handle_flag_inherit: u32 = 0x1;
 extern "kernel32" fn SetHandleInformation(h: ?*anyopaque, mask: u32, flags: u32) callconv(.winapi) i32;
 

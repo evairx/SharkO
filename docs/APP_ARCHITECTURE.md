@@ -834,3 +834,6 @@ the glue on the render thread.
 - **MCP server.** HTTP on `127.0.0.1`, on a port chosen at start, with a token per run. Slide tool
   calls go to `engine.bridge` and questions to `engine.questions`, and are answered on the render
   thread as Codex's are. The turn gets the slide tools only on Presentaciones (`with_slides`).
+  The CLI sends a reply's calls at once, one connection each, and every connection stays open
+  while its call waits in `Order`: the server keeps up to `Order.max_waiting` (64) connections and
+  a listen backlog of 64 (with 16, a reply of 25 edits lost 9 of them as "fetch failed").
