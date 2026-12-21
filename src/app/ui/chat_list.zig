@@ -948,8 +948,10 @@ const talk_text: u32 = 0xFFAFC6D8;
 /// Under plan step `k`, what the agent told the user while that step was at
 /// work (developer, 2026-12-20: the agent talks as it goes, the chat must
 /// feel alive). Under the step at work of a running turn, then, the words
-/// being written, or the status while it thinks or edits. Nothing vanishes:
-/// the words being written stay in the same place once they become a note.
+/// being written, and always the status ("Trabajando", "Pensando",
+/// "Editando"), from the moment the list shows (developer, 2026-12-20: it
+/// came late, only once the edits arrived). Nothing vanishes: the words
+/// being written stay in the same place once they become a note.
 fn planTalk(p: *const P, c: Ctx, m: *Message, k: usize, at_work: bool, cw: f32, y: f32, draw: bool, now: i64) f32 {
     const tx = pad_x + rail_text;
     const room = cw - rail_text;
@@ -972,11 +974,10 @@ fn planTalk(p: *const P, c: Ctx, m: *Message, k: usize, at_work: bool, cw: f32, 
         h += talk_gap;
         m.layout(c.a, p.ts, room, text_size);
         if (draw) p.lines(m, tx, y + h, talk_text);
-        return h + @as(f32, @floatFromInt(@max(m.lines.items.len, 1))) * line_h;
+        h += @as(f32, @floatFromInt(@max(m.lines.items.len, 1))) * line_h;
     }
-    if (!c.live.status_on) return h;
     h += talk_gap;
-    if (draw) _ = p.shimmer(c.live.status.text(), tx, y + h, small_line_h, small_size, 400, status_mod.status_color, c.live.statusSeconds(now));
+    if (draw) _ = p.shimmer(c.live.status.text(), tx, y + h, small_line_h, small_size, 400, status_mod.status_color, c.live.workSeconds(now));
     return h + small_line_h;
 }
 
