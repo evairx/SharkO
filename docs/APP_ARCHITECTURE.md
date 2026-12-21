@@ -291,8 +291,9 @@ src/app/
                       `chat_steps.planItemNow`; `planTalk` draws it), so the agent talks as it
                       goes (developer, 2026-12-20: "que se sienta vivo"). Under the step at work
                       of a running turn, the words being written type in at that same place
-                      (they stay there once they become a note), or else the status
-                      ("Pensando", "Editando") shimmers there; the status gets a row of its own
+                      (they stay there once they become a note), and under them the status
+                      ("Trabajando", "Pensando", "Editando") always shimmers, from the moment
+                      the list shows (it used to wait for the edits); the status gets a row of its own
                       only while no step is at work ("Pensando" until it has its plan or changes
                       something; "Armando el plan" was dropped, developer felt it odd). The
                       final message (every step done) or the words of a turn that ended are the
@@ -783,8 +784,9 @@ the glue on the render thread.
   - `AGENTS.md` (`cmdc/prompt.zig`) asks for one reply per step (one slide) with all of its calls
     together (each model round trip resends the whole conversation, so 80 single calls took most
     of a turn), no codemode for the slides and no emoji. The model talks as it goes: the reply
-    after reading the deck only decides the steps (no slide designed yet, so the plan shows in
-    seconds instead of after a minute of reasoning), says in one sentence that the plan is ready
+    after reading the deck only decides the steps, with a few lines of reasoning (no slide
+    designed yet; at `--effort max` DeepSeek may still design it all there: one Christmas slide
+    took 191 s of reasoning before its plan, then 10 to 25 s per step), says in one sentence that the plan is ready
     and calls `update_plan` once; every later reply opens with one sentence (what the step before
     left done and what it builds now) and leaves the ticks to the app. The CLI runs a reply's
     calls at once; the MCP server (`mcp/calls.zig` `Order`) runs them one at a time in JSON-RPC id
