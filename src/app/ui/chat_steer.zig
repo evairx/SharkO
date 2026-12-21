@@ -75,20 +75,25 @@ pub const Inbox = struct {
     }
 };
 
+/// Starts `out` with a tool's JSON reply left open, so more fields can
+/// follow (the caller closes it); a reply that is no object goes in "result".
+pub fn reopen(out: *std.ArrayListUnmanaged(u8), a: std.mem.Allocator, result: []const u8) !void {
+    const body = std.mem.trimRight(u8, result, " \t\r\n");
+    if (body.len > 0 and body[body.len - 1] == '}') {
+        try out.appendSlice(a, body[0 .. body.len - 1]);
+        if (std.mem.trimRight(u8, body[0 .. body.len - 1], " \t\r\n").len > 1) try out.append(a, ',');
+        return;
+    }
+    try out.appendSlice(a, "{\"result\":");
+    try wire.writeJsonString(out, a, result);
+    try out.append(a, ',');
+}
+
 /// The tool reply with the user's messages in it, still one JSON object.
 pub fn withMessages(a: std.mem.Allocator, result: []const u8, prompts: []const []const u8, files: []const wire.FileRef, user_slide: usize) ![]u8 {
     var out: std.ArrayListUnmanaged(u8) = .{};
     errdefer out.deinit(a);
-    const body = std.mem.trimRight(u8, result, " \t\r\n");
-    const closed = body.len > 0 and body[body.len - 1] == '}';
-    if (closed) {
-        try out.appendSlice(a, body[0 .. body.len - 1]);
-        if (std.mem.trimRight(u8, body[0 .. body.len - 1], " \t\r\n").len > 1) try out.append(a, ',');
-    } else {
-        try out.appendSlice(a, "{\"result\":");
-        try wire.writeJsonString(&out, a, result);
-        try out.append(a, ',');
-    }
+    try reopen(&out, a, result);
     try out.appendSlice(a, "\"new_user_message\":{\"note\":");
     try wire.writeJsonString(&out, a, note);
     try out.appendSlice(a, ",\"messages\":[");

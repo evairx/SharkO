@@ -7,6 +7,7 @@ pub const msg_open = "No se pudo abrir Antigravity. Revisa que la CLI de Antigra
 pub const msg_signed_out = "Inicia sesión en Antigravity: se abrió el navegador. Envía tu mensaje otra vez cuando termines.";
 pub const msg_failed = "Antigravity no pudo responder. Vuelve a intentarlo.";
 pub const msg_refused = "Antigravity no quiso responder a este mensaje.";
+pub const msg_no_tools = "Antigravity no pudo conectarse al editor de diapositivas. Envía tu mensaje otra vez: vuelvo a conectarlo.";
 pub const msg_max_turns = "Llegué al límite de pasos para este mensaje. Escríbeme «continúa» para seguir.";
 
 /// How a prompt turn ended (ACP stopReason).

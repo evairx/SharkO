@@ -11,6 +11,7 @@ const input = @import("input.zig");
 const toolbar = @import("toolbar.zig");
 const shell = @import("shell.zig");
 const appear_mod = @import("appear.zig");
+const UserEdits = @import("user_edits.zig").UserEdits;
 
 pub const Phase = enum { idle, saving, saved, failed, offline };
 
@@ -98,6 +99,13 @@ pub const SlidesState = struct {
     /// `current` as the assistant's side last saw it: a different value
     /// means the user moved.
     agent_seen: usize = 0,
+    /// The id of slide `agent`: it stays the assistant's when the user adds,
+    /// moves or deletes slides before it.
+    agent_id: model.SlideId = .{},
+    /// A change being made now is the assistant's, not the user's.
+    agent_acting: bool = false,
+    /// What the user changed since the assistant last looked.
+    user_edits: UserEdits = .{},
 
     pub fn init(self: *SlidesState, a: std.mem.Allocator) !void {
         self.* = .{ .a = a };
@@ -110,6 +118,7 @@ pub const SlidesState = struct {
         try self.bgbar.init(a);
         try self.qrbar.init(a);
         try self.frame.init(a);
+        self.user_edits.seen(&self.doc);
         self.inited = true;
     }
 
@@ -138,6 +147,8 @@ pub const SlidesState = struct {
         self.agent = 0;
         self.agent_seen = 0;
         self.agent_follow = true;
+        self.agent_id = .{};
+        self.user_edits.seen(&self.doc);
         self.sel.clearRetainingCapacity();
         self.editing = null;
         self.bg_open = false;
@@ -258,6 +269,9 @@ pub const SlidesState = struct {
         self.revision +%= 1;
         self.dirty = true;
         self.changed_ns = w.clockNow();
+        if (!self.agent_acting) {
+            if (self.slide()) |sl| self.user_edits.add(sl.id);
+        }
         if (self.phase != .offline) self.phase = .idle;
         self.pruneSelection();
         toolbar.sync(self);

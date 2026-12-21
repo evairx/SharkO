@@ -75,7 +75,11 @@ pub fn handle(a: std.mem.Allocator, ctx: Context, body: []const u8) std.mem.Allo
     const params = obj.get("params");
     if (std.mem.eql(u8, method, "initialize")) return try initialize(a, id, params);
     if (std.mem.eql(u8, method, "ping")) return try plainResult(a, id, "{}");
-    if (std.mem.eql(u8, method, "tools/list")) return try toolsList(a, id, ctx.tools);
+    if (std.mem.eql(u8, method, "tools/list")) {
+        const reply = try toolsList(a, id, ctx.tools);
+        _ = ctx.gate.listed.fetchAdd(1, .acq_rel);
+        return reply;
+    }
     if (std.mem.eql(u8, method, "tools/call")) return try toolsCall(a, id, params, ctx.gate);
     return try errorReply(a, id, code_method, "Method not found");
 }
@@ -285,4 +289,16 @@ test "tools/call answers get_design_guide with the guide's text" {
     defer a.free(reply);
     try testing.expect(std.mem.indexOf(u8, reply, "Guide: palettes") != null);
     try testing.expect(std.mem.indexOf(u8, reply, "\"isError\":false") != null);
+}
+
+test "the gate counts every time a CLI asks for the tools" {
+    const a = std.testing.allocator;
+    var gate = calls.Gate{};
+    const ctx = Context{ .tools = "[]", .gate = &gate };
+    for ([_][]const u8{ "ping", "tools/list", "tools/list" }) |method| {
+        const body = try std.fmt.allocPrint(a, "{{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"{s}\"}}", .{method});
+        defer a.free(body);
+        a.free((try handle(a, ctx, body)).?);
+    }
+    try std.testing.expectEqual(@as(u64, 2), gate.listed.load(.acquire));
 }

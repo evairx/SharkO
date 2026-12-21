@@ -103,7 +103,5 @@ pub fn regenerate(state: *AppState, index: usize) void {
     log.truncate(q + 1);
     log.at(q).in_history = false;
     chat_scroll.pin();
-    codex_chat.afterUserMessage(state, prompt, files[0..n]);
-    cmdc_chat.afterUserMessage(state, prompt, files[0..n]);
-    agy_chat.afterUserMessage(state, prompt, files[0..n]);
+    chat.startTurn(state, prompt, files[0..n]);
 }

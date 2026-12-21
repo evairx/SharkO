@@ -4,6 +4,7 @@ const proc = @import("../cmdc/proc.zig");
 const state = @import("../cmdc/state.zig");
 const rpc = @import("rpc.zig");
 const wire = @import("../codex/wire.zig");
+const ToolsWait = @import("tools_wait.zig").ToolsWait;
 
 const w = motor.win32;
 const HANDLE = w.HANDLE;
@@ -59,6 +60,8 @@ pub const Conn = struct {
     /// Counts the processes started: a session opened in an earlier one must
     /// be loaded again (agy/conversation.zig).
     generation: u64 = 0,
+    /// Whether this process already asked SharkO's MCP server for its tools.
+    tools: ToolsWait = .{},
 
     pub fn init(a: std.mem.Allocator, keep_capture: bool) Conn {
         return .{ .a = a, .keep_capture = keep_capture };

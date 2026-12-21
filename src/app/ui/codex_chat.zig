@@ -148,7 +148,7 @@ fn drainTools(state: *AppState) void {
             engine.bridge.abort();
             return;
         };
-        const reply = handOver(state, result);
+        const reply = handOver(state, deck_host.sharedReply(state, state.a, call.name, result));
         logCall(state, call, reply);
         pace.ran(reply, now);
     }
@@ -180,6 +180,7 @@ fn followSlide(state: *AppState, call: codex.wire.Call) bool {
     s.goTo(target);
     s.agent = target;
     s.agent_seen = target;
+    deck_host.holdAgentSlide(s);
     return true;
 }
 
