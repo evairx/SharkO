@@ -64,8 +64,7 @@ fn log(state: *AppState, label: []const u8, text: []const u8) void {
 }
 
 fn logTurn(state: *AppState, with_slides: bool) void {
-    const missing = state.cmdc_ui.engine.model_missing.load(.acquire);
-    log(state, "modelo: ", if (missing) cmdc.model_fallback else cmdc.model);
+    log(state, "modelo: ", cmdc.model);
     log(state, "esfuerzo de razonamiento: ", cmdc.effort);
     log(state, "herramientas de diapositivas: ", if (with_slides) "sí" else "no");
 }

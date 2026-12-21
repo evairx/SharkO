@@ -13,14 +13,11 @@ const auth = @import("auth.zig");
 const w = motor.win32;
 const HANDLE = w.HANDLE;
 
-/// Always DeepSeek V4.1 Flash 1214 (commandcode.ai/models/deepseek-v4.1-flash-1214),
-/// the developer's pick; it is never changed.
-pub const model = "deepseek/deepseek-v4.1-flash-1214";
-/// The CLI's own name for DeepSeek V4.1 Flash (latest), used only when the
-/// installed CLI does not list the 1214 snapshot yet.
-pub const model_fallback = "deepseek/deepseek-v4.1-flash";
-/// Low reasoning effort: the first words come quickly, as with Codex.
-pub const effort = "low";
+/// Always DeepSeek V4.1 Flash (latest), the developer's pick (2026-12-20);
+/// it is never changed.
+pub const model = "deepseek/deepseek-v4.1-flash";
+/// The deepest reasoning the model takes (its efforts: off, low, high, max).
+pub const effort = "max";
 const max_turns = "100";
 /// Headless and locked, only with what Command Code documents: no --yolo
 /// (print mode then refuses writes, edits and shell on its own), "dont-ask"
@@ -30,9 +27,8 @@ const base_args = [_][]const u8{ "-p", "--output-format", "json", "--permission-
 const stderr_chunk = 4096;
 /// Quiet this long after text means the model is writing a tool call.
 const idle_ns: u64 = 1200 * std.time.ns_per_ms;
-/// Tries after the first one: the model, then the effort, if the CLI
-/// refuses them.
-const max_retries = 2;
+/// Tries after the first one: without the effort, if the CLI refuses it.
+const max_retries = 1;
 const label_out = "[commandcode] salida: ";
 const label_err = "[commandcode] stderr: ";
 const label_run = "[commandcode] ";
@@ -63,9 +59,6 @@ pub const Job = struct {
     /// The dev console's copy of everything the CLI writes (null when the
     /// build has no dev tools).
     capture: ?*state.Capture,
-    /// The installed CLI refused the pinned model once: later turns of this
-    /// run start with the fallback instead of failing first.
-    model_missing: *std.atomic.Value(bool),
 
     pub fn deinit(self: *Job) void {
         self.install.deinit(self.a);
@@ -96,7 +89,7 @@ pub fn run(job: Job) void {
         finishEarly(owned.engine, outcome.msg_failed);
         return;
     };
-    var launch_with = Launch{ .model = if (owned.model_missing.load(.acquire)) model_fallback else model };
+    var launch_with = Launch{};
     var attempt: usize = 0;
     while (true) : (attempt += 1) {
         if (owned.guard.isCanceled()) {
@@ -152,14 +145,9 @@ pub fn argv(a: std.mem.Allocator, entry: []const u8, guard: []const u8, session:
     return args.toOwnedSlice(a);
 }
 
-/// What to try next when the CLI refused the run before doing anything:
-/// a model it does not list yet, or an effort the model does not take.
+/// What to try next when the CLI refused the run before doing anything: an
+/// effort the model does not take.
 pub fn retryWith(with: Launch, said: []const []const u8) ?Launch {
-    for (said) |text| {
-        if (std.ascii.indexOfIgnoreCase(text, "unknown model") != null and !std.mem.eql(u8, with.model, model_fallback)) {
-            return .{ .model = model_fallback, .effort = with.effort };
-        }
-    }
     for (said) |text| {
         const about_effort = std.ascii.indexOfIgnoreCase(text, "unknown effort") != null or
             std.ascii.indexOfIgnoreCase(text, "reasoning effort") != null;
@@ -203,8 +191,8 @@ fn launch(job: *Job, args: []const []const u8) !proc.Child {
 }
 
 /// Runs one CLI process to its end. Returns what to launch instead when the
-/// CLI refused the model or the effort before doing anything (and a retry is
-/// allowed); otherwise ends the turn and returns null.
+/// CLI refused the effort before doing anything (and a retry is allowed);
+/// otherwise ends the turn and returns null.
 fn supervise(job: *Job, child: *proc.Child, input: []u8, with: Launch, may_retry: bool) ?Launch {
     if (child.job) |handle| job.guard.attach(handle);
     if (!child.start()) {
@@ -256,9 +244,7 @@ fn supervise(job: *Job, child: *proc.Child, input: []u8, with: Launch, may_retry
     if (may_retry and failed and !events.hasOutput(job.engine)) {
         const said = [_][]const u8{ parsed.result.error_text orelse "", parsed.result.run_error orelse "", stderr };
         if (retryWith(with, &said)) |next| {
-            const model_changed = !std.mem.eql(u8, next.model, with.model);
-            if (model_changed) job.model_missing.store(true, .release);
-            capture(job, label_run, if (model_changed) "el CLI no conoce el modelo 1214; uso DeepSeek V4.1 Flash (latest) en lo que queda de esta sesión" else "el modelo no acepta el esfuerzo de razonamiento; lo dejo por defecto");
+            capture(job, label_run, "el modelo no acepta el esfuerzo de razonamiento; lo dejo por defecto");
             job.tail.clear();
             return next;
         }
@@ -366,7 +352,7 @@ fn drainStderr(a: std.mem.Allocator, handle: ?HANDLE, tail: *state.Tail, cap: ?*
     _ = w.CloseHandle(h);
 }
 
-test "the headless turn asks for one JSON stream with the pinned model and a low effort" {
+test "the headless turn asks for one JSON stream with the pinned model and the max effort" {
     const a = std.testing.allocator;
     const args = try argv(a, "C:\\cc\\index.mjs", "C:\\d\\guard.ts", "s-1", .{});
     defer a.free(args);
@@ -379,9 +365,9 @@ test "the headless turn asks for one JSON stream with the pinned model and a low
     try std.testing.expectEqualStrings("--mod", args[13]);
     try std.testing.expectEqualStrings("C:\\d\\guard.ts", args[14]);
     try std.testing.expectEqualStrings("-m", args[15]);
-    try std.testing.expectEqualStrings("deepseek/deepseek-v4.1-flash-1214", args[16]);
+    try std.testing.expectEqualStrings("deepseek/deepseek-v4.1-flash", args[16]);
     try std.testing.expectEqualStrings("--effort", args[17]);
-    try std.testing.expectEqualStrings("low", args[18]);
+    try std.testing.expectEqualStrings("max", args[18]);
     try std.testing.expectEqualStrings("--resume", args[19]);
     try std.testing.expectEqualStrings("s-1", args[20]);
     try std.testing.expectEqualStrings("--fork-session", args[21]);
@@ -400,17 +386,15 @@ test "a new conversation starts without resuming" {
     try std.testing.expectEqualStrings(model, args[16]);
 }
 
-test "a refused model falls back to the latest flash, and a refused effort is dropped" {
+test "a refused effort is dropped and the model stays" {
     const first = Launch{};
-    const said_model = [_][]const u8{ "", "", "Error: Unknown model \"deepseek/deepseek-v4.1-flash-1214\". Known models include: ..." };
-    const next = retryWith(first, &said_model).?;
-    try std.testing.expectEqualStrings(model_fallback, next.model);
-    try std.testing.expectEqualStrings("low", next.effort.?);
-    try std.testing.expect(retryWith(next, &said_model) == null);
-    const said_effort = [_][]const u8{ "Unknown effort \"low\". Supported: high", "", "" };
-    const plain = retryWith(next, &said_effort).?;
+    const said_effort = [_][]const u8{ "Unknown effort \"max\". Supported: high", "", "" };
+    const plain = retryWith(first, &said_effort).?;
     try std.testing.expect(plain.effort == null);
-    try std.testing.expectEqualStrings(model_fallback, plain.model);
+    try std.testing.expectEqualStrings(model, plain.model);
+    try std.testing.expect(retryWith(plain, &said_effort) == null);
+    const said_model = [_][]const u8{ "", "", "Error: unknown model \"deepseek/deepseek-v4.1-flash\"" };
+    try std.testing.expect(retryWith(first, &said_model) == null);
     const other = [_][]const u8{ "network down", "", "" };
     try std.testing.expect(retryWith(first, &other) == null);
 }

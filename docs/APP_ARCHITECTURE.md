@@ -282,16 +282,21 @@ src/app/
                       the agent wrote to the user is a step with a check (muted text) or, while it
                       is the step at work, a spinner and bold white text. Actions are never drawn
                       (developer, 2026-12-20: "solo el círculo cargando"). Once the agent has its
-                      plan (both prompts make it read the deck, plan the whole job and send the
-                      complete plan once before changing anything, then write nothing until the
-                      end), the plan's steps are the timeline: the whole list at once, the step
-                      at work with the spinner and bold text, done ones with a check, waiting
-                      ones with a faint ring; the notes stay out and the status shows only
-                      while no step is at work ("Pensando" until it has its plan or changes
-                      something; "Armando el plan" was dropped, developer felt it odd). What the
-                      agent writes while a plan step is at work is never drawn (it would type in
-                      under the list and vanish once the next change seals it as a note); its
-                      words show once every step is done or the turn ends. The notes it writes
+                      plan (both prompts make it read the deck and send the complete plan once
+                      before changing anything), the plan's steps are the timeline: the whole
+                      list at once, the step at work with the spinner and bold text, done ones
+                      with a check, waiting ones with a faint ring. Each note the agent writes
+                      once it has its plan shows under the plan step that was at work when it
+                      was written (`Step.plan_at`, set by `codex_live.sync` from
+                      `chat_steps.planItemNow`; `planTalk` draws it), so the agent talks as it
+                      goes (developer, 2026-12-20: "que se sienta vivo"). Under the step at work
+                      of a running turn, the words being written type in at that same place
+                      (they stay there once they become a note), or else the status
+                      ("Pensando", "Editando") shimmers there; the status gets a row of its own
+                      only while no step is at work ("Pensando" until it has its plan or changes
+                      something; "Armando el plan" was dropped, developer felt it odd). The
+                      final message (every step done) or the words of a turn that ended are the
+                      answer. The notes it writes
                       before its plan or its first change (reading aside) are the turn's opening
                       words: plain text at the top of the turn, kept when it ends, never a step
                       that comes and goes (`introCount`). While the turn runs, what the agent is writing is one more
@@ -735,10 +740,10 @@ the slide editor built); on Documento and Planificación Codex stays a plain cha
 ## CommandCode over its CLI
 
 CommandCode is the fourth card of the agent picker (`agents.zig`, index 3). It is not an API client:
-it runs the `cmdc` CLI headless, always with model `deepseek/deepseek-v4.1-flash-1214`
-(DeepSeek V4.1 Flash 1214, the developer's pick, never changed) and `--effort low`. If the installed
-CLI refuses the model ("Unknown model") before doing anything, the turn runs again with
-`deepseek/deepseek-v4.1-flash` (the CLI's "latest"); if it refuses the effort, again without it. Three parts make it:
+it runs the `cmdc` CLI headless, always with model `deepseek/deepseek-v4.1-flash` (DeepSeek V4.1
+Flash (latest), the developer's pick, 2026-12-20, never changed) and `--effort max` (the model takes
+off, low, high and max). If the CLI refuses the effort before doing anything, the turn runs again
+without it. Three parts make it:
 `cmdc.zig` (`cmdc/`) runs the CLI, `mcp.zig` (`mcp/`) is the MCP server and `ui/cmdc_chat.zig` is
 the glue on the render thread.
 
@@ -766,18 +771,24 @@ the glue on the render thread.
   - The CLI's own tools (`codemode`, `search_tools`, reading files...) get no row in the chat; only
     the slide tools (rows added by the MCP server) and the plan show. `todo_write` and
     `update_plan` both set the plan; a turn that ends well shows every plan step completed.
+  - The app ticks the plan itself (`events.advance`): when a new round with the model starts
+    (`model_request_start`) after a round that changed the slides and did not end with an
+    `update_plan`, the step at work becomes completed and the next one in progress. The check
+    lands right after the step's last edit, not after the model thought the next slide through
+    (it took 5 to 30 s), and the next step spins while it does. A model that ticks the plan after
+    its edits is left alone.
   - Slide edits keep Codex's beat (`codex_pace.zig`: 160 ms after an element edit, 320 ms after a
     slide change) also between MCP calls, which arrive one per batch, and an edit for another
     slide first takes the editor there (`follow_ms`, 260 ms), so every change lands in view.
-  - `AGENTS.md` (`cmdc/prompt.zig`) asks for one reply per slide with all of that slide's calls
+  - `AGENTS.md` (`cmdc/prompt.zig`) asks for one reply per step (one slide) with all of its calls
     together (each model round trip resends the whole conversation, so 80 single calls took most
-    of a turn), no codemode for the slides, a short sentence before each group of edits, the
-    plan updated at the start of every step and no emoji. The CLI runs a reply's calls at once;
-    the MCP server (`mcp/calls.zig` `Order`) runs them one at a time in JSON-RPC id order, which
-    is the order the model wrote them, so what sits behind is drawn first.
-  - If the installed CLI does not know `deepseek/deepseek-v4.1-flash-1214`, the first turn falls
-    back and the rest of the app run starts with the fallback (`Cmdc.model_missing`), without a
-    failed launch per turn.
+    of a turn), no codemode for the slides and no emoji. The model talks as it goes: the reply
+    after reading the deck only decides the steps (no slide designed yet, so the plan shows in
+    seconds instead of after a minute of reasoning), says in one sentence that the plan is ready
+    and calls `update_plan` once; every later reply opens with one sentence (what the step before
+    left done and what it builds now) and leaves the ticks to the app. The CLI runs a reply's
+    calls at once; the MCP server (`mcp/calls.zig` `Order`) runs them one at a time in JSON-RPC id
+    order, which is the order the model wrote them, so what sits behind is drawn first.
 - **Dev console.** In dev builds every raw line the CLI writes during a turn (each stdout event
   line and its stderr), the command line and the message sent are printed under `[commandcode]`
   (`state.Capture`, drained on the render thread by `cmdc_chat.pump`), each with `[+N ms]` since
