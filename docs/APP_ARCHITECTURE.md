@@ -455,8 +455,9 @@ src/app/
                       error to the dev console. `pump` also answers the tool batches of the worker
                       thread (see "Codex tools on Presentaciones" below)
     agy_chat.zig      Antigravity glue on the render thread (see "Antigravity over ACP"): the
-                      "Seleccionar" or "Instalar" label and the sign-in spinner on its card, and
+                      "Seleccionar" or "Instalar" label and the sign-in check on its card, and
                       its turns, which render through the same live state and `codex_chat.pump`
+    agy_sign_in.zig   The window that says how to sign in to Antigravity from the terminal
     cmdc_chat.zig     CommandCode glue on the render thread (see "CommandCode over its CLI"): the
                       "Seleccionar" or "Instalar" label and the spinner on its card, the sign-in
                       with `cmdc login`, and its turns, which render through the same live state
@@ -968,12 +969,14 @@ configuring it through MCP servers and rules); SharkO never uses the CLI's crede
 never calls Google's APIs and never changes or reads the CLI's code. `agy.zig` (`agy/`) runs it and
 `ui/agy_chat.zig` is the glue on the render thread.
 
-- **Card.** "Seleccionar" chooses the card when `agy.exe` exists; without it the card reads
-  "Instalar" and opens `agy.install_url`.
-- **Sign-in.** It comes with the first message: when ACP answers "Authentication required" (or a
-  session fails for it), the turn ends with "Inicia sesión en Antigravity: se abrió el navegador..."
-  and the app runs `agy acp --login` (the CLI's own Google sign-in, documented), with a spinner on
-  the card. `agy acp` then reuses the CLI's saved sign-in.
+- **Card.** Without `agy.exe` the card reads "Instalar" and opens `agy.install_url`. With it,
+  "Seleccionar" checks the sign-in first (`agy/auth.zig`, a spinner on the button): a `session/new`
+  over ACP in a process of its own, ended right after. An answer other than "Authentication
+  required", or none in 20 s, chooses the card.
+- **Sign-in** (developer, 2026-12-21). SharkO never signs in for the user. With no sign-in, on the
+  card or when a turn finds it gone, a window (`ui/agy_sign_in.zig`) says how: close SharkO, run
+  `agy` in the terminal, sign in and open SharkO again. "Cerrar SharkO" closes the app and "Volver"
+  goes back; pressing the card again checks again.
 - **Process** (`agy/conn.zig`). One `agy acp` process, started on the first turn in
   `data\antigravity` and kept alive between turns, in a Windows job object (it ends with the app).
   A reader thread takes every line: answers wake the waiting request, `session/update`

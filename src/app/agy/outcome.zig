@@ -4,7 +4,7 @@ pub const max_detail = 300;
 pub const max_message = 600;
 
 pub const msg_open = "No se pudo abrir Antigravity. Revisa que la CLI de Antigravity (agy) esté instalada.";
-pub const msg_signed_out = "Inicia sesión en Antigravity: se abrió el navegador. Envía tu mensaje otra vez cuando termines.";
+pub const msg_signed_out = "Antigravity no tiene la sesión iniciada. Cierra SharkO, abre la terminal, escribe agy e inicia sesión. Después vuelve a abrir SharkO.";
 pub const msg_failed = "Antigravity no pudo responder. Vuelve a intentarlo.";
 pub const msg_refused = "Antigravity no quiso responder a este mensaje.";
 pub const msg_no_tools = "Antigravity no pudo conectarse al editor de diapositivas. Envía tu mensaje otra vez: vuelvo a conectarlo.";

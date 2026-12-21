@@ -23,6 +23,7 @@ const fx = @import("fx.zig");
 const motion = @import("../motion.zig");
 const panel_anim = @import("panel_anim.zig");
 const agents = @import("agents.zig");
+const agy_sign_in = @import("agy_sign_in.zig");
 const ui_file = @import("../ui.zig");
 const ui = motor.ui;
 const AppState = app_state.AppState;
@@ -245,6 +246,7 @@ pub fn buildUi(a: std.mem.Allocator, state: *AppState) !*ui.Element {
         .children(&.{ top_bar, top_menus, version_row });
 
     const loader = try buildLoader(a, state);
+    const sign_in = try agy_sign_in.build(a, state);
 
     const back_cover = try back_fade.build(a, .{ .f = AppState.swapToFirstScreen, .ctx = state });
     const presenter = try slides.buildPresenter(a, &state.slides);
@@ -254,7 +256,7 @@ pub fn buildUi(a: std.mem.Allocator, state: *AppState) !*ui.Element {
         .on_pointer_move_fn(AppState.onStagePointerMove, state)
         .on_hover_fn(AppState.onStageHover, state)
         .on_click_fn(AppState.onStagePress, state)
-        .children(&.{ stage, back_cover, transition_canvas, chrome, presenter, loader });
+        .children(&.{ stage, back_cover, transition_canvas, sign_in, chrome, presenter, loader });
     return root;
 }
 

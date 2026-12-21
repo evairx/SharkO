@@ -60,7 +60,7 @@ pub fn agentWorking(state: *AppState) bool {
 }
 
 fn signingIn(state: *AppState) bool {
-    return codex_chat.signingIn(state) or cmdc_chat.signingIn(state) or agy_chat.signingIn(state);
+    return codex_chat.signingIn(state) or cmdc_chat.signingIn(state);
 }
 
 /// Adds the user's message with its files and chips, and hands it to the

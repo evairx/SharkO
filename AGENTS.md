@@ -83,6 +83,8 @@ URLs or personal data:
   adds only what the CLI documents (rules in its folder's `AGENTS.md`, its MCP server in
   `.agents\mcp_config.json`) and no hook or guard. Stay inside Antigravity's terms: never use the
   CLI's credentials outside it, never call Google's APIs directly, never modify or bypass the CLI.
+  SharkO never signs in for the user: with no sign-in, a window tells them to close SharkO and sign in
+  with `agy` in the terminal.
   The model makes slide pictures with its own `generate_image`, with SVG as the fallback. Details in
   `docs/APP_ARCHITECTURE.md`, "Antigravity over ACP".
 - **The chat is the same for every agent (developer, 2026-12-21).** Questions to the user, the plan,

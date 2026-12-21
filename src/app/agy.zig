@@ -21,7 +21,7 @@ const workspace = @import("agy/workspace.zig");
 pub const install_url = "https://antigravity.google/docs/cli/acp";
 pub const model_label = session.model_label;
 pub const effort_label = session.effort_label;
-pub const LoginResult = auth.LoginResult;
+pub const Check = auth.Check;
 
 /// How long the stop button waits for the agent to end a cancelled prompt
 /// before it ends the process instead.
@@ -39,16 +39,16 @@ pub const Mcp = struct {
 pub const Agy = struct {
     a: std.mem.Allocator,
     conn: conn_mod.Conn,
-    login_busy: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
-    login_result: std.atomic.Value(LoginResult) = std.atomic.Value(LoginResult).init(.none),
-    login_thread: ?std.Thread = null,
-    login_guard: proc.Guard = .{},
+    check_busy: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
+    check_result: std.atomic.Value(Check) = std.atomic.Value(Check).init(.none),
+    check_thread: ?std.Thread = null,
+    check_guard: proc.Guard = .{},
     turn_thread: ?std.Thread = null,
     turn_guard: proc.Guard = .{},
     turn_running: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
     /// The turn's session/prompt is out: a stop cancels it over ACP.
     prompting: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
-    /// A turn found the account signed out: the chat starts the sign-in.
+    /// A turn found the account signed out: the chat says how to sign in.
     signed_out: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
     /// The chat's one Antigravity session (agy/conversation.zig).
     conversation: conversation_mod.Conversation,
@@ -67,8 +67,8 @@ pub const Agy = struct {
     pub fn deinit(self: *Agy) void {
         self.turn_guard.cancel();
         self.joinTurn();
-        self.login_guard.cancel();
-        self.joinLogin();
+        self.check_guard.cancel();
+        self.joinCheck();
         self.conn.deinit();
         self.conversation.deinit();
         self.granted.deinit();
@@ -84,8 +84,8 @@ pub const Agy = struct {
         return self.turn_running.load(.acquire);
     }
 
-    pub fn loginBusy(self: *Agy) bool {
-        return self.login_busy.load(.acquire);
+    pub fn checking(self: *Agy) bool {
+        return self.check_busy.load(.acquire);
     }
 
     /// True once after a turn found the account signed out.
@@ -101,43 +101,46 @@ pub const Agy = struct {
         return self.conn.tail.copy(a) catch null;
     }
 
-    pub fn startLogin(self: *Agy) bool {
-        if (self.loginBusy()) return false;
-        self.joinLogin();
+    /// Asks the CLI whether it has a sign-in (agy/auth.zig); false when it is
+    /// not installed or the check could not start.
+    pub fn startCheck(self: *Agy) bool {
+        if (self.checking()) return true;
+        self.joinCheck();
         const exe = locate.find(self.a) orelse return false;
         const dir = workspace.path(self.a) catch {
             self.a.free(exe);
             return false;
         };
         workspace.ensureDir(dir) catch {};
-        var job = auth.LoginJob{
+        var job = auth.CheckJob{
             .a = self.a,
-            .spawner = &self.conn.spawner,
-            .guard = &self.login_guard,
-            .result = &self.login_result,
-            .busy = &self.login_busy,
+            .guard = &self.check_guard,
+            .result = &self.check_result,
+            .busy = &self.check_busy,
             .exe = exe,
             .dir = dir,
+            .version = motor.window.app_version orelse "0.0.0",
         };
-        self.login_guard.reset();
-        self.login_result.store(.none, .release);
-        self.login_busy.store(true, .release);
-        self.login_thread = std.Thread.spawn(.{}, auth.runLogin, .{job}) catch {
-            self.login_busy.store(false, .release);
+        self.check_guard.reset();
+        self.check_result.store(.none, .release);
+        self.check_busy.store(true, .release);
+        self.check_thread = std.Thread.spawn(.{}, auth.runCheck, .{job}) catch {
+            self.check_busy.store(false, .release);
             job.deinit();
             return false;
         };
         return true;
     }
 
-    pub fn cancelLogin(self: *Agy) void {
-        self.login_guard.cancel();
+    pub fn cancelCheck(self: *Agy) void {
+        self.check_guard.cancel();
     }
 
-    pub fn takeLoginResult(self: *Agy) LoginResult {
-        if (self.loginBusy()) return .none;
-        self.joinLogin();
-        return self.login_result.swap(.none, .acq_rel);
+    /// What the check found, once; `none` while it runs.
+    pub fn takeCheck(self: *Agy) Check {
+        if (self.checking()) return .none;
+        self.joinCheck();
+        return self.check_result.swap(.none, .acq_rel);
     }
 
     pub fn send(self: *Agy, engine: *codex.Codex, text: []const u8, files: []const codex.wire.FileRef, mcp: Mcp, with_slides: bool) bool {
@@ -251,10 +254,10 @@ pub const Agy = struct {
         self.turn_thread = null;
     }
 
-    fn joinLogin(self: *Agy) void {
-        const thread = self.login_thread orelse return;
+    fn joinCheck(self: *Agy) void {
+        const thread = self.check_thread orelse return;
         thread.join();
-        self.login_thread = null;
+        self.check_thread = null;
     }
 };
 
@@ -262,7 +265,8 @@ test "a fresh engine is idle and remembers no session or pictures" {
     var g = Agy.init(std.testing.allocator);
     defer g.deinit();
     try std.testing.expect(!g.isBusy());
-    try std.testing.expect(!g.loginBusy());
+    try std.testing.expect(!g.checking());
+    try std.testing.expectEqual(Check.none, g.takeCheck());
     try std.testing.expect(!g.takeSignedOut());
     try std.testing.expect((try g.conversation.copy()) == null);
 }

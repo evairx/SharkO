@@ -62,6 +62,9 @@ pub const Conn = struct {
     generation: u64 = 0,
     /// Whether this process already asked SharkO's MCP server for its tools.
     tools: ToolsWait = .{},
+    /// Takes the process as soon as it runs, so a cancel also ends one that
+    /// never answers the hello.
+    guard: ?*proc.Guard = null,
 
     pub fn init(a: std.mem.Allocator, keep_capture: bool) Conn {
         return .{ .a = a, .keep_capture = keep_capture };
@@ -96,6 +99,9 @@ pub const Conn = struct {
         self.generation += 1;
         try self.start(exe, dir);
         errdefer self.stop();
+        if (self.guard) |guard| {
+            if (self.job()) |job_handle| guard.attach(job_handle);
+        }
         const params = try std.fmt.allocPrint(self.a, "{{\"protocolVersion\":1,\"clientCapabilities\":{{\"fs\":{{\"readTextFile\":false,\"writeTextFile\":false}},\"terminal\":false}},\"clientInfo\":{{\"name\":\"SharkO\",\"version\":\"{s}\"}}}}", .{version});
         defer self.a.free(params);
         const line = try self.request("initialize", params);
