@@ -136,7 +136,11 @@ process environment variable `SHARKO_CONSOLE_LOG`; core.dll (`devtrace.log`, cal
 `devtrace.mark` and `DevConsole.write`) opens the same file from that variable. Both open it with
 append access only and write each line with one `WriteFile`, so lines from both modules stay whole
 and in order, and a crash keeps every line already printed. The live "> ..." typing line of the
-chat is left out (it is redrawn on every key); the sent message is logged.
+chat is left out (it is redrawn on every key); the sent message is logged. Under an exe older than
+0.1.0-canary.54 (no variable set; the exe only self-updates on an exe contract bump) core.dll
+creates the file itself, empty, in `<app>\logs\` found from its own path (`latest\core.dll`), and
+sets the variable so a hot-updated core appends instead of emptying it; such a log has the core's
+lines only.
 
 Every file and folder name under this root is English. Spanish is only for text shown in the app
 (a board's name such as "Pizarra 1" lives inside `boards.json`, never in a file name). Versions up
