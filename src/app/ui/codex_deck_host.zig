@@ -10,6 +10,7 @@ const chat_refs = @import("chat_refs.zig");
 const tools = @import("codex_deck_tools.zig");
 const text_layout = @import("slides/text_layout.zig");
 const files = @import("slides/shell/files.zig");
+const snapshot_mod = @import("slides/shell/snapshot.zig");
 const slides_state = @import("slides/state.zig");
 
 const AppState = app_state.AppState;
@@ -93,6 +94,25 @@ fn appeared(ctx: ?*anyopaque, id: u32) void {
     s.touch();
 }
 
+fn snapshot(ctx: ?*anyopaque, a: std.mem.Allocator, index: usize) ?[]u8 {
+    return snapshot_mod.png(a, of(ctx), index) catch null;
+}
+
+/// The most Windows font families get_deck lists.
+const max_fonts: usize = 800;
+
+fn writeFonts(ctx: ?*anyopaque, a: std.mem.Allocator, out: *std.ArrayListUnmanaged(u8)) error{OutOfMemory}!bool {
+    const s = of(ctx);
+    if (!s.fonts.ready()) return false;
+    const reg = &s.fonts.reg;
+    const n = @min(reg.count(), max_fonts);
+    for (0..n) |i| {
+        if (i > 0) try out.append(a, ',');
+        try wire.writeJsonString(out, a, reg.familyName(i));
+    }
+    return true;
+}
+
 pub fn available(state: *AppState) bool {
     return state.is_ppt.get() and state.slides.inited and state.slides.frame.inited;
 }
@@ -157,6 +177,8 @@ fn hooks(s: *SlidesState) tools.Hooks {
         .undo = undoStep,
         .redo = redoStep,
         .appeared = appeared,
+        .snapshot = snapshot,
+        .write_fonts = writeFonts,
     };
 }
 

@@ -202,4 +202,5 @@ test {
     _ = @import("shell/background.zig");
     _ = @import("shell/anchor.zig");
     _ = @import("shell/qr.zig");
+    _ = @import("shell/snapshot.zig");
 }

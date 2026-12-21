@@ -424,13 +424,14 @@ src/app/
                       with `cmdc login`, and its turns, which render through the same live state
                       and `codex_chat.pump` as Codex's
     codex_deck_host.zig, codex_deck_tools.zig, codex_deck_exec.zig, codex_deck_slides.zig,
-    codex_deck_elements.zig, codex_deck_read.zig, codex_deck_args.zig
+    codex_deck_elements.zig, codex_deck_read.zig, codex_deck_args.zig, codex_deck_view.zig
                       Codex's hands on the slide editor. host binds the tool executor to
                       `SlidesState` (undo record, repaint through `changed()`, text refit,
-                      selection, image store); tools is the dispatcher and the tests over an
-                      in-memory deck; exec holds `Exec` (one batch) and `Hooks`; slides and
-                      elements are the tool bodies; read writes `get_deck`; args types the JSON
-                      arguments and parses colors
+                      selection, image store, slide screenshot, Windows font list); tools is the
+                      dispatcher and the tests over an in-memory deck; exec holds `Exec` (one
+                      batch) and `Hooks`; slides and elements are the tool bodies; read writes
+                      `get_deck`; view answers `get_slide_screenshot` and writes get_deck's
+                      fonts; args types the JSON arguments and parses colors
     codex_live.zig    The turn being run: copies the engine's steps (new ones and changed ones, by
                       revision) into the message, resets the open text when the engine sealed it
                       as a note (`reply_gen`), shows the status row while nothing is being
@@ -510,7 +511,7 @@ src/app/
                       `with_slides`). The guides are read on demand with the `get_design_guide`
                       tool (topic enum), answered at once by `skills/slides.reply` for Codex
                       (`codex/turn.zig`) and over MCP (`mcp/calls.zig`, kind `guide`); reading
-                      a guide is not an edit (CommandCode's auto-tick ignores it). Documento and
+                      a guide is not an edit. Documento and
                       Planificación will get their own skill files here.
     slides.zig, slides/   Presentaciones mode (state, paint, input, overlay, text edit, toolbar, shell)
                           Top bar pill (`shell/top.zig`), left of the window pill and always
@@ -752,12 +753,34 @@ the slide editor built); on Documento and Planificación Codex stays a plain cha
   answers with an error) and may change only those existing elements: `Exec.scope`, filled by
   `chat_refs.turnScope`, makes `update_element`, `delete_element` and `reorder_element` refuse any
   other element.
-- **Tools.** `get_deck`, `add_slide`, `delete_slide`, `duplicate_slide`, `move_slide`,
-  `select_slide`, `set_slide_background`, `add_text`, `add_shape`, `add_svg`, `add_image` (local
-  path or `data:` URL), `update_element`, `delete_element`, `reorder_element`. Slides are 1280 x 720
-  units (`Deck.canvas_w/h`), origin top-left, y down; slide numbers are 1-based; colors are
-  `#RRGGBB` or `#RRGGBBAA`. Every result is `{"ok":true,...}` or `{"ok":false,"error":"..."}`.
-  To add a tool: add a `tools.Def`, a handler in `codex_deck_tools.table` and a test.
+- **Tools.** `get_deck`, `get_slide_screenshot`, `add_slide`, `delete_slide`, `duplicate_slide`,
+  `move_slide`, `select_slide`, `set_slide_background`, `add_text`, `add_shape`, `add_svg`,
+  `add_image` (local path or `data:` URL), `update_element`, `delete_element`, `reorder_element`,
+  `undo`, `redo`. Slides are 1280 x 720 units (`Deck.canvas_w/h`), origin top-left, y down; slide
+  numbers are 1-based; colors are `#RRGGBB` or `#RRGGBBAA`. Every result is `{"ok":true,...}` or
+  `{"ok":false,"error":"..."}`. To add a tool: add a `tools.Def`, a handler in
+  `codex_deck_tools.table` and a test.
+- **Everything about the deck in get_deck** (developer, 2026-12-21). Besides every slide and
+  element (text boxes with font, size, styles, align, anchor and line height), `get_deck` gives the
+  canvas (size, origin, axis ranges, center) and, when it reads the whole deck, `fonts`: SharkO's
+  own (`Lato`) and the families installed in Windows (`SlidesState.fonts.reg`, at most 800,
+  `windows_loading` while Windows' fonts are still being read). A text box draws any of those
+  names; another name draws as Lato.
+- **Slide screenshot** (developer, 2026-12-21). `get_slide_screenshot` draws one slide off screen
+  exactly as the editor does, without selection or editing marks (`slides/shell/snapshot.zig`, the
+  PDF export's path: CPU raster, repeated until every picture is decoded), one pixel per slide
+  unit up to 1280 wide, as a PNG (`pptx.raster.encodePng`). The result ends with the PNG in base64
+  (`codex/shot.zig`, field `png_base64`): the MCP server sends the rest as text plus an `image`
+  content block, and Codex keeps it in the history as a `function_call_output` whose output is an
+  array (`input_text` + `input_image`); only the two newest screenshots keep their picture there
+  (`shot.dropOld`, the history is resent with every request). Every agent's instructions (the
+  design skill's "Check every slide", Codex's "Validating your work") ask it to take a screenshot
+  after each slide, fix what is off and take another one, up to three rounds, before the next
+  slide.
+- **The plan is ticked by the agent** (developer, 2026-12-21). A step is completed only once its
+  slide's screenshot is right, so every agent ticks its own plan with `update_plan` (in the reply
+  that starts the next step); SharkO no longer moves the plan when the model comes back after an
+  edit. A turn that ends well still shows every step completed.
 - **Backgrounds and locks.** `set_slide_background` sets `Slide.bg` directly (color, `color2` +
   `angle` gradient, `image_path` / `image_data_url` picture, `all_slides`); the prompt forbids
   faking a background with a full-slide rectangle. `Element.locked` (Figma's lock) makes every
@@ -803,12 +826,8 @@ the glue on the render thread.
   - The CLI's own tools (`codemode`, `search_tools`, reading files...) get no row in the chat; only
     the slide tools (rows added by the MCP server) and the plan show. `todo_write` and
     `update_plan` both set the plan; a turn that ends well shows every plan step completed.
-  - The app ticks the plan itself (`events.advance`): when a new round with the model starts
-    (`model_request_start`) after a round that changed the slides and did not end with an
-    `update_plan`, the step at work becomes completed and the next one in progress. The check
-    lands right after the step's last edit, not after the model thought the next slide through
-    (it took 5 to 30 s), and the next step spins while it does. A model that ticks the plan after
-    its edits is left alone.
+  - The model ticks the plan itself with `update_plan` once a step's screenshot is right (see
+    "The plan is ticked by the agent").
   - Slide edits keep Codex's beat (`codex_pace.zig`: 160 ms after an element edit, 320 ms after a
     slide change) also between MCP calls, which arrive one per batch, and an edit for another
     slide first takes the editor there (`follow_ms`, 260 ms), so every change lands in view.
@@ -819,7 +838,8 @@ the glue on the render thread.
     designed yet; at `--effort max` DeepSeek may still design it all there: one Christmas slide
     took 191 s of reasoning before its plan, then 10 to 25 s per step), says in one sentence that the plan is ready
     and calls `update_plan` once; every later reply opens with one sentence (what the step before
-    left done and what it builds now) and leaves the ticks to the app. The CLI runs a reply's
+    left done and what it does now); a slide's screenshot and fixes come in the replies after the one
+    that builds it. The CLI runs a reply's
     calls at once; the MCP server (`mcp/calls.zig` `Order`) runs them one at a time in JSON-RPC id
     order, which is the order the model wrote them, so what sits behind is drawn first.
 - **Dev console.** In dev builds every raw line the CLI writes during a turn (each stdout event
@@ -926,9 +946,9 @@ never calls Google's APIs and never changes or reads the CLI's code. `agy.zig` (
   attached pictures as image blocks and attached text as text blocks. `stopReason` ends the turn
   (`end_turn`, `max_tokens`/`max_turn_requests`, `cancelled`, `refusal`).
 - **Events.** `agent_message_chunk` is the reply, `agent_thought_chunk` the reasoning (its newest
-  bold title is the heading), `tool_call` seals the text as a note and marks an edit when its title
-  names a SharkO slide tool, and `plan` entries become the chat's plan. When the model comes back
-  after a round that edited, the plan moves one step, as with CommandCode.
+  bold title is the heading), `tool_call` seals the text as a note, and
+  `plan` entries become the chat's plan. The model ticks its own
+  plan with `update_plan` once a slide's screenshot is right.
 - **Pictures in layers** (developer, 2026-12-21). Every slide is built in layers so each piece stays
   its own selectable element: the background is one solid color, never a picture or a gradient,
   and each element (a shark, a diver, a coral...) is its own generated picture on that exact color,

@@ -30,7 +30,7 @@ pub const instructions =
     \\
     \\## How to call the slide tools
     \\
-    \\- The slide tools are loaded on demand. Load them all at once at the start with search_tools and the query "select:mcp__sharko__get_deck,mcp__sharko__add_slide,mcp__sharko__delete_slide,mcp__sharko__duplicate_slide,mcp__sharko__move_slide,mcp__sharko__select_slide,mcp__sharko__set_slide_background,mcp__sharko__add_text,mcp__sharko__add_shape,mcp__sharko__add_svg,mcp__sharko__add_image,mcp__sharko__update_element,mcp__sharko__delete_element,mcp__sharko__reorder_element,mcp__sharko__undo,mcp__sharko__redo,mcp__sharko__update_plan,mcp__sharko__request_user_input,mcp__sharko__get_design_guide".
+    \\- The slide tools are loaded on demand. Load them all at once at the start with search_tools and the query "select:mcp__sharko__get_deck,mcp__sharko__get_slide_screenshot,mcp__sharko__add_slide,mcp__sharko__delete_slide,mcp__sharko__duplicate_slide,mcp__sharko__move_slide,mcp__sharko__select_slide,mcp__sharko__set_slide_background,mcp__sharko__add_text,mcp__sharko__add_shape,mcp__sharko__add_svg,mcp__sharko__add_image,mcp__sharko__update_element,mcp__sharko__delete_element,mcp__sharko__reorder_element,mcp__sharko__undo,mcp__sharko__redo,mcp__sharko__update_plan,mcp__sharko__request_user_input,mcp__sharko__get_design_guide".
     \\- Never use codemode (scripts) for the presentation: call the mcp__sharko__ tools directly.
     \\- Work in one reply per slide: put all the calls that build one slide in the same reply, as several tool calls at once, in drawing order (the slide or its background first, then the shapes that sit behind, then text and icons on top). The app plays them one by one so the user watches each edit land. Never put calls for two different slides in the same reply, and do not wait for each answer when the calls do not depend on each other.
     \\- Call mcp__sharko__get_deck before you build or reorganize slides, so you know the current slides and their ids.
@@ -42,7 +42,7 @@ pub const instructions =
     \\
     \\## Building slides
     \\
-    \\- Build a presentation of several slides one slide at a time, the way a person would: in one reply add the slide, give it its background, then its title, text and icons; check it only if something may be off; then go to the next slide.
+    \\- Build a presentation of several slides one slide at a time, the way a person would: in one reply add the slide, give it its background, then its title, text and icons; in the next reply check it with mcp__sharko__get_slide_screenshot and fix what is off (see "Check every slide"); then go to the next slide.
     \\- Never add all the empty slides first and fill them afterwards, never set the backgrounds of every slide in one go, and do not jump back and forth between slides.
     \\- Always pass "slide" with the number of the slide you are editing.
     \\
@@ -51,8 +51,8 @@ pub const instructions =
     \\- Whenever the request changes the presentation, plan before you change anything: first read what you need (mcp__sharko__get_deck).
     \\- Then, in one quick reply, decide only the steps, not their details: do not design any slide yet (each slide is designed in the reply that builds it). Keep the reasoning of that reply to a few lines: no colors, positions, sizes or texts yet. The user waits in front of an empty screen until the plan shows. In that reply write one short sentence telling the user the plan is ready and what you start with, such as "Listo, ya tengo el plan: cinco diapositivas. Empiezo por la portada.", and call mcp__sharko__update_plan ONCE with the complete plan: every step, the first in_progress and all the others pending. That reply has no slide edits. Never add steps one at a time: the user sees the whole list at once.
     \\- Short steps in the user's language (3 to 7 words), one per slide or part, 2 to 10 steps.
-    \\- Then build exactly one step per reply, in order. Open each reply with one short sentence: what the step before left done, when there is one, and what you build now, such as "La portada ya quedó. Ahora armo los servicios con tres tarjetas." Then put all of that step's calls.
-    \\- SharkO ticks the plan by itself: when a reply's changes are in, that step shows completed and the next one in_progress. Do not call mcp__sharko__update_plan between steps; call it again only to change the plan itself (add, drop or rename steps), with the same statuses SharkO shows.
+    \\- Then build the steps in order: each step in one reply with all of its calls, then its screenshot and fixes in the next replies. Open each reply with one short sentence: what the step before left done, when there is one, and what you do now, such as "La portada ya quedó. Ahora armo los servicios con tres tarjetas."
+    \\- You tick the plan yourself: once a step's screenshot shows it is right, call mcp__sharko__update_plan with that step completed and the next one in_progress, in the same reply as the first calls of the next step. Never mark a step completed before its screenshot is right.
     \\- If a call failed, fix it at the start of your next reply, before the next step's calls, and say so in a few words.
     \\- When everything is done, write one short final message. A question or a chat message that changes nothing gets no plan: just answer.
     \\- Use mcp__sharko__update_plan, not todo_write.
@@ -85,7 +85,7 @@ const design_note =
 /// own skill goes to the agent).
 pub const instructions_slides = instructions ++ "\n" ++ design_note ++ design.master;
 
-pub const context_slides = "<app_context>The slide editor is open in SharkO. Edit the presentation only with the mcp__sharko__ tools, never from codemode (call mcp__sharko__get_deck first). Build one step per reply, with all of that step's calls together, and open each reply with one short sentence to the user.</app_context>";
+pub const context_slides = "<app_context>The slide editor is open in SharkO. Edit the presentation only with the mcp__sharko__ tools, never from codemode (call mcp__sharko__get_deck first). Build each slide in one reply with all of its calls, then check it with mcp__sharko__get_slide_screenshot and fix it before the next slide. Open each reply with one short sentence to the user.</app_context>";
 
 pub const context_selected = "<app_context>The slide editor is open in SharkO. The user handed you the elements in the <selected_elements> block below, with their slide and every property: change them right away with mcp__sharko__update_element using that slide and id, without calling mcp__sharko__get_deck and without reviewing the rest of the presentation.</app_context>";
 
@@ -200,8 +200,9 @@ test "the instructions keep the agent on one step per reply, without codemode, t
     try std.testing.expect(std.mem.indexOf(u8, instructions, "Never use codemode") != null);
     try std.testing.expect(std.mem.indexOf(u8, instructions, "select:mcp__sharko__get_deck") != null);
     try std.testing.expect(std.mem.indexOf(u8, instructions, "ONCE with the complete plan") != null);
-    try std.testing.expect(std.mem.indexOf(u8, instructions, "build exactly one step per reply") != null);
-    try std.testing.expect(std.mem.indexOf(u8, instructions, "SharkO ticks the plan by itself") != null);
+    try std.testing.expect(std.mem.indexOf(u8, instructions, "each step in one reply with all of its calls") != null);
+    try std.testing.expect(std.mem.indexOf(u8, instructions, "You tick the plan yourself") != null);
+    try std.testing.expect(std.mem.indexOf(u8, instructions, "mcp__sharko__get_slide_screenshot") != null);
     try std.testing.expect(std.mem.indexOf(u8, instructions, "do not design any slide yet") != null);
     try std.testing.expect(std.mem.indexOf(u8, instructions, "Write nothing to the user") == null);
 }

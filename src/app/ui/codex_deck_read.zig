@@ -67,7 +67,7 @@ pub fn writeElement(out: *List, a: std.mem.Allocator, e: *const model.Element) !
             try wire.writeJsonString(out, a, clip(t.str(), max_text));
             try out.appendSlice(a, ",\"font\":");
             try wire.writeJsonString(out, a, st.font.slice());
-            try w.print(",\"size\":{d},\"bold\":{},\"italic\":{},\"underline\":{},\"align\":\"{s}\",\"color\":", .{ rounded(st.size), st.bold, st.italic, st.underline, @tagName(t.@"align") });
+            try w.print(",\"size\":{d},\"bold\":{},\"italic\":{},\"underline\":{},\"align\":\"{s}\",\"anchor\":\"{s}\",\"line_height\":{d},\"color\":", .{ rounded(st.size), st.bold, st.italic, st.underline, @tagName(t.@"align"), @tagName(t.anchor), rounded(t.line_height * 100) / 100 });
             try writeColor(out, a, st.color);
         },
         .shape => |k| try w.print(",\"shape\":\"{s}\"", .{@tagName(k)}),
@@ -104,7 +104,7 @@ fn writeSlide(out: *List, a: std.mem.Allocator, deck: *const model.Deck, index: 
 pub fn writeDeck(out: *List, a: std.mem.Allocator, deck: *const model.Deck, current: usize, only: ?usize) !void {
     try out.appendSlice(a, ",\"title\":");
     try wire.writeJsonString(out, a, deck.title.items);
-    try out.writer(a).print(",\"canvas\":{{\"w\":{d},\"h\":{d}}},\"current_slide\":{d},\"slide_count\":{d},\"slides\":[", .{ deck.canvas_w, deck.canvas_h, current + 1, deck.slides.items.len });
+    try out.writer(a).print(",\"canvas\":{{\"w\":{d},\"h\":{d},\"origin\":\"top-left\",\"x\":\"0 at the left edge to {d} at the right edge\",\"y\":\"0 at the top edge to {d} at the bottom edge\",\"center\":[{d},{d}]}},\"current_slide\":{d},\"slide_count\":{d},\"slides\":[", .{ deck.canvas_w, deck.canvas_h, deck.canvas_w, deck.canvas_h, deck.canvas_w / 2, deck.canvas_h / 2, current + 1, deck.slides.items.len });
     const first = only orelse 0;
     const last = if (only) |i| i + 1 else deck.slides.items.len;
     for (first..last) |i| {

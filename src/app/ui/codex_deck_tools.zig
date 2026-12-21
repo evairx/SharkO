@@ -7,6 +7,7 @@ const wire = @import("../codex/wire.zig");
 const exec = @import("codex_deck_exec.zig");
 const slides = @import("codex_deck_slides.zig");
 const elements = @import("codex_deck_elements.zig");
+const view = @import("codex_deck_view.zig");
 
 pub const Exec = exec.Exec;
 pub const Hooks = exec.Hooks;
@@ -19,6 +20,7 @@ const Entry = struct { name: []const u8, run: Handler };
 
 const table = [_]Entry{
     .{ .name = "get_deck", .run = slides.getDeck },
+    .{ .name = tools.screenshot_tool, .run = view.screenshot },
     .{ .name = "add_slide", .run = slides.addSlide },
     .{ .name = "delete_slide", .run = slides.deleteSlide },
     .{ .name = "duplicate_slide", .run = slides.duplicateSlide },

@@ -32,7 +32,21 @@ pub const Hooks = struct {
     redo: *const fn (?*anyopaque) bool = noStep,
     /// An element the assistant just added: the editor fades it in.
     appeared: *const fn (?*anyopaque, u32) void = noAppear,
+    /// A PNG of one slide (0-based) as the editor draws it; null when it
+    /// cannot be made.
+    snapshot: *const fn (?*anyopaque, std.mem.Allocator, usize) ?[]u8 = noSnapshot,
+    /// Appends the Windows font families as JSON strings separated by
+    /// commas; false while Windows' fonts are still being read.
+    write_fonts: *const fn (?*anyopaque, std.mem.Allocator, *std.ArrayListUnmanaged(u8)) error{OutOfMemory}!bool = noFonts,
 };
+
+fn noSnapshot(_: ?*anyopaque, _: std.mem.Allocator, _: usize) ?[]u8 {
+    return null;
+}
+
+fn noFonts(_: ?*anyopaque, _: std.mem.Allocator, _: *std.ArrayListUnmanaged(u8)) error{OutOfMemory}!bool {
+    return true;
+}
 
 fn noStep(_: ?*anyopaque) bool {
     return false;

@@ -7,6 +7,7 @@ pub const attach = @import("codex/attach.zig");
 pub const vault = @import("codex/vault.zig");
 pub const tools = @import("codex/tools.zig");
 pub const bridge = @import("codex/bridge.zig");
+pub const shot = @import("codex/shot.zig");
 pub const prompt = @import("codex/prompt.zig");
 pub const ask = @import("ask.zig");
 const login = @import("codex/login.zig");
@@ -579,6 +580,7 @@ test {
     _ = vault;
     _ = tools;
     _ = bridge;
+    _ = shot;
     _ = prompt;
     _ = ask;
     _ = @import("codex/loopback.zig");

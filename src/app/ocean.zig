@@ -485,6 +485,7 @@ test {
     _ = @import("ui/codex_deck_args.zig");
     _ = @import("ui/codex_deck_read.zig");
     _ = @import("ui/codex_deck_tools.zig");
+    _ = @import("ui/codex_deck_view.zig");
     _ = @import("ui/codex_deck_host.zig");
     _ = @import("ui/chat_log.zig");
     _ = @import("ui/chat_icons.zig");

@@ -121,7 +121,7 @@ const base_text =
     \\
     \\## Validating your work
     \\
-    \\After a series of edits, call get_deck to check the result when it matters (positions, sizes, overlaps, text that grew taller than expected), and fix what is off before you finish. Do not re-read the deck after every single edit: a tool that fails tells you so.
+    \\After you build or change a slide, call get_slide_screenshot for it and look at the picture: it is exactly what the user sees. Fix what is off (text cut or colliding, weak contrast, uneven spacing, elements off the slide) and take a new screenshot until the slide is right, before you move to the next slide or finish; then mark that step completed with update_plan. Use get_deck for ids, exact positions and the fonts you can use. Do not re-read the deck after every single edit: a tool that fails tells you so.
     \\
     \\## Ambition vs. precision
     \\

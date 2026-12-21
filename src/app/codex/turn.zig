@@ -178,7 +178,7 @@ fn commitOutputs(self: *codex.Codex, collector: *Collector, results: []const []c
             const c = collector.calls.items[o.call];
             try appendTool(self, .tool_call, c.arguments, c.call_id, c.name);
             const r: []const u8 = if (o.call < results.len) results[o.call] else "{\"ok\":false,\"error\":\"not run\"}";
-            try appendTool(self, .tool_output, r, c.call_id, "");
+            try appendOutput(self, r, c.call_id);
         },
     };
 }
@@ -210,6 +210,34 @@ fn appendTool(self: *codex.Codex, role: wire.Role, text: []const u8, call_id: []
     errdefer a.free(name_copy);
     self.history.append(a, .{ .role = role, .text = text_copy, .call_id = id_copy, .name = name_copy }) catch return error.OutOfMemory;
     self.chars_since_usage += text.len + name.len;
+}
+
+/// How many slide screenshots keep their picture in the history Codex gets.
+const screenshots_kept = 2;
+
+/// A tool's result in the history; a slide screenshot's PNG goes as an
+/// image of the output, and older screenshots drop theirs.
+fn appendOutput(self: *codex.Codex, result: []const u8, call_id: []const u8) Failure!void {
+    const got = (codex.shot.output(self.a, result) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => null,
+    }) orelse return appendTool(self, .tool_output, result, call_id, "");
+    var parts_owned = true;
+    defer if (parts_owned) {
+        for (got.parts) |part| self.a.free(part.data);
+        self.a.free(got.parts);
+    };
+    errdefer self.a.free(got.text);
+    const id_copy = self.a.dupe(u8, call_id) catch return error.OutOfMemory;
+    errdefer self.a.free(id_copy);
+    const name_copy = self.a.dupe(u8, "") catch return error.OutOfMemory;
+    self.history.append(self.a, .{ .role = .tool_output, .text = got.text, .parts = got.parts, .call_id = id_copy, .name = name_copy }) catch {
+        self.a.free(name_copy);
+        return error.OutOfMemory;
+    };
+    parts_owned = false;
+    self.chars_since_usage += got.text.len + compact.image_chars;
+    codex.shot.dropOld(self.a, self.history.items, screenshots_kept);
 }
 
 fn resultOk(result: []const u8) bool {
