@@ -13,6 +13,12 @@ pub const ImageAsset = struct {
     h: f32,
 };
 
+/// How a generated picture becomes a layer: `subject` loses the flat
+/// backdrop around it and its empty margins; `effect` (particles, light,
+/// haze or ink painted on black or white) keeps its whole size and turns its
+/// backdrop's shades into transparency.
+pub const Cut = enum { subject, effect };
+
 pub const Hooks = struct {
     ctx: ?*anyopaque,
     record: *const fn (?*anyopaque) void,
@@ -38,10 +44,9 @@ pub const Hooks = struct {
     /// Appends the Windows font families as JSON strings separated by
     /// commas; false while Windows' fonts are still being read.
     write_fonts: *const fn (?*anyopaque, std.mem.Allocator, *std.ArrayListUnmanaged(u8)) error{OutOfMemory}!bool = noFonts,
-    /// A generated picture with its flat backdrop made transparent and its
-    /// empty margins cropped, as PNG bytes owned by the allocator; null
-    /// keeps the picture as it is.
-    cut_out: *const fn (?*anyopaque, std.mem.Allocator, []const u8) ?[]u8 = noCutOut,
+    /// A generated picture made into a transparent layer (see `Cut`), as
+    /// PNG bytes owned by the allocator; null keeps the picture as it is.
+    cut_out: *const fn (?*anyopaque, std.mem.Allocator, []const u8, Cut) ?[]u8 = noCutOut,
 };
 
 fn noSnapshot(_: ?*anyopaque, _: std.mem.Allocator, _: usize) ?[]u8 {
@@ -58,7 +63,7 @@ fn noStep(_: ?*anyopaque) bool {
 
 fn noAppear(_: ?*anyopaque, _: u32) void {}
 
-fn noCutOut(_: ?*anyopaque, _: std.mem.Allocator, _: []const u8) ?[]u8 {
+fn noCutOut(_: ?*anyopaque, _: std.mem.Allocator, _: []const u8, _: Cut) ?[]u8 {
     return null;
 }
 

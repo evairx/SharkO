@@ -51,28 +51,45 @@ pub const instructions =
     \\- Reply in plain text, in two or three sentences, saying what you changed. No code, JSON or tool names.
 ;
 
-/// Pictures for slides come from Antigravity's own image tool, one picture
-/// per element, so every layer stays its own selectable element (developer,
-/// 2026-12-21). SharkO cuts each generated picture out of its flat backdrop
-/// (`ui/picture_cutout.zig`), so the layers blend into the slide; an SVG
-/// drawing is the fallback.
+/// Pictures for slides come from Antigravity's own image tool, in layers
+/// (developer, 2026-12-21): full-slide effect layers painted on black or
+/// white (`ui/picture_layer.zig` unmultiplies them) and one picture per
+/// subject on a flat backdrop (`ui/picture_cutout.zig` cuts it out), every
+/// one its own selectable element; an SVG drawing is the fallback.
 pub const pictures =
     \\## Pictures in layers (generate_image)
     \\
     \\This section replaces the skill's rule that pictures come only from files the user attached (you can make them) and wins over anything in the skill about background gradients or background pictures.
     \\
-    \\Build every slide in layers, like a designer's file: the user must be able to select, move, resize and delete every piece on its own, and the PowerPoint export keeps every piece editable. A slide that is one big picture is wrong.
+    \\Build every slide in layers, like a designer's file: the user must be able to select, move, resize and delete every piece on its own, and the PowerPoint export keeps every piece editable. A slide that is one big picture is wrong, but a slide may look as rich as one: the beauty of a full illustrated background (light, glow, particles, haze) comes from stacked layers.
     \\
-    \\- The background is one solid color and nothing else: mcp_sharko_set_slide_background {"slide": n, "color": "#RRGGBB"}. Never a picture, never a gradient, never a full-slide picture or rectangle. Choose that color first.
-    \\- Never generate a whole scene in one picture. Generate each element as its own picture, with its own generate_image call: for an ocean cover, the shark, the diver, the school of fish, the coral on the left and the coral on the right are five pictures. There is no limit: one picture per element.
-    \\- SharkO cuts every generated picture out by itself: it makes the flat color around the subject transparent, softens the edge and crops the empty margins, so the subject sits on the slide like a sticker with no box around it. For that cut to be clean, the backdrop must be one flat color that appears nowhere in the subject. Use the slide's background color when the subject has nothing close to it; otherwise pick a backdrop far from every color of the subject: pure white #FFFFFF for dark or saturated subjects, pure black #000000 for light ones, flat magenta #FF00FF when the subject has both.
-    \\- Each Prompt (in English) asks for one isolated subject, whole and uncropped, centered with wide empty margin around it, on a perfectly flat solid backdrop written as its hex and its name ("on a perfectly flat solid pure white #FFFFFF background"), with no gradient, no vignette, no floor, no cast shadow, no reflection, no texture, no frame and no other objects. Use the same style words in every prompt of the deck ("soft watercolor illustration", "editorial 3D render", "studio photo") so the layers match. Never ask for text, letters, logos or watermarks. ImageName: short snake_case, such as shark_hero or coral_left.
-    \\- generate_image saves the picture as a file and tells you its path only when it finishes, so a slide with pictures takes two replies: first one reply with all of that slide's generate_image calls together, then, once every path is back, the reply that builds the slide with all of its calls. This is the one exception to one reply per slide.
-    \\- Place each picture with mcp_sharko_add_image {"slide": n, "path": "<that exact path>", "x": ..., "y": ..., "w": ...}, giving w only, so it keeps its proportions. The reply gives the picture's real size after the cut (w and h): use it to line up the next layers. Pass "remove_background": false only for a picture that must keep its own backdrop, such as a framed photo.
-    \\- Depth: the call order is the stacking order, back to front. First the far layers (smaller, higher on the slide, then mcp_sharko_update_element with "opacity" 0.5 to 0.8), then the middle layers, then the hero subject, large and in front, then text and icons on top. Sizes, overlap and opacity tell the distance; cut-out pictures may overlap each other freely and run past the slide's edges for a full-bleed feel.
-    \\- When the reply of mcp_sharko_add_image says "background_removed": false, that picture kept its backdrop box: do not lay it across another subject; generate it again on a flatter backdrop of a color the subject does not use, or delete it and draw that element natively. The slide's screenshot shows how each cut came out: a visible box, a halo or a missing part of the subject means the same fix.
-    \\- Text sits on the plain background color, in calm space kept free of pictures, never on top of a picture.
-    \\- Keep icons, charts, diagrams and decorative shapes native; what must glow or float across the pictures (bubbles, light rays, sparkles, particles) is native too: mcp_sharko_add_svg or shapes.
+    \\The stack of a slide, back to front:
+    \\
+    \\1. Background: one solid color and nothing else, mcp_sharko_set_slide_background {"slide": n, "color": "#RRGGBB"}. Never a picture, never a gradient, never a full-slide rectangle. Choose it first: usually the deepest tone of the palette.
+    \\2. Effect layers, one to three, each a full-slide picture: the atmosphere that a background picture would have had. Split it by depth, such as far soft bokeh and haze, then light rays or a glow, then near sharp particles or sparkles. Each is its own generate_image call and its own layer.
+    \\3. Subject layers: each element (a shark, a diver, a coral, a product) its own picture, far ones first, the hero last. Never a whole scene in one picture: for an ocean cover, the shark, the diver, the school of fish and the two corals are five pictures. There is no limit.
+    \\4. Text, icons and charts on top, native.
+    \\
+    \\Effect layers:
+    \\
+    \\- Light effects (glow, light rays, particles, bokeh, sparkles, stars, mist of light) are painted on pure black: SharkO turns the black transparent and keeps every shade of the fade, so the layer glows over the slide like the original. Dark effects for a light slide (ink, smoke, shadows, dust) are painted on pure white, which SharkO turns transparent the same way. Never anything else on an effect layer: no subject, no ground, no scene.
+    \\- Each Prompt (in English) names only the effect, its colors from the palette and where it sits in the frame, then "full-frame 16:9 composition on a pure black #000000 background, nothing else" (or "pure white #FFFFFF" for dark effects), with no text and no objects. Ask for a 16:9 aspect ratio when the tool offers one.
+    \\- Place it with mcp_sharko_add_image {"slide": n, "path": "<that exact path>", "layer": "effect"} and no x, y, w or h: it covers the whole slide. Its stacking order is its call order, right after the background. Tune its strength with mcp_sharko_update_element "opacity" (0.4 to 1); keep it calm where text will sit.
+    \\
+    \\Subject layers:
+    \\
+    \\- SharkO cuts every subject out by itself: it makes the flat color around the subject transparent, softens the edge and crops the empty margins, so it sits on the slide like a sticker with no box. The backdrop must be one flat color that appears nowhere in the subject: the slide's background color when the subject has nothing close to it, else pure white #FFFFFF for dark or saturated subjects, pure black #000000 for light ones, flat magenta #FF00FF when it has both.
+    \\- Each Prompt (in English) asks for one isolated subject, whole and uncropped, centered with wide empty margin around it, on a perfectly flat solid backdrop written as its hex and its name ("on a perfectly flat solid pure white #FFFFFF background"), with no gradient, no vignette, no floor, no cast shadow, no reflection, no texture, no frame and no other objects.
+    \\- Place it with mcp_sharko_add_image {"slide": n, "path": "<that exact path>", "x": ..., "y": ..., "w": ...}, giving w only, so it keeps its proportions. The reply gives its real size after the cut (w and h): use it to line up the next layers. "layer": "whole" keeps a picture as it is, backdrop included, such as a framed photo.
+    \\- Depth: far subjects smaller and higher, then mcp_sharko_update_element "opacity" 0.5 to 0.8; the hero large and in front. Cut-out subjects may overlap each other and run past the slide's edges.
+    \\
+    \\For every picture:
+    \\
+    \\- Use the same style words in every prompt of the deck ("soft watercolor illustration", "editorial 3D render", "cinematic digital art") so the layers match. Never ask for text, letters, logos or watermarks. ImageName: short snake_case, such as glow_far, particles_near or shark_hero.
+    \\- generate_image saves the picture as a file and tells you its path only when it finishes, so a slide with pictures takes two replies: first one reply with all of that slide's generate_image calls together (effects and subjects), then, once every path is back, the reply that builds the slide with all of its calls in stacking order. This is the one exception to one reply per slide.
+    \\- When the reply of mcp_sharko_add_image says "background_removed": false, the picture kept its backdrop: delete it and generate it again on a flatter, purer backdrop, or draw that element natively. The slide's screenshot shows how each layer came out: a visible box, a halo, a missing part or a gray veil over the slide means the same fix.
+    \\- Text sits in calm space, never on top of a subject; over effect layers it needs strong contrast.
+    \\- Keep icons, charts, diagrams and decorative shapes native.
     \\- Only pictures that generate_image made in this conversation, or pictures the user attached, can be placed, and a generated picture is never a background; any other use is refused.
     \\- If generate_image fails or is not available, draw that element as an SVG illustration with mcp_sharko_add_svg (guide "decoration") and go on; never leave an empty frame.
     \\
@@ -90,7 +107,7 @@ const design_note =
 /// pictures section.
 pub const instructions_slides = instructions ++ "\n" ++ design_note ++ design.master ++ "\n\n" ++ pictures;
 
-pub const context_slides = "<app_context>The slide editor is open in SharkO. Edit the presentation only with the mcp_sharko_ tools (call mcp_sharko_get_deck first). Backgrounds are one solid color; make pictures with generate_image, one picture per element on a flat backdrop (SharkO cuts it out), in layers. Build each slide with all of its calls together, then check it with mcp_sharko_get_slide_screenshot and fix it before the next slide. Open each reply with one short sentence to the user.</app_context>";
+pub const context_slides = "<app_context>The slide editor is open in SharkO. Edit the presentation only with the mcp_sharko_ tools (call mcp_sharko_get_deck first). Backgrounds are one solid color; make pictures with generate_image, in layers: full-slide effect layers (particles, light) on pure black, then one picture per subject on a flat backdrop (SharkO makes both transparent). Build each slide with all of its calls together, then check it with mcp_sharko_get_slide_screenshot and fix it before the next slide. Open each reply with one short sentence to the user.</app_context>";
 
 pub const context_selected = "<app_context>The slide editor is open in SharkO. The user handed you the elements in the <selected_elements> block below, with their slide and every property: change them right away with mcp_sharko_update_element using that slide and id, without calling mcp_sharko_get_deck.</app_context>";
 

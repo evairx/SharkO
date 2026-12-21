@@ -166,7 +166,7 @@ pub fn addImage(ex: *Exec, args: *Args) Fail!void {
     const want_x = try args.num("x");
     const want_y = try args.num("y");
     const locked = (try args.flag("locked")) orelse false;
-    const remove_background = (try args.flag("remove_background")) orelse true;
+    const layer = try layerOf(ex, try args.str("layer"));
     const bytes = blk: {
         if (path) |p| {
             if (!ex.isAttached(p)) return ex.fail("only pictures the user attached or your image tool made in this chat can be used, not {s}", .{p});
@@ -177,7 +177,11 @@ pub fn addImage(ex: *Exec, args: *Args) Fail!void {
     };
     defer ex.a.free(bytes);
     const generated = if (path) |p| ex.isGenerated(p) and !ex.isUserAttached(p) else false;
-    const cut = if (generated and remove_background) ex.hooks.cut_out(ex.hooks.ctx, ex.a, bytes) else null;
+    const cut = if (!generated) null else switch (layer) {
+        .subject => ex.hooks.cut_out(ex.hooks.ctx, ex.a, bytes, .subject),
+        .effect => ex.hooks.cut_out(ex.hooks.ctx, ex.a, bytes, .effect),
+        .whole => null,
+    };
     defer if (cut) |c| ex.a.free(c);
     const asset = ex.hooks.put_image(ex.hooks.ctx, cut orelse bytes) orelse return ex.fail("the image was not added: use a PNG, JPEG, GIF or BMP file", .{});
     const sl = try ex.slideAt(args);
@@ -192,13 +196,27 @@ pub fn addImage(ex: *Exec, args: *Args) Fail!void {
         e.h = @max(hv, 1);
         e.w = if (ratio > 0) e.h / ratio else e.h;
     }
+    if (layer == .effect and want_w == null and want_h == null) {
+        e.w = ex.deck.canvas_w;
+        e.h = ex.deck.canvas_h;
+    }
     e.x = want_x orelse (ex.deck.canvas_w - e.w) / 2;
     e.y = want_y orelse (ex.deck.canvas_h - e.h) / 2;
     e.locked = locked;
     ex.hooks.select(ex.hooks.ctx, id);
     ex.hooks.appeared(ex.hooks.ctx, id);
     try report(ex, e);
-    if (generated) try ex.out.writer(ex.a).print(",\"background_removed\":{}", .{cut != null});
+    if (generated) try ex.out.writer(ex.a).print(",\"layer\":\"{s}\",\"background_removed\":{}", .{ @tagName(layer), cut != null });
+}
+
+const Layer = enum { subject, effect, whole };
+
+fn layerOf(ex: *Exec, text: ?[]const u8) Fail!Layer {
+    const t = text orelse return .subject;
+    inline for (@typeInfo(Layer).@"enum".fields) |f| {
+        if (std.ascii.eqlIgnoreCase(t, f.name)) return @enumFromInt(f.value);
+    }
+    return ex.fail("layer must be \"subject\", \"effect\" or \"whole\", not {s}", .{t});
 }
 
 pub fn updateElement(ex: *Exec, args: *Args) Fail!void {
@@ -315,6 +333,7 @@ pub fn reorderElement(ex: *Exec, args: *Args) Fail!void {
 
 const Picture = struct {
     cuts: usize = 0,
+    last: exec.Cut = .subject,
     placed: usize = 0,
     current: usize = 0,
 
@@ -344,8 +363,10 @@ const Picture = struct {
         return .{ .name = model.AssetName.of("img-test.png"), .w = 300, .h = 150 };
     }
 
-    fn cutOut(ctx: ?*anyopaque, a: std.mem.Allocator, _: []const u8) ?[]u8 {
-        of(ctx).cuts += 1;
+    fn cutOut(ctx: ?*anyopaque, a: std.mem.Allocator, _: []const u8, how: exec.Cut) ?[]u8 {
+        const p = of(ctx);
+        p.cuts += 1;
+        p.last = how;
         return a.dupe(u8, "cut png") catch null;
     }
 
@@ -366,7 +387,7 @@ const Picture = struct {
     }
 };
 
-test "a generated picture loses its backdrop unless asked, an attached one never does" {
+test "a generated picture becomes a cut-out subject or a full-slide effect layer, an attached one stays whole" {
     const tools = @import("codex_deck_tools.zig");
     const a = std.testing.allocator;
     var deck = model.Deck.init(a);
@@ -384,7 +405,7 @@ test "a generated picture loses its backdrop unless asked, an attached one never
     try std.testing.expectEqual(@as(usize, 1), pic.cuts);
     try std.testing.expectEqual("cut png".len, pic.placed);
 
-    const whole = try tools.run(&ex, "add_image", "{\"path\":\"C:\\\\brain\\\\abc\\\\scene.png\",\"remove_background\":false}");
+    const whole = try tools.run(&ex, "add_image", "{\"path\":\"C:\\\\brain\\\\abc\\\\scene.png\",\"layer\":\"whole\"}");
     defer a.free(whole);
     try std.testing.expect(std.mem.indexOf(u8, whole, "\"background_removed\":false") != null);
     try std.testing.expectEqual(@as(usize, 1), pic.cuts);
@@ -393,5 +414,20 @@ test "a generated picture loses its backdrop unless asked, an attached one never
     defer a.free(own);
     try std.testing.expect(std.mem.indexOf(u8, own, "background_removed") == null);
     try std.testing.expectEqual(@as(usize, 1), pic.cuts);
-    try std.testing.expectEqual(@as(usize, 3), deck.slides.items[0].elements.items.len);
+
+    const glow = try tools.run(&ex, "add_image", "{\"path\":\"C:\\\\brain\\\\abc\\\\particles.jpg\",\"layer\":\"effect\"}");
+    defer a.free(glow);
+    try std.testing.expect(std.mem.indexOf(u8, glow, "\"layer\":\"effect\",\"background_removed\":true") != null);
+    try std.testing.expectEqual(@as(usize, 2), pic.cuts);
+    try std.testing.expectEqual(exec.Cut.effect, pic.last);
+    const full = deck.slides.items[0].elements.items[3];
+    try std.testing.expectEqual(@as(f32, 0), full.x);
+    try std.testing.expectEqual(@as(f32, 0), full.y);
+    try std.testing.expectEqual(deck.canvas_w, full.w);
+    try std.testing.expectEqual(deck.canvas_h, full.h);
+
+    const wrong = try tools.run(&ex, "add_image", "{\"path\":\"C:\\\\brain\\\\abc\\\\x.jpg\",\"layer\":\"fondo\"}");
+    defer a.free(wrong);
+    try std.testing.expect(std.mem.indexOf(u8, wrong, "\"ok\":false") != null);
+    try std.testing.expectEqual(@as(usize, 4), deck.slides.items[0].elements.items.len);
 }

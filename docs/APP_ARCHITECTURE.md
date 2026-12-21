@@ -425,7 +425,7 @@ src/app/
                       and `codex_chat.pump` as Codex's
     codex_deck_host.zig, codex_deck_tools.zig, codex_deck_exec.zig, codex_deck_slides.zig,
     codex_deck_elements.zig, codex_deck_read.zig, codex_deck_args.zig, codex_deck_view.zig,
-    picture_cutout.zig
+    picture_cutout.zig, picture_layer.zig
                       Codex's hands on the slide editor. host binds the tool executor to
                       `SlidesState` (undo record, repaint through `changed()`, text refit,
                       selection, image store, slide screenshot, Windows font list, picture
@@ -434,7 +434,8 @@ src/app/
                       bodies; read writes `get_deck`; view answers `get_slide_screenshot` and
                       writes get_deck's fonts; args types the JSON arguments and parses colors;
                       picture_cutout makes the flat backdrop of a generated picture transparent
-                      (see "Cut-out pictures")
+                      and picture_layer turns a full-slide effect into a transparent layer (see
+                      "Cut-out pictures" and "Effect layers")
     codex_live.zig    The turn being run: copies the engine's steps (new ones and changed ones, by
                       revision) into the message, resets the open text when the engine sealed it
                       as a note (`reply_gen`), shows the status row while nothing is being
@@ -953,13 +954,14 @@ never calls Google's APIs and never changes or reads the CLI's code. `agy.zig` (
   `plan` entries become the chat's plan. The model ticks its own
   plan with `update_plan` once a slide's screenshot is right.
 - **Pictures in layers** (developer, 2026-12-21). Every slide is built in layers so each piece stays
-  its own selectable element: the background is one solid color, never a picture or a gradient,
-  and each element (a shark, a diver, a coral...) is its own generated picture on a flat backdrop,
-  placed back to front with smaller, fainter far layers (`agy/prompt.pictures`, placed after the
-  design skill so it wins over it). The backdrop is the slide's color when the subject has nothing
-  close to it, else pure white, pure black or magenta, whichever the subject does not use. A slide
-  with pictures takes two replies: the `generate_image` calls first, then the slide's calls with
-  the paths they returned. `set_slide_background` refuses a generated picture.
+  its own selectable element (`agy/prompt.pictures`, placed after the design skill so it wins over
+  it). Back to front: the background, one solid color, never a picture or a gradient; one to three
+  full-slide effect layers (far bokeh and haze, light rays or glow, near particles), each its own
+  picture painted on pure black (light effects) or pure white (dark effects) and placed with
+  `"layer": "effect"`, which covers the slide; then each subject (a shark, a diver, a coral...)
+  as its own picture on a flat backdrop the subject does not use; then native text and icons. A
+  slide with pictures takes two replies: the `generate_image` calls first, then the slide's calls
+  with the paths they returned. `set_slide_background` refuses a generated picture.
   The model makes pictures with Antigravity's own
   `generate_image` (Nano Banana), which saves a JPEG in the CLI's
   `%USERPROFILE%\.gemini\antigravity-cli\brain\<conversation>\`. Each session SharkO uses adds that
@@ -978,8 +980,16 @@ never calls Google's APIs and never changes or reads the CLI's code. `agy.zig` (
   alpha, and every partly transparent pixel loses the backdrop's tint (unmixing), so no pale or
   dark halo stays. The empty margins are cropped and the result is stored as PNG. It changes
   nothing (and stores the original) when the picture has no flat backdrop, would lose under 1 %
-  or all of it. The reply adds `background_removed`; `"remove_background": false` keeps a picture
-  whole. Pictures the user attached are never cut.
+  or all of it. The reply adds `layer` and `background_removed`; `"layer": "whole"` keeps a
+  picture as it is. Pictures the user attached are never changed.
+- **Effect layers** (developer, 2026-12-21). `"layer": "effect"` (`Cut.effect`,
+  `ui/picture_layer.zig`) turns a full-slide effect painted on black or white into a transparent
+  layer without cutting it: the backdrop is black when the border's mean gray is at most 48,
+  white when it is at least 207, else nothing changes. Each pixel gets the least alpha that, over
+  that backdrop, gives back its color (unmultiplying: for black, alpha is the brightest channel
+  and the color is divided by it), less a noise floor of 10 for the JPEG's noise, so glows and
+  haze keep every shade of their fade. The picture keeps its size, and without x, y, w and h it
+  is placed over the whole slide (fit cover).
 - **Dev console.** Every line to and from `agy acp` and its stderr, with the time since the turn
   started, and the model and effort the turn asked for.
 

@@ -13,6 +13,7 @@ const files = @import("slides/shell/files.zig");
 const snapshot_mod = @import("slides/shell/snapshot.zig");
 const slides_state = @import("slides/state.zig");
 const cutout = @import("picture_cutout.zig");
+const picture_layer = @import("picture_layer.zig");
 
 const AppState = app_state.AppState;
 const SlidesState = slides_state.SlidesState;
@@ -73,12 +74,16 @@ fn putImage(ctx: ?*anyopaque, bytes: []const u8) ?tools.ImageAsset {
     return .{ .name = model.AssetName.of(name), .w = @floatFromInt(size[0]), .h = @floatFromInt(size[1]) };
 }
 
-fn cutOut(_: ?*anyopaque, a: std.mem.Allocator, bytes: []const u8) ?[]u8 {
+fn cutOut(_: ?*anyopaque, a: std.mem.Allocator, bytes: []const u8, how: tools.Cut) ?[]u8 {
     const bmp = motor.media.decodeRasterFit(a, bytes, cutout.max_side) catch return null;
     defer a.free(bmp.bgra);
     if (bmp.w <= 0 or bmp.h <= 0) return null;
     cutout.fromPremultipliedBgra(bmp.bgra);
     const img = cutout.Image{ .w = @intCast(bmp.w), .h = @intCast(bmp.h), .rgba = bmp.bgra };
+    if (how == .effect) {
+        _ = picture_layer.effect(img) orelse return null;
+        return pptx.raster.encodePng(a, img.rgba, img.w, img.h) catch null;
+    }
     const box = (cutout.cut(a, img, .{}) catch return null) orelse return null;
     const rgba = cutout.crop(a, img, box) catch return null;
     defer a.free(rgba);

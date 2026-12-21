@@ -13,6 +13,7 @@ pub const Exec = exec.Exec;
 pub const Hooks = exec.Hooks;
 pub const ImageAsset = exec.ImageAsset;
 pub const Scoped = exec.Scoped;
+pub const Cut = exec.Cut;
 
 const Handler = *const fn (*Exec, *exec.Args) exec.Fail!void;
 

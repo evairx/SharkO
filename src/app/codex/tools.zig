@@ -116,10 +116,10 @@ pub const defs = [_]Def{
     },
     .{
         .name = "add_image",
-        .description = "Add a picture (PNG, JPEG, GIF or BMP) the user attached in this chat or one your own image tool generated in this chat (by its path), or from a base64 data URL. It is centered unless x and y are given; give w or h to resize keeping the aspect ratio. A picture your image tool generated loses its flat backdrop (the color of its border) and the empty margins around the subject, so it blends into the slide; the reply gives its new size and background_removed.",
+        .description = "Add a picture (PNG, JPEG, GIF or BMP) the user attached in this chat or one your own image tool generated in this chat (by its path), or from a base64 data URL. It is centered unless x and y are given; give w or h to resize keeping the aspect ratio. A picture your image tool generated becomes a transparent layer (see layer); the reply gives its size and background_removed.",
         .props = slide_p ++ "," ++ prop("path", "string", "Path of a picture the user attached in this chat, or one your own image tool generated in this chat. Other files are refused.") ++ "," ++
             prop("data_url", "string", "data:image/png;base64,... URL (used when path is missing).") ++ "," ++ x_p ++ "," ++ y_p ++ "," ++ w_p ++ "," ++ h_p ++ "," ++ locked_p ++ "," ++
-            prop("remove_background", "boolean", "Generated pictures only: false keeps the picture whole, backdrop included (a full-bleed photo or a framed scene). Default true."),
+            choice("layer", "\"subject\",\"effect\",\"whole\"", "Generated pictures only. subject (default): one subject on a flat backdrop; the backdrop and the empty margins go, so it sits on the slide like a sticker. effect: a full-slide layer of particles, light, haze or ink painted on pure black (light effects) or pure white (dark effects); the black or white turns transparent with every shade of its fade kept, and without x, y, w and h it covers the whole slide. whole: kept as it is, backdrop included."),
     },
     .{
         .name = "update_element",
