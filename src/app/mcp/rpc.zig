@@ -265,7 +265,7 @@ test "tools/call runs update_plan in the open turn and answers with text content
     var gate = calls.Gate{};
     gate.setTarget(&engine);
     const ctx = Context{ .tools = "[]", .gate = &gate };
-    const reply = (try handle(a, ctx, "{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"tools/call\",\"params\":{\"name\":\"update_plan\",\"arguments\":{\"plan\":[]}}}")).?;
+    const reply = (try handle(a, ctx, "{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"tools/call\",\"params\":{\"name\":\"update_plan\",\"arguments\":{\"plan\":[{\"step\":\"Portada\"},{\"step\":\"Cierre\"}]}}}")).?;
     defer a.free(reply);
     try testing.expectEqualStrings("{\"jsonrpc\":\"2.0\",\"id\":9,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Plan updated\"}],\"isError\":false}}", reply);
     const bad = (try handle(a, ctx, "{\"id\":10,\"method\":\"tools/call\",\"params\":{\"arguments\":{}}}")).?;

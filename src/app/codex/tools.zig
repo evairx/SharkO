@@ -164,15 +164,13 @@ pub const plan_tool = "update_plan";
 /// The slide screenshot: its result carries a PNG (see `shot.zig`).
 pub const screenshot_tool = "get_slide_screenshot";
 
-/// The Codex CLI's plan tool (same name, description and schema): the chat
-/// shows the plan and ticks its steps as the work goes.
-const plan_json = "{\"type\":\"function\",\"name\":\"" ++ plan_tool ++ "\",\"description\":\"Updates the task plan.\\nProvide an optional explanation and a list of plan items, each with a step and status.\\nAt most one step can be in_progress at a time.\\n\"," ++
+/// The Codex CLI's plan tool (same name and schema): the chat shows the plan
+/// and ticks its steps as the work goes (see `plan.zig`).
+const plan_json = "{\"type\":\"function\",\"name\":\"" ++ plan_tool ++ "\",\"description\":\"Updates the task plan.\\nProvide an optional explanation and a list of plan items, each with a step and status.\\nAt most one step can be in_progress at a time.\\nEvery call carries the complete list, every step with its status: the user sees the whole list from the first call.\\n\"," ++
     "\"strict\":false,\"parameters\":{\"type\":\"object\",\"properties\":{\"explanation\":{\"type\":\"string\",\"description\":\"Optional explanation for this plan update.\"}," ++
     "\"plan\":{\"type\":\"array\",\"description\":\"The list of steps\",\"items\":{\"type\":\"object\",\"properties\":{\"step\":{\"type\":\"string\",\"description\":\"Task step text.\"}," ++
     "\"status\":{\"type\":\"string\",\"enum\":[\"pending\",\"in_progress\",\"completed\"],\"description\":\"Step status.\"}},\"required\":[\"step\",\"status\"],\"additionalProperties\":false}}}," ++
     "\"required\":[\"plan\"],\"additionalProperties\":false}}";
-
-pub const plan_reply = "Plan updated";
 
 pub const guide_tool = design.tool;
 

@@ -137,8 +137,8 @@ fn fail(a: std.mem.Allocator, text: []const u8) std.mem.Allocator.Error!Result {
 }
 
 fn runPlan(a: std.mem.Allocator, engine: *codex.Codex, arguments: []const u8) std.mem.Allocator.Error!Result {
-    engine.setPlan(arguments);
-    return .{ .text = try a.dupe(u8, codex.tools.plan_reply), .is_error = false };
+    const result = engine.setPlan(arguments);
+    return .{ .text = try a.dupe(u8, result.reply()), .is_error = !result.accepted() };
 }
 
 fn runAsk(a: std.mem.Allocator, engine: *codex.Codex, arguments: []const u8) std.mem.Allocator.Error!Result {
@@ -213,10 +213,14 @@ test "update_plan lands in the open turn and is refused when no turn runs" {
     try std.testing.expectEqualStrings(refused, idle.text);
     try std.testing.expectEqual(@as(usize, 0), engine.steps.items.len);
     engine.busy.store(true, .release);
-    const planned = try gate.run(a, codex.tools.plan_tool, "{\"plan\":[{\"step\":\"a\",\"status\":\"pending\"}]}");
+    const planned = try gate.run(a, codex.tools.plan_tool, codex.plan.example);
     defer planned.deinit(a);
     try std.testing.expect(!planned.is_error);
-    try std.testing.expectEqualStrings(codex.tools.plan_reply, planned.text);
+    try std.testing.expectEqualStrings("Plan updated", planned.text);
+    const unread = try gate.run(a, codex.tools.plan_tool, "{\"plan\":[]}");
+    defer unread.deinit(a);
+    try std.testing.expect(unread.is_error);
+    try std.testing.expect(std.mem.indexOf(u8, unread.text, codex.plan.example) != null);
     try std.testing.expectEqual(codex.StepKind.plan, engine.steps.items[0].kind);
 }
 

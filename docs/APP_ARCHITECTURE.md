@@ -825,6 +825,15 @@ the slide editor built); on Documento and Planificación Codex stays a plain cha
   slide's screenshot is right, so every agent ticks its own plan with `update_plan` (in the reply
   that starts the next step); SharkO no longer moves the plan when the model comes back after an
   edit. A turn that ends well still shows every step completed.
+- **The plan is always the whole list** (developer, 2026-12-21). The chat shows every step from the
+  first call, a spinner on the one at work and a check on the ones done. `codex/plan.zig` reads each
+  call for the three agents: it takes the list however the agent shapes it (`plan`, `steps`, a bare
+  array, a text with that JSON or one step per line), merges a call that names only some steps into
+  the plan at work, and marks the first pending step at work when none is. A call with no readable
+  step changes nothing and answers with the exact shape expected (over MCP as an error), so the
+  agent sends it again. The agent's own task list (ACP `plan` updates, CommandCode's `todo_write`)
+  goes through `Codex.offerPlan`: it shows only while `update_plan` has given no plan, and only with
+  two steps or more.
 - **Backgrounds and locks.** `set_slide_background` sets `Slide.bg` directly (color, `color2` +
   `angle` gradient, `image_path` / `image_data_url` picture, `all_slides`); the prompt forbids
   faking a background with a full-slide rectangle. `Element.locked` (Figma's lock) makes every

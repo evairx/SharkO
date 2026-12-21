@@ -268,8 +268,7 @@ fn runTools(self: *codex.Codex, collector: *Collector) Failure!void {
     defer asks.deinit(a);
     for (calls, 0..) |c, i| {
         if (std.mem.eql(u8, c.name, tools.plan_tool)) {
-            self.setPlan(c.arguments);
-            results[i] = a.dupe(u8, tools.plan_reply) catch return error.OutOfMemory;
+            results[i] = a.dupe(u8, self.setPlan(c.arguments).reply()) catch return error.OutOfMemory;
             continue;
         }
         if (std.mem.eql(u8, c.name, tools.ask_tool)) {

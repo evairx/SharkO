@@ -292,7 +292,7 @@ fn completePlan(job: *Job) void {
     defer job.a.free(json);
     const done = cmdc_events.completedPlan(job.a, json) orelse return;
     defer job.a.free(done);
-    job.engine.setPlan(done);
+    _ = job.engine.setPlan(done);
 }
 
 /// A turn that showed nothing leaves the chat with its message; the agent
