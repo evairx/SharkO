@@ -142,6 +142,17 @@ creates the file itself, empty, in `<app>\logs\` found from its own path (`lates
 sets the variable so a hot-updated core appends instead of emptying it; such a log has the core's
 lines only.
 
+The dev console never makes the app wait (`src/console_out.zig`). A Windows console stops reading
+while the user selects text in it (Quick Edit), drags its window or pauses it, and every
+`WriteConsoleW` made meanwhile blocks its caller; when that caller was the render thread or the
+exe's window thread, the whole app froze until the console was released. Now the exe
+(`launcher/console.zig`) and core.dll (`devtrace.console`, used by `devtrace.mark` and
+`DevConsole`) each copy the text into a 128 KiB queue and wake one writer thread of their own,
+the only code that calls the console API (writes, the live "> ..." typing line, its clearing). A
+paused console stalls only that thread; text that does not fit the queue is dropped from the
+console (never from `logs\console.log`, which is written before queuing) and one line says how many
+lines were skipped. Only exit paths and "Presiona Enter" wait for the queue, with a time limit.
+
 Every file and folder name under this root is English. Spanish is only for text shown in the app
 (a board's name such as "Pizarra 1" lives inside `boards.json`, never in a file name). Versions up
 to dev-0.8.4 wrote `data\planificacion\` (`<name>.plano`, `imagenes\`, `ultima.txt`); on start
@@ -607,6 +618,8 @@ src/                  The whole application: the Zig UI and rendering engine (im
                       tail outline) and their exact-coverage fill, shared by the exe's first frame
                       and the app's loading ocean, so the handoff to the 3D sharks has no jump
   cpubackend.zig      Amortized DIB, damage diff, partial clip splitting, GDI blit
+  console_out.zig     Dev console queue and writer thread (exe and core.dll each instantiate it),
+                      so a paused console never blocks the app
   d3d11_backend.zig   CPU-first Direct3D 11 backend; shaders embedded as bytecode by the build
   svg.zig             Pure-Zig SVG parser (paths, arcs, shapes, currentColor) and AA CPU rasterizer
   qr.zig, qr/         QR codes from the public standard (ISO/IEC 18004): encode.zig (byte mode,

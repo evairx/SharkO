@@ -35,6 +35,7 @@ pub fn now(code: u32, why: []const u8) noreturn {
     exit_code = code;
     devtrace.mark("{s}: termino el proceso y suelto la consola.", .{why});
     if (build_options.devtools) {
+        devtrace.console.flush(150);
         if (w.CreateThread(null, 64 * 1024, detach, null, 0, null)) |t| {
             _ = w.WaitForSingleObject(t, detach_wait_ms);
             _ = w.CloseHandle(t);

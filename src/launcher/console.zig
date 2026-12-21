@@ -3,6 +3,10 @@ const w = @import("win32");
 const opts = @import("launcher_options");
 const files = @import("files");
 
+/// The exe's side of the dev console: the window thread and every other
+/// thread only queue text; one writer thread talks to the console, so a
+/// paused console never stops the app (see src/console_out.zig).
+const queue = @import("console_out").Console(w);
 var out: ?w.HANDLE = null;
 
 /// Copy of the dev console in %LOCALAPPDATA%\<app>\logs\console.log, so the
@@ -109,15 +113,14 @@ fn toLog(text: []const u8) void {
 
 fn line(text: []const u8) void {
     toLog(text);
-    const h = out orelse return;
-    var wbuf: [2048]u16 = undefined;
-    const n = std.unicode.wtf8ToWtf16Le(&wbuf, text) catch return;
-    _ = w.WriteConsoleW(h, &wbuf, @intCast(n), null, null);
+    if (out == null) return;
+    queue.write(text);
 }
 
 pub fn waitForEnter() void {
     if (!opts.devtools) return;
     print("Presiona Enter para cerrar esta ventana.", .{});
+    queue.flush(2000);
     const raw = w.CreateFileW(w.utf16z("CONIN$"), w.GENERIC_READ | w.GENERIC_WRITE, w.FILE_SHARE_READ | w.FILE_SHARE_WRITE, null, w.OPEN_EXISTING, 0, null);
     if (raw == w.INVALID_HANDLE_VALUE) return;
     const in: w.HANDLE = @ptrFromInt(@as(usize, @bitCast(raw)));
@@ -146,6 +149,7 @@ pub fn exitNow(code: u32, why: []const u8) noreturn {
     }
     print("[launcher] Salgo ({s}): termino el proceso y suelto la consola.", .{why});
     if (opts.devtools) {
+        queue.flush(150);
         if (w.CreateThread(null, 64 * 1024, detach, null, 0, null)) |t| {
             _ = w.WaitForSingleObject(t, 300);
             _ = w.CloseHandle(t);
