@@ -43,6 +43,12 @@ fn report(ex: *Exec, e: *const model.Element) Fail!void {
     });
 }
 
+/// The opacity and lock a new element is created with.
+fn settle(e: *model.Element, opacity: ?f32, locked: bool) void {
+    if (opacity) |v| e.opacity = std.math.clamp(v, 0, 1);
+    e.locked = locked;
+}
+
 fn applyStroke(e: *model.Element, color: ?Color, width: ?f32) void {
     if (color == null and width == null) return;
     var line = e.borders.uniform() orelse model.Line{};
@@ -111,13 +117,14 @@ pub fn addShape(ex: *Exec, args: *Args) Fail!void {
     const stroke_width = try args.num("stroke_width");
     const radius = try args.num("radius");
     const locked = (try args.flag("locked")) orelse false;
+    const opacity = try args.num("opacity");
     const sl = try ex.slideAt(args);
     ex.touch();
     const id = ops.addShape(ex.a, sl, kind, x, y, w, h, fill) catch return error.OutOfMemory;
     const e = sl.find(id).?;
     applyStroke(e, stroke_color, stroke_width);
     if (radius) |r| e.radii = model.Radii.all(@max(r, 0));
-    e.locked = locked;
+    settle(e, opacity, locked);
     ex.hooks.select(ex.hooks.ctx, id);
     ex.hooks.appeared(ex.hooks.ctx, id);
     try report(ex, e);
@@ -133,10 +140,11 @@ pub fn addSvg(ex: *Exec, args: *Args) Fail!void {
     const color = solid(try args.color("color")) orelse ex.deck.theme.ink;
     const svg_stroke = try args.num("svg_stroke_width");
     const locked = (try args.flag("locked")) orelse false;
+    const opacity = try args.num("opacity");
     const sl = try ex.slideAt(args);
     ex.touch();
     const id = ops.addSvg(ex.a, sl, source, color, x, y, w, h) catch return error.OutOfMemory;
-    sl.find(id).?.locked = locked;
+    settle(sl.find(id).?, opacity, locked);
     if (svg_stroke) |v| ops.setSvgStrokeWidth(sl, &[_]u32{id}, v);
     ex.hooks.select(ex.hooks.ctx, id);
     ex.hooks.appeared(ex.hooks.ctx, id);
@@ -165,8 +173,9 @@ pub fn addImage(ex: *Exec, args: *Args) Fail!void {
     const want_h = try args.num("h");
     const want_x = try args.num("x");
     const want_y = try args.num("y");
-    const locked = (try args.flag("locked")) orelse false;
     const layer = try layerOf(ex, try args.str("layer"));
+    const locked = (try args.flag("locked")) orelse (layer == .effect);
+    const opacity = try args.num("opacity");
     const bytes = blk: {
         if (path) |p| {
             if (!ex.isAttached(p)) return ex.fail("only pictures the user attached or your image tool made in this chat can be used, not {s}", .{p});
@@ -202,10 +211,11 @@ pub fn addImage(ex: *Exec, args: *Args) Fail!void {
     }
     e.x = want_x orelse (ex.deck.canvas_w - e.w) / 2;
     e.y = want_y orelse (ex.deck.canvas_h - e.h) / 2;
-    e.locked = locked;
+    settle(e, opacity, locked);
     ex.hooks.select(ex.hooks.ctx, id);
     ex.hooks.appeared(ex.hooks.ctx, id);
     try report(ex, e);
+    if (e.locked) try ex.out.appendSlice(ex.a, ",\"locked\":true");
     if (generated) try ex.out.writer(ex.a).print(",\"layer\":\"{s}\",\"background_removed\":{}", .{ @tagName(layer), cut != null });
 }
 
@@ -425,6 +435,8 @@ test "a generated picture becomes a cut-out subject or a full-slide effect layer
     try std.testing.expectEqual(@as(f32, 0), full.y);
     try std.testing.expectEqual(deck.canvas_w, full.w);
     try std.testing.expectEqual(deck.canvas_h, full.h);
+    try std.testing.expect(full.locked);
+    try std.testing.expect(!deck.slides.items[0].elements.items[0].locked);
 
     const wrong = try tools.run(&ex, "add_image", "{\"path\":\"C:\\\\brain\\\\abc\\\\x.jpg\",\"layer\":\"fondo\"}");
     defer a.free(wrong);

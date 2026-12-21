@@ -35,7 +35,8 @@ const underline_p = prop("underline", "boolean", "Underlined text.");
 const font_p = prop("font", "string", "Font family name. Default: Lato.");
 const align_p = choice("align", "\"left\",\"center\",\"right\",\"justify\"", "Horizontal text alignment.");
 const anchor_p = choice("anchor", "\"top\",\"middle\",\"bottom\"", "Vertical text alignment inside the box.");
-const locked_p = prop("locked", "boolean", "Lock the element so the user cannot move, resize or edit it by accident (a locked element cannot be changed until it is unlocked).");
+const locked_p = prop("locked", "boolean", "Lock the element so the user cannot move, resize or edit it by accident (a locked element cannot be changed until it is unlocked). Lock scenery (effect layers, decorative shapes, glows, frames behind the content); leave titles, text and content unlocked.");
+const new_opacity_p = prop("opacity", "number", "0 to 1, how visible the new element is (default 1).");
 const svg_stroke_p = prop("svg_stroke_width", "number", "Line thickness of the SVG drawing itself, in its viewBox units (for a 24-unit icon 2 is regular, 1 thin, 3 bold), any value from 0 to 64; -1 goes back to the markup's own. A drawing with no lines gets an outline that thickens it. Not the box outline (that is stroke_width).");
 const line_height_p = prop("line_height", "number", "Line height multiplier, for example 1.02 for a big title or 1.45 for body text. Default 1.25.");
 const steps_p = prop("steps", "integer", "How many steps, 1 to 50. Default 1.");
@@ -104,22 +105,22 @@ pub const defs = [_]Def{
         .name = "add_shape",
         .description = "Add a basic shape with a solid fill and an optional outline.",
         .props = slide_p ++ "," ++ choice("kind", shapes_list, "Shape type.") ++ "," ++ x_p ++ "," ++ y_p ++ "," ++ w_p ++ "," ++ h_p ++ "," ++
-            fill_p ++ "," ++ stroke_color_p ++ "," ++ stroke_width_p ++ "," ++ radius_p ++ "," ++ locked_p,
+            fill_p ++ "," ++ stroke_color_p ++ "," ++ stroke_width_p ++ "," ++ radius_p ++ "," ++ new_opacity_p ++ "," ++ locked_p,
         .required = "\"kind\"",
     },
     .{
         .name = "add_svg",
         .description = "Add an SVG icon or illustration from inline markup. Use currentColor for fill or stroke where the color field should apply.",
         .props = slide_p ++ "," ++ prop("svg", "string", "Complete <svg ...> markup with a viewBox.") ++ "," ++ x_p ++ "," ++ y_p ++ "," ++ w_p ++ "," ++ h_p ++ "," ++
-            prop("color", "string", "Color used for currentColor, as #RRGGBB.") ++ "," ++ svg_stroke_p ++ "," ++ locked_p,
+            prop("color", "string", "Color used for currentColor, as #RRGGBB.") ++ "," ++ svg_stroke_p ++ "," ++ new_opacity_p ++ "," ++ locked_p,
         .required = "\"svg\"",
     },
     .{
         .name = "add_image",
         .description = "Add a picture (PNG, JPEG, GIF or BMP) the user attached in this chat or one your own image tool generated in this chat (by its path), or from a base64 data URL. It is centered unless x and y are given; give w or h to resize keeping the aspect ratio. A picture your image tool generated becomes a transparent layer (see layer); the reply gives its size and background_removed.",
         .props = slide_p ++ "," ++ prop("path", "string", "Path of a picture the user attached in this chat, or one your own image tool generated in this chat. Other files are refused.") ++ "," ++
-            prop("data_url", "string", "data:image/png;base64,... URL (used when path is missing).") ++ "," ++ x_p ++ "," ++ y_p ++ "," ++ w_p ++ "," ++ h_p ++ "," ++ locked_p ++ "," ++
-            choice("layer", "\"subject\",\"effect\",\"whole\"", "Generated pictures only. subject (default): one subject on a flat backdrop; the backdrop and the empty margins go, so it sits on the slide like a sticker. effect: a full-slide layer of particles, light, haze or ink painted on pure black (light effects) or pure white (dark effects); the black or white turns transparent with every shade of its fade kept, and without x, y, w and h it covers the whole slide. whole: kept as it is, backdrop included."),
+            prop("data_url", "string", "data:image/png;base64,... URL (used when path is missing).") ++ "," ++ x_p ++ "," ++ y_p ++ "," ++ w_p ++ "," ++ h_p ++ "," ++ new_opacity_p ++ "," ++ locked_p ++ "," ++
+            choice("layer", "\"subject\",\"effect\",\"whole\"", "Generated pictures only. subject (default): one subject on a flat backdrop; the backdrop and the empty margins go, so it sits on the slide like a sticker. effect: a full-slide layer of particles, light, haze or ink painted on pure black (light effects) or pure white (dark effects); the black or white turns transparent with every shade of its fade kept, and without x, y, w and h it covers the whole slide, locked unless locked is false. whole: kept as it is, backdrop included."),
     },
     .{
         .name = "update_element",
