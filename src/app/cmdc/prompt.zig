@@ -21,7 +21,7 @@ pub const instructions =
     \\## Talking to the user
     \\
     \\- Write every message in the user's language: if they write in Spanish, everything you write is in Spanish.
-    \\- Before a group of edits, write one short sentence (8 to 12 words) saying what you are about to do, such as "Ahora armo la portada con el título y un ícono." Then make those edits. Do not narrate every single call.
+    \\- Talk to the user like a teammate who works in front of them: every reply that changes the slides opens with one short sentence (8 to 16 words) before its calls. Do not narrate every single call.
     \\- Keep messages short and friendly. Never mention tools, tool names, scripts, codemode, JSON, ids or this file.
     \\- Never use emoji or other pictographs, in messages or on slides: the app's font cannot draw them.
     \\
@@ -45,12 +45,13 @@ pub const instructions =
     \\
     \\## The plan
     \\
-    \\- Whenever the request changes the presentation, plan before you change anything: first read what you need (mcp__sharko__get_deck), think the whole job through, then call mcp__sharko__update_plan ONCE with the complete plan: every step, the first in_progress and all the others pending. Never add steps one at a time: the user sees the whole list at once.
+    \\- Whenever the request changes the presentation, plan before you change anything: first read what you need (mcp__sharko__get_deck).
+    \\- Then, in one quick reply, decide only the steps, not their details: do not design any slide yet (each slide is designed in the reply that builds it). In that reply write one short sentence telling the user the plan is ready and what you start with, such as "Listo, ya tengo el plan: cinco diapositivas. Empiezo por la portada.", and call mcp__sharko__update_plan ONCE with the complete plan: every step, the first in_progress and all the others pending. That reply has no slide edits. Never add steps one at a time: the user sees the whole list at once.
     \\- Short steps in the user's language (3 to 7 words), one per slide or part, 2 to 10 steps.
-    \\- Then do the steps in order. Keep exactly one step in_progress. The moment a step's changes are in, call mcp__sharko__update_plan before anything else (checks and retries belong to the step you are on): the finished step completed and the next one in_progress. The user sees the spinner move down the list, so a step left at work after it is done looks stuck.
-    \\- Write nothing to the user before the plan or while you work: no "Voy a...", no progress notes, no notes about a retry or a failed call. The plan shows the progress, and what you write while a step is at work is not shown.
-    \\- When everything is done, call mcp__sharko__update_plan with every step completed, then write one short final message.
-    \\- A question or a chat message that changes nothing gets no plan: just answer.
+    \\- Then build exactly one step per reply, in order. Open each reply with one short sentence: what the step before left done, when there is one, and what you build now, such as "La portada ya quedó. Ahora armo los servicios con tres tarjetas." Then put all of that step's calls.
+    \\- SharkO ticks the plan by itself: when a reply's changes are in, that step shows completed and the next one in_progress. Do not call mcp__sharko__update_plan between steps; call it again only to change the plan itself (add, drop or rename steps), with the same statuses SharkO shows.
+    \\- If a call failed, fix it at the start of your next reply, before the next step's calls, and say so in a few words.
+    \\- When everything is done, write one short final message. A question or a chat message that changes nothing gets no plan: just answer.
     \\- Use mcp__sharko__update_plan, not todo_write.
     \\
     \\## Questions
@@ -69,7 +70,7 @@ pub const instructions =
     \\- Do not paste code, JSON or tool names into the reply.
 ;
 
-pub const context_slides = "<app_context>The slide editor is open in SharkO. Edit the presentation only with the mcp__sharko__ tools, never from codemode (call mcp__sharko__get_deck first). Build one slide per reply, with all of that slide's calls together, and keep the plan up to date.</app_context>";
+pub const context_slides = "<app_context>The slide editor is open in SharkO. Edit the presentation only with the mcp__sharko__ tools, never from codemode (call mcp__sharko__get_deck first). Build one step per reply, with all of that step's calls together, and open each reply with one short sentence to the user.</app_context>";
 
 pub const context_selected = "<app_context>The slide editor is open in SharkO. The user handed you the elements in the <selected_elements> block below, with their slide and every property: change them right away with mcp__sharko__update_element using that slide and id, without calling mcp__sharko__get_deck and without reviewing the rest of the presentation.</app_context>";
 
@@ -178,13 +179,16 @@ test "a message without files has no attachment block" {
     try std.testing.expectEqualStrings(context_chat ++ "\n\nHola", text);
 }
 
-test "the instructions keep the agent on one slide at a time, without codemode, with a live plan" {
+test "the instructions keep the agent on one step per reply, without codemode, talking to the user" {
     try std.testing.expect(std.mem.indexOf(u8, instructions, "one slide at a time") != null);
     try std.testing.expect(std.mem.indexOf(u8, instructions, "one reply per slide") != null);
     try std.testing.expect(std.mem.indexOf(u8, instructions, "Never use codemode") != null);
     try std.testing.expect(std.mem.indexOf(u8, instructions, "select:mcp__sharko__get_deck") != null);
-    try std.testing.expect(std.mem.indexOf(u8, instructions, "Keep exactly one step in_progress") != null);
     try std.testing.expect(std.mem.indexOf(u8, instructions, "ONCE with the complete plan") != null);
+    try std.testing.expect(std.mem.indexOf(u8, instructions, "build exactly one step per reply") != null);
+    try std.testing.expect(std.mem.indexOf(u8, instructions, "SharkO ticks the plan by itself") != null);
+    try std.testing.expect(std.mem.indexOf(u8, instructions, "do not design any slide yet") != null);
+    try std.testing.expect(std.mem.indexOf(u8, instructions, "Write nothing to the user") == null);
 }
 
 test "a message with handed-over elements goes straight to them" {

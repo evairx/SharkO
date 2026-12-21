@@ -5,6 +5,7 @@ const app_state = @import("app_state.zig");
 const chat = @import("chat.zig");
 const status_mod = @import("codex_status.zig");
 const chat_log = @import("chat_log.zig");
+const chat_steps = @import("chat_steps.zig");
 const agent_actions = @import("agent_actions.zig");
 const codex = @import("../codex.zig");
 const w = motor.win32;
@@ -271,6 +272,7 @@ pub fn sync(state: *AppState) void {
         const dst = m.addStep(state.a, stepKind(src.kind)) orelse break;
         l.revs.append(l.a, src.rev) catch {};
         fillStep(state, dst, src);
+        if (dst.kind == .note) dst.plan_at = chat_steps.planItemNow(m.steps.items[0 .. m.steps.items.len - 1]);
     }
     if (e.reply_gen != l.gen) {
         l.gen = e.reply_gen;

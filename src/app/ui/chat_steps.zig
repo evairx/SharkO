@@ -85,6 +85,26 @@ pub fn group(steps: []const Step, out: []Group) []Group {
     return out[0..n];
 }
 
+/// The plan item a note written now belongs to: the one at work, else the
+/// last one done, else the first. Null while the turn has no plan (its
+/// words then open the turn).
+pub fn planItemNow(steps: []const Step) ?u8 {
+    var i = steps.len;
+    while (i > 0) {
+        i -= 1;
+        const st = &steps[i];
+        if (st.kind != .plan or st.items.items.len == 0) continue;
+        var done: ?u8 = null;
+        for (st.items.items, 0..) |it, k| {
+            const at: u8 = @intCast(k);
+            if (it.status == .in_progress) return at;
+            if (it.status == .completed) done = at;
+        }
+        return done orelse 0;
+    }
+    return null;
+}
+
 const Noun = struct { one: []const u8, many: []const u8 };
 
 const Kind = enum(u8) { text, shape, vector, photo, slide, background, edit, delete, read, move, duplicate, other };
@@ -273,6 +293,23 @@ test "the folded line counts the actions by kind, biggest three in order" {
     defer other.deinit(a);
     const g4 = group(other.items, &gb)[0];
     try testing.expectEqualStrings("2 acciones", summary(&buf, other.items, g4));
+}
+
+test "a note belongs to the plan item at work, else the last one done, else the first" {
+    const a = testing.allocator;
+    var steps = try testSteps(a, "np");
+    defer {
+        for (steps.items) |*st| st.deinit(a);
+        steps.deinit(a);
+    }
+    try testing.expectEqual(@as(?u8, null), planItemNow(steps.items[0..1]));
+    const plan = &steps.items[1];
+    plan.setPlan(a, &.{ .{ .status = .completed, .text = "Portada" }, .{ .status = .in_progress, .text = "Servicios" }, .{ .status = .pending, .text = "Cierre" } });
+    try testing.expectEqual(@as(?u8, 1), planItemNow(steps.items));
+    plan.setPlan(a, &.{ .{ .status = .completed, .text = "Portada" }, .{ .status = .completed, .text = "Servicios" }, .{ .status = .pending, .text = "Cierre" } });
+    try testing.expectEqual(@as(?u8, 1), planItemNow(steps.items));
+    plan.setPlan(a, &.{ .{ .status = .pending, .text = "Portada" }, .{ .status = .pending, .text = "Cierre" } });
+    try testing.expectEqual(@as(?u8, 0), planItemNow(steps.items));
 }
 
 test "long turns fold their older steps and keep the last three" {

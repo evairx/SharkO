@@ -305,6 +305,9 @@ pub const Step = struct {
     /// action): whether the user opened the group, and how far it is open.
     expanded: bool = false,
     open: motion.Spring = motion.Spring.init(0, fold_cfg),
+    /// On a note written once the turn had its plan: the plan item it was
+    /// written under (the one at work then), where the chat shows it.
+    plan_at: ?u8 = null,
 
     pub fn deinit(self: *Step, a: std.mem.Allocator) void {
         self.para.deinit(a);

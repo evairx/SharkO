@@ -922,9 +922,10 @@ fn planRow(p: *const P, c: Ctx, it: *chat_log.PlanItem, live: bool, cw: f32, y: 
     return @as(f32, @floatFromInt(it.para.lineCount())) * line_h;
 }
 
-/// The plan's steps one under the other, joined by the rail. Returns their
+/// The plan's steps one under the other, joined by the rail, each with what
+/// the agent told the user while it was at work on it. Returns their
 /// height; `prev_cy` carries the rail's last mark.
-fn planRows(p: *const P, c: Ctx, plan: *chat_log.Step, live: bool, cw: f32, y: f32, draw: bool, now: i64, prev_cy: *?f32) f32 {
+fn planRows(p: *const P, c: Ctx, m: *Message, plan: *chat_log.Step, live: bool, cw: f32, y: f32, draw: bool, now: i64, prev_cy: *?f32) f32 {
     var h: f32 = 0;
     for (plan.items.items, 0..) |*it, k| {
         if (k > 0) h += group_gap;
@@ -935,8 +936,48 @@ fn planRows(p: *const P, c: Ctx, plan: *chat_log.Step, live: bool, cw: f32, y: f
         }
         prev_cy.* = cy;
         h += rh;
+        h += planTalk(p, c, m, k, live and it.status == .in_progress, cw, y + h, draw, now);
     }
     return h;
+}
+
+/// Space between a plan step and each line of talk under it.
+const talk_gap: f32 = 4;
+const talk_text: u32 = 0xFFAFC6D8;
+
+/// Under plan step `k`, what the agent told the user while that step was at
+/// work (developer, 2026-12-20: the agent talks as it goes, the chat must
+/// feel alive). Under the step at work of a running turn, then, the words
+/// being written, or the status while it thinks or edits. Nothing vanishes:
+/// the words being written stay in the same place once they become a note.
+fn planTalk(p: *const P, c: Ctx, m: *Message, k: usize, at_work: bool, cw: f32, y: f32, draw: bool, now: i64) f32 {
+    const tx = pad_x + rail_text;
+    const room = cw - rail_text;
+    var h: f32 = 0;
+    for (m.steps.items) |*st| {
+        if (st.kind != .note) continue;
+        const at = st.plan_at orelse continue;
+        if (at != k) continue;
+        h += talk_gap;
+        st.para.layoutWeight(c.a, p.ts, room, text_size, 400);
+        if (draw) {
+            const prev = p.ts.useWeight(400);
+            defer p.ts.restoreFace(prev);
+            p.para(&st.para, tx, y + h, text_size, line_h, talk_text, stepAlpha(st));
+        }
+        h += @as(f32, @floatFromInt(st.para.lineCount())) * line_h;
+    }
+    if (!at_work) return h;
+    if (m.str().len > 0) {
+        h += talk_gap;
+        m.layout(c.a, p.ts, room, text_size);
+        if (draw) p.lines(m, tx, y + h, talk_text);
+        return h + @as(f32, @floatFromInt(@max(m.lines.items.len, 1))) * line_h;
+    }
+    if (!c.live.status_on) return h;
+    h += talk_gap;
+    if (draw) _ = p.shimmer(c.live.status.text(), tx, y + h, small_line_h, small_size, 400, status_mod.status_color, c.live.statusSeconds(now));
+    return h + small_line_h;
 }
 
 fn agentBlock(p: *P, v: *View, c: Ctx, i: usize, m: *Message, cw: f32, y: f32, draw: bool, now: i64) f32 {
@@ -989,14 +1030,14 @@ fn agentBlock(p: *P, v: *View, c: Ctx, i: usize, m: *Message, cw: f32, y: f32, d
     // A plain answer (no step yet) types out as the answer itself, with no
     // spinner beside it: the agent is answering, not thinking (developer,
     // 2026-12-20). The status shows alone before its first word.
-    // With a plan, its steps are the timeline: the notes stay out, the
-    // words it writes are the answer, and the status shows only while no
-    // step of the plan is at work.
+    // With a plan, its steps are the timeline: each note shows under the
+    // step it was written for (planTalk), and the status shows on its own
+    // row only while no step of the plan is at work.
     const plan = planOf(m);
-    // With a plan at work, what the agent writes between its changes stays
-    // out: it would type in under the list and then vanish once the next
-    // change seals it as a note (developer, 2026-12-20). Its words show once
-    // every step is done (the final message), or when the turn ends.
+    // With a plan at work, what the agent is writing types in under the step
+    // at work (planTalk), where it stays once it becomes a note; it is not
+    // the answer. Its words are the answer once every step is done (the
+    // final message), or when the turn ends.
     const hold_text = live and if (plan) |ps| planAtWork(ps) else false;
     const live_text = plan == null and live and m.str().len > 0 and groups.len > 0;
     const status_row = live and (if (plan) |ps| l.status_on and !planAtWork(ps) else if (groups.len == 0) m.str().len == 0 else l.status_on);
@@ -1007,7 +1048,7 @@ fn agentBlock(p: *P, v: *View, c: Ctx, i: usize, m: *Message, cw: f32, y: f32, d
         if (draw) p.alpha = base_alpha * stepAlpha(ps);
         defer p.alpha = base_alpha;
         if (live) {
-            h += planRows(p, c, ps, true, cw, y + h, draw, now, &prev_cy);
+            h += planRows(p, c, m, ps, true, cw, y + h, draw, now, &prev_cy);
             any = true;
         } else {
             // Done: every step folds behind "N pasos", which opens them.
@@ -1018,14 +1059,14 @@ fn agentBlock(p: *P, v: *View, c: Ctx, i: usize, m: *Message, cw: f32, y: f32, d
             const open = std.math.clamp(m.older.value(), 0, 1);
             if (open > 0.001) {
                 var none: ?f32 = null;
-                const full = group_gap + planRows(p, c, ps, false, cw, y + h + group_gap, false, now, &none);
+                const full = group_gap + planRows(p, c, m, ps, false, cw, y + h + group_gap, false, now, &none);
                 const shown = full * motion.ease(.power3_out, open);
                 if (draw) {
                     const old_clip = p.clip[3];
                     p.clip[3] = @min(old_clip, p.Y(y + h + shown));
                     const a = p.alpha;
                     p.alpha = a * std.math.clamp(open * 1.3, 0, 1);
-                    _ = planRows(p, c, ps, false, cw, y + h + group_gap, true, now, &prev_cy);
+                    _ = planRows(p, c, m, ps, false, cw, y + h + group_gap, true, now, &prev_cy);
                     p.alpha = a;
                     p.clip[3] = old_clip;
                     prev_cy = @min(prev_cy.?, y + h + shown - rail_icon / 2 - 4);

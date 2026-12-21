@@ -12,7 +12,6 @@ const outcome = @import("cmdc/outcome.zig");
 const prompt = @import("cmdc/prompt.zig");
 
 pub const model = turn.model;
-pub const model_fallback = turn.model_fallback;
 pub const effort = turn.effort;
 pub const install_url = "https://commandcode.ai/docs/quickstart";
 pub const Probe = auth.Probe;
@@ -40,8 +39,6 @@ pub const Cmdc = struct {
     tail: state.Tail = .{},
     /// Every raw line of the CLI, for the dev console (dev builds only).
     capture: state.Capture = .{},
-    /// The installed CLI does not know the pinned model (see turn.model).
-    model_missing: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
 
     pub fn init(a: std.mem.Allocator) Cmdc {
         return .{ .a = a, .sessions = state.Sessions.init(a) };
@@ -208,7 +205,6 @@ pub const Cmdc = struct {
             .port = mcp.port,
             .with_slides = with_slides,
             .capture = if (build_options.devtools) &self.capture else null,
-            .model_missing = &self.model_missing,
         };
     }
 
