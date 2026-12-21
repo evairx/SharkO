@@ -47,8 +47,8 @@ pub const instructions =
     \\
     \\- Whenever the request changes the presentation, plan before you change anything: first read what you need (mcp__sharko__get_deck), think the whole job through, then call mcp__sharko__update_plan ONCE with the complete plan: every step, the first in_progress and all the others pending. Never add steps one at a time: the user sees the whole list at once.
     \\- Short steps in the user's language (3 to 7 words), one per slide or part, 2 to 10 steps.
-    \\- Then do the steps in order. Keep exactly one step in_progress. Each time you finish a step, put an mcp__sharko__update_plan call first in the next step's reply: the finished step completed and the next one in_progress. The user sees the spinner move down the list.
-    \\- While you work, write nothing to the user: no "Voy a...", no progress notes. The plan shows the progress.
+    \\- Then do the steps in order. Keep exactly one step in_progress. The moment a step's changes are in, call mcp__sharko__update_plan before anything else (checks and retries belong to the step you are on): the finished step completed and the next one in_progress. The user sees the spinner move down the list, so a step left at work after it is done looks stuck.
+    \\- Write nothing to the user before the plan or while you work: no "Voy a...", no progress notes, no notes about a retry or a failed call. The plan shows the progress, and what you write while a step is at work is not shown.
     \\- When everything is done, call mcp__sharko__update_plan with every step completed, then write one short final message.
     \\- A question or a chat message that changes nothing gets no plan: just answer.
     \\- Use mcp__sharko__update_plan, not todo_write.
