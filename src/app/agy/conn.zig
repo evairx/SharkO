@@ -276,8 +276,8 @@ pub const Conn = struct {
         self.write(line);
     }
 
-    fn drainStderr(self: *Conn, handle: ?HANDLE) void {
-        const h = handle orelse return;
+    fn drainStderr(self: *Conn, pipe: ?HANDLE) void {
+        const h = pipe orelse return;
         var buf: [stderr_chunk]u8 = undefined;
         while (true) {
             var got: u32 = 0;

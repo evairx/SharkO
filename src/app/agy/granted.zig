@@ -24,9 +24,9 @@ pub const Granted = struct {
         for (self.dirs.items) |item| {
             if (std.ascii.eqlIgnoreCase(item, dir)) return;
         }
-        const copy = try self.a.dupe(u8, dir);
-        errdefer self.a.free(copy);
-        try self.dirs.append(self.a, copy);
+        const owned = try self.a.dupe(u8, dir);
+        errdefer self.a.free(owned);
+        try self.dirs.append(self.a, owned);
     }
 
     pub fn clear(self: *Granted) void {
