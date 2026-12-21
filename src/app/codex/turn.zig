@@ -248,6 +248,10 @@ fn runTools(self: *codex.Codex, collector: *Collector) Failure!void {
             asks.append(a, i) catch return error.OutOfMemory;
             continue;
         }
+        if (std.mem.eql(u8, c.name, tools.guide_tool)) {
+            results[i] = try tools.guideReply(a, c.arguments);
+            continue;
+        }
         deck.append(a, c) catch return error.OutOfMemory;
         deck_at.append(a, i) catch return error.OutOfMemory;
         steps.append(a, self.addAction(c.name, c.arguments)) catch return error.OutOfMemory;

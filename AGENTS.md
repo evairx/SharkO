@@ -60,6 +60,12 @@ URLs or personal data:
   compaction everywhere except the Presentaciones screen, where Codex also gets function tools to
   edit the open presentation (slides, text, shapes, SVG, images, colors; see
   `docs/APP_ARCHITECTURE.md`). CommandCode runs through its CLI (`cmdc -p`, always model `deepseek/deepseek-v4.1-flash` (DeepSeek V4.1 Flash, latest) with max reasoning effort, never changed; kept updated silently) and reaches the slide tools over SharkO's MCP server (`src/app/mcp/`, HTTP on 127.0.0.1 with a per-run token), the same server the other CLI agents will use.
+- **Design skills are SharkO's own (developer, 2026-12-21).** Each screen sends its agents only its
+  own skill, written for SharkO's native tools (no HTML): on Presentaciones the master part of
+  `src/app/skills/slides.zig` goes into Codex's instructions and into the AGENTS.md CommandCode
+  reads, and its guides (layouts, palettes, type, decoration, icons, charts) are read on demand
+  with the `get_design_guide` tool, for Codex and over MCP. Write skill text ourselves; take ideas,
+  never text, from third-party skills.
 - **Headless agents are locked (developer, 2026-12-20).** An agent run headless (Command Code today,
   any other CLI harness later) gets SharkO's MCP tools and nothing else: no internet, no git or
   clone, no shell, no file reads or writes (the one read it gets is a copy of each picture the user
@@ -344,7 +350,7 @@ These come from the developer and apply to every screen:
 docs/                 Guides for AI agents (read them)
 src/                  The whole application: engine (`@import("motor")`) and the app
   app/                The app: ui.zig (entry), ui/ (screens and modes), motion.zig, ocean.zig,
-                      fonts/, logos/, models/
+                      skills/ (the agents' design skills), fonts/, logos/, models/
   launcher/           The exe: first frame, window, updates, loads core.dll; abi.zig = contracts
   engine/             engine.dll: SQLite, version cache, updater (version.json + GitHub Releases),
                       decks.db store

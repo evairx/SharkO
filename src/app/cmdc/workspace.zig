@@ -150,11 +150,11 @@ pub fn ensureDir(dir: []const u8) !void {
     try std.fs.cwd().makePath(dir);
 }
 
-pub fn prepare(a: std.mem.Allocator, dir: []const u8, port: u16, pictures: []const []const u8) !void {
+pub fn prepare(a: std.mem.Allocator, dir: []const u8, port: u16, pictures: []const []const u8, with_slides: bool) !void {
     try ensureDir(dir);
     const agents = try std.fs.path.join(a, &.{ dir, agents_name });
     defer a.free(agents);
-    try writeIfChanged(a, agents, prompt.instructions);
+    try writeIfChanged(a, agents, if (with_slides) prompt.instructions_slides else prompt.instructions);
     const mcp = try std.fs.path.join(a, &.{ dir, mcp_name });
     defer a.free(mcp);
     const json = try mcpJson(a, port);

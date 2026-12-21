@@ -234,7 +234,7 @@ fn toolQueued(state: *EventState, engine: *codex.Codex, event: std.json.ObjectMa
         const tool = name[sharko_prefix.len..];
         if (std.mem.eql(u8, tool, codex.tools.plan_tool)) {
             state.edited = false;
-        } else if (!std.mem.eql(u8, tool, "get_deck") and !std.mem.eql(u8, tool, codex.tools.ask_tool)) {
+        } else if (!std.mem.eql(u8, tool, "get_deck") and !std.mem.eql(u8, tool, codex.tools.ask_tool) and !std.mem.eql(u8, tool, codex.tools.guide_tool)) {
             state.edited = true;
         }
         return;

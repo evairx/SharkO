@@ -74,6 +74,7 @@ pub fn addText(ex: *Exec, args: *Args) Fail!void {
     const alignment = try args.choice(model.Align, "align");
     const anchor = try args.choice(model.Anchor, "anchor");
     const fill = try args.color("fill");
+    const line_height = try args.num("line_height");
     const locked = (try args.flag("locked")) orelse false;
     // The box hugs its text (auto width, as in Canva): `w` is only how wide
     // it may grow before it wraps.
@@ -87,6 +88,7 @@ pub fn addText(ex: *Exec, args: *Args) Fail!void {
     const t = &e.body.text;
     if (alignment) |v| t.@"align" = v;
     if (anchor) |v| t.anchor = v;
+    if (line_height) |v| t.line_height = std.math.clamp(v, 0.5, 4);
     t.auto_width = true;
     if (fill) |f| e.fill = fillOf(f);
     // A text longer than `w` keeps that width and wraps in it (a fixed box);

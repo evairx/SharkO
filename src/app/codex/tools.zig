@@ -1,4 +1,5 @@
 const std = @import("std");
+const design = @import("../skills/slides.zig");
 
 pub const max_rounds: usize = 24;
 
@@ -36,6 +37,7 @@ const align_p = choice("align", "\"left\",\"center\",\"right\",\"justify\"", "Ho
 const anchor_p = choice("anchor", "\"top\",\"middle\",\"bottom\"", "Vertical text alignment inside the box.");
 const locked_p = prop("locked", "boolean", "Lock the element so the user cannot move, resize or edit it by accident (a locked element cannot be changed until it is unlocked).");
 const svg_stroke_p = prop("svg_stroke_width", "number", "Line thickness of the SVG drawing itself, in its viewBox units (for a 24-unit icon 2 is regular, 1 thin, 3 bold), any value from 0 to 64; -1 goes back to the markup's own. A drawing with no lines gets an outline that thickens it. Not the box outline (that is stroke_width).");
+const line_height_p = prop("line_height", "number", "Line height multiplier, for example 1.02 for a big title or 1.45 for body text. Default 1.25.");
 const steps_p = prop("steps", "integer", "How many steps, 1 to 50. Default 1.");
 const shapes_list = "\"rect\",\"ellipse\",\"triangle\",\"right_triangle\",\"diamond\",\"pentagon\",\"hexagon\",\"octagon\",\"star\",\"arrow_right\",\"chevron\",\"heart\",\"line\"";
 
@@ -90,7 +92,7 @@ pub const defs = [_]Def{
         .description = "Add a text box. The box hugs its text: its width is the longest line (up to w, where it wraps) and the height grows to fit. Separate paragraphs with a newline character.",
         .props = slide_p ++ "," ++ prop("text", "string", "The text.") ++ "," ++ x_p ++ "," ++ y_p ++ "," ++ w_p ++ "," ++
             size_p ++ "," ++ bold_p ++ "," ++ italic_p ++ "," ++ underline_p ++ "," ++ prop("color", "string", "Text color as #RRGGBB. Default: dark ink.") ++ "," ++
-            font_p ++ "," ++ align_p ++ "," ++ anchor_p ++ "," ++ fill_p ++ "," ++ locked_p,
+            font_p ++ "," ++ align_p ++ "," ++ anchor_p ++ "," ++ line_height_p ++ "," ++ fill_p ++ "," ++ locked_p,
         .required = "\"text\"",
     },
     .{
@@ -120,7 +122,7 @@ pub const defs = [_]Def{
             x_p ++ "," ++ y_p ++ "," ++ w_p ++ "," ++ h_p ++ "," ++ prop("rot", "number", "Rotation in degrees.") ++ "," ++
             prop("opacity", "number", "0 to 1.") ++ "," ++ fill_p ++ "," ++ prop("color", "string", "#RRGGBB.") ++ "," ++ stroke_color_p ++ "," ++ stroke_width_p ++ "," ++
             radius_p ++ "," ++ size_p ++ "," ++ bold_p ++ "," ++ italic_p ++ "," ++ underline_p ++ "," ++ font_p ++ "," ++ align_p ++ "," ++ anchor_p ++ "," ++
-            prop("line_height", "number", "Line height multiplier, for example 1.25.") ++ "," ++
+            line_height_p ++ "," ++
             prop("svg", "string", "New <svg ...> markup for an svg element.") ++ "," ++ svg_stroke_p ++ "," ++
             choice("fit", "\"cover\",\"contain\",\"stretch\"", "How an image fills its box.") ++ "," ++
             prop("locked", "boolean", "true locks the element (it cannot be moved, resized or edited until unlocked); false unlocks it. Unlock only when the user asks to unlock or change it."),
@@ -162,6 +164,17 @@ const plan_json = "{\"type\":\"function\",\"name\":\"" ++ plan_tool ++ "\",\"des
 
 pub const plan_reply = "Plan updated";
 
+pub const guide_tool = design.tool;
+
+/// SharkO's design guides for slides, read on demand (see
+/// `../skills/slides.zig`); the reply is the guide's text.
+const guide_json = "{\"type\":\"function\",\"name\":\"" ++ guide_tool ++ "\",\"description\":\"Read one of SharkO's slide design guides: exact layouts, palettes, type, decoration, icons and charts for native slides. Read the ones you need before designing, each at most once per conversation.\"," ++
+    "\"strict\":false,\"parameters\":{\"type\":\"object\",\"properties\":{\"topic\":{\"type\":\"string\",\"enum\":[" ++ design.topics_json ++ "],\"description\":\"The guide to read. " ++ design.topics_about ++ ".\"}}," ++
+    "\"required\":[\"topic\"],\"additionalProperties\":false}}";
+
+/// The text of the design guide a get_design_guide call asks for.
+pub const guideReply = design.reply;
+
 pub const ask_tool = "request_user_input";
 
 /// The Codex CLI's question tool (same name and schema; see `../ask.zig`):
@@ -188,7 +201,7 @@ pub const tools_json: []const u8 = blk: {
         out = out ++ "{\"type\":\"function\",\"name\":\"" ++ d.name ++ "\",\"description\":\"" ++ d.description ++
             "\",\"strict\":false,\"parameters\":{\"type\":\"object\",\"properties\":{" ++ d.props ++ "},\"required\":[" ++ d.required ++ "],\"additionalProperties\":false}},";
     }
-    break :blk out ++ plan_json ++ "," ++ ask_json ++ "]";
+    break :blk out ++ plan_json ++ "," ++ ask_json ++ "," ++ guide_json ++ "]";
 };
 
 pub fn isDeckTool(name: []const u8) bool {
@@ -201,9 +214,10 @@ test "the tool list is valid json and every tool is a function with an object sc
     const parsed = try std.json.parseFromSlice(std.json.Value, a, tools_json, .{});
     defer parsed.deinit();
     const list = parsed.value.array.items;
-    try std.testing.expectEqual(defs.len + 2, list.len);
+    try std.testing.expectEqual(defs.len + 3, list.len);
     try std.testing.expectEqualStrings(plan_tool, list[defs.len].object.get("name").?.string);
     try std.testing.expectEqualStrings(ask_tool, list[defs.len + 1].object.get("name").?.string);
+    try std.testing.expectEqualStrings(guide_tool, list[defs.len + 2].object.get("name").?.string);
     const chat_list = try std.json.parseFromSlice(std.json.Value, a, chat_tools_json, .{});
     defer chat_list.deinit();
     const ask_params = chat_list.value.array.items[0].object.get("parameters").?.object;
@@ -222,4 +236,8 @@ test "the tool list is valid json and every tool is a function with an object sc
     }
     try std.testing.expect(isDeckTool("add_text"));
     try std.testing.expect(!isDeckTool("rm_rf"));
+}
+
+test {
+    _ = design;
 }
