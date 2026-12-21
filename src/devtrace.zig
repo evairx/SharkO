@@ -43,12 +43,62 @@ var log_path: [32768]u16 = undefined;
 
 fn openLog() void {
     const path = &log_path;
-    const n = w.GetEnvironmentVariableW(std.unicode.utf8ToUtf16LeStringLiteral(log_env), path, path.len);
-    if (n == 0 or n >= path.len) return;
-    path[n] = 0;
-    const raw = w.CreateFileW(@ptrCast(path), w.FILE_APPEND_DATA, w.FILE_SHARE_READ | w.FILE_SHARE_WRITE, null, w.OPEN_ALWAYS, w.FILE_ATTRIBUTE_NORMAL, null);
+    const env = std.unicode.utf8ToUtf16LeStringLiteral(log_env);
+    const n = w.GetEnvironmentVariableW(env, path, path.len);
+    if (n != 0 and n < path.len) {
+        path[n] = 0;
+        log_file = openAppend(@ptrCast(path));
+        return;
+    }
+    // An exe from before 0.1.0-canary.54 does not create the file. Then this
+    // core creates it (empty) in <app>\logs beside latest\, once per process:
+    // it leaves the path in the variable, so a hot-updated core appends.
+    const len = ownLogPath(path) orelse return;
+    path[len] = 0;
+    const raw = w.CreateFileW(@ptrCast(path), w.GENERIC_WRITE, w.FILE_SHARE_READ | w.FILE_SHARE_WRITE, null, w.CREATE_ALWAYS, w.FILE_ATTRIBUTE_NORMAL, null);
     if (raw == w.INVALID_HANDLE_VALUE) return;
-    log_file = @ptrFromInt(@as(usize, @bitCast(raw)));
+    _ = w.CloseHandle(@ptrFromInt(@as(usize, @bitCast(raw))));
+    log_file = openAppend(@ptrCast(path));
+    if (log_file != null) _ = w.SetEnvironmentVariableW(env, @ptrCast(path));
+}
+
+fn openAppend(path: [*:0]const u16) ?w.HANDLE {
+    const raw = w.CreateFileW(path, w.FILE_APPEND_DATA, w.FILE_SHARE_READ | w.FILE_SHARE_WRITE, null, w.OPEN_ALWAYS, w.FILE_ATTRIBUTE_NORMAL, null);
+    if (raw == w.INVALID_HANDLE_VALUE) return null;
+    return @ptrFromInt(@as(usize, @bitCast(raw)));
+}
+
+/// <app>\logs\console.log from where this DLL lives (<app>\latest\core.dll),
+/// with the logs folder created. Returns the length written into `out`.
+fn ownLogPath(out: *[32768]u16) ?usize {
+    var module: ?w.HINSTANCE = null;
+    _ = w.GetModuleHandleExW(0x4 | 0x2, @ptrCast(&openLog), &module);
+    const n = w.GetModuleFileNameW(module, out, 4096);
+    if (n == 0 or n >= 4096) return null;
+    var end = std.mem.lastIndexOfScalar(u16, out[0..n], '\\') orelse return null;
+    const dir_start = (std.mem.lastIndexOfScalar(u16, out[0..end], '\\') orelse return null) + 1;
+    for ([_][]const u8{ "latest", "old", "update" }) |name| {
+        if (asciiEql(out[dir_start..end], name)) {
+            end = dir_start - 1;
+            break;
+        }
+    }
+    const tail = std.unicode.utf8ToUtf16LeStringLiteral("\\logs");
+    @memcpy(out[end..][0..tail.len], tail);
+    end += tail.len;
+    out[end] = 0;
+    _ = w.CreateDirectoryW(@ptrCast(out), null);
+    const file = std.unicode.utf8ToUtf16LeStringLiteral("\\console.log");
+    @memcpy(out[end..][0..file.len], file);
+    return end + file.len;
+}
+
+fn asciiEql(a: []const u16, b: []const u8) bool {
+    if (a.len != b.len) return false;
+    for (a, b) |x, y| {
+        if (x > 127 or std.ascii.toLower(@intCast(x)) != y) return false;
+    }
+    return true;
 }
 
 /// Appends UTF-8 text, as it went to the dev console, to the console log
