@@ -474,6 +474,16 @@ src/app/
                       picture_cutout makes the flat backdrop of a generated picture transparent
                       and picture_layer turns a full-slide effect into a transparent layer (see
                       "Cut-out pictures" and "Effect layers")
+    deck_share.zig    The presentation shared by the user and the assistant (developer, 2026-12-21),
+                      for every agent. `chat.startTurn` adds a `<shared_presentation>` block to
+                      each message (`codex_deck_host.sharedPrompt`): slide count, the slide the
+                      user is on, their selection and the slides they changed since the agent last
+                      looked. While the agent works, `sharedReply` adds "shared_presentation" to
+                      every `get_deck` reply, and to any tool reply after the user edited, with
+                      `user_changed_slides` and a warning when slide numbers changed.
+                      `slides/user_edits.zig` keeps those changes (`SlidesState.changed` while
+                      `agent_acting` is false), and the agent's slide is followed by its id
+                      (`SlidesState.agent_id`) when the user adds, moves or deletes slides
     codex_live.zig    The turn being run: copies the engine's steps (new ones and changed ones, by
                       revision) into the message, resets the open text when the engine sealed it
                       as a note (`reply_gen`), shows the status row while nothing is being
@@ -979,6 +989,19 @@ never calls Google's APIs and never changes or reads the CLI's code. `agy.zig` (
   run (`serverUrl` on 127.0.0.1, `Authorization: Bearer <token>`, `timeoutSeconds` 3600) with every
   tool set `eager`, so the model sees them as `mcp_sharko_<tool>` with their schemas. The agent's
   `initialize` reply offers no MCP capability, so `session/new` sends `mcpServers: []`.
+- **The tools are there before the message** (`agy/tools_wait.zig`). The CLI connects its MCP servers
+  in the background, so a prompt sent as soon as the session opens could reach a model with no
+  slide tools ("no tengo acceso al editor"). SharkO's MCP server counts the `tools/list` calls it
+  answers (`calls.Gate.listed`); with the slide editor open, the first message of each process
+  waits for that count to grow (at most 10 s, plus 300 ms to settle; the stop button ends the
+  wait). If a turn still ends without the CLI ever asking for the tools, SharkO starts the process
+  again, loads the same session and repeats the request once (`prompt.retry_tools`); without tools
+  even then, the chat says so and the next message starts the CLI again. A running process keeps
+  the rules and MCP config it read, so a new chat, or a turn whose `AGENTS.md` or
+  `mcp_config.json` changed (another screen), starts a new process and loads the same session
+  there (`turn.needsNewProcess`). Every message about slides also tells the model to reach the
+  tools with the CLI's `call_mcp_tool` when it loads them on demand, and pictures through its
+  `image-generator` subagent when it has no `generate_image` (`prompt.reach_note`).
 - **One session per chat** (developer, 2026-12-21; `agy/conversation.zig`). Every message of a
   chat goes on in the same ACP session: no `session/fork`, no new session per message. The process
   that opened it keeps prompting it as it is; when the process was restarted (`Conn.generation`

@@ -11,6 +11,7 @@ const outcome = @import("outcome.zig");
 const prompt = @import("prompt.zig");
 const rpc = @import("rpc.zig");
 const session = @import("session.zig");
+const ToolsWait = @import("tools_wait.zig").ToolsWait;
 const workspace = @import("workspace.zig");
 
 const Conn = conn_mod.Conn;
@@ -34,6 +35,7 @@ pub const Job = struct {
     token: []u8,
     session: ?conversation_mod.Conversation.Open,
     port: u16,
+    listed: *const std.atomic.Value(u64),
     with_slides: bool,
 
     pub fn deinit(self: *Job) void {
@@ -50,23 +52,20 @@ pub fn run(job: Job) void {
     var owned = job;
     defer owned.running.store(false, .release);
     defer owned.deinit();
-    workspace.prepare(owned.a, owned.dir, owned.port, owned.token, owned.with_slides) catch {
+    const changed = workspace.prepare(owned.a, owned.dir, owned.port, owned.token, owned.with_slides) catch {
         finishEarly(owned.engine, outcome.msg_failed);
         return;
     };
-    owned.conn.ensure(owned.exe, owned.dir, owned.version) catch {
-        finishEarly(owned.engine, outcome.msg_open);
-        return;
-    };
-    if (owned.conn.job()) |handle| owned.guard.attach(handle);
+    if (owned.conn.isAlive() and needsNewProcess(owned.session != null, changed, owned.conn.can_load)) {
+        note(&owned, "", "cambió la pantalla o el chat: se reinicia el proceso");
+        owned.conn.stop();
+    }
     defer owned.guard.release();
-    const id = openSession(&owned) catch |err| {
+    const id = connect(&owned) catch |err| {
         endOnError(&owned, err);
         return;
     };
     defer owned.a.free(id);
-    owned.conversation.set(id, owned.conn.generation) catch {};
-    grant(&owned, id);
     const text = prompt.compose(owned.a, owned.text, owned.refs, owned.with_slides, owned.conversation.takeWithdrawn()) catch {
         finishEarly(owned.engine, outcome.msg_failed);
         return;
@@ -77,20 +76,120 @@ pub fn run(job: Job) void {
         return;
     };
     defer owned.a.free(params);
-    var parsed_events = events.EventState.init(owned.a);
-    defer parsed_events.deinit();
-    var sink_ctx = SinkCtx{ .events = &parsed_events, .engine = owned.engine };
-    owned.conn.setSink(.{ .ctx = &sink_ctx, .message = SinkCtx.message, .idle = SinkCtx.idle });
-    owned.prompting.store(true, .release);
-    const reply = owned.conn.request("session/prompt", params);
-    owned.prompting.store(false, .release);
-    owned.conn.setSink(null);
-    const line = reply catch {
+    const line = send(&owned, params) catch {
         concludeClosed(&owned);
         return;
     };
     defer owned.a.free(line);
-    conclude(&owned, line);
+    if (!missedTools(&owned, line)) {
+        conclude(&owned, line);
+        return;
+    }
+    retryWithTools(&owned, line);
+}
+
+/// One session/prompt, its events going to the chat while it runs.
+fn send(job: *Job, params: []const u8) ![]u8 {
+    var parsed_events = events.EventState.init(job.a);
+    defer parsed_events.deinit();
+    var sink_ctx = SinkCtx{ .events = &parsed_events, .engine = job.engine };
+    job.conn.setSink(.{ .ctx = &sink_ctx, .message = SinkCtx.message, .idle = SinkCtx.idle });
+    defer job.conn.setSink(null);
+    job.prompting.store(true, .release);
+    defer job.prompting.store(false, .release);
+    return job.conn.request("session/prompt", params);
+}
+
+/// A running process keeps the rules and the MCP servers it started with:
+/// a new chat, or rules or a config that changed since (another screen),
+/// need a new one. The chat's session is loaded again in it, so an agent
+/// that cannot load sessions keeps its process.
+fn needsNewProcess(has_session: bool, files_changed: bool, can_load: bool) bool {
+    if (!has_session) return true;
+    return files_changed and can_load;
+}
+
+/// The process running, the chat's session open in it and, for a message
+/// about slides, the CLI connected to SharkO's tools. Returns the session.
+fn connect(job: *Job) ![]u8 {
+    const listed = job.listed.load(.acquire);
+    const generation = job.conn.generation;
+    job.conn.ensure(job.exe, job.dir, job.version) catch {
+        if (job.conn.generation != generation) job.conn.tools.started(listed);
+        return error.NotOpened;
+    };
+    if (job.conn.generation != generation) job.conn.tools.started(listed);
+    if (job.conn.job()) |handle| job.guard.attach(handle);
+    const id = try openSession(job);
+    errdefer job.a.free(id);
+    job.conversation.set(id, job.conn.generation) catch {};
+    grant(job, id);
+    if (!job.with_slides) return id;
+    switch (job.conn.tools.wait(job.listed, ToolsWait.limit_ns, ToolsWait.settle_ns, Waiter{ .job = job })) {
+        .ready => {},
+        .late => note(job, "", "la CLI todavía no pide las herramientas de SharkO"),
+        .stopped => return error.Closed,
+    }
+    return id;
+}
+
+const Waiter = struct {
+    job: *Job,
+
+    pub fn stopped(self: Waiter) bool {
+        return self.job.guard.isCanceled() or !self.job.conn.isAlive();
+    }
+};
+
+/// A message about slides that ended without the CLI ever asking for
+/// SharkO's tools: the model answered with no hands.
+fn missedTools(job: *Job, line: []const u8) bool {
+    if (!job.with_slides or job.guard.isCanceled()) return false;
+    if (job.conn.tools.connected(job.listed)) return false;
+    const parsed = std.json.parseFromSlice(std.json.Value, job.a, line, .{}) catch return false;
+    defer parsed.deinit();
+    const root = rpc.objectOf(parsed.value) orelse return false;
+    const result = rpc.childObject(root, "result") orelse return false;
+    return outcome.stopOf(rpc.textOf(result, "stopReason") orelse "end_turn") == .done;
+}
+
+/// Starts the CLI again, loads the same session and, once it has the tools,
+/// asks for the same message, one time. Without them the chat says so and
+/// the next message starts the CLI again.
+fn retryWithTools(job: *Job, first: []const u8) void {
+    if (!job.conn.can_load) {
+        conclude(job, first);
+        return;
+    }
+    note(job, "", "el turno terminó sin herramientas: se reinicia el proceso y se retoma la sesión");
+    if (job.session) |open| job.a.free(open.id);
+    job.session = job.conversation.copy() catch null;
+    job.guard.release();
+    job.conn.stop();
+    const id = connect(job) catch {
+        job.engine.finishTurn(if (job.guard.isCanceled()) "" else outcome.msg_failed);
+        return;
+    };
+    defer job.a.free(id);
+    job.engine.sealNote();
+    if (!job.conn.tools.connected(job.listed)) {
+        job.guard.release();
+        job.conn.stop();
+        job.engine.appendReply(outcome.msg_no_tools);
+        job.engine.finishTurn(null);
+        return;
+    }
+    const params = prompt.promptParams(job.a, id, prompt.retry_tools, &.{}) catch {
+        job.engine.finishTurn(outcome.msg_failed);
+        return;
+    };
+    defer job.a.free(params);
+    const line = send(job, params) catch {
+        concludeClosed(job);
+        return;
+    };
+    defer job.a.free(line);
+    conclude(job, line);
 }
 
 const SinkCtx = struct {
@@ -283,7 +382,7 @@ fn endOnError(job: *Job, err: anyerror) void {
         finishEarly(job.engine, "");
         return;
     }
-    finishEarly(job.engine, outcome.msg_failed);
+    finishEarly(job.engine, if (err == error.NotOpened) outcome.msg_open else outcome.msg_failed);
 }
 
 /// The turn ended well: its plan shows every step done.
@@ -313,6 +412,13 @@ fn note(job: *Job, label: []const u8, text: []const u8) void {
     var buf: [64]u8 = undefined;
     const head = std.fmt.bufPrint(&buf, "{s}{s}", .{ label_run, label }) catch return;
     c.line(job.a, head, text);
+}
+
+test "a process is started again only when it would work with old files" {
+    try std.testing.expect(needsNewProcess(false, false, true));
+    try std.testing.expect(needsNewProcess(true, true, true));
+    try std.testing.expect(!needsNewProcess(true, false, true));
+    try std.testing.expect(!needsNewProcess(true, true, false));
 }
 
 test "the session params name the folder and no MCP servers of their own" {

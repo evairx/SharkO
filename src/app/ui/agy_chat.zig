@@ -154,7 +154,7 @@ pub fn afterUserMessage(state: *AppState, text: []const u8, files: []const codex
     _ = g.mcp.start();
     g.mcp.setTarget(&cx.engine);
     const with_slides = codex_deck_host.available(state);
-    const server: agy.Mcp = .{ .port = g.mcp.port(), .token = g.mcp.token() };
+    const server: agy.Mcp = .{ .port = g.mcp.port(), .token = g.mcp.token(), .listed = &g.mcp.gate.listed };
     g.failure_logged = false;
     if (g.engine.send(&cx.engine, text, files, server, with_slides)) {
         logTurn(state, with_slides);

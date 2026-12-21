@@ -85,7 +85,7 @@ const design_note =
 /// own skill goes to the agent).
 pub const instructions_slides = instructions ++ "\n" ++ design_note ++ design.master;
 
-pub const context_slides = "<app_context>The slide editor is open in SharkO. Edit the presentation only with the mcp__sharko__ tools, never from codemode (call mcp__sharko__get_deck first). Build each slide in one reply with all of its calls, then check it with mcp__sharko__get_slide_screenshot and fix it before the next slide. Open each reply with one short sentence to the user.</app_context>";
+pub const context_slides = "<app_context>The slide editor is open in SharkO. Edit the presentation only with the mcp__sharko__ tools, never from codemode (call mcp__sharko__get_deck first). You always have the slide editor: if search_tools does not find its tools yet, they are still connecting, so search again, up to three times, before you say anything to the user. Build each slide in one reply with all of its calls, then check it with mcp__sharko__get_slide_screenshot and fix it before the next slide. Open each reply with one short sentence to the user.</app_context>";
 
 pub const context_selected = "<app_context>The slide editor is open in SharkO. The user handed you the elements in the <selected_elements> block below, with their slide and every property: change them right away with mcp__sharko__update_element using that slide and id, without calling mcp__sharko__get_deck and without reviewing the rest of the presentation.</app_context>";
 

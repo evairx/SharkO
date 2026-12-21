@@ -14,6 +14,8 @@ const snapshot_mod = @import("slides/shell/snapshot.zig");
 const slides_state = @import("slides/state.zig");
 const cutout = @import("picture_cutout.zig");
 const picture_layer = @import("picture_layer.zig");
+const deck_share = @import("deck_share.zig");
+const UserEdits = @import("slides/user_edits.zig").UserEdits;
 
 const AppState = app_state.AppState;
 const SlidesState = slides_state.SlidesState;
@@ -192,6 +194,7 @@ pub fn executeOne(state: *AppState, call: wire.Call, scope: []const tools.Scoped
 /// the user moved since the last look (to the assistant's slide: yes; to
 /// another one: no).
 pub fn following(s: *SlidesState) bool {
+    findAgentSlide(s);
     if (s.current != s.agent_seen) {
         s.agent_follow = s.current == s.agent;
         s.agent_seen = s.current;
@@ -201,6 +204,8 @@ pub fn following(s: *SlidesState) bool {
 
 /// Before a call: the slide the user stays on when they do not follow.
 fn beginCall(s: *SlidesState) ?model.SlideId {
+    s.agent_acting = true;
+    s.user_edits.beforeAssistant(&s.doc);
     const len = s.doc.slides.items.len;
     if (len > 0 and s.agent >= len) s.agent = len - 1;
     if (following(s) or s.current >= len) return null;
@@ -215,6 +220,24 @@ fn endCall(s: *SlidesState, view: ?model.SlideId) void {
         if (s.current == s.agent) s.stopEditing();
     }
     s.agent_seen = s.current;
+    s.agent_acting = false;
+    s.user_edits.afterAssistant(&s.doc);
+    holdAgentSlide(s);
+}
+
+/// The user added, moved or deleted slides: the assistant stays on its own
+/// slide, wherever that is now.
+fn findAgentSlide(s: *SlidesState) void {
+    const index = s.doc.slideIndex(s.agent_id.slice()) orelse return;
+    if (index == s.agent) return;
+    s.agent = index;
+    s.agent_follow = s.current == index;
+    s.agent_seen = s.current;
+}
+
+/// Remembers which slide the assistant is on.
+pub fn holdAgentSlide(s: *SlidesState) void {
+    if (s.agent < s.doc.slides.items.len) s.agent_id = s.doc.slides.items[s.agent].id;
 }
 
 /// A new turn starts on the slide the user is looking at.
@@ -224,6 +247,46 @@ pub fn startTurn(state: *AppState) void {
     s.agent = s.current;
     s.agent_seen = s.current;
     s.agent_follow = true;
+    holdAgentSlide(s);
+}
+
+/// The user's message with the shared presentation's state after it, for
+/// every agent; null without the editor (or memory).
+pub fn sharedPrompt(state: *AppState, prompt: []const u8) ?[]u8 {
+    if (!available(state)) return null;
+    var buf: [UserEdits.max]usize = undefined;
+    const s = &state.slides;
+    const text = deck_share.promptAlloc(state.a, prompt, shareView(s, &buf)) catch return null;
+    s.user_edits.seen(&s.doc);
+    return text;
+}
+
+/// A slide tool's reply (freed here when replaced) with what the user is
+/// doing: always in get_deck's, in the others when the user changed slides.
+pub fn sharedReply(state: *AppState, a: std.mem.Allocator, name: []const u8, result: []u8) []u8 {
+    if (!available(state)) return result;
+    const s = &state.slides;
+    const reading = std.mem.eql(u8, name, "get_deck");
+    if (!reading and s.user_edits.isEmpty(&s.doc)) return result;
+    var buf: [UserEdits.max]usize = undefined;
+    var view = shareView(s, &buf);
+    // Following the assistant, the selection is the one it made.
+    if (s.agent_follow) view.selected = &.{};
+    const out = deck_share.replyAlloc(a, result, view) catch return result;
+    a.free(result);
+    s.user_edits.seen(&s.doc);
+    return out;
+}
+
+fn shareView(s: *SlidesState, buf: *[UserEdits.max]usize) deck_share.View {
+    return .{
+        .slide = s.current + 1,
+        .count = s.doc.slides.items.len,
+        .selected = s.selected(),
+        .changed = s.user_edits.numbers(&s.doc, buf),
+        .many_changed = s.user_edits.many,
+        .renumbered = s.user_edits.renumbered(&s.doc),
+    };
 }
 
 /// The slide the user is looking at, 1-based (0 without the editor).

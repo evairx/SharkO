@@ -28,7 +28,7 @@ const master_body =
     \\- Shapes: rect (with radius), ellipse, triangle, diamond, hexagon, star, arrow_right, chevron, heart, line... with a solid fill. A fill may be translucent: #RRGGBBAA (for example #FFFFFF1A is white at 10 percent).
     \\- Text boxes: font, size, bold, italic, color, align, anchor, an optional box fill, and line_height (1.0 to 1.6). The box hugs its text; w is the widest it may grow before it wraps. With align center, the text stays centered in the band from x to x + w; with align right, its right edge stays at x + w.
     \\- SVG (add_svg): paths, circles, ellipses, rects, polygons, lines, groups and transforms, with fill, stroke, opacity, fill-opacity and stroke-opacity. No gradients, no filters, no text, no images inside SVG. Use currentColor plus the color field for one-color art, or fixed hex colors for multicolor art.
-    \\- Pictures only from files the user attached. You cannot generate or download photos.
+    \\- Pictures only from files the user attached, or your own picture generator if you have one. You cannot download photos.
     \\- No shadows, no blur, no gradient fills on shapes. Depth comes from layering, translucency and tone (see Depth).
     \\
     \\## The grid

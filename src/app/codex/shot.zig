@@ -6,13 +6,16 @@ const wire = @import("wire.zig");
 /// rest of the result travels as text.
 pub const field = ",\"png_base64\":\"";
 pub const mime = "image/png";
-const note = ",\"picture\":\"attached\"}";
+const note = ",\"picture\":\"attached\"";
 
 pub const Split = struct {
     /// The result up to the picture, without its closing brace.
     head: []const u8,
     /// The PNG in base64.
     data: []const u8,
+    /// What follows the picture: other fields, such as the user's new
+    /// message, and the closing brace.
+    tail: []const u8,
 };
 
 pub fn split(result: []const u8) ?Split {
@@ -20,12 +23,12 @@ pub fn split(result: []const u8) ?Split {
     const rest = result[at + field.len ..];
     const end = std.mem.indexOfScalar(u8, rest, '"') orelse return null;
     if (end == 0) return null;
-    return .{ .head = result[0..at], .data = rest[0..end] };
+    return .{ .head = result[0..at], .data = rest[0..end], .tail = rest[end + 1 ..] };
 }
 
 /// The result's text with the picture left out (it travels as an image).
 pub fn text(a: std.mem.Allocator, s: Split) ![]u8 {
-    return std.mem.concat(a, u8, &.{ s.head, note });
+    return std.mem.concat(a, u8, &.{ s.head, note, s.tail });
 }
 
 /// The PNG's bytes.
@@ -80,6 +83,14 @@ test "a screenshot's result splits into its text and its picture" {
     defer a.free(png);
     try std.testing.expectEqualSlices(u8, "\x89PNG\r\n", png);
     try std.testing.expect(split("{\"ok\":true}") == null);
+}
+
+test "what follows the picture stays in the text" {
+    const a = std.testing.allocator;
+    const s = split("{\"ok\":true" ++ field ++ "iVBORw0K\",\"new_user_message\":{\"messages\":[\"hola\"]}}").?;
+    const body = try text(a, s);
+    defer a.free(body);
+    try std.testing.expectEqualStrings("{\"ok\":true,\"picture\":\"attached\",\"new_user_message\":{\"messages\":[\"hola\"]}}", body);
 }
 
 test "only the newest screenshots keep their picture in the history" {

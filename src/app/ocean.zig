@@ -492,6 +492,8 @@ test {
     _ = @import("ui/codex_deck_host.zig");
     _ = @import("ui/chat_log.zig");
     _ = @import("ui/chat_steer.zig");
+    _ = @import("ui/deck_share.zig");
+    _ = @import("ui/slides/user_edits.zig");
     _ = @import("ui/chat_icons.zig");
     _ = @import("ui/chat_refs.zig");
     _ = @import("ui/chat_chip.zig");

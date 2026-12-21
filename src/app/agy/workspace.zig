@@ -23,12 +23,13 @@ pub fn ensureDir(dir: []const u8) !void {
 }
 
 /// Writes the rules for this turn's screen and the MCP config that points
-/// the agent at SharkO's server of this run.
-pub fn prepare(a: std.mem.Allocator, dir: []const u8, port: u16, token: []const u8, with_slides: bool) !void {
+/// the agent at SharkO's server of this run. True when either file changed:
+/// a process already running read the old ones.
+pub fn prepare(a: std.mem.Allocator, dir: []const u8, port: u16, token: []const u8, with_slides: bool) !bool {
     try ensureDir(dir);
     const agents = try std.fs.path.join(a, &.{ dir, agents_name });
     defer a.free(agents);
-    try writeIfChanged(a, agents, if (with_slides) prompt.instructions_slides else prompt.instructions);
+    const new_rules = try writeIfChanged(a, agents, if (with_slides) prompt.instructions_slides else prompt.instructions);
     const config_folder = try std.fs.path.join(a, &.{ dir, config_dir });
     defer a.free(config_folder);
     try ensureDir(config_folder);
@@ -36,7 +37,8 @@ pub fn prepare(a: std.mem.Allocator, dir: []const u8, port: u16, token: []const 
     defer a.free(mcp);
     const json = try mcpJson(a, port, token);
     defer a.free(json);
-    try writeIfChanged(a, mcp, json);
+    const new_config = try writeIfChanged(a, mcp, json);
+    return new_rules or new_config;
 }
 
 /// SharkO's MCP server for Antigravity: Streamable HTTP on 127.0.0.1 with
@@ -71,8 +73,8 @@ pub const tool_names = blk: {
     break :blk names;
 };
 
-fn writeIfChanged(a: std.mem.Allocator, file: []const u8, bytes: []const u8) !void {
-    if (sameContent(a, file, bytes)) return;
+fn writeIfChanged(a: std.mem.Allocator, file: []const u8, bytes: []const u8) !bool {
+    if (sameContent(a, file, bytes)) return false;
     const tmp = try std.fmt.allocPrint(a, "{s}.tmp", .{file});
     defer a.free(tmp);
     {
@@ -81,6 +83,7 @@ fn writeIfChanged(a: std.mem.Allocator, file: []const u8, bytes: []const u8) !vo
         try handle.writeAll(bytes);
     }
     try std.fs.renameAbsolute(tmp, file);
+    return true;
 }
 
 fn sameContent(a: std.mem.Allocator, file: []const u8, bytes: []const u8) bool {
@@ -105,6 +108,19 @@ test "the MCP config points at SharkO's local server with every tool up front" {
     try std.testing.expect(tools.get("add_text").?.object.get("eager").?.bool);
     try std.testing.expect(tools.get("update_plan") != null);
     try std.testing.expect(tools.get("get_design_guide") != null);
+}
+
+test "the files count as changed only when their text does" {
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir = try tmp.dir.realpathAlloc(a, ".");
+    defer a.free(dir);
+    try std.testing.expect(try prepare(a, dir, 4321, "abc", false));
+    try std.testing.expect(!try prepare(a, dir, 4321, "abc", false));
+    try std.testing.expect(try prepare(a, dir, 4321, "abc", true));
+    try std.testing.expect(try prepare(a, dir, 4322, "abc", true));
+    try std.testing.expect(!try prepare(a, dir, 4322, "abc", true));
 }
 
 test "the rules stay inside the CLI's limit for one rules file" {

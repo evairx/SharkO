@@ -106,11 +106,17 @@ fn post(state: *AppState, c: *const chat_refs.Composed, files: []const codex.wir
     return true;
 }
 
-fn startTurn(state: *AppState, prompt: []const u8, files: []const codex.wire.FileRef) void {
+/// Hands a message to the chosen agent, with the state of the presentation
+/// it shares with the user (deck_share.zig).
+pub fn startTurn(state: *AppState, prompt: []const u8, files: []const codex.wire.FileRef) void {
+    if (prompt.len == 0 and files.len == 0) return;
     deck_host.startTurn(state);
-    codex_chat.afterUserMessage(state, prompt, files);
-    cmdc_chat.afterUserMessage(state, prompt, files);
-    agy_chat.afterUserMessage(state, prompt, files);
+    const shared = deck_host.sharedPrompt(state, prompt);
+    defer if (shared) |text| state.a.free(text);
+    const text = shared orelse prompt;
+    codex_chat.afterUserMessage(state, text, files);
+    cmdc_chat.afterUserMessage(state, text, files);
+    agy_chat.afterUserMessage(state, text, files);
 }
 
 /// The waiting messages reached the agent inside its turn.

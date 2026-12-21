@@ -31,6 +31,9 @@ const cancel_tick_ns: u64 = 10 * std.time.ns_per_ms;
 pub const Mcp = struct {
     port: u16,
     token: []const u8,
+    /// Counts the tools/list calls SharkO's server answered: how a turn
+    /// knows the CLI has the slide tools (agy/tools_wait.zig).
+    listed: *const std.atomic.Value(u64),
 };
 
 pub const Agy = struct {
@@ -237,6 +240,7 @@ pub const Agy = struct {
             .token = token,
             .session = open,
             .port = mcp.port,
+            .listed = mcp.listed,
             .with_slides = with_slides,
         };
     }
@@ -292,4 +296,5 @@ test {
     _ = @import("agy/outcome.zig");
     _ = @import("agy/prompt.zig");
     _ = @import("agy/rpc.zig");
+    _ = @import("agy/tools_wait.zig");
 }

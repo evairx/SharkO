@@ -82,6 +82,9 @@ pub const Gate = struct {
     order: Order = .{},
     lock: std.Thread.Mutex = .{},
     target: ?*codex.Codex = null,
+    /// How many times a CLI asked for the tools (tools/list): one that never
+    /// did works without them.
+    listed: std.atomic.Value(u64) = std.atomic.Value(u64).init(0),
 
     pub fn setTarget(self: *Gate, engine: ?*codex.Codex) void {
         self.lock.lock();

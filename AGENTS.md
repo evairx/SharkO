@@ -90,6 +90,9 @@ URLs or personal data:
   Command Code, Antigravity and every provider added later (Claude Code is next). Build them in the
   shared code (`src/app/codex.zig`, `src/app/ask.zig`, `src/app/mcp/`) and the shared skill
   (`src/app/skills/`); an agent's own file holds only what that agent alone has.
+- **The presentation is shared (developer, 2026-12-21).** The user and the agent see and edit the same
+  slides at any time; neither owns them. Every agent always has the slide tools while the slide
+  editor is open, and is told where the user is and what they changed (`src/app/ui/deck_share.zig`).
 - Three work modes on the second screen, next to the chat (right side):
   - **Presentaciones**: native slide editor (`src/app/ui/slides/`) over our own deck model
     (`src/deck/`), saved to `data\decks.db`, exported with our own PPTX compiler

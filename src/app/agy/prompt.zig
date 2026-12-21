@@ -124,6 +124,13 @@ pub const context_slides = "<app_context>The slide editor is open in SharkO. Edi
 
 pub const context_selected = "<app_context>The slide editor is open in SharkO. The user handed you the elements in the <selected_elements> block below, with their slide and every property: change them right away with mcp_sharko_update_element using that slide and id, without calling mcp_sharko_get_deck. If that needs a new picture and generate_image fails or its quota ran out, leave the element as it is and ask the user with mcp_sharko_request_user_input whether to replace it with an SVG or leave it.</app_context>";
 
+/// Goes with every message about slides: the CLI may hand its model the
+/// tools on demand (call_mcp_tool) and pictures to its own subagent.
+const reach_note = "<app_context>You always have the slide editor. If the mcp_sharko_ tools are not in your tool list, they load on demand: call them with call_mcp_tool on the server sharko. If generate_image is not in your list, hand the picture to your built-in image-generator subagent. Never tell the user you have no access before you tried both.</app_context>";
+
+/// The message of a turn repeated because the CLI had no tools in it.
+pub const retry_tools = "<app_context>SharkO's slide tools were not connected when you got the user's last message. They are connected now: do what that message asks, from the start. Do not apologize or explain the connection.</app_context>";
+
 const withdrawn_note = "<app_context>The user took back their last {d} message(s) in the chat, with your replies to them: treat that request as withdrawn and do not go on with it unless this message asks for it again. The presentation is as it is now (read it again if you need it).</app_context>\n\n";
 
 pub const context_chat = "<app_context>No presentation is open on this screen, so the mcp_sharko_ slide tools will refuse. Answer in the chat.</app_context>";
@@ -139,6 +146,7 @@ pub fn compose(a: std.mem.Allocator, text: []const u8, files: []const codex.wire
     errdefer out.deinit(a);
     try out.appendSlice(a, context);
     try out.appendSlice(a, "\n\n");
+    if (with_slides) try out.appendSlice(a, reach_note ++ "\n\n");
     if (withdrawn > 0) try out.writer(a).print(withdrawn_note, .{withdrawn});
     try out.appendSlice(a, text);
     var first = true;
