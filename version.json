@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "channel": "canary",
-  "version": "0.1.0-canary.57",
-  "tag": "v0.1.0-canary.57",
-  "commit": "98f3ef0687904e8769c120c3e4eddcfbae7def15",
-  "published_at": "2026-12-21T02:05:05Z",
+  "version": "0.1.0-canary.58",
+  "tag": "v0.1.0-canary.58",
+  "commit": "868358ab37c50efc5ece2f84b2dd1b51a7197087",
+  "published_at": "2026-12-21T02:12:25Z",
   "contracts": {
     "exe_contract": 2,
     "min_exe": 1,
@@ -13,32 +13,32 @@
   },
   "assets": [
     {
-      "name": "SharkO-0.1.0-canary.57-windows-x64.exe",
+      "name": "SharkO-0.1.0-canary.58-windows-x64.exe",
       "file": "app.exe",
       "size": 203776,
-      "sha256": "f0fed500ff191edce753b9e82d73d84fcc556c82cee63a6019da7d7d43da107f",
-      "url": "https://github.com/evairx/SharkO/releases/download/v0.1.0-canary.57/SharkO-0.1.0-canary.57-windows-x64.exe"
+      "sha256": "e966a2d49167798b99b23afb68d5da41845c91fb0cab2bab3a7ec897de70a269",
+      "url": "https://github.com/evairx/SharkO/releases/download/v0.1.0-canary.58/SharkO-0.1.0-canary.58-windows-x64.exe"
     },
     {
       "name": "engine.dll",
       "file": "engine.dll",
       "size": 815104,
-      "sha256": "8383f6224bf856d066b7c3e5fd4f6189dae5f00ad6f7e83dd8d19cc981dca185",
-      "url": "https://github.com/evairx/SharkO/releases/download/v0.1.0-canary.57/engine.dll"
+      "sha256": "6a50838dd6a7a43d70e5a0719a11734c8372c6a26d75239787f29e15661a3b36",
+      "url": "https://github.com/evairx/SharkO/releases/download/v0.1.0-canary.58/engine.dll"
     },
     {
       "name": "core.dll",
       "file": "core.dll",
-      "size": 2553856,
-      "sha256": "819f440e54cbd9dc94031498e30194778590cbb168271d6287f631850bb98c45",
-      "url": "https://github.com/evairx/SharkO/releases/download/v0.1.0-canary.57/core.dll"
+      "size": 2555392,
+      "sha256": "fe30ba85c0a6e899966c376d9180eabd8790306619ea7b1d601e2a1278f87fc3",
+      "url": "https://github.com/evairx/SharkO/releases/download/v0.1.0-canary.58/core.dll"
     },
     {
       "name": "assets.pak",
       "file": "assets.pak",
       "size": 1769216,
       "sha256": "4a17a5fb48ff3c25e3c1cd02bd3b422001bd771f12e0982237323841306ffa79",
-      "url": "https://github.com/evairx/SharkO/releases/download/v0.1.0-canary.57/assets.pak"
+      "url": "https://github.com/evairx/SharkO/releases/download/v0.1.0-canary.58/assets.pak"
     }
   ]
 }
