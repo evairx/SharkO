@@ -376,6 +376,7 @@ pub const Renderer = struct {
     pub const waterLetterPulse = shapes.waterLetterPulse;
     pub const glassCard = shapes.glassCard;
     pub const glassCardEx = shapes.glassCardEx;
+    pub const frostedSlime = shapes.frostedSlime;
     pub const radialGlow = shapes.radialGlow;
     pub const edgeGlow = shapes.edgeGlow;
     pub const linearGradient = shapes.linearGradient;

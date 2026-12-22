@@ -9,8 +9,8 @@ const app_state = @import("app_state.zig");
 const attachments = @import("attachments.zig");
 const chat_composer = @import("chat_composer.zig");
 const chat_paste = @import("chat_paste.zig");
+const drop_menu = @import("drop_menu.zig");
 const fx = @import("fx.zig");
-const pop_menu = @import("pop_menu.zig");
 const view = @import("view.zig");
 const ui_file = @import("../ui.zig");
 const ui = motor.ui;
@@ -22,18 +22,17 @@ const mode_color: u32 = 0xF4FAFF;
 const glass_bg: u32 = 0x9E071E38;
 const glass_blur: f32 = 9;
 
-const menu_pad: f32 = 5;
-const row_h: f32 = 36;
-const row_gap: f32 = 2;
-const row_px: f32 = 10;
-/// Below the message box (its bottom padding and border end 11 px under the
-/// button row), with the icons right under the first letter of the mode.
-const menu_at: pop_menu.Place = .{
-    .left = -(1 + menu_pad + row_px),
-    .top = chat_composer.button_size + 11 + 8,
-    .w = 180,
-    .h = 2 + 2 * menu_pad + row_h * options.len + row_gap * (options.len - 1),
-};
+const menu_pad: f32 = 6;
+const row_px: f32 = 13;
+const row_h: f32 = 42;
+/// The menu hangs 10 px under the message box (whose bottom padding and
+/// border end 11 px under the button row), its icons right under the first
+/// letter of the mode.
+const menu_top: f32 = chat_composer.button_size + 11 + 10;
+
+const check_svg =
+    \\<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5l9.5 -10" /></svg>
+;
 
 const chevron_down_svg =
     \\<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6l6 -6" /></svg>
@@ -86,20 +85,22 @@ const options = [_]Option{
     .{ .icon = ui_file.board_icon_svg, .label = "Planificación", .pick = AppState.onSelectBoard },
 };
 
-fn buildOption(a: std.mem.Allocator, state: *AppState, index: usize) !*ui.Element {
+fn buildOption(a: std.mem.Allocator, state: *AppState, index: usize) !drop_menu.Row {
     const option = options[index];
+    const chosen = [options.len]*ui.Store(bool){ &state.is_ppt, &state.is_docx, &state.is_board };
     const icon = try ui.svg(a, option.icon);
-    _ = icon.w(ui.px(16)).h(ui.px(16)).colorHex(0xDDF0FF);
+    _ = icon.w(ui.px(19)).h(ui.px(19)).flexShrink(0).colorHex(0xFFFFFF).with(.{ .pointer = false });
     const label = try ui.textNode(a, option.label);
-    _ = label.fontSize(13).colorHex(0xFFFFFF);
+    _ = label.flexGrow(1).fontSize(14.5).colorHex(0xFFFFFF).with(.{ .pointer = false });
+    const check = try ui.svg(a, check_svg);
+    _ = check.w(ui.px(17)).h(ui.px(17)).flexShrink(0).colorHex(0xFFFFFF).with(.{ .pointer = false });
+    try ui.displayStore(a, check, chosen[index], .block, .none);
     const button = try ui.button(a, "");
-    _ = button.wFull().h(ui.px(row_h)).px(row_px).rounded(8).gap(9).with(.{ .justify = .start })
-        .children(&.{ icon, label })
+    _ = button.wFull().h(ui.px(row_h)).px(row_px).flex().itemsCenter().gap(11).with(.{ .justify = .start })
+        .children(&.{ icon, label, check })
         .on_click_fn(option.pick, state);
-    _ = try fx.hover(a, button, .{ .hover_bg = 0xFF1F5A8F, .hover_scale = 1, .press_scale = 0.98 });
-    const row = try ui.div(a);
-    _ = row.wFull().h(ui.px(row_h)).flexShrink(0).children(&.{button});
-    return row;
+    _ = try fx.hover(a, button, .{ .hover_scale = 1, .press_scale = 0.96 });
+    return .{ .el = button, .chosen = chosen[index] };
 }
 
 fn buildModes(a: std.mem.Allocator, state: *AppState) !*ui.Element {
@@ -114,14 +115,19 @@ fn buildModes(a: std.mem.Allocator, state: *AppState) !*ui.Element {
         .on_click_fn(AppState.onOpenMenu, state);
     try ui.motionStore(a, trigger, &state.trigger_motion);
 
-    var rows: [options.len]*ui.Element = undefined;
+    var rows: [options.len]drop_menu.Row = undefined;
     for (&rows, 0..) |*row, i| row.* = try buildOption(a, state, i);
-    const menu = try ui.div(a);
-    _ = menu.absolute().top(menu_at.top).left(menu_at.left).z(20).w(ui.px(menu_at.w)).h(ui.px(menu_at.h)).p(menu_pad).rounded(13)
-        .bgColor(ui.rgba(0xFA0D2C4B)).border(1, 0xFF3C76AC)
-        .with(.{ .shadow = .{ .offset_x = 0, .offset_y = 12, .blur = 30, .spread = -2, .color = ui.rgba(0xA0010810) } })
-        .flexCol().gap(row_gap).children(&rows);
-    try pop_menu.attach(a, menu, &rows, &state.menu_open, menu_at);
+    const menu = try drop_menu.build(a, &rows, &state.menu_open, .{
+        .left = -(menu_pad + row_px),
+        .top = menu_top,
+        .w = 218,
+        .h = 2 * menu_pad + row_h * options.len,
+        .radius = 22,
+        .pad = menu_pad,
+        .row_h = row_h,
+        .from_x = 78,
+        .from_y = chat_composer.button_size + 2,
+    });
 
     const dropdown = try ui.div(a);
     _ = dropdown.relative().z(20).flex().itemsCenter().children(&.{ trigger, menu })

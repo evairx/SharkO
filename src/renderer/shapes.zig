@@ -184,6 +184,48 @@ pub fn glassCardEx(self: *Renderer, x: f32, y: f32, w: f32, h: f32, radii: Radii
     self.draw_start = self.verts.items.len / floats_per_quad;
 }
 
+/// A drop, by its centre and radius; radius 0 is no drop.
+pub const Drop = struct { x: f32 = 0, y: f32 = 0, r: f32 = 0 };
+
+/// How far a drop's neck reaches, in drop radii.
+pub const drop_neck: f32 = 1.5;
+
+/// Frosted glass (see `glassCardEx`) that flows together with a drop next to
+/// it, like slime: where they come close a neck joins them. The CPU
+/// rasterizer has neither the blur nor the drop: it fills the plain box.
+pub fn frostedSlime(self: *Renderer, x: f32, y: f32, w: f32, h: f32, radius: f32, drop: Drop, border_width: f32, fill: Color, border: Color, blur_px: f32) void {
+    if (!(w > 0 and h > 0)) return;
+    self.flush();
+    const qidx: u32 = @intCast(self.verts.items.len / floats_per_quad);
+    const hw = w / 2;
+    const hh = h / 2;
+    const cx = x + hw;
+    const cy = y + hh;
+    const dr = @max(drop.r, 0);
+    // The box and the drop with its neck, around the box's centre.
+    const reach_px = dr * (1 + drop_neck / 4) + 1;
+    const ex = if (dr > 0) @max(hw + dr * drop_neck / 4 + 1, @abs(drop.x - cx) + reach_px) else hw + 1;
+    const ey = if (dr > 0) @max(hh + dr * drop_neck / 4 + 1, @abs(drop.y - cy) + reach_px) else hh + 1;
+    self.quadEx(
+        cx - ex,
+        cy - ey,
+        cx + ex,
+        cy + ey,
+        -ex,
+        -ey,
+        ex,
+        ey,
+        .{ hw, hh, @min(@max(border_width, 0), @min(hw, hh)), mode_glass },
+        clampRadii(.{ .tl = radius, .tr = radius, .br = radius, .bl = radius }, hw, hh),
+        fill,
+        border,
+        .{ std.math.clamp(self.alpha_mul, 0, 1), drop.x - cx, drop.y - cy, dr },
+        .{ @max(blur_px, 0), 0, 1, 0 },
+    );
+    self.ops.append(self.a, .{ .kind = .backdrop, .a = qidx, .b = 1 }) catch {};
+    self.draw_start = self.verts.items.len / floats_per_quad;
+}
+
 pub fn radialGlow(self: *Renderer, x: f32, y: f32, w: f32, h: f32, radii: Radii, center_x: f32, center_y: f32, radius: f32, strength: f32, edge_only: bool) void {
     if (!(w > 0 and h > 0 and radius > 0 and strength > 0)) return;
     const hw = w / 2;

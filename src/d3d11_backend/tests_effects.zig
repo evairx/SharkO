@@ -168,6 +168,52 @@ test "DX11 glass fades as a whole with its element" {
     try std.testing.expectApproxEqAbs(@as(f32, 0.08 * 255), gone, 2);
 }
 
+test "DX11 frosted pane and a drop next to it join like slime" {
+    const instance = w.GetModuleHandleW(null) orelse return error.ModuleUnavailable;
+    const class_name = w.utf16z("GolayoutDx11SlimeSmoke");
+    const wnd_class = w.WNDCLASSEXW{
+        .cbSize = @sizeOf(w.WNDCLASSEXW),
+        .style = 0,
+        .lpfnWndProc = smokeWindowProc,
+        .cbClsExtra = 0,
+        .cbWndExtra = 0,
+        .hInstance = instance,
+        .hIcon = null,
+        .hCursor = null,
+        .hbrBackground = null,
+        .lpszMenuName = null,
+        .lpszClassName = class_name,
+        .hIconSm = null,
+    };
+    if (w.RegisterClassExW(&wnd_class) == 0) return error.WindowClassRegistrationFailed;
+    defer _ = w.UnregisterClassW(class_name, instance);
+
+    const hwnd = w.CreateWindowExW(0, class_name, class_name, 0, 0, 0, 128, 64, null, null, instance, null) orelse return error.WindowCreationFailed;
+    defer _ = w.DestroyWindow(hwnd);
+
+    var backend = try Backend.init(std.testing.allocator, hwnd, 128, 64);
+    defer backend.deinit();
+    var renderer = r.Renderer.init(std.testing.allocator);
+    defer renderer.deinit();
+
+    // 6 px apart: the neck fills the gap, and only while there is a drop.
+    const Shot = struct {
+        fn take(b: *Backend, rr: *r.Renderer, radius: f32) ![2]u8 {
+            rr.begin(128, 64, 1);
+            rr.clearColor(.{ .r = 0.02, .g = 0.08, .b = 0.14, .a = 1 });
+            rr.frostedSlime(60, 16, 50, 32, 8, .{ .x = 44, .y = 32, .r = radius }, 0, .{ .r = 0.8, .g = 0.8, .b = 0.8, .a = 1 }, .{}, 8);
+            try b.drawFrame(rr);
+            const px = try readBackBuffer(b, std.testing.allocator, 128, 64);
+            defer std.testing.allocator.free(px);
+            return .{ px[(32 * 128 + 57) * 4 + 1], px[(32 * 128 + 37) * 4 + 1] };
+        }
+    };
+    const joined = try Shot.take(&backend, &renderer, 10);
+    try std.testing.expect(joined[0] > 150 and joined[1] > 150);
+    const alone = try Shot.take(&backend, &renderer, 0);
+    try std.testing.expect(alone[0] < 40 and alone[1] < 40);
+}
+
 test "DX11 typed-letter ripple shows a ring, fades at the cut edge and ends clean" {
     const instance = w.GetModuleHandleW(null) orelse return error.ModuleUnavailable;
     const class_name = w.utf16z("GolayoutDx11RippleSmoke");
