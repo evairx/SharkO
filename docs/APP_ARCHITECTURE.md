@@ -464,9 +464,9 @@ src/app/
                       Antigravity's is the one the CLI reports (`agy/model_name.zig`)
     home_composer.zig The first screen's message box: the same box, "+", logo, model and round
                       button as the chat's (`chat_composer.buildBox`, `buildPlus`, `buildRight`),
-                      plus the mode menu as plain text with a chevron. It is clear
-                      glass (`Glass.bend`: its edges bend the ocean behind) with a light running
-                      along the border (`composer_glow`)
+                      plus the mode menu as plain text with a chevron. It is a plain,
+                      soft glass with a light running along the border (`composer_glow`); keep it
+                      minimal
     pop_menu.zig     A menu that springs out of the button that opened it, row after row (the
                       first screen's mode menu), with the slide menus' spring (`kit.panel_in`)
     agy_sign_in.zig   The window that says how to sign in to Antigravity from the terminal

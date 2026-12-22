@@ -19,22 +19,19 @@ const AppState = app_state.AppState;
 const font_size: f32 = 15;
 const line_height: f32 = 1.4;
 const mode_color: u32 = 0xF4FAFF;
-const glass_bg: u32 = 0x66082440;
-const glass: ui.Glass = .{ .blur = 10, .specular = 0.8, .bend = 20 };
+const glass_bg: u32 = 0x9E071E38;
+const glass_blur: f32 = 9;
 
-const menu_bg: u32 = 0x85092A4C;
-const menu_glass: ui.Glass = .{ .blur = 16, .specular = 0.8, .bend = 14 };
-const menu_w: f32 = 184;
-const menu_pad: f32 = 6;
-const row_h: f32 = 38;
+const menu_pad: f32 = 5;
+const row_h: f32 = 36;
 const row_gap: f32 = 2;
-const row_px: f32 = 11;
+const row_px: f32 = 10;
 /// Below the message box (its bottom padding and border end 11 px under the
 /// button row), with the icons right under the first letter of the mode.
 const menu_at: pop_menu.Place = .{
     .left = -(1 + menu_pad + row_px),
     .top = chat_composer.button_size + 11 + 8,
-    .w = menu_w,
+    .w = 180,
     .h = 2 + 2 * menu_pad + row_h * options.len + row_gap * (options.len - 1),
 };
 
@@ -94,12 +91,12 @@ fn buildOption(a: std.mem.Allocator, state: *AppState, index: usize) !*ui.Elemen
     const icon = try ui.svg(a, option.icon);
     _ = icon.w(ui.px(16)).h(ui.px(16)).colorHex(0xDDF0FF);
     const label = try ui.textNode(a, option.label);
-    _ = label.fontSize(13.5).colorHex(0xFFFFFF);
+    _ = label.fontSize(13).colorHex(0xFFFFFF);
     const button = try ui.button(a, "");
-    _ = button.wFull().h(ui.px(row_h)).px(row_px).rounded(10).gap(10).with(.{ .justify = .start })
+    _ = button.wFull().h(ui.px(row_h)).px(row_px).rounded(8).gap(9).with(.{ .justify = .start })
         .children(&.{ icon, label })
         .on_click_fn(option.pick, state);
-    _ = try fx.hover(a, button, .{ .hover_bg = 0x2EBFE3FF, .press_bg = 0x47BFE3FF, .hover_scale = 1, .press_scale = 0.97 });
+    _ = try fx.hover(a, button, .{ .hover_bg = 0xFF1F5A8F, .hover_scale = 1, .press_scale = 0.98 });
     const row = try ui.div(a);
     _ = row.wFull().h(ui.px(row_h)).flexShrink(0).children(&.{button});
     return row;
@@ -120,10 +117,9 @@ fn buildModes(a: std.mem.Allocator, state: *AppState) !*ui.Element {
     var rows: [options.len]*ui.Element = undefined;
     for (&rows, 0..) |*row, i| row.* = try buildOption(a, state, i);
     const menu = try ui.div(a);
-    _ = menu.absolute().top(menu_at.top).left(menu_at.left).z(20).w(ui.px(menu_at.w)).h(ui.px(menu_at.h)).p(menu_pad).rounded(16)
-        .bgColor(ui.rgba(menu_bg)).border(1, 0x6E6FAEDC)
-        .with(.{ .glass = menu_glass })
-        .with(.{ .shadow = .{ .offset_x = 0, .offset_y = 14, .blur = 34, .spread = -6, .color = ui.rgba(0x80010810) } })
+    _ = menu.absolute().top(menu_at.top).left(menu_at.left).z(20).w(ui.px(menu_at.w)).h(ui.px(menu_at.h)).p(menu_pad).rounded(13)
+        .bgColor(ui.rgba(0xFA0D2C4B)).border(1, 0xFF3C76AC)
+        .with(.{ .shadow = .{ .offset_x = 0, .offset_y = 12, .blur = 30, .spread = -2, .color = ui.rgba(0xA0010810) } })
         .flexCol().gap(row_gap).children(&rows);
     try pop_menu.attach(a, menu, &rows, &state.menu_open, menu_at);
 
@@ -138,11 +134,12 @@ pub fn build(a: std.mem.Allocator, state: *AppState) !*ui.Element {
     _ = left.relative().z(20).flex().itemsCenter().gap(8)
         .children(&.{ try chat_composer.buildPlus(a, state, .home), try buildModes(a, state) });
     const box = try chat_composer.buildBox(a, try buildText(a, state), left, try chat_composer.buildRight(a, state, .home));
-    // The chat box's shape and border, but see-through: clear glass over the
-    // ocean, its edges bending what is behind, and a light that runs along the border (developer, 2026-12-22).
+    // The chat box's shape and border, but see-through: a plain, soft glass
+    // over the ocean and a light that runs along the border. Kept minimal: a
+    // stronger glass looked like Windows Vista (developer, 2026-12-22).
     _ = box.relative()
         .bgColor(ui.rgba(glass_bg))
-        .with(.{ .glass = glass })
+        .with(.{ .glass = .{ .blur = glass_blur, .specular = 0.42 } })
         .with(.{ .shadow = .{ .offset_x = 0, .offset_y = 14, .blur = 64, .spread = -4, .color = ui.rgba(0x58010914) } })
         .on_hover_fn(AppState.onComposerHover, state)
         .on_click_fn(AppState.onComposerClick, state).cursorArrow()
