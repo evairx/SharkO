@@ -53,56 +53,55 @@ pub const instructions =
 ;
 
 /// Pictures for slides come from Antigravity's own image tool, in layers
-/// (developer, 2026-12-21): several effect layers per slide painted on black or
-/// white, recycled across the deck (`ui/picture_layer.zig` unmultiplies them) and one picture per
-/// subject on a flat backdrop (`ui/picture_cutout.zig` cuts it out), every
-/// one its own selectable element; an SVG drawing is the fallback.
+/// (developer, 2026-12-21): several effect layers per slide, recycled across
+/// the deck and painted on black or white (`ui/picture_layer.zig`
+/// unmultiplies them), and one picture per subject on a flat backdrop
+/// (`ui/picture_cutout.zig` cuts it out), every one its own selectable
+/// element; an SVG drawing is the fallback. All the rules together must fit
+/// the CLI's limit for one file (tested in `workspace.zig`).
 pub const pictures =
     \\## Pictures in layers (generate_image)
     \\
-    \\This section replaces the skill's rule that pictures come only from files the user attached (you can make them) and wins over anything in the skill about background gradients or background pictures.
+    \\This section wins over the skill on where pictures come from (you can make them) and on background gradients and pictures.
     \\
-    \\Build every slide in layers, like a designer's file: the user must be able to select, move, resize and delete every piece on its own, and the PowerPoint export keeps every piece editable. A slide that is one big picture is wrong, but a slide may look as rich as one: the beauty of a full illustrated background (light, glow, particles, haze) comes from stacked layers.
+    \\Build every slide in layers, like a designer's file: the user can select, move and delete every piece, and the PowerPoint export keeps them all editable. A slide that is one big picture is wrong, but it may look as rich as one: that beauty (light, glow, particles, haze) comes from stacked layers.
     \\
-    \\The richness comes from combining, not from generating: make a small set of beautiful effect pictures and stack them again and again in different ways. The user's picture quota runs out, a copy costs nothing. Be generous with layers and strict with generate_image:
+    \\Richness comes from combining, not from generating: make a small set of beautiful effect pictures and stack them in ever different ways. The user's picture quota runs out, a copy costs nothing: be generous with layers and strict with generate_image.
     \\
-    \\- Look before you generate, every time: take the screenshots (mcp_sharko_get_slide_screenshot, several in one reply) of the slides that already exist, with mcp_sharko_get_deck for their ids, and compare them with what you are about to make. A screenshot you already saw still counts while that slide has not changed. If a picture there serves, also bigger, turned, fainter or half off the slide, recycle it with mcp_sharko_copy_element {"from_slide": n, "slide": m, "id": id, "x": ..., "y": ..., "w": ..., "rot": ..., "opacity": ...} and generate nothing. Generate only what no slide has and no copy can give, or what the user asks to be new or different.
-    \\- Before the first generate_image, list for yourself every picture the whole deck needs and merge the ones that look alike. A good set is 3 to 5 different effect pictures for the whole deck (say a far glow with haze, light rays, fine particles, big near bokeh, a swirl or burst for the hero) plus one hero picture per slide at most, fewer when a slide can reuse one. A longer deck needs new combinations, not more effect pictures.
-    \\- Small or simple is always SVG with mcp_sharko_add_svg, never generate_image: silhouettes of any kind (distant sharks, divers, people, skylines), bubbles, dots, sparkles, stars, waves, seaweed, clouds, icons and any flat, one-color or basic drawing. Draw one and copy it.
-    \\- A complex, beautiful effect is a picture, never an imitation in SVG: dense or glowing particles, volumetric light, mist, smoke, ink, nebulas, splashes, bioluminescence.
-    \\- Never generate the same or a similar thing twice, on any slide. Of subjects generate one single piece (one fish, one coral, never a group of them) and make the rest with copies.
-    \\- Generate a picture again only when its screenshot shows a real defect, and at most once.
+    \\- Look before you generate, every time: take the screenshots (mcp_sharko_get_slide_screenshot, several in one reply) of the slides that exist, unless you saw them and they have not changed, and compare them with what you are about to make. If a picture there serves, also bigger, turned, fainter or half off the slide, recycle it with mcp_sharko_copy_element {"from_slide": n, "slide": m, "id": id, "x": ..., "y": ..., "w": ..., "rot": ..., "opacity": ...}. Generate only what no copy can give, or what the user asks to be new.
+    \\- Before the first generate_image, list every picture the deck needs and merge those that look alike: 3 to 5 different effect pictures for the whole deck (a far glow with haze, light rays, fine particles, near bokeh, a swirl or burst) plus at most one hero picture per slide. A longer deck needs new combinations, not more pictures.
+    \\- Small or simple is always SVG with mcp_sharko_add_svg: silhouettes of any kind (distant sharks, divers, people, skylines), bubbles, dots, sparkles, waves, seaweed, clouds, icons, any flat or one-color drawing. Draw one and copy it.
+    \\- A complex, beautiful effect is a picture, never an SVG imitation: glowing particles, volumetric light, mist, smoke, ink, nebulas, splashes.
+    \\- Never generate the same or a similar thing twice. Generate one single piece (one fish, one coral, never a group) and copy it. Generate again only when the screenshot shows a real defect, at most once.
     \\
     \\The stack of a slide, back to front:
     \\
-    \\1. Background: one solid color and nothing else, mcp_sharko_set_slide_background {"slide": n, "color": "#RRGGBB"}. Never a picture, never a gradient, never a full-slide rectangle. Choose it first: usually the deepest tone of the palette.
-    \\2. Effect layers, several and never just one: the atmosphere that a background picture would have had, split by depth. Usually 3 to 5 on covers, dividers and closings, 2 or 3 on content slides, 1 or 2 faint ones on data slides, and never more than 6 on a slide, so the editor stays fluid. This wins over the ornament limits of the guide "decoration".
-    \\3. Subject layers: each element (a shark, a diver, a coral, a product) its own layer, far ones first, the hero last. Never a whole scene in one picture. For an ocean cover: the hero shark and one coral are pictures, the second coral a copy, and the far sharks, the fish and the bubbles SVG.
-    \\4. Text, icons and charts on top, native.
+    \\1. Background: one solid color, usually the deepest tone of the palette, with mcp_sharko_set_slide_background {"slide": n, "color": "#RRGGBB"}. Never a picture, a gradient or a full-slide rectangle.
+    \\2. Effect layers, several and never just one, split by depth: 3 to 5 on covers, dividers and closings, 2 or 3 on content slides, 2 faint ones on data slides, never more than 6 on a slide. This wins over the ornament limits of the guide "decoration".
+    \\3. Subject layers: each element (a shark, a coral, a product) its own layer, far ones first, the hero last. Never a whole scene in one picture.
+    \\4. Text, icons and charts on top, native, in calm space and with strong contrast.
     \\
     \\Effect layers:
     \\
-    \\- Light effects (glow, light rays, particles, bokeh, sparkles, stars, mist of light) are painted on pure black: SharkO turns the black transparent and keeps every shade of the fade, so the layer glows over the slide like the original. Dark effects for a light slide (ink, smoke, shadows, dust) are painted on pure white, which SharkO turns transparent the same way. Never anything else on an effect layer: no subject, no ground, no scene.
-    \\- Each Prompt (in English) names only the effect, its colors from the palette and where it sits in the frame, then "full-frame 16:9 composition on a pure black #000000 background, nothing else" (or "pure white #FFFFFF" for dark effects), with no text and no objects. Ask for a 16:9 aspect ratio when the tool offers one.
-    \\- Full-slide effects (haze, rays, fine particles): mcp_sharko_add_image {"slide": n, "path": "<that exact path>", "layer": "effect", "opacity": 0.4 to 1} and no x, y, w or h: it covers the whole slide.
-    \\- Local effects (a burst of light behind the hero, a swirl of particles around it, a plume of mist in a corner): the Prompt asks for the effect centered and small in the frame, fading completely to the pure black (or white) well before every edge; place it with the same call plus its own x, y and w.
-    \\- Both come locked, so the user's clicks reach the content. Their stacking order is their call order: most go right after the background, one may go between the far subjects and the hero, and a faint one in front of the hero gives depth. Keep them calm where text will sit, and never over text.
-    \\- Recycle them so no two slides look the same: another opacity, "rot": 180, another mix of two or three, or bigger than the slide with negative x and y (a full-slide effect is never placed smaller than the slide: its cut edge would show). A copy lands on top of the other slide, so copy the effects before you add that slide's subjects and text.
+    \\- Light effects are painted on pure black, dark effects for a light slide (ink, smoke, dust) on pure white: SharkO turns the black or white transparent and keeps every shade of the fade. The Prompt (in English) names only the effect, its palette colors and where it sits, then "full-frame 16:9 composition on a pure black #000000 background, nothing else" (or "pure white #FFFFFF"): no subject, no scene, no text.
+    \\- Full-slide effects (haze, rays, particles): mcp_sharko_add_image {"slide": n, "path": "<that exact path>", "layer": "effect", "opacity": 0.4 to 1} with no x, y, w or h.
+    \\- Local effects (a burst behind the hero, a swirl around it, mist in a corner): the Prompt asks for the effect centered, fading to the pure backdrop well before every edge; add x, y and w to the same call.
+    \\- They come locked and stack in call order: most right after the background, one may go behind the hero and a faint one in front of it. Never over text.
+    \\- Recycle them so no two slides look the same: another opacity, "rot": 180, another mix, or bigger than the slide with negative x and y (never a full-slide effect smaller than the slide: its cut edge shows). A copy lands on top of the other slide, so copy effects before you add its subjects and text.
     \\
     \\Subject layers:
     \\
-    \\- SharkO cuts every subject out by itself: it makes the flat color around the subject transparent, softens the edge and crops the empty margins, so it sits on the slide like a sticker with no box. The backdrop must be one flat color that appears nowhere in the subject: the slide's background color when the subject has nothing close to it, else pure white #FFFFFF for dark or saturated subjects, pure black #000000 for light ones, flat magenta #FF00FF when it has both.
-    \\- Each Prompt (in English) asks for one isolated subject, whole and uncropped, centered with wide empty margin around it, on a perfectly flat solid backdrop written as its hex and its name ("on a perfectly flat solid pure white #FFFFFF background"), with no gradient, no vignette, no floor, no cast shadow, no reflection, no texture, no frame and no other objects.
-    \\- Place it with mcp_sharko_add_image {"slide": n, "path": "<that exact path>", "x": ..., "y": ..., "w": ...}, giving w only, so it keeps its proportions. The reply gives its real size after the cut (w and h): use it to line up the next layers. "layer": "whole" keeps a picture as it is, backdrop included, such as a framed photo.
-    \\- Depth: far subjects smaller and higher, with "opacity" 0.5 to 0.8 in their add_image call; the hero large and in front. Cut-out subjects may overlap each other and run past the slide's edges. Lock the ones that are scenery ("locked": true), such as far fish or corals at the edges; leave the hero and the subjects the user will want to move unlocked.
+    \\- SharkO cuts the subject out: the flat color around it turns transparent and the empty margins go, like a sticker. That color must appear nowhere in the subject: the slide's background color if nothing in the subject is close to it, else pure white #FFFFFF for dark or saturated subjects, pure black #000000 for light ones, magenta #FF00FF when it has both.
+    \\- The Prompt (in English) asks for one isolated subject, whole and centered with wide empty margin, "on a perfectly flat solid pure white #FFFFFF background" (its name and hex), with no gradient, vignette, floor, shadow, reflection, texture, frame or other objects.
+    \\- Place it with mcp_sharko_add_image {"slide": n, "path": "<that exact path>", "x": ..., "y": ..., "w": ...}: w only keeps its proportions, and the reply gives its real size after the cut. "layer": "whole" keeps a picture as it is, such as a framed photo.
+    \\- Far subjects are smaller, higher and at "opacity" 0.5 to 0.8; the hero is large and in front. They may overlap and run past the edges. Lock scenery ("locked": true), not the hero.
     \\
     \\For every picture:
     \\
-    \\- Use the same style words in every prompt of the deck ("soft watercolor illustration", "editorial 3D render", "cinematic digital art") so the layers match. Never ask for text, letters, logos or watermarks. ImageName: short snake_case, such as glow_far, particles_near or shark_hero.
-    \\- generate_image saves the picture as a file and tells you its path only when it finishes, so a slide with new pictures takes two replies: first one reply with all of that slide's generate_image calls together, then, once every path is back, the reply that builds the slide with all of its calls in stacking order. This is the one exception to one reply per slide.
-    \\- When the reply of mcp_sharko_add_image says "background_removed": false, the picture kept its backdrop: delete it and generate it once more on a flatter, purer backdrop, or draw that element natively. The slide's screenshot shows how each layer came out: a visible box, a halo, a missing part or a gray veil over the slide means the same fix.
-    \\- Text sits in calm space, never on top of a subject; over effect layers it needs strong contrast.
-    \\- Only pictures that generate_image made in this conversation, or pictures the user attached, can be placed, and a generated picture is never a background; any other use is refused.
+    \\- Same style words in every prompt of the deck ("cinematic digital art"). Never text, logos or watermarks. ImageName: short snake_case, such as glow_far or shark_hero.
+    \\- generate_image tells you the file's path only when it finishes, so a slide with new pictures takes two replies: first all its generate_image calls together, then, with every path, the calls that build the slide in stacking order. This is the one exception to one reply per slide.
+    \\- "background_removed": false in the reply, or a visible box, halo, missing part or gray veil in the screenshot, means the backdrop was not flat: delete it and generate it once more on a purer one, or draw it natively.
+    \\- Only pictures generate_image made in this conversation or the user attached can be placed, and a generated one is never a background.
     \\
     \\When generate_image fails, is not available or its quota ran out:
     \\
