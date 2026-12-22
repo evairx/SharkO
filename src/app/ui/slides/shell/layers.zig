@@ -432,11 +432,7 @@ fn paintList(rr: *gpu.Renderer, ts: *ui.Typesetter, x: f32, y: f32, w: f32, h: f
         g.icon(if (e.hidden) .eye_off else .eye, ex + 6, ly + 4, 18, if (on_eye) theme.fg else if (e.hidden) theme.dim else theme.icon);
         const on_lock = hit == .lock and hit.lock == d;
         if (on_lock) g.rect(lx + 2, ly, 26, 26, 13, lock_hover_bg);
-        if (e.locked) {
-            g.icon(.lock, lx + 6, ly + 4, 18, if (on_lock) theme.fg else theme.icon);
-        } else if (over) {
-            g.icon(.lock_open, lx + 6, ly + 4, 18, if (on_lock) theme.fg else theme.dim);
-        }
+        g.icon(if (e.locked) .lock else .lock_open, lx + 6, ly + 4, 18, if (on_lock) theme.fg else if (e.locked) theme.icon else theme.dim);
     }
     if (l.dragging) {
         const slot = dropSlot(n, l.drag_y, l.scroll);
