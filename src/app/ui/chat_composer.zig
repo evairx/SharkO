@@ -1,6 +1,7 @@
-//! The chat's message box, true to the Codex desktop app's (developer,
+//! The message box of the chat and of the first screen (home_composer.zig
+//! puts its mode menu in it; developer, 2026-12-22: both the same), true to the Codex desktop app's (developer,
 //! 2026-12-20), in SharkO's ocean colors: one rounded box with the text on
-//! top and a row under it with "+" (attach) on the left and, on the right,
+//! top and a row under it with a bare "+" (attach) on the left and, on the right,
 //! the agent's logo with its model (agent_badge.zig, developer, 2026-12-21)
 //! and one round button. That button sends (an arrow,
 //! dimmed and inert while there is nothing to send) and becomes a stop
@@ -23,12 +24,13 @@ const AppState = app_state.AppState;
 pub const box_radius: f32 = 22;
 pub const button_size: f32 = 32;
 const icon_size: f32 = 18;
+const plus_size: f32 = 28;
 
 pub const box_bg: u32 = 0xFF103A5E;
 pub const box_border: u32 = 0xFF1F5283;
 pub const box_focus_border: u32 = 0xFF3A84BE;
 const ghost_icon: u32 = 0xFFB9DAEE;
-const ghost_hover_bg: u32 = 0xFF1A4C77;
+const ghost_hover: u32 = 0xFFFFFFFF;
 
 /// The round button, as Codex's: a light disc with a dark glyph when it can
 /// send or stop, a faint one while there is nothing to send.
@@ -50,6 +52,8 @@ const stop_fg: u32 = 0xFFFFFFFF;
 /// the desktop app): tall, sea blue in place of its grey, the same in the
 /// sidebar and at the whole window, with nothing above it but the files.
 const box_extra_h: f32 = 22;
+/// The words sit this far in from the box's own padding.
+pub const text_pad: f32 = 6;
 const ring_pad: f32 = 3;
 const ring_thick: f32 = 2;
 const ring_turn_s: f32 = 1.1;
@@ -68,8 +72,11 @@ const stop_svg =
 const state_cfg = motion.SpringConfig.of(0.26, 0);
 const cross_cfg = motion.SpringConfig.of(0.32, 0.12);
 
+pub const Place = enum(u1) { home, chat };
+
 const Send = struct {
     state: *AppState,
+    place: Place,
     btn: *ui.Element,
     store: ui.Store(ui.Motion),
     arrow: ui.Store(ui.Motion),
@@ -88,8 +95,6 @@ const Send = struct {
     ring_on: ui.Store(bool),
 };
 
-var send: ?*Send = null;
-
 /// The agent is writing a reply (or signing in to send one): the button
 /// stops it.
 pub fn working(state: *AppState) bool {
@@ -97,8 +102,13 @@ pub fn working(state: *AppState) bool {
 }
 
 /// The button stops the agent: it works and nothing is written.
-fn stops(state: *AppState) bool {
-    return working(state) and !canSend(state);
+fn stops(s: *const Send) bool {
+    return busyAt(s) and !canSend(s);
+}
+
+/// The first screen starts a chat: no agent works there yet.
+fn busyAt(s: *const Send) bool {
+    return s.place == .chat and working(s.state);
 }
 
 /// There is something to send: words (chips count, they sit in the text)
@@ -107,9 +117,16 @@ pub fn hasContent(value: []const u8, files: bool) bool {
     return files or std.mem.trim(u8, value, " \t\r\n").len > 0;
 }
 
-fn canSend(state: *AppState) bool {
-    const input = state.sidebar_input orelse return false;
-    return hasContent(input.getValue(), state.chat_files_any.get());
+fn canSend(s: *const Send) bool {
+    const state = s.state;
+    const input = (if (s.place == .home) state.chat_input else state.sidebar_input) orelse return false;
+    return hasContent(input.getValue(), hasFiles(s));
+}
+
+fn hasFiles(s: *const Send) bool {
+    if (s.place == .chat) return s.state.chat_files_any.get();
+    for (&s.state.attachment_visible) |*visible| if (visible.get()) return true;
+    return false;
 }
 
 fn mix(a: u32, b: u32, t: f32) ui.Rgba {
@@ -155,10 +172,10 @@ fn paintRing(rr: *motor.renderer.Renderer, x: f32, y: f32, width: f32, height: f
 
 fn stepFn(raw: *anyopaque, dt: f32, _: i64) bool {
     const s: *Send = @ptrCast(@alignCast(raw));
-    const busy = working(s.state);
-    const ready = busy or canSend(s.state);
+    const busy = busyAt(s);
+    const ready = busy or canSend(s);
     s.ready.to(if (ready) 1 else 0);
-    s.working.to(if (stops(s.state)) 1 else 0);
+    s.working.to(if (stops(s)) 1 else 0);
     s.spin.to(if (busy) 1 else 0);
     const hovered = s.btn.hovered and ready;
     const pressed = s.btn.pressed and hovered;
@@ -193,17 +210,24 @@ fn stepFn(raw: *anyopaque, dt: f32, _: i64) bool {
 }
 
 fn cursorAt(_: f32, _: f32, ctx: ?*anyopaque) motor.renderer.Cursor {
-    const state: *AppState = @ptrCast(@alignCast(ctx.?));
-    return if (working(state) or canSend(state)) .pointer else .arrow;
+    const s: *Send = @ptrCast(@alignCast(ctx.?));
+    return if (busyAt(s) or canSend(s)) .pointer else .arrow;
 }
 
 fn onClick(ctx: ?*anyopaque) void {
-    const state: *AppState = @ptrCast(@alignCast(ctx.?));
-    if (stops(state)) {
+    const s: *Send = @ptrCast(@alignCast(ctx.?));
+    const state = s.state;
+    if (stops(s)) {
         chat.stopReply(state);
         return;
     }
-    AppState.onChatSend(state);
+    if (s.place == .chat) {
+        AppState.onChatSend(state);
+        return;
+    }
+    if (!canSend(s)) return;
+    const input = state.chat_input orelse return;
+    AppState.onSubmit(input.getValue(), state);
 }
 
 fn glyph(a: std.mem.Allocator, source: []const u8, store: *ui.Store(ui.Motion)) !*ui.Element {
@@ -213,21 +237,27 @@ fn glyph(a: std.mem.Allocator, source: []const u8, store: *ui.Store(ui.Motion)) 
     return icon;
 }
 
-/// The message box around `input` (and the file chips over it), sized up to
-/// `max_w`.
-pub fn build(a: std.mem.Allocator, state: *AppState, chips_row: *ui.Element, input: *ui.Element, max_w: f32) !*ui.Element {
-    const plus_icon = try ui.svg(a, plus_svg);
-    _ = plus_icon.w(ui.px(icon_size)).h(ui.px(icon_size)).with(.{ .pointer = false });
+/// The "+" that attaches files: the bare icon, no disc (developer,
+/// 2026-12-22).
+pub fn buildPlus(a: std.mem.Allocator, state: *AppState, place: Place) !*ui.Element {
+    const icon = try ui.svg(a, plus_svg);
+    _ = icon.w(ui.px(plus_size)).h(ui.px(plus_size)).with(.{ .pointer = false });
     const plus = try ui.button(a, "");
-    _ = plus.w(ui.px(button_size)).h(ui.px(button_size)).flexShrink(0).rounded(999)
+    _ = plus.w(ui.px(button_size)).h(ui.px(button_size)).flexShrink(0)
         .colorHex(ghost_icon)
-        .children(&.{plus_icon})
-        .on_click_fn(AppState.onChatAttachClick, state);
-    _ = try fx.hover(a, plus, .{ .hover_bg = ghost_hover_bg, .hover_scale = 1.06, .press_scale = 0.88 });
+        .children(&.{icon})
+        .on_click_fn(if (place == .home) AppState.onAttachClick else AppState.onChatAttachClick, state);
+    _ = try fx.hover(a, plus, .{ .fg = ghost_icon, .hover_fg = ghost_hover, .hover_scale = 1.1, .press_scale = 0.86 });
+    return plus;
+}
 
+/// The right end of the row: the agent's logo and model, and the round
+/// button.
+pub fn buildRight(a: std.mem.Allocator, state: *AppState, place: Place) !*ui.Element {
     const s = try a.create(Send);
     s.* = .{
         .state = state,
+        .place = place,
         .btn = undefined,
         .store = ui.stores(ui.Motion, a, .{}),
         .arrow = ui.stores(ui.Motion, a, .{}),
@@ -242,11 +272,10 @@ pub fn build(a: std.mem.Allocator, state: *AppState, chips_row: *ui.Element, inp
     _ = btn.w(ui.px(button_size)).h(ui.px(button_size)).flexShrink(0).rounded(999)
         .bgColor(ui.rgba(idle_bg)).colorHex(idle_fg)
         .children(&.{glyphs})
-        .cursorAt(cursorAt, state)
-        .on_click_fn(onClick, state);
+        .cursorAt(cursorAt, s)
+        .on_click_fn(onClick, s);
     try ui.motionStore(a, btn, &s.store);
     s.btn = btn;
-    send = s;
     try fx.custom(a, s, stepFn);
 
     const ring = try ui.canvas(a);
@@ -258,21 +287,34 @@ pub fn build(a: std.mem.Allocator, state: *AppState, chips_row: *ui.Element, inp
     _ = btn_slot.relative().w(ui.px(button_size)).h(ui.px(button_size)).flexShrink(0).children(&.{ btn, ring });
 
     const right = try ui.div(a);
-    _ = right.flexShrink(0).flex().itemsCenter().gap(11).children(&.{ try agent_badge.build(a, state, 1), btn_slot });
-    const row = try ui.div(a);
-    _ = row.wFull().flex().itemsCenter().with(.{ .justify = .space_between }).children(&.{ plus, right });
+    _ = right.flexShrink(0).flex().itemsCenter().gap(11)
+        .children(&.{ try agent_badge.build(a, state, @intFromEnum(place)), btn_slot });
+    return right;
+}
 
-    _ = input.px(6);
+/// The box itself: `text` on top, room, and a row with `left` and `right`
+/// at its ends.
+pub fn buildBox(a: std.mem.Allocator, text: *ui.Element, left: *ui.Element, right: *ui.Element) !*ui.Element {
+    const row = try ui.div(a);
+    _ = row.wFull().flex().itemsCenter().with(.{ .justify = .space_between }).children(&.{ left, right });
     // Codex-tall: room between the words and the buttons.
     const extra = try ui.div(a);
     _ = extra.wFull().h(ui.px(box_extra_h)).flexShrink(0).with(.{ .pointer = false });
     const box = try ui.div(a);
-    _ = box.wFull().maxW(ui.px(max_w)).p4(12, 10, 10, 10).flexCol().gap(6).rounded(box_radius)
+    _ = box.wFull().p4(12, 10, 10, 10).flexCol().gap(6).rounded(box_radius)
         .bgColor(ui.rgba(box_bg)).border(1, box_border)
         .with(.{ .shadow = .{ .offset_x = 0, .offset_y = 10, .blur = 30, .spread = -8, .color = .{ .r = 0, .g = 0.02, .b = 0.06, .a = 0.45 } } })
         .focus_within_of(&.{.{ .border = ui.border(1, box_focus_border) }})
-        .children(&.{ input, extra, row });
+        .children(&.{ text, extra, row });
+    return box;
+}
 
+/// The chat's message box around `input` (and the file chips over it),
+/// sized up to `max_w`.
+pub fn build(a: std.mem.Allocator, state: *AppState, chips_row: *ui.Element, input: *ui.Element, max_w: f32) !*ui.Element {
+    _ = input.px(text_pad);
+    const box = try buildBox(a, input, try buildPlus(a, state, .chat), try buildRight(a, state, .chat));
+    _ = box.maxW(ui.px(max_w));
     // The files wait above the box, on the right, as small squares.
     const wrap = try ui.div(a);
     _ = wrap.wFull().maxW(ui.px(max_w)).flexCol().gap(8).children(&.{ chips_row, box });
