@@ -16,6 +16,7 @@ const HANDLE = w.HANDLE;
 /// Always DeepSeek V4.1 Flash (latest), the developer's pick (2026-12-20);
 /// it is never changed.
 pub const model = "deepseek/deepseek-v4.1-flash";
+pub const model_label = "DeepSeek V4.1 Flash";
 /// The deepest reasoning the model takes (its efforts: off, low, high, max).
 pub const effort = "max";
 const max_turns = "100";

@@ -7,6 +7,7 @@ const agents = @import("agents.zig");
 const codex_chat = @import("codex_chat.zig");
 const cmdc_chat = @import("cmdc_chat.zig");
 const agy_chat = @import("agy_chat.zig");
+const agent_badge = @import("agent_badge.zig");
 const chat_refs = @import("chat_refs.zig");
 const chat = @import("chat.zig");
 const ocean_mod = @import("../ocean.zig");
@@ -24,6 +25,7 @@ pub fn paintOcean(rr: *gpu.Renderer, x: f32, y: f32, width: f32, height: f32, sc
     codex_chat.pump(self);
     cmdc_chat.pump(self);
     agy_chat.pump(self);
+    agent_badge.pump(self);
     chat.pump(self);
     chat_refs.prune(self);
     const now = w.clockNow();

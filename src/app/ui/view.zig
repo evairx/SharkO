@@ -24,6 +24,7 @@ const motion = @import("../motion.zig");
 const panel_anim = @import("panel_anim.zig");
 const agents = @import("agents.zig");
 const agy_sign_in = @import("agy_sign_in.zig");
+const agent_badge = @import("agent_badge.zig");
 const ui_file = @import("../ui.zig");
 const ui = motor.ui;
 const AppState = app_state.AppState;
@@ -171,7 +172,10 @@ pub fn buildUi(a: std.mem.Allocator, state: *AppState) !*ui.Element {
     try ui.motionStore(a, attach_button, &state.attach_motion);
 
     const controls_row = try ui.div(a);
-    _ = controls_row.wFull().flex().itemsCenter().gap(9).children(&.{ dropdown, attach_button });
+    const controls_space = try ui.div(a);
+    _ = controls_space.flex1().with(.{ .pointer = false });
+    _ = controls_row.wFull().flex().itemsCenter().gap(9)
+        .children(&.{ dropdown, attach_button, controls_space, try agent_badge.build(a, state, 0) });
 
     const composer = try ui.div(a);
     _ = composer.relative().minH(ui.px(126)).flexCol().with(.{ .justify = .space_between }).gap(14).px(20).py(15)

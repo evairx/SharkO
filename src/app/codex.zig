@@ -29,6 +29,18 @@ pub fn modelForPlan(account: ?[]const u8) []const u8 {
     return model_paid;
 }
 
+/// The model's name as the user reads it.
+pub fn modelLabel(model: []const u8) []const u8 {
+    if (std.mem.eql(u8, model, model_free)) return "GPT-6 Luna";
+    if (std.mem.eql(u8, model, model_paid)) return "GPT-6.1 Terra";
+    return model;
+}
+
+test "every model Codex uses has a name to show" {
+    try std.testing.expectEqualStrings("GPT-6 Luna", modelLabel(modelForPlan(null)));
+    try std.testing.expectEqualStrings("GPT-6.1 Terra", modelLabel(modelForPlan("plus")));
+}
+
 pub const send_failed = "Codex no pudo responder. Vuelve a intentarlo.";
 
 pub const LoginResult = enum(u8) { none, ok, canceled, failed };

@@ -12,6 +12,7 @@ const back_fade = @import("back_fade.zig");
 const codex_chat = @import("codex_chat.zig");
 const cmdc_chat = @import("cmdc_chat.zig");
 const agy_chat = @import("agy_chat.zig");
+const agent_badge = @import("agent_badge.zig");
 const chat_log = @import("chat_log.zig");
 const chat_list = @import("chat_list.zig");
 const chat_refs = @import("chat_refs.zig");
@@ -145,8 +146,10 @@ pub const AppState = struct {
     codex_ui: codex_chat.CodexUi,
     cmdc_ui: cmdc_chat.CmdcUi,
     agy_ui: agy_chat.AgyUi,
+    agent_badge: agent_badge.Badge,
 
     pub fn deinit(self: *AppState) void {
+        self.agent_badge.deinit();
         self.agy_ui.deinit();
         self.cmdc_ui.deinit();
         self.codex_ui.deinit();

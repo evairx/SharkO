@@ -358,10 +358,11 @@ src/app/
                       delayed background. `chat_composer.zig` is the message box true to the
                       Codex desktop app's, the same in the sidebar and at the whole window (tall,
                       sea blue in place of its grey; the openai/codex repository has only the
-                      terminal client, so it follows a picture of the desktop app), with no agent
-                      or model shown and nothing above it but the files waiting to go, as small
+                      terminal client, so it follows a picture of the desktop app), with nothing
+                      above it but the files waiting to go, as small
                       squares on the right: text on top, then "+"
-                      (attach) and one round button that sends (a light disc, faint and inert
+                      (attach), the agent's logo and model (`agent_badge.zig`) and one round
+                      button that sends (a light disc, faint and inert
                       with nothing to send) and turns into stop while the agent works (a white
                       square on a see-through dark blue disc with a light arc running round its
                       border; the arc lets the pointer through, so the hand shows on it);
@@ -457,6 +458,10 @@ src/app/
     agy_chat.zig      Antigravity glue on the render thread (see "Antigravity over ACP"): the
                       "Seleccionar" or "Instalar" label and the sign-in check on its card, and
                       its turns, which render through the same live state and `codex_chat.pump`
+    agent_badge.zig   The chosen agent's logo and model name (never the effort) at the bottom right
+                      of both message boxes, the first screen's and the chat's, the same for every
+                      agent. Codex's model follows the account's plan, CommandCode's is fixed and
+                      Antigravity's is the one the CLI reports (`agy/model_name.zig`)
     agy_sign_in.zig   The window that says how to sign in to Antigravity from the terminal
     cmdc_chat.zig     CommandCode glue on the render thread (see "CommandCode over its CLI"): the
                       "Seleccionar" or "Instalar" label and the spinner on its card, the sign-in
