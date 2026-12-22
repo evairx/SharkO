@@ -1,5 +1,5 @@
-//! The motion of a menu that grows out of the button that opened it, like an
-//! iOS menu (developer, 2026-12-22): the card springs open from its corner
+//! The motion of a menu that grows out of the button that opened it
+//! (developer, 2026-12-22): the card springs open from its corner
 //! with the same spring as the slide menus (`kit.panel_in`), and its rows
 //! follow one after another. Turning back halfway keeps the speed it had.
 

@@ -55,21 +55,7 @@
 
         float edgeBend = smoothstep(-16.0, 0.0, dist);
         float2 dirN = i.local * rsqrt(max(dot(i.local, i.local), 1.0));
-        float2 shift = dirN * (edgeBend * 2.6);
-
-        // Thick clear glass (extra.w): the rounded edge is a lens that pulls
-        // in what lies further inside, more and more toward the rim.
-        float bend = i.extra.w;
-        float2 edgeN = float2(0, 0);
-        if (bend > 0.5) {
-            edgeN = float2(
-                roundedDistance(i.local + float2(1, 0), i.size.xy, i.radii) - roundedDistance(i.local - float2(1, 0), i.size.xy, i.radii),
-                roundedDistance(i.local + float2(0, 1), i.size.xy, i.radii) - roundedDistance(i.local - float2(0, 1), i.size.xy, i.radii));
-            edgeN *= rsqrt(max(dot(edgeN, edgeN), 0.0001));
-            float t = saturate(1.0 + dist / (bend * 1.2));
-            shift = -edgeN * (bend * (1.0 - sqrt(saturate(1.0 - t * t))));
-        }
-        float2 refrUv = clamp(baseUv + shift * invVp, invVp * 0.5, 1.0 - invVp * 0.5);
+        float2 refrUv = clamp(baseUv + dirN * (edgeBend * 2.6) * invVp, invVp * 0.5, 1.0 - invVp * 0.5);
 
         float rPx = max(i.extra.x, 1.0);
         float specAmt = i.extra.y;
@@ -96,11 +82,6 @@
             bgBlur += imageTexture.Sample(imageSampler, suv).rgb * 0.036;
         }
 
-        if (bend > 0.5) {
-            float lum = dot(bgBlur, float3(0.299, 0.587, 0.114));
-            bgBlur = saturate(lerp(lum.xxx, bgBlur, 1.25) * 1.08);
-        }
-
         float fillA = saturate(i.fill.a / fade);
         float3 fillTint = i.fill.a > 0.001 ? (i.fill.rgb / i.fill.a) : float3(0.03, 0.12, 0.22);
 
@@ -117,15 +98,6 @@
         float botInnerBevel = exp(-innerDist / 5.5) * smoothstep(0.66, 1.0, uv01.y);
         glassBody += float3(0.24, 0.56, 0.84) * (topInnerBevel * 0.22 * specAmt);
         glassBody += float3(0.14, 0.42, 0.70) * (botInnerBevel * 0.14 * specAmt);
-
-        // Light caught by the thick edge: strongest where it faces the light
-        // (top left) and where it leaves the glass (bottom right).
-        if (bend > 0.5) {
-            float facing = dot(edgeN, float2(-0.514, -0.857));
-            float caught = pow(saturate(facing), 3.0) + 0.55 * pow(saturate(-facing), 3.0);
-            glassBody += float3(0.62, 0.84, 1.00) * (caught * exp(-innerDist / 1.6) * 0.38 * specAmt);
-            glassBody += float3(0.40, 0.70, 1.00) * (caught * exp(-innerDist / 9.0) * 0.07 * specAmt);
-        }
 
         float bordA = saturate(i.border.a);
         float3 bordRgb = bordA > 0.001 ? (i.border.rgb / bordA) : float3(0.32, 0.62, 0.86);

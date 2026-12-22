@@ -117,9 +117,9 @@ test "DX11 frosted glass blurs a hard edge smoothly from the backdrop's mips" {
     try std.testing.expect(green(pixels, 58) > green(pixels, 70));
 }
 
-test "DX11 clear glass bends what is behind its edge and fades with its element" {
+test "DX11 glass fades as a whole with its element" {
     const instance = w.GetModuleHandleW(null) orelse return error.ModuleUnavailable;
-    const class_name = w.utf16z("GolayoutDx11BendSmoke");
+    const class_name = w.utf16z("GolayoutDx11FadeSmoke");
     const wnd_class = w.WNDCLASSEXW{
         .cbSize = @sizeOf(w.WNDCLASSEXW),
         .style = 0,
@@ -145,32 +145,27 @@ test "DX11 clear glass bends what is behind its edge and fades with its element"
     var renderer = r.Renderer.init(std.testing.allocator);
     defer renderer.deinit();
 
-    // Bright from x = 34 on, behind a pane that starts at x = 24. At its rim
-    // the lens pulls in the bright part from further inside.
+    // A pane with a solid tint over a dark scene: half faded it is half as
+    // strong, gone it leaves the scene untouched.
     const Shot = struct {
-        fn take(b: *Backend, rr: *r.Renderer, bend: f32, alpha: f32) ![3]u8 {
+        fn take(b: *Backend, rr: *r.Renderer, alpha: f32) !u8 {
             rr.begin(128, 64, 1);
             rr.clearColor(.{ .r = 0.02, .g = 0.08, .b = 0.14, .a = 1 });
-            rr.rect(34, 0, 94, 64, 0, 0, .{ .r = 0.8, .g = 0.8, .b = 0.8, .a = 1 }, .{});
             rr.alpha_mul = alpha;
-            rr.glassCardEx(24, 4, 96, 56, .{}, 0, .{}, .{}, 1, 0, 0, bend);
+            rr.glassCard(24, 4, 80, 56, .{}, 0, .{ .r = 0.8, .g = 0.8, .b = 0.8, .a = 1 }, .{}, 8, 0);
             rr.alpha_mul = 1;
             try b.drawFrame(rr);
             const px = try readBackBuffer(b, std.testing.allocator, 128, 64);
             defer std.testing.allocator.free(px);
-            return .{ px[(32 * 128 + 25) * 4 + 1], px[(32 * 128 + 80) * 4 + 1], px[(32 * 128 + 10) * 4 + 1] };
+            return px[(32 * 128 + 64) * 4 + 1];
         }
     };
-    const flat = try Shot.take(&backend, &renderer, 0, 1);
-    const bent = try Shot.take(&backend, &renderer, 20, 1);
-    try std.testing.expect(bent[0] > flat[0] + 60);
-
-    // Half faded, the pane is half as strong over the dark; gone, the scene
-    // behind is untouched.
-    const half = try Shot.take(&backend, &renderer, 20, 0.5);
-    const gone = try Shot.take(&backend, &renderer, 20, 0);
-    try std.testing.expect(half[0] + 20 < bent[0] and half[0] > gone[0] + 20);
-    try std.testing.expectApproxEqAbs(@as(f32, @floatFromInt(gone[2])), @as(f32, @floatFromInt(gone[0])), 2);
+    const whole: f32 = @floatFromInt(try Shot.take(&backend, &renderer, 1));
+    const half: f32 = @floatFromInt(try Shot.take(&backend, &renderer, 0.5));
+    const gone: f32 = @floatFromInt(try Shot.take(&backend, &renderer, 0));
+    try std.testing.expect(whole > 150);
+    try std.testing.expectApproxEqAbs((whole + 0.08 * 255) / 2, half, 4);
+    try std.testing.expectApproxEqAbs(@as(f32, 0.08 * 255), gone, 2);
 }
 
 test "DX11 typed-letter ripple shows a ring, fades at the cut edge and ends clean" {
