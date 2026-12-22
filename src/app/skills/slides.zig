@@ -96,8 +96,9 @@ const master_body =
     \\## Make it once, copy the rest (copy_element)
     \\
     \\- Anything that repeats or looks alike (bubbles, fish of one kind, leaves, stars, a corner ornament) is made ONCE and then copied with copy_element, on its slide or on another one, with another position, size (w alone keeps the proportions), "rot" and "opacity" so the copies do not look stamped.
-    \\- Before you make a piece, look at what the deck already has: if a piece serves, copy it with from_slide.
-    \\- Silhouettes, bubbles, dots, sparkles, waves, rays, simple plants or fish and any plain or one-color drawing are always SVG (add_svg) or shapes, never pictures.
+    \\- Before you make a piece, and always before you generate a picture, compare it with the screenshots of the slides that exist: if a piece there serves, recycle it with from_slide.
+    \\- Silhouettes, bubbles, dots, sparkles, waves, simple plants or fish and anything small, plain or one-color are always SVG (add_svg) or shapes. Pictures are for rich subjects and complex effects (glowing particles, mist, volumetric light).
+    \\- Do not settle for one decorative layer: stack a few with different depth, size and opacity, mixed differently on each slide.
     \\
     \\## Check every slide (get_slide_screenshot)
     \\
