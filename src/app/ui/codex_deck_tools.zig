@@ -497,6 +497,10 @@ test "a locked element refuses changes until the model unlocks it on purpose" {
     defer relocked.deinit();
     _ = try expectOk(relocked);
     try std.testing.expect(deck.slides.items[0].find(@intCast(id)).?.locked);
+    var off = try callTool(&ex, "update_element", try std.fmt.bufPrint(&buf, "{{\"id\":{d},\"locked\":false,\"hidden\":true}}", .{id}));
+    defer off.deinit();
+    _ = try expectOk(off);
+    try std.testing.expect(deck.slides.items[0].find(@intCast(id)).?.hidden);
 }
 
 test "undo goes back one edit at a time and says when nothing is left" {

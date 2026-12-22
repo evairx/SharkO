@@ -1,8 +1,8 @@
 //! Layers ("Capas"), as in Photoshop: the elements of the slide from the
 //! front (top row) to the back, each with a small picture of itself. A click
-//! selects it (Shift adds), dragging a row changes its place in the stack and
-//! the lock on the right locks or unlocks it. Opens from the presentation's
-//! pill in the top bar and drops down under it.
+//! selects it (Shift adds), dragging a row changes its place in the stack, the
+//! eye on the right hides or shows it and the lock locks or unlocks it. Opens
+//! from the presentation's pill in the top bar and drops down under it.
 
 const std = @import("std");
 const motor = @import("motor");
@@ -31,6 +31,7 @@ const thumb_w: f32 = 44;
 const thumb_h: f32 = 30;
 const name_x: f32 = thumb_x + thumb_w + 10;
 const lock_w: f32 = 30;
+const eye_w: f32 = 28;
 const drag_start: f32 = 5;
 const wheel_step: f32 = 44;
 
@@ -42,7 +43,7 @@ const thumb_ring_sel: u32 = 0xFF38BDF8;
 const drop_line: u32 = 0xFF38BDF8;
 const lock_hover_bg: u32 = 0x26FFFFFF;
 
-const Hit = union(enum) { none, row: usize, lock: usize };
+const Hit = union(enum) { none, row: usize, eye: usize, lock: usize };
 
 pub const Layers = struct {
     open: ui.Store(bool) = undefined,
@@ -195,6 +196,7 @@ fn hitAt(s: *SlidesState, x: f32, y: f32) Hit {
     const d: usize = @intFromFloat(@floor(raw));
     if (d >= n) return .none;
     if (x >= l.view_w - lock_w - 4) return .{ .lock = d };
+    if (x >= l.view_w - lock_w - eye_w - 4) return .{ .eye = d };
     return .{ .row = d };
 }
 
@@ -255,6 +257,16 @@ fn onPointer(kind: ui.TextPointerKind, x: f32, y: f32, shift: bool, _: u8, ctx: 
             l.keep = false;
             switch (hitAt(s, x, y)) {
                 .none => {},
+                .eye => |d| {
+                    const e = &sl.elements.items[elementIndex(n, d)];
+                    s.record(0);
+                    if (!e.hidden and s.isSelected(e.id)) {
+                        if (s.editing != null) s.stopEditing();
+                        s.toggle(e.id);
+                    }
+                    ops.setHidden(sl, &.{e.id}, !e.hidden);
+                    s.changed();
+                },
                 .lock => |d| {
                     const e = &sl.elements.items[elementIndex(n, d)];
                     s.record(0);
@@ -395,9 +407,9 @@ fn paintList(rr: *gpu.Renderer, ts: *ui.Typesetter, x: f32, y: f32, w: f32, h: f
         const e = &sl.elements.items[elementIndex(n, d)];
         const sel = s.isSelected(e.id);
         const lifted = l.dragging and l.press == d;
-        const alpha: f32 = if (lifted) 0.45 else 1;
+        const alpha: f32 = if (lifted) 0.45 else if (e.hidden) 0.35 else 1;
         const over = switch (hit) {
-            .row, .lock => |j| j == d,
+            .row, .eye, .lock => |j| j == d,
             .none => false,
         };
         if (sel) {
@@ -408,12 +420,16 @@ fn paintList(rr: *gpu.Renderer, ts: *ui.Typesetter, x: f32, y: f32, w: f32, h: f
         const ty = top + (row_h - thumb_h) / 2;
         g.frame(thumb_x, ty, thumb_w, thumb_h, 5, thumb_bg, if (sel) thumb_ring_sel else thumb_ring, if (sel) 1.5 else 1);
         thumb(&g, s, sl, e, thumb_x, ty, alpha);
-        const text_w = vw - name_x - lock_w - 8;
-        const name_c: u32 = if (sel) theme.fg else theme.text;
+        const text_w = vw - name_x - lock_w - eye_w - 8;
+        const name_c: u32 = if (e.hidden) theme.dim else if (sel) theme.fg else theme.text;
         _ = g.textFit(rowTitle(e), name_x, top + row_h / 2 - 7, 12.5, if (sel) 700 else 400, name_c, text_w);
         _ = g.textFit(kindName(e), name_x, top + row_h / 2 + 9, 10.5, 400, theme.muted, text_w);
         const lx = vw - lock_w - 2;
         const ly = top + (row_h - 26) / 2;
+        const ex = lx - eye_w;
+        const on_eye = hit == .eye and hit.eye == d;
+        if (on_eye) g.rect(ex + 2, ly, 26, 26, 13, lock_hover_bg);
+        g.icon(if (e.hidden) .eye_off else .eye, ex + 6, ly + 4, 18, if (on_eye) theme.fg else if (e.hidden) theme.dim else theme.icon);
         const on_lock = hit == .lock and hit.lock == d;
         if (on_lock) g.rect(lx + 2, ly, 26, 26, 13, lock_hover_bg);
         if (e.locked) {

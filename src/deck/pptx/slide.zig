@@ -36,7 +36,10 @@ fn background(s: *builder.Builder, b: *xml.Buf, slide: *const model.Slide) Err!v
 
 pub fn build(ctx: *const Ctx, slide: *const model.Slide) Err!Built {
     var s = builder.Builder.init(ctx);
-    for (slide.elements.items) |*el| try shapes.emit(&s, el);
+    for (slide.elements.items) |*el| {
+        s.hidden = el.hidden;
+        try shapes.emit(&s, el);
+    }
     var bg = xml.Buf.init(ctx.a);
     try background(&s, &bg, slide);
     var out = xml.Buf.init(ctx.a);

@@ -153,6 +153,7 @@ pub fn element(a: std.mem.Allocator, v: value.V, forced: ?model.Kind) Error!mode
         e.opacity = try value.optFloat(g, "opacity", 1);
     }
     e.locked = try value.optBool(o, "locked", false);
+    e.hidden = try value.optBool(o, "hidden", false);
     if (value.get(o, "fill")) |x| e.fill = try props.fill(x);
     if (value.get(o, "borders")) |x| e.borders = try props.borders(x);
     if (value.get(o, "radii")) |x| e.radii = try props.radii(x);

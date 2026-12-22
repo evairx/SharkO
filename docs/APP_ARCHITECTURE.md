@@ -585,7 +585,7 @@ src/app/
                           outside the chat (`TopBar.followChat`: the chat's edge pushes it,
                           then a spring lands it): layers (`shell/layers.zig`, the slide's
                           elements front to back with a picture each; click selects, drag
-                          reorders, lock), Fondo (`shell/background.zig`: icon plus a circle of
+                          reorders, eye to hide or show, lock), Fondo (`shell/background.zig`: icon plus a circle of
                           the slide's color; drops down the element bar's color picker, drawn
                           in its own canvas with `SlidesState.bgbar`, plus picture and "all
                           slides"), play (`shell/present.zig`, F5: the deck fills the window,
@@ -612,7 +612,12 @@ src/app/
                           shows no bar; `bg_open` stays false).
                           Lock: the bar's lock button or Ctrl+Shift+L; a locked element can be
                           selected (to unlock it) but not moved, resized, edited or deleted, and
-                          marquees skip it. Ctrl+V (`input/clip.zig`): the app's own copied
+                          marquees skip it. Hidden layer (`Element.hidden`, the eye in the
+                          layers panel): stays in the deck and its panel row, but `paintSlide`
+                          skips it (editor, strip, play, PDF, the agents' screenshot), and so do
+                          clicks, marquees, Tab, Ctrl+A and snapping; hiding deselects it. The
+                          PPTX keeps it with `hidden="1"` (the closed eye of PowerPoint's
+                          selection pane). Ctrl+V (`input/clip.zig`): the app's own copied
                           elements while the Windows clipboard is unchanged, otherwise Explorer
                           files, PNG, CF_DIBV5/CF_DIB (to PNG), SVG markup as an SVG element,
                           plain text, or the first <img> of copied HTML (downloaded in the
@@ -865,6 +870,7 @@ the slide editor built); on Documento and Planificación Codex stays a plain cha
   faking a background with a full-slide rectangle. `Element.locked` (Figma's lock) makes every
   edit tool refuse the element (`Exec.editable`) unless `update_element` gets `locked:false` in
   the same call; the add tools and `update_element` take `locked:true` to lock.
+  `Element.hidden` reads as `"hidden":true` in `get_deck` and is set with `update_element`.
 
 ## CommandCode over its CLI
 
