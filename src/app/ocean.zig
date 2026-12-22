@@ -501,6 +501,7 @@ test {
     _ = @import("ui/chat_list.zig");
     _ = @import("ui/chat_steps.zig");
     _ = @import("ui/chat_composer.zig");
+    _ = @import("ui/pop_menu.zig");
     _ = @import("ui/agent_badge.zig");
     _ = @import("ui/chat_paste.zig");
     _ = @import("ui/chat_resize.zig");
