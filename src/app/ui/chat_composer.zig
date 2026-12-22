@@ -288,7 +288,7 @@ pub fn buildRight(a: std.mem.Allocator, state: *AppState, place: Place) !*ui.Ele
 
     const right = try ui.div(a);
     _ = right.flexShrink(0).flex().itemsCenter().gap(20)
-        .children(&.{ try agent_badge.build(a, state, @intFromEnum(place)), btn_slot });
+        .children(&.{ try agent_badge.build(a, state), btn_slot });
     return right;
 }
 

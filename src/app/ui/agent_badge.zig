@@ -19,13 +19,12 @@ const logo_h: f32 = 16;
 /// Decoded this big: sharp up to 200 % scaling, and light.
 const logo_side: u32 = 48;
 const text_color: u32 = 0xFFFFFF;
-/// The two message boxes.
-const places = 2;
 
 pub const Badge = struct {
     shown: ui.Store(bool),
     name: ui.Store([]const u8),
-    logos: [places]?*ui.Element = .{ null, null },
+    /// One per agent: true for the chosen one's logo.
+    logos: [agents.agents.len]ui.Store(bool),
     /// The store compares text by content, so a new name goes into the
     /// buffer it is not reading.
     bufs: [2][agy.model_name_len]u8 = undefined,
@@ -34,41 +33,46 @@ pub const Badge = struct {
     codex_busy: bool = false,
 
     pub fn init(a: std.mem.Allocator) Badge {
-        return .{ .shown = ui.stores(bool, a, false), .name = ui.stores([]const u8, a, "") };
+        var badge: Badge = .{ .shown = ui.stores(bool, a, false), .name = ui.stores([]const u8, a, ""), .logos = undefined };
+        for (&badge.logos) |*logo| logo.* = ui.stores(bool, a, false);
+        return badge;
     }
 
     pub fn deinit(self: *Badge) void {
+        for (&self.logos) |*logo| logo.deinit();
         self.shown.deinit();
         self.name.deinit();
     }
 };
 
-/// The logo and the model for the message box number `place`.
-pub fn build(a: std.mem.Allocator, state: *AppState, place: usize) !*ui.Element {
-    const badge = &state.agent_badge;
+/// An agent's logo, decoded right here: assets.pak leaves RAM as soon as the
+/// interface is built, long before an agent is chosen.
+fn buildLogo(a: std.mem.Allocator, agent: agents.Agent) !*ui.Element {
     const logo = try ui.image(a, "");
-    _ = logo.w(ui.px(logo_h)).h(ui.px(logo_h)).flexShrink(0).with(.{ .pointer = false });
-    badge.logos[place] = logo;
-    const name = try ui.textStore([]const u8, a, &badge.name, "", "");
-    _ = name.fontSize(13).fontWeight(700).colorHex(text_color).with(.{ .pointer = false });
-    const row = try ui.div(a);
-    _ = row.flexShrink(0).flex().itemsCenter().gap(6).with(.{ .pointer = false }).children(&.{ logo, name });
-    try ui.displayStore(a, row, &badge.shown, .flex, .none);
-    return row;
+    _ = logo.w(ui.px(logo_h * agent.logo_w / agent.logo_h)).h(ui.px(logo_h)).flexShrink(0).with(.{ .pointer = false });
+    const source = agents.logoSource(a, agent.logo) orelse return logo;
+    defer a.free(source);
+    var prepared = try ui.PreparedImage.load(logo.a, source, false, logo_side, .whole);
+    defer prepared.deinit();
+    try logo.setImagePrepared(&prepared);
+    return logo;
 }
 
-fn showLogo(state: *AppState, index: usize) void {
-    const agent = agents.agents[index];
-    const source = agents.logoSource(state.a, agent.logo) orelse return;
-    defer state.a.free(source);
-    for (state.agent_badge.logos) |slot| {
-        const logo = slot orelse continue;
-        var prepared = ui.PreparedImage.load(logo.a, source, false, logo_side, .whole) catch continue;
-        defer prepared.deinit();
-        _ = logo.w(ui.px(logo_h * agent.logo_w / agent.logo_h));
-        logo.setImagePrepared(&prepared) catch {};
-        logo.markLayoutDirty();
+/// The logo and the model, for one of the message boxes.
+pub fn build(a: std.mem.Allocator, state: *AppState) !*ui.Element {
+    const badge = &state.agent_badge;
+    const row = try ui.div(a);
+    _ = row.flexShrink(0).flex().itemsCenter().gap(6).with(.{ .pointer = false });
+    for (agents.agents, &badge.logos) |agent, *chosen| {
+        const logo = try buildLogo(a, agent);
+        try ui.displayStore(a, logo, chosen, .block, .none);
+        _ = row.children(&.{logo});
     }
+    const name = try ui.textStore([]const u8, a, &badge.name, "", "");
+    _ = name.fontSize(13).fontWeight(700).colorHex(text_color).with(.{ .pointer = false });
+    _ = row.children(&.{name});
+    try ui.displayStore(a, row, &badge.shown, .flex, .none);
+    return row;
 }
 
 /// Follows the chosen agent and the model it uses, once per frame on the
@@ -80,7 +84,7 @@ pub fn pump(state: *AppState) void {
     const changed = badge.agent != index;
     if (changed) {
         badge.agent = index;
-        showLogo(state, index);
+        for (&badge.logos, 0..) |*logo, i| logo.set(i == index);
     }
     if (index == agy_chat.agy_index) {
         var buf: [agy.model_name_len]u8 = undefined;
@@ -116,4 +120,14 @@ test "a new model name replaces the one shown" {
     try std.testing.expectEqualStrings("Gemini Flash", badge.name.get());
     setName(&badge, cmdc.model_label);
     try std.testing.expectEqualStrings("DeepSeek V4.1 Flash", badge.name.get());
+}
+
+test "every agent's logo is decoded when the box is built" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    for (agents.agents) |agent| {
+        const logo = try buildLogo(arena.allocator(), agent);
+        const media = logo.media_state orelse return error.TestUnexpectedResult;
+        try std.testing.expect(media.nat_w > 0 and media.nat_h > 0);
+    }
 }
