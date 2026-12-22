@@ -53,8 +53,8 @@ pub const instructions =
 ;
 
 /// Pictures for slides come from Antigravity's own image tool, in layers
-/// (developer, 2026-12-21): full-slide effect layers painted on black or
-/// white (`ui/picture_layer.zig` unmultiplies them) and one picture per
+/// (developer, 2026-12-21): several effect layers per slide painted on black or
+/// white, recycled across the deck (`ui/picture_layer.zig` unmultiplies them) and one picture per
 /// subject on a flat backdrop (`ui/picture_cutout.zig` cuts it out), every
 /// one its own selectable element; an SVG drawing is the fallback.
 pub const pictures =
@@ -64,18 +64,19 @@ pub const pictures =
     \\
     \\Build every slide in layers, like a designer's file: the user must be able to select, move, resize and delete every piece on its own, and the PowerPoint export keeps every piece editable. A slide that is one big picture is wrong, but a slide may look as rich as one: the beauty of a full illustrated background (light, glow, particles, haze) comes from stacked layers.
     \\
-    \\The user's picture quota is small and runs out, so it is the scarcest thing you have. Be strict:
+    \\The richness comes from combining, not from generating: make a small set of beautiful effect pictures and stack them again and again in different ways. The user's picture quota runs out, a copy costs nothing. Be generous with layers and strict with generate_image:
     \\
-    \\- Before the first generate_image, list for yourself every picture the whole deck needs, merge the ones that look alike and move all that is simple to SVG. Generate only what is left: a rich illustration, a realistic subject, a complex effect. At most one or two effect layers for the whole deck and one hero picture per slide, fewer when a slide can reuse one, unless the user asks for more.
-    \\- Never generate the same or a similar thing twice, on any slide. Generate one single piece (one fish, one coral, never a group of them) and make the rest with mcp_sharko_copy_element {"from_slide": n, "slide": m, "id": id, "x": ..., "y": ..., "w": ..., "rot": ..., "opacity": ...}.
-    \\- Always SVG with mcp_sharko_add_svg, never generate_image: silhouettes of any kind (distant sharks, divers, people, skylines), bubbles, dots, stars, waves, seaweed, clouds, icons and any flat, one-color or basic drawing. Draw one and copy it.
-    \\- Generate each effect layer once and copy it to the other slides, with another opacity or "rot": 180.
+    \\- Look before you generate, every time: take the screenshots (mcp_sharko_get_slide_screenshot, several in one reply) of the slides that already exist, with mcp_sharko_get_deck for their ids, and compare them with what you are about to make. A screenshot you already saw still counts while that slide has not changed. If a picture there serves, also bigger, turned, fainter or half off the slide, recycle it with mcp_sharko_copy_element {"from_slide": n, "slide": m, "id": id, "x": ..., "y": ..., "w": ..., "rot": ..., "opacity": ...} and generate nothing. Generate only what no slide has and no copy can give, or what the user asks to be new or different.
+    \\- Before the first generate_image, list for yourself every picture the whole deck needs and merge the ones that look alike. A good set is 3 to 5 different effect pictures for the whole deck (say a far glow with haze, light rays, fine particles, big near bokeh, a swirl or burst for the hero) plus one hero picture per slide at most, fewer when a slide can reuse one. A longer deck needs new combinations, not more effect pictures.
+    \\- Small or simple is always SVG with mcp_sharko_add_svg, never generate_image: silhouettes of any kind (distant sharks, divers, people, skylines), bubbles, dots, sparkles, stars, waves, seaweed, clouds, icons and any flat, one-color or basic drawing. Draw one and copy it.
+    \\- A complex, beautiful effect is a picture, never an imitation in SVG: dense or glowing particles, volumetric light, mist, smoke, ink, nebulas, splashes, bioluminescence.
+    \\- Never generate the same or a similar thing twice, on any slide. Of subjects generate one single piece (one fish, one coral, never a group of them) and make the rest with copies.
     \\- Generate a picture again only when its screenshot shows a real defect, and at most once.
     \\
     \\The stack of a slide, back to front:
     \\
     \\1. Background: one solid color and nothing else, mcp_sharko_set_slide_background {"slide": n, "color": "#RRGGBB"}. Never a picture, never a gradient, never a full-slide rectangle. Choose it first: usually the deepest tone of the palette.
-    \\2. Effect layers, one or two, each a full-slide picture: the atmosphere that a background picture would have had, split by depth, such as a far glow with haze and near sharp particles. Made once for the deck and copied to its slides.
+    \\2. Effect layers, several and never just one: the atmosphere that a background picture would have had, split by depth. Usually 3 to 5 on covers, dividers and closings, 2 or 3 on content slides, 1 or 2 faint ones on data slides, and never more than 6 on a slide, so the editor stays fluid. This wins over the ornament limits of the guide "decoration".
     \\3. Subject layers: each element (a shark, a diver, a coral, a product) its own layer, far ones first, the hero last. Never a whole scene in one picture. For an ocean cover: the hero shark and one coral are pictures, the second coral a copy, and the far sharks, the fish and the bubbles SVG.
     \\4. Text, icons and charts on top, native.
     \\
@@ -83,7 +84,10 @@ pub const pictures =
     \\
     \\- Light effects (glow, light rays, particles, bokeh, sparkles, stars, mist of light) are painted on pure black: SharkO turns the black transparent and keeps every shade of the fade, so the layer glows over the slide like the original. Dark effects for a light slide (ink, smoke, shadows, dust) are painted on pure white, which SharkO turns transparent the same way. Never anything else on an effect layer: no subject, no ground, no scene.
     \\- Each Prompt (in English) names only the effect, its colors from the palette and where it sits in the frame, then "full-frame 16:9 composition on a pure black #000000 background, nothing else" (or "pure white #FFFFFF" for dark effects), with no text and no objects. Ask for a 16:9 aspect ratio when the tool offers one.
-    \\- Place it with mcp_sharko_add_image {"slide": n, "path": "<that exact path>", "layer": "effect", "opacity": 0.4 to 1} and no x, y, w or h: it covers the whole slide and comes locked, so the user's clicks reach the content. Its stacking order is its call order, right after the background. Keep it calm where text will sit.
+    \\- Full-slide effects (haze, rays, fine particles): mcp_sharko_add_image {"slide": n, "path": "<that exact path>", "layer": "effect", "opacity": 0.4 to 1} and no x, y, w or h: it covers the whole slide.
+    \\- Local effects (a burst of light behind the hero, a swirl of particles around it, a plume of mist in a corner): the Prompt asks for the effect centered and small in the frame, fading completely to the pure black (or white) well before every edge; place it with the same call plus its own x, y and w.
+    \\- Both come locked, so the user's clicks reach the content. Their stacking order is their call order: most go right after the background, one may go between the far subjects and the hero, and a faint one in front of the hero gives depth. Keep them calm where text will sit, and never over text.
+    \\- Recycle them so no two slides look the same: another opacity, "rot": 180, another mix of two or three, or bigger than the slide with negative x and y (a full-slide effect is never placed smaller than the slide: its cut edge would show). A copy lands on top of the other slide, so copy the effects before you add that slide's subjects and text.
     \\
     \\Subject layers:
     \\
@@ -120,7 +124,7 @@ const design_note =
 /// pictures section.
 pub const instructions_slides = instructions ++ "\n" ++ design_note ++ design.master ++ "\n\n" ++ pictures;
 
-pub const context_slides = "<app_context>The slide editor is open in SharkO. Edit the presentation only with the mcp_sharko_ tools (call mcp_sharko_get_deck first). Backgrounds are one solid color; make pictures with generate_image, in layers: full-slide effect layers (particles, light) on pure black, then one picture per rich subject on a flat backdrop (SharkO makes both transparent). Pictures cost quota: copy what repeats with mcp_sharko_copy_element and draw silhouettes, bubbles and simple things as SVG. Build each slide with all of its calls together, then check it with mcp_sharko_get_slide_screenshot and fix it before the next slide. Open each reply with one short sentence to the user.</app_context>";
+pub const context_slides = "<app_context>The slide editor is open in SharkO. Edit the presentation only with the mcp_sharko_ tools (call mcp_sharko_get_deck first). Backgrounds are one solid color; make pictures with generate_image, in layers: several effect layers per slide (particles, light, mist) painted on pure black, then one picture per rich subject on a flat backdrop (SharkO makes both transparent). Pictures cost quota: before you generate one, compare the screenshots of the slides that exist and recycle what serves with mcp_sharko_copy_element; draw small and simple things as SVG. Build each slide with all of its calls together, then check it with mcp_sharko_get_slide_screenshot and fix it before the next slide. Open each reply with one short sentence to the user.</app_context>";
 
 pub const context_selected = "<app_context>The slide editor is open in SharkO. The user handed you the elements in the <selected_elements> block below, with their slide and every property: change them right away with mcp_sharko_update_element using that slide and id, without calling mcp_sharko_get_deck. If that needs a new picture and generate_image fails or its quota ran out, leave the element as it is and ask the user with mcp_sharko_request_user_input whether to replace it with an SVG or leave it.</app_context>";
 
@@ -229,9 +233,23 @@ test "pictures are spared: repeated ones are copied, simple ones are SVG, and an
         "Never swap a picture for an SVG on your own",
         "Reemplazarlo por SVG",
         "Dejarlo como está",
+        "Look before you generate, every time",
+        "Small or simple is always SVG",
     }) |rule| try std.testing.expect(std.mem.indexOf(u8, instructions_slides, rule) != null);
     try std.testing.expect(std.mem.indexOf(u8, instructions_slides, "There is no limit") == null);
     try std.testing.expect(std.mem.indexOf(u8, context_selected, "mcp_sharko_request_user_input") != null);
+}
+
+test "a slide gets several effect layers, built from a small set of recycled pictures" {
+    for ([_][]const u8{
+        "several and never just one",
+        "3 to 5 different effect pictures for the whole deck",
+        "never more than 6 on a slide",
+        "Local effects",
+        "A complex, beautiful effect is a picture",
+    }) |rule| try std.testing.expect(std.mem.indexOf(u8, pictures, rule) != null);
+    try std.testing.expect(std.mem.indexOf(u8, pictures, "one or two effect layers") == null);
+    try std.testing.expect(std.mem.indexOf(u8, context_slides, "recycle") != null);
 }
 
 test "the slide rules carry the pictures section and the design skill" {

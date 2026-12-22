@@ -1045,10 +1045,11 @@ never calls Google's APIs and never changes or reads the CLI's code. `agy.zig` (
   plan with `update_plan` once a slide's screenshot is right.
 - **Pictures in layers** (developer, 2026-12-21). Every slide is built in layers so each piece stays
   its own selectable element (`agy/prompt.pictures`, placed after the design skill so it wins over
-  it). Back to front: the background, one solid color, never a picture or a gradient; one to three
-  full-slide effect layers (far bokeh and haze, light rays or glow, near particles), each its own
-  picture painted on pure black (light effects) or pure white (dark effects) and placed with
-  `"layer": "effect"`, which covers the slide; then each subject (a shark, a diver, a coral...)
+  it). Back to front: the background, one solid color, never a picture or a gradient; several
+  effect layers (3 to 5 on covers, 2 or 3 on content slides, 6 at most, so the editor stays fluid):
+  full-slide ones (haze, light rays, particles) and local ones (a burst or a swirl, with x, y and
+  w), each its own picture painted on pure black (light effects) or pure white (dark effects) and
+  placed with `"layer": "effect"`, which covers the slide when it gets no box; then each subject (a shark, a diver, a coral...)
   as its own picture on a flat backdrop the subject does not use; then native text and icons. A
   slide with pictures takes two replies: the `generate_image` calls first, then the slide's calls
   with the paths they returned. `set_slide_background` refuses a generated picture.
@@ -1062,8 +1063,11 @@ never calls Google's APIs and never changes or reads the CLI's code. `agy.zig` (
   again) to the same slide, right above its original, or to another one (`from_slide` to `slide`),
   with its own position, size, turn, opacity and lock. The design skill ("Make it once, copy the
   rest"), shared by every agent, and Antigravity's pictures section ask for one piece of
-  everything that repeats or looks alike and copies of it, effect layers made once per deck, and
-  always SVG for silhouettes, bubbles and simple drawings.
+  everything that repeats or looks alike and copies of it, and always SVG for silhouettes, bubbles
+  and anything small or simple. Richness comes from recycling (developer, 2026-12-22): 3 to 5
+  effect pictures for the whole deck, mixed differently on each slide, and before it generates one
+  the model compares the screenshots of the slides that exist and copies what serves. A copy
+  shares its picture in memory, in `decks.db` and in the PPTX (`Media.add` keeps one per hash).
 - **No SVG in place of a picture unasked** (developer, 2026-12-21). When `generate_image` fails or
   its quota ran out, the model leaves the slide as it is and asks with `request_user_input`
   whether to draw an SVG or leave it, also when the message hands over selected elements. Skipping
