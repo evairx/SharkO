@@ -80,13 +80,13 @@ pub fn hitTest(slide: *const Slide, x: f32, y: f32) ?u32 {
     while (i > 0) {
         i -= 1;
         const e = &slide.elements.items[i];
-        if (contains(e, x, y)) return e.id;
+        if (!e.hidden and contains(e, x, y)) return e.id;
     }
     return null;
 }
 
 pub fn idsInBox(a: A, slide: *const Slide, box: Box, out: *IdList) !void {
     for (slide.elements.items) |*e| {
-        if (rotatedBox(e).overlaps(box)) try out.append(a, e.id);
+        if (!e.hidden and rotatedBox(e).overlaps(box)) try out.append(a, e.id);
     }
 }

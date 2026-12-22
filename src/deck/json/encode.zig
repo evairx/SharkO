@@ -93,6 +93,10 @@ fn decor(o: *Obj, w: W, e: *const model.Element) E!void {
         try o.key("locked");
         try emit.boolean(w, true);
     }
+    if (e.hidden) {
+        try o.key("hidden");
+        try emit.boolean(w, true);
+    }
 }
 
 fn table(w: W, t: *const model.Table) E!void {

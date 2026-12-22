@@ -132,7 +132,8 @@ pub const defs = [_]Def{
             line_height_p ++ "," ++
             prop("svg", "string", "New <svg ...> markup for an svg element.") ++ "," ++ svg_stroke_p ++ "," ++
             choice("fit", "\"cover\",\"contain\",\"stretch\"", "How an image fills its box.") ++ "," ++
-            prop("locked", "boolean", "true locks the element (it cannot be moved, resized or edited until unlocked); false unlocks it. Unlock only when the user asks to unlock or change it."),
+            prop("locked", "boolean", "true locks the element (it cannot be moved, resized or edited until unlocked); false unlocks it. Unlock only when the user asks to unlock or change it.") ++ "," ++
+            prop("hidden", "boolean", "true turns the layer off, like the eye in the layers panel: it stays in the slide but is drawn nowhere (editor, screenshot, presentation, exports); false shows it again. An element with hidden true in get_deck was turned off on purpose: leave it hidden unless the user asks, and never hide one instead of deleting it."),
         .required = "\"id\"",
     },
     .{

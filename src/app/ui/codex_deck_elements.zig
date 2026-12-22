@@ -254,6 +254,7 @@ pub fn updateElement(ex: *Exec, args: *Args) Fail!void {
     const svg_stroke = try args.num("svg_stroke_width");
     const fit = try args.choice(model.Fit, "fit");
     const locked = try args.flag("locked");
+    const hidden = try args.flag("hidden");
     const sl = try ex.slideAt(args);
     const e = try ex.element(sl, args);
     // locked:false unlocks first, so the same call can then change it.
@@ -307,6 +308,7 @@ pub fn updateElement(ex: *Exec, args: *Args) Fail!void {
     if (svg_stroke) |v| ops.setSvgStrokeWidth(sl, &ids, v);
     if (fit) |v| ops.setImageFit(sl, &ids, v);
     if (locked) |v| e.locked = v;
+    if (hidden) |v| e.hidden = v;
     switch (e.body) {
         .text => |*t| {
             if (h != null) t.auto_height = false;

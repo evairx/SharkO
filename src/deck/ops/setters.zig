@@ -49,6 +49,12 @@ pub fn setLocked(slide: *Slide, ids: Ids, locked: bool) void {
     }
 }
 
+pub fn setHidden(slide: *Slide, ids: Ids, hidden: bool) void {
+    for (slide.elements.items) |*e| {
+        if (inIds(ids, e.id)) e.hidden = hidden;
+    }
+}
+
 pub fn normalizeAngle(deg: f32) f32 {
     var r = @mod(deg, 360);
     if (r > 180) r -= 360;

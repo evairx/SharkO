@@ -63,7 +63,7 @@ fn sideBorders(s: *Builder, el: *const model.Element, f: Frame) Err!void {
         const l = el.borders.side(side);
         if (!l.visible()) continue;
         const id = s.nextId();
-        try b.print("<p:sp><p:nvSpPr><p:cNvPr id=\"{d}\" name=\"Border {d}\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>", .{ id, id });
+        try b.print("<p:sp><p:nvSpPr><p:cNvPr id=\"{d}\" name=\"Border {d}\"{s}/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>", .{ id, id, s.eye() });
         try builder.xfrm(b, "a:xfrm", f);
         try geom.sideBorder(b, side, f.w, f.h, corners, l.width);
         try b.raw("<a:noFill/>");
@@ -75,7 +75,7 @@ fn sideBorders(s: *Builder, el: *const model.Element, f: Frame) Err!void {
 fn open(s: *Builder, kind: []const u8, tx_box: bool, el: *const model.Element, f: Frame) Err!u32 {
     const b = &s.nodes;
     const id = s.nextId();
-    try b.print("<p:sp><p:nvSpPr><p:cNvPr id=\"{d}\" name=\"{s} {d}\"/>", .{ id, kind, id });
+    try b.print("<p:sp><p:nvSpPr><p:cNvPr id=\"{d}\" name=\"{s} {d}\"{s}/>", .{ id, kind, id, s.eye() });
     try b.raw(if (tx_box) "<p:cNvSpPr txBox=\"1\"/>" else "<p:cNvSpPr/>");
     try b.raw("<p:nvPr/></p:nvSpPr><p:spPr>");
     try builder.xfrm(b, "a:xfrm", f);
@@ -95,7 +95,7 @@ fn clippedShape(s: *Builder, el: *const model.Element, kind: model.ShapeKind, sl
     if (visible.n < 3) return;
     const b = &s.nodes;
     const id = s.nextId();
-    try b.print("<p:sp><p:nvSpPr><p:cNvPr id=\"{d}\" name=\"Shape {d}\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>", .{ id, id });
+    try b.print("<p:sp><p:nvSpPr><p:cNvPr id=\"{d}\" name=\"Shape {d}\"{s}/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>", .{ id, id, s.eye() });
     try builder.xfrm(b, "a:xfrm", f);
     var stroke: ?model.Line = null;
     if (el.borders.uniform()) |l| {
@@ -140,7 +140,7 @@ fn connector(s: *Builder, el: *const model.Element, f: Frame) Err!void {
     var line_frame = f;
     line_frame.y = f.y + @divTrunc(f.cy, 2);
     line_frame.cy = 0;
-    try b.print("<p:cxnSp><p:nvCxnSpPr><p:cNvPr id=\"{d}\" name=\"Line {d}\"/><p:cNvCxnSpPr/><p:nvPr/></p:nvCxnSpPr><p:spPr>", .{ id, id });
+    try b.print("<p:cxnSp><p:nvCxnSpPr><p:cNvPr id=\"{d}\" name=\"Line {d}\"{s}/><p:cNvCxnSpPr/><p:nvPr/></p:nvCxnSpPr><p:spPr>", .{ id, id, s.eye() });
     try builder.xfrm(b, "a:xfrm", line_frame);
     try geom.preset(b, "line");
     try paint.line(b, l, s.ctx.scale, el.opacity);
@@ -256,7 +256,7 @@ fn picture(s: *Builder, el: *const model.Element, media_index: u32, full: Rect, 
     const f = s.frame(rect.x, rect.y, rect.w, rect.h, el.rot);
     const rid = try s.rels.image(media_index);
     const id = s.nextId();
-    try b.print("<p:pic><p:nvPicPr><p:cNvPr id=\"{d}\" name=\"Image {d}\"/><p:cNvPicPr><a:picLocks noChangeAspect=\"1\"/></p:cNvPicPr><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed=\"{s}\">", .{ id, id, rid });
+    try b.print("<p:pic><p:nvPicPr><p:cNvPr id=\"{d}\" name=\"Image {d}\"{s}/><p:cNvPicPr><a:picLocks noChangeAspect=\"1\"/></p:cNvPicPr><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed=\"{s}\">", .{ id, id, s.eye(), rid });
     if (el.opacity < 0.99) {
         const amt = xml.round(@as(f64, @max(el.opacity, 0)) * 100000);
         try b.print("<a:alphaModFix amt=\"{d}\"/>", .{amt});

@@ -20,9 +20,17 @@ pub const Builder = struct {
     nodes: xml.Buf,
     rels: Rels,
     next_id: u32 = 2,
+    /// The element being written is a hidden layer.
+    hidden: bool = false,
 
     pub fn init(ctx: *const Ctx) Builder {
         return .{ .ctx = ctx, .nodes = xml.Buf.init(ctx.a), .rels = Rels.init(ctx.a) };
+    }
+
+    /// What a hidden layer adds to its `p:cNvPr`: PowerPoint keeps it in the
+    /// selection pane with its eye closed.
+    pub fn eye(self: *const Builder) []const u8 {
+        return if (self.hidden) " hidden=\"1\"" else "";
     }
 
     pub fn nextId(self: *Builder) u32 {

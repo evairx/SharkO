@@ -402,3 +402,28 @@ test "pptx crops what hangs off the slide and drops what is fully outside" {
     try std.testing.expectEqual(@as(usize, 1), count(entries, name, "<p:sp>"));
     try std.testing.expect(!contains(entries, name, "prst=\"ellipse\""));
 }
+
+test "pptx keeps a hidden layer with its eye closed" {
+    const a = std.testing.allocator;
+    var d = model.Deck.init(a);
+    defer d.deinit();
+    var s: model.Slide = .{ .id = d.newSlideId() };
+    errdefer s.deinit(a);
+    var off = box(100, 100, 100, 100, .{ .shape = .ellipse });
+    off.fill = .{ .solid = 0xFFFF0000 };
+    off.hidden = true;
+    try push(a, &s, off);
+    var on = box(300, 100, 100, 100, .{ .shape = .ellipse });
+    on.fill = .{ .solid = 0xFF00FF00 };
+    try push(a, &s, on);
+    try d.slides.append(a, s);
+    const bytes = try pptx.compile(a, &d, .{ .now_unix_s = 1_700_000_000 });
+    defer a.free(bytes);
+    var arena = std.heap.ArenaAllocator.init(a);
+    defer arena.deinit();
+    const entries = try check.readZip(arena.allocator(), bytes);
+    try check.checkPackage(arena.allocator(), entries);
+    const name = "ppt/slides/slide1.xml";
+    try std.testing.expectEqual(@as(usize, 2), count(entries, name, "<p:sp>"));
+    try std.testing.expectEqual(@as(usize, 1), count(entries, name, " hidden=\"1\"/>"));
+}

@@ -219,7 +219,9 @@ fn duplicate(s: *SlidesState) void {
 fn selectAll(s: *SlidesState) void {
     const sl = s.slide() orelse return;
     s.scratch.clearRetainingCapacity();
-    for (sl.elements.items) |e| s.scratch.append(s.a, e.id) catch return;
+    for (sl.elements.items) |*e| {
+        if (!e.hidden) s.scratch.append(s.a, e.id) catch return;
+    }
     s.selectMany(s.scratch.items);
 }
 
@@ -227,7 +229,7 @@ pub fn beginEdit(s: *SlidesState) void {
     const sl = s.slide() orelse return;
     if (s.sel.items.len != 1) return;
     const e = sl.find(s.sel.items[0]) orelse return;
-    if (e.locked) return;
+    if (e.locked or e.hidden) return;
     switch (e.body) {
         .text => s.startEditing(e.id, null, place.endOf(e, null)),
         .table => s.startEditing(e.id, .{ .r = 0, .c = 0 }, place.endOf(e, .{ .r = 0, .c = 0 })),
@@ -252,7 +254,10 @@ fn cycle(s: *SlidesState, d: i8) void {
         const at = sl.indexOf(s.sel.items[0]) orelse 0;
         idx = if (d > 0) (at + 1) % n else (at + n - 1) % n;
     }
-    s.selectOnly(sl.elements.items[idx].id);
+    for (0..n) |_| {
+        if (!sl.elements.items[idx].hidden) return s.selectOnly(sl.elements.items[idx].id);
+        idx = if (d > 0) (idx + 1) % n else (idx + n - 1) % n;
+    }
 }
 
 test "key mapping covers the shortcuts" {

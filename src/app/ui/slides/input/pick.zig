@@ -34,13 +34,13 @@ pub fn target(s: *SlidesState) ?Target {
     if (ids.len == 0) return null;
     if (ids.len == 1) {
         const e = sl.find(ids[0]) orelse return null;
-        return .{ .rect = rectOf(e), .group = false, .locked = e.locked };
+        return .{ .rect = rectOf(e), .group = false, .locked = e.locked or e.hidden };
     }
     const b = ops.bounds(sl, ids) orelse return null;
     var any_free = false;
     for (ids) |id| {
         const e = sl.find(id) orelse continue;
-        if (!e.locked) any_free = true;
+        if (!e.locked and !e.hidden) any_free = true;
     }
     return .{ .rect = geom.boxRect(b), .group = true, .locked = !any_free };
 }

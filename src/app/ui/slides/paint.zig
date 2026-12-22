@@ -116,6 +116,7 @@ fn paintLive(f: *const Frame, s: *SlidesState, sl: *const model.Slide) void {
     }
     element.background(f, &s.doc, sl);
     for (sl.elements.items) |*e| {
+        if (e.hidden) continue;
         const fx = s.appear.sample(s.current, e.id, now) orelse {
             element.paint(f, sl, e);
             continue;
@@ -130,7 +131,9 @@ fn paintLive(f: *const Frame, s: *SlidesState, sl: *const model.Slide) void {
 
 pub fn paintSlide(f: *const Frame, d: *const model.Deck, sl: *const model.Slide) void {
     element.background(f, d, sl);
-    for (sl.elements.items) |*e| element.paint(f, sl, e);
+    for (sl.elements.items) |*e| {
+        if (!e.hidden) element.paint(f, sl, e);
+    }
 }
 
 pub fn thumbnail(rr: *gpu.Renderer, ts: *ui.Typesetter, s: *SlidesState, index: usize, x: f32, y: f32, w: f32, h: f32, k: f32, clip: Clip) void {

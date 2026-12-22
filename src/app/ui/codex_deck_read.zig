@@ -52,6 +52,7 @@ pub fn writeElement(out: *List, a: std.mem.Allocator, e: *const model.Element) !
     if (e.rot != 0) try w.print(",\"rot\":{d}", .{rounded(e.rot)});
     if (e.opacity < 1) try w.print(",\"opacity\":{d}", .{rounded(e.opacity * 100) / 100});
     if (e.locked) try out.appendSlice(a, ",\"locked\":true");
+    if (e.hidden) try out.appendSlice(a, ",\"hidden\":true");
     try writeFill(out, a, e.fill);
     if (e.borders.uniform()) |line| {
         if (line.visible()) {

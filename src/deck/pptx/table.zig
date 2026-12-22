@@ -90,7 +90,7 @@ pub fn emit(s: *Builder, el: *const model.Element, t: *const model.Table) Err!vo
     for (row_emu) |v| cy += v;
     const id = s.nextId();
     const b = &s.nodes;
-    try b.print("<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id=\"{d}\" name=\"Table {d}\"/><p:cNvGraphicFramePr><a:graphicFrameLocks noGrp=\"1\"/></p:cNvGraphicFramePr><p:nvPr/></p:nvGraphicFramePr>", .{ id, id });
+    try b.print("<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id=\"{d}\" name=\"Table {d}\"{s}/><p:cNvGraphicFramePr><a:graphicFrameLocks noGrp=\"1\"/></p:cNvGraphicFramePr><p:nvPr/></p:nvGraphicFramePr>", .{ id, id, s.eye() });
     var f = s.frame(el.x, el.y, el.w, el.h, 0);
     f.cx = cx;
     f.cy = cy;

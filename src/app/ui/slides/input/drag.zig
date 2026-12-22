@@ -49,7 +49,7 @@ pub fn beginMove(s: *SlidesState) void {
     d.targets.clearRetainingCapacity();
     d.targets.append(s.a, .{ .x0 = 0, .y0 = 0, .x1 = s.doc.canvas_w, .y1 = s.doc.canvas_h }) catch {};
     for (sl.elements.items) |*e| {
-        if (s.isSelected(e.id)) continue;
+        if (e.hidden or s.isSelected(e.id)) continue;
         d.targets.append(s.a, geom.aabb(pick.rectOf(e))) catch {};
     }
     d.mode = .move;

@@ -364,6 +364,8 @@ pub const Element = struct {
     rot: f32 = 0,
     opacity: f32 = 1,
     locked: bool = false,
+    /// Turned off in the layers panel: kept in the deck, drawn nowhere.
+    hidden: bool = false,
     fill: Fill = .none,
     borders: Borders = .{},
     radii: Radii = .{},

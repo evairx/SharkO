@@ -51,6 +51,7 @@ fn expectElement(x: *const model.Element, y: *const model.Element) !void {
     try eq(x.rot, y.rot);
     try eq(x.opacity, y.opacity);
     try eq(x.locked, y.locked);
+    try eq(x.hidden, y.hidden);
     try eq(x.fill, y.fill);
     try eq(x.borders, y.borders);
     try eq(x.radii, y.radii);
@@ -148,6 +149,7 @@ fn buildSlide(bg: model.Background) !model.Slide {
         .rot = 33.5,
         .opacity = 0.6,
         .locked = true,
+        .hidden = true,
         .fill = .{ .gradient = grad },
         .borders = .{ .sides = .{
             .{ .width = 2, .color = 0xFF112233, .dash = .dash },

@@ -176,6 +176,21 @@ test "rotated bounds and hit tests" {
     try std.testing.expectEqual(@as(usize, 0), out.items.len);
 }
 
+test "a hidden layer lets clicks and marquees through until it is shown again" {
+    var s: model.Slide = .{};
+    defer s.deinit(a);
+    const back = try ops.addShape(a, &s, .rect, 0, 0, 100, 100, .none);
+    const front = try ops.addShape(a, &s, .rect, 0, 0, 100, 100, .none);
+    ops.setHidden(&s, &.{front}, true);
+    try std.testing.expect(ops.hitTest(&s, 50, 50) == back);
+    var out: std.ArrayListUnmanaged(u32) = .{};
+    defer out.deinit(a);
+    try ops.idsInBox(a, &s, .{ .x0 = 0, .y0 = 0, .x1 = 50, .y1 = 50 }, &out);
+    try std.testing.expectEqualSlices(u32, &.{back}, out.items);
+    ops.setHidden(&s, &.{front}, false);
+    try std.testing.expect(ops.hitTest(&s, 50, 50) == front);
+}
+
 test "ellipse and line hit tests" {
     var s: model.Slide = .{};
     defer s.deinit(a);

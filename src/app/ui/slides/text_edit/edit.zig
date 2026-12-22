@@ -14,7 +14,7 @@ pub fn beginTyping(s: *SlidesState) bool {
     const sl = s.slide() orelse return false;
     if (s.sel.items.len != 1) return false;
     const e = sl.find(s.sel.items[0]) orelse return false;
-    if (e.locked or e.body != .text) return false;
+    if (e.locked or e.hidden or e.body != .text) return false;
     s.startEditing(e.id, null, place.endOf(e, null));
     return true;
 }
