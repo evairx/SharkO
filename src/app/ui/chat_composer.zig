@@ -1,5 +1,5 @@
 //! The message box of the chat and of the first screen (home_composer.zig
-//! puts its mode menu in it; developer, 2026-12-22: both the same), true to the Codex desktop app's (developer,
+//! puts its mode menu in it and makes it glass; developer, 2026-12-22), true to the Codex desktop app's (developer,
 //! 2026-12-20), in SharkO's ocean colors: one rounded box with the text on
 //! top and a row under it with a bare "+" (attach) on the left and, on the right,
 //! the agent's logo with its model (agent_badge.zig, developer, 2026-12-21)
@@ -24,7 +24,7 @@ const AppState = app_state.AppState;
 pub const box_radius: f32 = 22;
 pub const button_size: f32 = 32;
 const icon_size: f32 = 18;
-const plus_size: f32 = 28;
+const plus_size: f32 = 24;
 
 pub const box_bg: u32 = 0xFF103A5E;
 pub const box_border: u32 = 0xFF1F5283;
@@ -287,7 +287,7 @@ pub fn buildRight(a: std.mem.Allocator, state: *AppState, place: Place) !*ui.Ele
     _ = btn_slot.relative().w(ui.px(button_size)).h(ui.px(button_size)).flexShrink(0).children(&.{ btn, ring });
 
     const right = try ui.div(a);
-    _ = right.flexShrink(0).flex().itemsCenter().gap(11)
+    _ = right.flexShrink(0).flex().itemsCenter().gap(20)
         .children(&.{ try agent_badge.build(a, state, @intFromEnum(place)), btn_slot });
     return right;
 }

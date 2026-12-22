@@ -49,6 +49,7 @@ pub const AppState = struct {
     controls_clicked: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
     has_text: ui.Store(bool),
     type_label: ui.Store([]const u8),
+    composer_glow: ui.Store(ui.NativeGlow),
     composer_scale: ui.Store(f32),
     expand_scale_bits: std.atomic.Value(u32) = std.atomic.Value(u32).init(@bitCast(@as(f32, 1.0))),
     composer_visible: ui.Store(bool),
@@ -65,6 +66,9 @@ pub const AppState = struct {
     hud_slot_intro: ?*ui.Element = null,
     composer_hovered: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
     composer_expanded: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
+    pointer_mutex: std.Thread.Mutex = .{},
+    pointer_x: f32 = 0,
+    pointer_y: f32 = 0,
     attachment_names: [attachment_count]ui.Store([]const u8) = undefined,
     attachment_visible: [attachment_count]ui.Store(bool) = undefined,
     card_motion: [attachment_count]ui.Store(ui.Motion) = undefined,
@@ -77,6 +81,7 @@ pub const AppState = struct {
     attachment_paths: [attachment_count]?[]u8 = .{null} ** attachment_count,
     remove_context: [attachment_count]AttachmentContext = undefined,
     chat_input: ?*ui.Element = null,
+    last_typing_ns: std.atomic.Value(i64) = std.atomic.Value(i64).init(0),
     ppt_placeholder: ui.Store([]const u8),
     docx_placeholder: ui.Store([]const u8),
     board_placeholder: ui.Store([]const u8),
@@ -191,6 +196,7 @@ pub const AppState = struct {
         self.version_motion.deinit();
         self.composer_visible.deinit();
         self.composer_scale.deinit();
+        self.composer_glow.deinit();
         self.menu_motion.deinit();
         self.menu_visible.deinit();
         self.has_text.deinit();
@@ -267,6 +273,7 @@ pub const AppState = struct {
         const self: *AppState = @ptrCast(@alignCast(ctx.?));
         self.composer_expanded.store(true, .release);
         self.has_text.set(value.len > 0);
+        if (value.len > 0) self.last_typing_ns.store(w.clockNow(), .release);
         if (dev_console) self.console.typing(value);
     }
 
@@ -291,6 +298,7 @@ pub const AppState = struct {
         self.composer_expanded.store(false, .release);
         if (self.chat_input) |input| _ = input.value("");
         self.has_text.set(false);
+        self.last_typing_ns.store(0, .release);
         for (0..attachment_count) |index| removeAttachment(self, index);
 
         self.pending_transition_end.store(false, .release);
@@ -374,6 +382,15 @@ pub const AppState = struct {
     pub fn onComposerClick(ctx: ?*anyopaque) void {
         const self: *AppState = @ptrCast(@alignCast(ctx.?));
         self.composer_clicked.store(true, .release);
+    }
+
+    pub fn onComposerPointerMove(x: f32, y: f32, ctx: ?*anyopaque) bool {
+        const self: *AppState = @ptrCast(@alignCast(ctx.?));
+        self.pointer_mutex.lock();
+        self.pointer_x = x;
+        self.pointer_y = y;
+        self.pointer_mutex.unlock();
+        return true;
     }
 
     pub fn onStagePointerMove(x: f32, y: f32, ctx: ?*anyopaque) bool {

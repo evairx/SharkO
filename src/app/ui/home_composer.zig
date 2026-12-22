@@ -1,6 +1,7 @@
 //! The first screen's message box: the chat's own box (chat_composer.zig,
-//! developer, 2026-12-22: both the same), with the mode menu (Presentación,
-//! Documento, Planificación) as plain text and a chevron next to the "+".
+//! developer, 2026-12-22: the same shape and border) in glass, with the mode
+//! menu (Presentación, Documento, Planificación) as plain text and a chevron
+//! next to the "+".
 
 const std = @import("std");
 const motor = @import("motor");
@@ -17,6 +18,8 @@ const AppState = app_state.AppState;
 const font_size: f32 = 15;
 const line_height: f32 = 1.4;
 const mode_color: u32 = 0xF4FAFF;
+const glass_bg: u32 = 0x9E071E38;
+const glass_blur: f32 = 9;
 
 const chevron_down_svg =
     \\<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6l6 -6" /></svg>
@@ -117,9 +120,16 @@ pub fn build(a: std.mem.Allocator, state: *AppState) !*ui.Element {
     _ = left.relative().z(20).flex().itemsCenter().gap(8)
         .children(&.{ try chat_composer.buildPlus(a, state, .home), try buildModes(a, state) });
     const box = try chat_composer.buildBox(a, try buildText(a, state), left, try chat_composer.buildRight(a, state, .home));
+    // The chat box's shape and border, but see-through: a soft glass over the
+    // ocean and a light that runs along the border (developer, 2026-12-22).
     _ = box.relative()
+        .bgColor(ui.rgba(glass_bg))
+        .with(.{ .glass = .{ .blur = glass_blur, .specular = 0.42 } })
+        .with(.{ .shadow = .{ .offset_x = 0, .offset_y = 14, .blur = 64, .spread = -4, .color = ui.rgba(0x58010914) } })
         .on_hover_fn(AppState.onComposerHover, state)
-        .on_click_fn(AppState.onComposerClick, state).cursorArrow();
+        .on_click_fn(AppState.onComposerClick, state).cursorArrow()
+        .on_pointer_move_fn(AppState.onComposerPointerMove, state);
+    try ui.nativeGlowStore(a, box, &state.composer_glow);
     state.composer_elem = box;
 
     const files = try attachments.buildAttachmentPreview(a, state);
