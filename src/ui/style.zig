@@ -24,6 +24,10 @@ pub const Glass = struct {
     /// and blur together, down to the clear scene behind (developer,
     /// 2026-12-20: "que termine sin blur").
     feather_x: f32 = 0,
+    /// Not frosted: how many px the pane's rounded edge bends what is behind
+    /// it, like thick clear glass, with a light along the rim and livelier
+    /// colors behind. 0 = a flat pane.
+    bend: f32 = 0,
 };
 pub const LineHeight = struct {
     kind: enum { normal, mult, px } = .normal,

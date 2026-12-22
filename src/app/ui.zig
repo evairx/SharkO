@@ -131,8 +131,6 @@ fn runApp(console: DevConsole) !void {
         .is_ppt = ui.stores(bool, a, true),
         .is_board = ui.stores(bool, a, false),
         .menu_open = ui.stores(bool, a, false),
-        .menu_visible = ui.stores(bool, a, false),
-        .menu_motion = ui.stores(ui.Motion, a, menu_closed_pose),
         .trigger_motion = ui.stores(ui.Motion, a, .{}),
         .has_text = ui.stores(bool, a, false),
         .type_label = ui.stores([]const u8, a, "Presentación"),
@@ -176,7 +174,6 @@ fn runApp(console: DevConsole) !void {
     for (&state.attachment_names) |*name| name.* = ui.stores([]const u8, a, "");
     for (&state.attachment_visible) |*visible| visible.* = ui.stores(bool, a, false);
     for (&state.card_motion) |*m| m.* = ui.stores(ui.Motion, a, .{});
-    for (&state.option_motion) |*m| m.* = ui.stores(ui.Motion, a, .{ .opacity = 0 });
     for (&state.attachment_is_image) |*is_image| is_image.* = ui.stores(bool, a, false);
     for (&state.attachment_letters) |*letter| letter.* = ui.stores([]const u8, a, "");
     for (&state.attachment_glows) |*glow| glow.* = ui.stores(ui.NativeGlow, a, .{});
@@ -251,6 +248,5 @@ fn latoFace(a: std.mem.Allocator, name: []const u8) ?[]u8 {
     };
 }
 
-const menu_closed_pose = effects.menu_closed_pose;
 const nativeEffectsAnimation = effects.nativeEffectsAnimation;
 const placeholderAnimation = effects.placeholderAnimation;

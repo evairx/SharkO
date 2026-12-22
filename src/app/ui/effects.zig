@@ -13,40 +13,11 @@ const loader_shown_pose = ui_file.loader_shown_pose;
 const card_light_strength = ui_file.card_light_strength;
 const card_light_lap_seconds = ui_file.card_light_lap_seconds;
 
-pub const menu_open_y: f32 = 42;
-
-pub const menu_from_y: f32 = 34;
-
-pub const menu_from_scale: f32 = 0.9;
-
-pub const menu_w: f32 = 180;
-
-pub const menu_h: f32 = 3 * 36 + 2 * 2 + 2 * 5 + 2;
-
-pub const menu_closed_pose: ui.Motion = menuPose(0, menu_from_scale, menu_from_y);
-
-pub fn menuPose(opacity: f32, scale: f32, y: f32) ui.Motion {
-    return .{
-        .opacity = opacity,
-        .scale = scale,
-        .x = -(1 - scale) * menu_w * 0.5,
-        .y = y - (1 - scale) * menu_h * 0.5,
-        .move = true,
-    };
-}
-
-pub const option_from_scale: f32 = 0.96;
-
 pub const composer_expanded_scale: f32 = 1.05;
 
 pub const control_hover_scale: f32 = 1.05;
 
 pub const Motions = struct {
-    menu_opacity: motion.Tween = motion.Tween.init(0),
-    menu_scale: motion.Tween = motion.Tween.init(menu_from_scale),
-    menu_y: motion.Tween = motion.Tween.init(menu_from_y),
-    option_opacity: [3]motion.Tween = .{ motion.Tween.init(0), motion.Tween.init(0), motion.Tween.init(0) },
-    option_scale: [3]motion.Tween = .{ motion.Tween.init(option_from_scale), motion.Tween.init(option_from_scale), motion.Tween.init(option_from_scale) },
     trigger_scale: motion.Tween = motion.Tween.init(1),
     card_opacity: [attachment_count]motion.Tween = .{motion.Tween.init(1)} ** attachment_count,
     card_scale: [attachment_count]motion.Tween = .{motion.Tween.init(1)} ** attachment_count,
@@ -60,7 +31,6 @@ pub const Motions = struct {
     agents_page_spring: agents.PageSpring = .{},
     agents_page_seen: u8 = 0,
 
-    menu_open: bool = false,
     trigger_hovered: bool = false,
     trigger_presses: u32 = 0,
     card_shown: [attachment_count]bool = .{false} ** attachment_count,
@@ -69,34 +39,6 @@ pub const Motions = struct {
     loader_done: bool = false,
 
     fn retarget(m: *Motions, state: *AppState, now: i64) void {
-        const wants_menu = state.menu_open.get();
-        if (wants_menu != m.menu_open) {
-            m.menu_open = wants_menu;
-            if (wants_menu) {
-                if (!state.menu_visible.get()) {
-                    m.menu_y.set(menu_from_y);
-                    m.menu_scale.set(menu_from_scale);
-                }
-                state.menu_visible.set(true);
-                m.menu_opacity.animate(1, 140, .power2_out, now);
-                m.menu_y.animate(menu_open_y, 360, .expo_out, now);
-                m.menu_scale.animate(1, 360, .expo_out, now);
-                for (&m.option_opacity, &m.option_scale, 0..) |*o, *sc, i| {
-                    const delay: f32 = 40 + 45 * @as(f32, @floatFromInt(i));
-                    o.animateDelayed(1, 200, delay, .power2_out, now);
-                    sc.animateDelayed(1, 320, delay, .expo_out, now);
-                }
-            } else {
-                m.menu_opacity.animate(0, 130, .power2_in, now);
-                m.menu_y.animate(menu_from_y + 3, 150, .power2_in, now);
-                m.menu_scale.animate(0.95, 150, .power2_in, now);
-                for (&m.option_opacity, &m.option_scale) |*o, *sc| {
-                    o.animate(0, 100, .power2_in, now);
-                    sc.animate(option_from_scale, 130, .power2_in, now);
-                }
-            }
-        }
-
         const trigger_hovered = state.trigger_hovered.load(.acquire);
         const trigger_presses = state.trigger_presses.load(.acquire);
         const trigger_rest: f32 = if (trigger_hovered) control_hover_scale else 1;
@@ -167,25 +109,6 @@ pub const Motions = struct {
 
     fn step(m: *Motions, state: *AppState, now: i64) bool {
         var running = false;
-        const menu_fading = m.menu_opacity.update(now);
-        const menu_moving = m.menu_y.update(now);
-        const menu_scaling = m.menu_scale.update(now);
-        if (menu_fading or menu_moving or menu_scaling) running = true;
-        state.menu_motion.set(menuPose(m.menu_opacity.value, m.menu_scale.value, m.menu_y.value));
-        if (!m.menu_open and !m.menu_opacity.active and !m.menu_y.active and !m.menu_scale.active and
-            state.menu_visible.get())
-        {
-            state.menu_visible.set(false);
-            m.menu_y.set(menu_from_y);
-            m.menu_scale.set(menu_from_scale);
-            state.menu_motion.set(menu_closed_pose);
-        }
-        for (&m.option_opacity, &m.option_scale, 0..) |*o, *sc, i| {
-            const a = o.update(now);
-            const b = sc.update(now);
-            if (a or b) running = true;
-            state.option_motion[i].set(.{ .opacity = o.value, .scale = sc.value });
-        }
         if (m.trigger_scale.update(now)) running = true;
         state.trigger_motion.set(.{ .scale = m.trigger_scale.value });
         for (&m.card_opacity, &m.card_scale, 0..) |*o, *sc, i| {

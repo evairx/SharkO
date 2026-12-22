@@ -154,7 +154,9 @@ pub fn glassCard(self: *Renderer, x: f32, y: f32, w: f32, h: f32, radii: Radii, 
 
 /// `glassCard` with `frost` (0..1): 1 blurs what is behind smoothly, like
 /// CSS `backdrop-filter: blur()` (the backend builds mips of the backdrop).
-pub fn glassCardEx(self: *Renderer, x: f32, y: f32, w: f32, h: f32, radii: Radii, border_width: f32, fill: Color, border: Color, blur_px: f32, specular: f32, frost: f32, feather_x: f32) void {
+/// `edge` is the frosted pane's side fade (`Glass.feather_x`) or the clear
+/// pane's bend (`Glass.bend`). The pane fades as a whole with `alpha_mul`.
+pub fn glassCardEx(self: *Renderer, x: f32, y: f32, w: f32, h: f32, radii: Radii, border_width: f32, fill: Color, border: Color, blur_px: f32, specular: f32, frost: f32, edge: f32) void {
     if (!(w > 0 and h > 0)) return;
     self.flush();
     const qidx: u32 = @intCast(self.verts.items.len / floats_per_quad);
@@ -176,8 +178,8 @@ pub fn glassCardEx(self: *Renderer, x: f32, y: f32, w: f32, h: f32, radii: Radii
         cr,
         fill,
         border,
-        .{ 1, 0, 0, 0 },
-        .{ @max(blur_px, 0), @max(specular, 0), std.math.clamp(frost, 0, 1), @max(feather_x, 0) },
+        .{ std.math.clamp(self.alpha_mul, 0, 1), 0, 0, 0 },
+        .{ @max(blur_px, 0), @max(specular, 0), std.math.clamp(frost, 0, 1), @max(edge, 0) },
     );
     self.ops.append(self.a, .{ .kind = .backdrop, .a = qidx, .b = 1 }) catch {};
     self.draw_start = self.verts.items.len / floats_per_quad;

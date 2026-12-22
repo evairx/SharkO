@@ -1,7 +1,10 @@
     if (i.mode == 13) {
         float dist = roundedDistance(i.local, i.size.xy, i.radii);
         float outerCov = saturate(0.5 - dist);
-        if (outerCov <= 0.0) return float4(0, 0, 0, 0);
+        // The element's opacity: the whole pane fades, blur included. The
+        // fill came in already multiplied by it.
+        float fade = saturate(i.xform.x);
+        if (outerCov <= 0.0 || fade <= 0.0) return float4(0, 0, 0, 0);
         float innerCov = saturate(0.5 - (dist + i.size.z));
 
         float2 halfSz = max(i.size.xy, float2(1.0, 1.0));
@@ -32,8 +35,8 @@
                 }
             }
             float3 frosted = acc / max(wsum, 0.0001);
-            float fA = saturate(i.fill.a);
-            float3 fTint = fA > 0.001 ? (i.fill.rgb / fA) : float3(0.03, 0.12, 0.22);
+            float fA = saturate(i.fill.a / fade);
+            float3 fTint = i.fill.a > 0.001 ? (i.fill.rgb / i.fill.a) : float3(0.03, 0.12, 0.22);
             float3 fBody = lerp(frosted, fTint, fA);
             float fBordA = saturate(i.border.a);
             float3 fBord = fBordA > 0.001 ? (i.border.rgb / fBordA) : fBody;
@@ -41,7 +44,7 @@
             float3 fRgb = lerp(fBody, lerp(fBody, fBord, fBordA), fMask / max(outerCov, 0.0001));
             // extra.w: the sides fade out over that many px, tint and blur
             // together, so the clear scene shows through at the very edge.
-            float fCov = outerCov;
+            float fCov = outerCov * fade;
             if (i.extra.w > 0.5) {
                 float side = i.size.x - abs(i.local.x);
                 float f = saturate(side / i.extra.w);
@@ -52,7 +55,21 @@
 
         float edgeBend = smoothstep(-16.0, 0.0, dist);
         float2 dirN = i.local * rsqrt(max(dot(i.local, i.local), 1.0));
-        float2 refrUv = clamp(baseUv + dirN * (edgeBend * 2.6) * invVp, invVp * 0.5, 1.0 - invVp * 0.5);
+        float2 shift = dirN * (edgeBend * 2.6);
+
+        // Thick clear glass (extra.w): the rounded edge is a lens that pulls
+        // in what lies further inside, more and more toward the rim.
+        float bend = i.extra.w;
+        float2 edgeN = float2(0, 0);
+        if (bend > 0.5) {
+            edgeN = float2(
+                roundedDistance(i.local + float2(1, 0), i.size.xy, i.radii) - roundedDistance(i.local - float2(1, 0), i.size.xy, i.radii),
+                roundedDistance(i.local + float2(0, 1), i.size.xy, i.radii) - roundedDistance(i.local - float2(0, 1), i.size.xy, i.radii));
+            edgeN *= rsqrt(max(dot(edgeN, edgeN), 0.0001));
+            float t = saturate(1.0 + dist / (bend * 1.2));
+            shift = -edgeN * (bend * (1.0 - sqrt(saturate(1.0 - t * t))));
+        }
+        float2 refrUv = clamp(baseUv + shift * invVp, invVp * 0.5, 1.0 - invVp * 0.5);
 
         float rPx = max(i.extra.x, 1.0);
         float specAmt = i.extra.y;
@@ -79,8 +96,13 @@
             bgBlur += imageTexture.Sample(imageSampler, suv).rgb * 0.036;
         }
 
-        float fillA = saturate(i.fill.a);
-        float3 fillTint = fillA > 0.001 ? (i.fill.rgb / fillA) : float3(0.03, 0.12, 0.22);
+        if (bend > 0.5) {
+            float lum = dot(bgBlur, float3(0.299, 0.587, 0.114));
+            bgBlur = saturate(lerp(lum.xxx, bgBlur, 1.25) * 1.08);
+        }
+
+        float fillA = saturate(i.fill.a / fade);
+        float3 fillTint = i.fill.a > 0.001 ? (i.fill.rgb / i.fill.a) : float3(0.03, 0.12, 0.22);
 
         float topSheen = pow(saturate(1.0 - uv01.y * 1.45), 1.55);
         float diagSweep = exp(-pow((uv01.x * 0.68 + uv01.y * 0.92 - 0.34) * 2.6, 2.0));
@@ -96,6 +118,15 @@
         glassBody += float3(0.24, 0.56, 0.84) * (topInnerBevel * 0.22 * specAmt);
         glassBody += float3(0.14, 0.42, 0.70) * (botInnerBevel * 0.14 * specAmt);
 
+        // Light caught by the thick edge: strongest where it faces the light
+        // (top left) and where it leaves the glass (bottom right).
+        if (bend > 0.5) {
+            float facing = dot(edgeN, float2(-0.514, -0.857));
+            float caught = pow(saturate(facing), 3.0) + 0.55 * pow(saturate(-facing), 3.0);
+            glassBody += float3(0.62, 0.84, 1.00) * (caught * exp(-innerDist / 1.6) * 0.38 * specAmt);
+            glassBody += float3(0.40, 0.70, 1.00) * (caught * exp(-innerDist / 9.0) * 0.07 * specAmt);
+        }
+
         float bordA = saturate(i.border.a);
         float3 bordRgb = bordA > 0.001 ? (i.border.rgb / bordA) : float3(0.32, 0.62, 0.86);
         float topRim = pow(saturate(1.0 - uv01.y * 1.85), 1.35) * (0.68 + 0.32 * exp(-pow((uv01.x - 0.38) * 2.0, 2.0)));
@@ -106,5 +137,5 @@
 
         float borderMask = saturate(outerCov - innerCov);
         float3 finalRgb = lerp(glassBody, lerp(glassBody, rimColor, rimAlpha), borderMask / max(outerCov, 0.0001));
-        return float4(finalRgb * outerCov, outerCov);
+        return float4(finalRgb * outerCov * fade, outerCov * fade);
     }

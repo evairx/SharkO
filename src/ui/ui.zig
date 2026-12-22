@@ -18,6 +18,7 @@ pub const Pos = style.Pos;
 pub const Border = style.Border;
 pub const Outline = style.Outline;
 pub const Shadow = style.Shadow;
+pub const Glass = style.Glass;
 pub const Position = layout.Position;
 pub const Display = layout.Display;
 pub const Edges = layout.Edges;

@@ -39,9 +39,6 @@ pub const AppState = struct {
     is_ppt: ui.Store(bool),
     is_board: ui.Store(bool),
     menu_open: ui.Store(bool),
-    menu_visible: ui.Store(bool),
-    menu_motion: ui.Store(ui.Motion),
-    option_motion: [3]ui.Store(ui.Motion) = undefined,
     trigger_motion: ui.Store(ui.Motion),
     trigger_hovered: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
     trigger_presses: std.atomic.Value(u32) = std.atomic.Value(u32).init(0),
@@ -154,7 +151,6 @@ pub const AppState = struct {
         for (&self.attachment_names) |*name| name.deinit();
         for (&self.attachment_visible) |*visible| visible.deinit();
         for (&self.card_motion) |*m| m.deinit();
-        for (&self.option_motion) |*m| m.deinit();
         self.trigger_motion.deinit();
         for (&self.attachment_is_image) |*is_image| is_image.deinit();
         for (&self.attachment_letters) |*letter| letter.deinit();
@@ -197,8 +193,6 @@ pub const AppState = struct {
         self.composer_visible.deinit();
         self.composer_scale.deinit();
         self.composer_glow.deinit();
-        self.menu_motion.deinit();
-        self.menu_visible.deinit();
         self.has_text.deinit();
         self.menu_open.deinit();
         self.is_docx.deinit();
@@ -294,7 +288,6 @@ pub const AppState = struct {
         chat.sendFromHome(self, trimmed);
 
         self.menu_open.set(false);
-        self.menu_visible.set(false);
         self.composer_expanded.store(false, .release);
         if (self.chat_input) |input| _ = input.value("");
         self.has_text.set(false);
