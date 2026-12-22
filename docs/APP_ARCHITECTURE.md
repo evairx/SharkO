@@ -467,8 +467,10 @@ src/app/
                       plus the mode menu as plain text with a chevron. It is a plain,
                       soft glass with a light running along the border (`composer_glow`); keep it
                       minimal
-    pop_menu.zig     A menu that springs out of the button that opened it, row after row (the
-                      first screen's mode menu), with the slide menus' spring (`kit.panel_in`)
+    drop_menu.zig     The first screen's mode menu, a drop of slime: it leaves the chevron stuck by
+                      a neck (`Renderer.frostedSlime`), swells into the menu on two springs and
+                      pours back when it closes; a pill flows from the chosen row to the hovered
+                      one. Plain frosted glass with a hairline, never a shine or a bright rim
     agy_sign_in.zig   The window that says how to sign in to Antigravity from the terminal
     cmdc_chat.zig     CommandCode glue on the render thread (see "CommandCode over its CLI"): the
                       "Seleccionar" or "Instalar" label and the spinner on its card, the sign-in

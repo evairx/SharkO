@@ -1,5 +1,13 @@
     if (i.mode == 13) {
         float dist = roundedDistance(i.local, i.size.xy, i.radii);
+        // xform.yzw: a drop next to the pane (centre, radius) that flows
+        // together with it, like slime (`frostedSlime`; 1.5 = `drop_neck`).
+        if (i.xform.w > 0.01) {
+            float drop = length(i.local - i.xform.yz) - i.xform.w;
+            float neck = i.xform.w * 1.5;
+            float join = saturate(0.5 + 0.5 * (drop - dist) / neck);
+            dist = lerp(drop, dist, join) - neck * join * (1.0 - join);
+        }
         float outerCov = saturate(0.5 - dist);
         // The element's opacity: the whole pane fades, blur included. The
         // fill came in already multiplied by it.
