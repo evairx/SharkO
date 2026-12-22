@@ -33,10 +33,6 @@ pub const board_icon_svg =
     \\<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7l6 -3l6 3l6 -3v13l-6 3l-6 -3l-6 3v-13"/><path d="M9 4v13"/><path d="M15 7v13"/></svg>
 ;
 
-pub const attach_icon =
-    \\<svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
-;
-
 pub const attachment_count = 4;
 
 const dev_console = build_options.devtools;
@@ -138,10 +134,8 @@ fn runApp(console: DevConsole) !void {
         .menu_visible = ui.stores(bool, a, false),
         .menu_motion = ui.stores(ui.Motion, a, menu_closed_pose),
         .trigger_motion = ui.stores(ui.Motion, a, .{}),
-        .attach_motion = ui.stores(ui.Motion, a, .{}),
         .has_text = ui.stores(bool, a, false),
         .type_label = ui.stores([]const u8, a, "Presentación"),
-        .composer_glow = ui.stores(ui.NativeGlow, a, .{}),
         .composer_scale = ui.stores(f32, a, 1.0),
         .composer_visible = ui.stores(bool, a, false),
         .intro_active = ui.stores(bool, a, true),

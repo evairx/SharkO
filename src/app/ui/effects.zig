@@ -48,7 +48,6 @@ pub const Motions = struct {
     option_opacity: [3]motion.Tween = .{ motion.Tween.init(0), motion.Tween.init(0), motion.Tween.init(0) },
     option_scale: [3]motion.Tween = .{ motion.Tween.init(option_from_scale), motion.Tween.init(option_from_scale), motion.Tween.init(option_from_scale) },
     trigger_scale: motion.Tween = motion.Tween.init(1),
-    attach_scale: motion.Tween = motion.Tween.init(1),
     card_opacity: [attachment_count]motion.Tween = .{motion.Tween.init(1)} ** attachment_count,
     card_scale: [attachment_count]motion.Tween = .{motion.Tween.init(1)} ** attachment_count,
     composer_scale: motion.Tween = motion.Tween.init(1),
@@ -63,9 +62,7 @@ pub const Motions = struct {
 
     menu_open: bool = false,
     trigger_hovered: bool = false,
-    attach_hovered: bool = false,
     trigger_presses: u32 = 0,
-    attach_presses: u32 = 0,
     card_shown: [attachment_count]bool = .{false} ** attachment_count,
     composer_expanded: bool = false,
     loader_shown: bool = false,
@@ -110,17 +107,6 @@ pub const Motions = struct {
             m.trigger_scale.animate(trigger_rest, if (trigger_hovered) 360 else 280, if (trigger_hovered) .back_out else .power3_out, now);
         }
         m.trigger_hovered = trigger_hovered;
-
-        const attach_hovered = state.attach_hovered.load(.acquire);
-        const attach_presses = state.attach_presses.load(.acquire);
-        const attach_rest: f32 = if (attach_hovered) control_hover_scale else 1;
-        if (attach_presses != m.attach_presses) {
-            m.attach_presses = attach_presses;
-            m.attach_scale.play(0.9, attach_rest, 600, .elastic_out, now);
-        } else if (attach_hovered != m.attach_hovered) {
-            m.attach_scale.animate(attach_rest, if (attach_hovered) 360 else 280, if (attach_hovered) .back_out else .power3_out, now);
-        }
-        m.attach_hovered = attach_hovered;
 
         const agents_now: agents.Phase = @enumFromInt(state.agents_phase.load(.acquire));
         if (agents_now != m.agents_seen) {
@@ -202,8 +188,6 @@ pub const Motions = struct {
         }
         if (m.trigger_scale.update(now)) running = true;
         state.trigger_motion.set(.{ .scale = m.trigger_scale.value });
-        if (m.attach_scale.update(now)) running = true;
-        state.attach_motion.set(.{ .scale = m.attach_scale.value });
         for (&m.card_opacity, &m.card_scale, 0..) |*o, *sc, i| {
             const a = o.update(now);
             const b = sc.update(now);
@@ -257,8 +241,6 @@ pub fn nativeEffectsAnimation(state: *AppState) void {
     defer if (timer) |t| {
         _ = w.CloseHandle(t);
     };
-    var glow = state.composer_glow.get();
-    var light_speed: f32 = 0;
     var card_light_angle: f32 = 0;
     const tau: f32 = 6.28318530718;
     while (!state.animation_stopped.load(.acquire)) {
@@ -270,41 +252,7 @@ pub fn nativeEffectsAnimation(state: *AppState) void {
         motions.retarget(state, now);
         const tweening = motions.step(state, now);
 
-        const last_typing = state.last_typing_ns.load(.acquire);
-        const typing = state.has_text.get() and last_typing != 0 and
-            now - last_typing < 750 * std.time.ns_per_ms;
-        const hovered = state.composer_hovered.load(.acquire);
-        const hover_target: f32 = if (hovered) 1 else 0;
         const shown = state.composer_visible.get() and !state.view_workspace.get();
-        const light_target: f32 = if (!shown) 0 else if (typing) 1 else if (hovered or state.has_text.get()) 0.42 else 0.26;
-        const speed_target: f32 = if (typing) tau / 1.75 else if (hovered) tau / 5.0 else tau / 7.0;
-
-        state.pointer_mutex.lock();
-        const pointer_x = state.pointer_x;
-        const pointer_y = state.pointer_y;
-        state.pointer_mutex.unlock();
-        const prev_glow = glow;
-        glow.x = approach(glow.x, pointer_x, dt / 0.25);
-        glow.y = approach(glow.y, pointer_y, dt / 0.25);
-        glow.hover_strength = approach(glow.hover_strength, hover_target, dt / 0.35);
-        glow.typing_strength = approach(
-            glow.typing_strength,
-            light_target,
-            dt / (if (light_target > glow.typing_strength) @as(f32, 0.25) else 0.95),
-        );
-        if (glow.typing_strength > 0) {
-            light_speed += (speed_target - light_speed) * @min(1.0, 3.0 * dt);
-            glow.angle += light_speed * dt;
-            if (glow.angle >= tau) glow.angle -= tau;
-        }
-        if (glow.x != prev_glow.x or glow.y != prev_glow.y or
-            glow.hover_strength != prev_glow.hover_strength or
-            glow.typing_strength != prev_glow.typing_strength or
-            glow.angle != prev_glow.angle)
-        {
-            state.composer_glow.set(glow);
-        }
-
         card_light_angle += tau / card_light_lap_seconds * dt;
         if (card_light_angle >= tau) card_light_angle -= tau;
         for (&state.attachment_glows, 0..) |*card_store, i| {

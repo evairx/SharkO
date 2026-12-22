@@ -17,6 +17,7 @@ const attachment_preview = @import("attachment_preview.zig");
 const back_fade = @import("back_fade.zig");
 const chat_resize = @import("chat_resize.zig");
 const chat_composer = @import("chat_composer.zig");
+const home_composer = @import("home_composer.zig");
 const chat_paste = @import("chat_paste.zig");
 const chat_scroll = @import("chat_scroll.zig");
 const fx = @import("fx.zig");
@@ -24,7 +25,6 @@ const motion = @import("../motion.zig");
 const panel_anim = @import("panel_anim.zig");
 const agents = @import("agents.zig");
 const agy_sign_in = @import("agy_sign_in.zig");
-const agent_badge = @import("agent_badge.zig");
 const ui_file = @import("../ui.zig");
 const ui = motor.ui;
 const AppState = app_state.AppState;
@@ -33,171 +33,10 @@ const buildLoader = scene.buildLoader;
 const buildVersion = scene.buildVersion;
 const paintOceanFront = scene.paintOceanFront;
 const paintTransition = scene.paintTransition;
-const buildAttachmentPreview = attachments.buildAttachmentPreview;
-const menu_open_y = effects.menu_open_y;
-const menu_w = effects.menu_w;
-const ppt_icon_svg = ui_file.ppt_icon_svg;
-const docx_icon_svg = ui_file.docx_icon_svg;
-const attach_icon = ui_file.attach_icon;
 const attachment_count = ui_file.attachment_count;
-const control_bg = ui_file.control_bg;
-const control_border = ui_file.control_border;
-const control_hover_bg = ui_file.control_hover_bg;
-const control_hover_border = ui_file.control_hover_border;
-const control_shadow = ui_file.control_shadow;
 
 pub fn buildUi(a: std.mem.Allocator, state: *AppState) !*ui.Element {
-    const chat_input = try ui.inputText(a);
-    _ = chat_input.rows(2).placeholder("").wFull().minH(ui.px(48)).maxH(ui.px(172))
-        .bgColor(.{ .r = 0, .g = 0, .b = 0, .a = 0 }).colorHex(0xF0F9FF)
-        .placeholderColorHex(0x799BB8).fontSize(16.5).lineHeightMul(1.5)
-        .scrollbarColorHex(0x1E5685)
-        .on_change_fn(AppState.onInputChange, state)
-        .on_submit_fn(AppState.onSubmit, state)
-        .on_paste_fn(chat_paste.onHomePaste, state);
-    if (chat_input.input_state) |is| is.underwater_effect = true;
-    state.chat_input = chat_input;
-
-    const ppt_placeholder = try ui.textStore([]const u8, a, &state.ppt_placeholder, "", "");
-    _ = ppt_placeholder.fontSize(16.5).lineHeightMul(1.5).colorHex(0x799BB8);
-    try ui.displayStore(a, ppt_placeholder, &state.is_ppt, .block, .none);
-
-    const docx_placeholder = try ui.textStore([]const u8, a, &state.docx_placeholder, "", "");
-    _ = docx_placeholder.fontSize(16.5).lineHeightMul(1.5).colorHex(0x799BB8);
-    try ui.displayStore(a, docx_placeholder, &state.is_docx, .block, .none);
-
-    const board_placeholder = try ui.textStore([]const u8, a, &state.board_placeholder, "", "");
-    _ = board_placeholder.fontSize(16.5).lineHeightMul(1.5).colorHex(0x799BB8);
-    try ui.displayStore(a, board_placeholder, &state.is_board, .block, .none);
-
-    const placeholder_overlay = try ui.div(a);
-    _ = placeholder_overlay.absolute().top(0).left(0).right(0).fontSize(16.5).lineHeightMul(1.5)
-        .colorHex(0x799BB8)
-        .children(&.{ ppt_placeholder, docx_placeholder, board_placeholder });
-    try ui.displayStore(a, placeholder_overlay, &state.has_text, .none, .block);
-
-    const input_area = try ui.div(a);
-    _ = input_area.relative().wFull().minH(ui.px(48)).children(&.{ placeholder_overlay, chat_input });
-
-    const ppt_icon = try ui.svg(a, ppt_icon_svg);
-    _ = ppt_icon.w(ui.px(16)).h(ui.px(16)).colorHex(0xDDF0FF);
-    const ppt_icon_holder = try ui.div(a);
-    _ = ppt_icon_holder.flex().itemsCenter().children(&.{ppt_icon});
-    try ui.displayStore(a, ppt_icon_holder, &state.is_ppt, .flex, .none);
-
-    const docx_icon = try ui.svg(a, docx_icon_svg);
-    _ = docx_icon.w(ui.px(16)).h(ui.px(16)).colorHex(0xDDF0FF);
-    const docx_icon_holder = try ui.div(a);
-    _ = docx_icon_holder.flex().itemsCenter().children(&.{docx_icon});
-    try ui.displayStore(a, docx_icon_holder, &state.is_docx, .flex, .none);
-
-    const board_icon = try ui.svg(a, ui_file.board_icon_svg);
-    _ = board_icon.w(ui.px(16)).h(ui.px(16)).colorHex(0xDDF0FF);
-    const board_icon_holder = try ui.div(a);
-    _ = board_icon_holder.flex().itemsCenter().children(&.{board_icon});
-    try ui.displayStore(a, board_icon_holder, &state.is_board, .flex, .none);
-
-    const selected_label = try ui.textStore([]const u8, a, &state.type_label, "", "");
-    _ = selected_label.colorHex(0xF4FAFF).fontSize(13);
-
-    const dropdown_arrow = try ui.svg(a,
-        \\<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
-    );
-    _ = dropdown_arrow.w(ui.px(14)).h(ui.px(14)).colorHex(0xBFE2FA);
-
-    const dropdown_trigger = try ui.button(a, "");
-    _ = dropdown_trigger.h(ui.px(34)).px(13).rounded(999)
-        .bgColor(ui.rgba(control_bg)).border(1, control_border)
-        .with(.{ .shadow = control_shadow })
-        .colorHex(0xF4FAFF).fontSize(13).gap(7)
-        .hover_of(&.{ .{ .bg = ui.rgba(control_hover_bg) }, .{ .border = ui.border(1, control_hover_border) } })
-        .children(&.{ ppt_icon_holder, docx_icon_holder, board_icon_holder, selected_label, dropdown_arrow })
-        .on_hover_fn(AppState.onTriggerHover, state)
-        .on_click_fn(AppState.onOpenMenu, state);
-    try ui.motionStore(a, dropdown_trigger, &state.trigger_motion);
-
-    const ppt_option_icon = try ui.svg(a, ppt_icon_svg);
-    _ = ppt_option_icon.w(ui.px(16)).h(ui.px(16)).colorHex(0xDDF0FF);
-    const ppt_option_label = try ui.textNode(a, "Presentación");
-    _ = ppt_option_label.fontSize(13).colorHex(0xFFFFFF);
-    const ppt_option = try ui.button(a, "");
-    _ = ppt_option.wFull().h(ui.px(36)).px(10).rounded(8).gap(9).with(.{ .justify = .start }).hover_of(&.{.{ .bg = ui.rgb(0x1F5A8F) }})
-        .children(&.{ ppt_option_icon, ppt_option_label })
-        .on_click_fn(AppState.onSelectPpt, state);
-    try ui.motionStore(a, ppt_option, &state.option_motion[0]);
-
-    const docx_option_icon = try ui.svg(a, docx_icon_svg);
-    _ = docx_option_icon.w(ui.px(16)).h(ui.px(16)).colorHex(0xDDF0FF);
-    const docx_option_label = try ui.textNode(a, "Documento");
-    _ = docx_option_label.fontSize(13).colorHex(0xFFFFFF);
-    const docx_option = try ui.button(a, "");
-    _ = docx_option.wFull().h(ui.px(36)).px(10).rounded(8).gap(9).with(.{ .justify = .start }).hover_of(&.{.{ .bg = ui.rgb(0x1F5A8F) }})
-        .children(&.{ docx_option_icon, docx_option_label })
-        .on_click_fn(AppState.onSelectDocx, state);
-    try ui.motionStore(a, docx_option, &state.option_motion[1]);
-
-    const board_option_icon = try ui.svg(a, ui_file.board_icon_svg);
-    _ = board_option_icon.w(ui.px(16)).h(ui.px(16)).colorHex(0xDDF0FF);
-    const board_option_label = try ui.textNode(a, "Planificación");
-    _ = board_option_label.fontSize(13).colorHex(0xFFFFFF);
-    const board_option = try ui.button(a, "");
-    _ = board_option.wFull().h(ui.px(36)).px(10).rounded(8).gap(9).with(.{ .justify = .start }).hover_of(&.{.{ .bg = ui.rgb(0x1F5A8F) }})
-        .children(&.{ board_option_icon, board_option_label })
-        .on_click_fn(AppState.onSelectBoard, state);
-    try ui.motionStore(a, board_option, &state.option_motion[2]);
-
-    const dropdown_menu = try ui.div(a);
-    _ = dropdown_menu.absolute().top(menu_open_y).left(0).z(20).w(ui.px(menu_w)).p(5).rounded(13)
-        .bgColor(ui.rgba(0xFA0D2C4B)).border(1, 0xFF3C76AC)
-        .with(.{ .shadow = .{ .offset_x = 0, .offset_y = 12, .blur = 30, .spread = -2, .color = ui.rgba(0xA0010810) } })
-        .flexCol().gap(2).children(&.{ ppt_option, docx_option, board_option });
-    try ui.displayStore(a, dropdown_menu, &state.menu_visible, .flex, .none);
-    try ui.motionStore(a, dropdown_menu, &state.menu_motion);
-
-    const dropdown = try ui.div(a);
-    _ = dropdown.relative().z(20).flex().itemsCenter().children(&.{ dropdown_trigger, dropdown_menu })
-        .on_click_fn(AppState.onControlsClick, state).cursorArrow();
-
-    const attach_icon_node = try ui.svg(a, attach_icon);
-    _ = attach_icon_node.w(ui.px(16)).h(ui.px(16));
-    const attach_button = try ui.button(a, "");
-    _ = attach_button.w(ui.px(34)).h(ui.px(34)).rounded(999)
-        .bgColor(ui.rgba(control_bg)).border(1, control_border)
-        .with(.{ .shadow = control_shadow })
-        .colorHex(0xEAF6FF)
-        .hover_of(&.{ .{ .bg = ui.rgba(control_hover_bg) }, .{ .border = ui.border(1, control_hover_border) } })
-        .children(&.{attach_icon_node})
-        .on_hover_fn(AppState.onAttachHover, state)
-        .on_click_fn(AppState.onAttachClick, state);
-    try ui.motionStore(a, attach_button, &state.attach_motion);
-
-    const controls_row = try ui.div(a);
-    const controls_space = try ui.div(a);
-    _ = controls_space.flex1().with(.{ .pointer = false });
-    _ = controls_row.wFull().flex().itemsCenter().gap(9)
-        .children(&.{ dropdown, attach_button, controls_space, try agent_badge.build(a, state, 0) });
-
-    const composer = try ui.div(a);
-    _ = composer.relative().minH(ui.px(126)).flexCol().with(.{ .justify = .space_between }).gap(14).px(20).py(15)
-        .rounded(18).bgColor(ui.rgba(0x9E071E38)).border(1, 0x6E3B72A6)
-        .with(.{ .glass = .{ .blur = 18, .specular = 0.42 } })
-        .with(.{ .shadow = .{ .offset_x = 0, .offset_y = 14, .blur = 64, .spread = -4, .color = ui.rgba(0x58010914) } })
-        .focus_within_of(&.{.{ .border = ui.border(1.1, 0x9E5094CC) }})
-        .on_hover_fn(AppState.onComposerHover, state)
-        .on_click_fn(AppState.onComposerClick, state).cursorArrow()
-        .on_pointer_move_fn(AppState.onComposerPointerMove, state)
-        .children(&.{ input_area, controls_row });
-    try ui.nativeGlowStore(a, composer, &state.composer_glow);
-    state.composer_elem = composer;
-
-    const file_preview = try buildAttachmentPreview(a, state);
-
-    const shell = try ui.div(a);
-    _ = shell.wFull().maxW(ui.px(630)).flexCol().gap(10)
-        .children(&.{ file_preview, composer });
-    try ui.scaleStore(a, shell, &state.composer_scale);
-    try ui.displayStore(a, shell, &state.composer_visible, .flex, .none);
-    state.shell_elem = shell;
+    const shell = try home_composer.build(a, state);
 
     const ocean_canvas = try ui.canvas(a);
     _ = ocean_canvas.absolute().inset(0).wFull().hFull()
