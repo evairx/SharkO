@@ -15,7 +15,7 @@ const codex_chat = @import("codex_chat.zig");
 const ui = motor.ui;
 const AppState = app_state.AppState;
 
-const logo_h: f32 = 20;
+const logo_h: f32 = 16;
 /// Decoded this big: sharp up to 200 % scaling, and light.
 const logo_side: u32 = 48;
 const text_color: u32 = 0xFFFFFF;
@@ -50,9 +50,9 @@ pub fn build(a: std.mem.Allocator, state: *AppState, place: usize) !*ui.Element 
     _ = logo.w(ui.px(logo_h)).h(ui.px(logo_h)).flexShrink(0).with(.{ .pointer = false });
     badge.logos[place] = logo;
     const name = try ui.textStore([]const u8, a, &badge.name, "", "");
-    _ = name.fontSize(14).fontWeight(700).colorHex(text_color).with(.{ .pointer = false });
+    _ = name.fontSize(13).fontWeight(700).colorHex(text_color).with(.{ .pointer = false });
     const row = try ui.div(a);
-    _ = row.flexShrink(0).flex().itemsCenter().gap(7).with(.{ .pointer = false }).children(&.{ logo, name });
+    _ = row.flexShrink(0).flex().itemsCenter().gap(6).with(.{ .pointer = false }).children(&.{ logo, name });
     try ui.displayStore(a, row, &badge.shown, .flex, .none);
     return row;
 }

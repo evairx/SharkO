@@ -136,6 +136,7 @@ fn runApp(console: DevConsole) !void {
         .trigger_motion = ui.stores(ui.Motion, a, .{}),
         .has_text = ui.stores(bool, a, false),
         .type_label = ui.stores([]const u8, a, "Presentación"),
+        .composer_glow = ui.stores(ui.NativeGlow, a, .{}),
         .composer_scale = ui.stores(f32, a, 1.0),
         .composer_visible = ui.stores(bool, a, false),
         .intro_active = ui.stores(bool, a, true),
